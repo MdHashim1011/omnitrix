@@ -81,7 +81,7 @@ omnitrix is also a Claude Code plugin. In Claude Code 2.1.275 or later, this com
 /plugin install omnitrix --marketplace MdHashim1011/omnitrix
 ```
 
-From a terminal, `claude plugin marketplace add MdHashim1011/omnitrix` followed by `claude plugin install omnitrix@omnitrix` does the same. The plugin starts omnitrix from npm with `npx`, so it needs Node.js 20 or later as well. Each plugin version starts exactly the omnitrix version that it was released with, such as `omnitrix@0.8.28`, so the server always matches the plugin's commands, skill and hook, and a new omnitrix release reaches plugin users when Claude Code updates the plugin. It registers the MCP server and adds the commands and the skill described below, but no accounts: add your accounts with `npx omnitrix init --apply`, or install the package globally with the command above to have the `omnitrix` command itself.
+From a terminal, `claude plugin marketplace add MdHashim1011/omnitrix` followed by `claude plugin install omnitrix@omnitrix` does the same. The plugin starts omnitrix from npm with `npx`, so it needs Node.js 20 or later as well. Each plugin version starts exactly the omnitrix version that it was released with, so the server always matches the plugin's commands, skill and hook, and a new omnitrix release reaches plugin users when Claude Code updates the plugin. It registers the MCP server and adds the commands and the skill described below, but no accounts: add your accounts with `npx omnitrix init --apply`, or install the package globally with the command above to have the `omnitrix` command itself.
 
 The plugin also adds four commands that you can type in Claude Code:
 
