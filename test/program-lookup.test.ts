@@ -78,7 +78,8 @@ describe.runIf(win)('programs planted in a repository on Windows', () => {
     fs.writeFileSync(tool, '');
     process.chdir(dir);
     process.env.PATH = ['tools', global, saved.PATH].join(path.delimiter);
-    expect(resolveCommand('omnitrix-fixture-tool')?.file.toLowerCase()).toBe(tool.toLowerCase());
+    // `where` answers with long folder names, while the temp folder may be a short name (C:\Users\RUNNER~1)
+    expect(resolveCommand('omnitrix-fixture-tool')?.file.toLowerCase()).toBe(fs.realpathSync.native(tool).toLowerCase());
     expect(fs.existsSync(marker)).toBe(false);
     expect(resolveCommand('omnitrix-local-tool')).toBeUndefined();
   });
