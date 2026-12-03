@@ -68,7 +68,7 @@ omnitrix is also a Claude Code plugin. In Claude Code 2.1.275 or later, this com
 /plugin install omnitrix --marketplace MdHashim1011/omnitrix
 ```
 
-From a terminal, `claude plugin marketplace add MdHashim1011/omnitrix` followed by `claude plugin install omnitrix@omnitrix` does the same. The plugin starts the latest omnitrix from npm with `npx`, so it needs Node.js 20 or later as well. It registers the MCP server only: add your accounts with `npx omnitrix init --apply`, or install the package globally with the command above to have the `omnitrix` command itself.
+From a terminal, `claude plugin marketplace add MdHashim1011/omnitrix` followed by `claude plugin install omnitrix@omnitrix` does the same. The plugin starts the latest omnitrix from npm with `npx`, so it needs Node.js 20 or later as well. It registers the MCP server and adds the commands and the skill described below, but no accounts: add your accounts with `npx omnitrix init --apply`, or install the package globally with the command above to have the `omnitrix` command itself.
 
 The plugin also adds four commands that you can type in Claude Code:
 
@@ -80,6 +80,8 @@ The plugin also adds four commands that you can type in Claude Code:
 | `/omnitrix:pool` | Shows each account's state, remaining quota and reset times |
 
 Without the plugin, you can ask Claude for the same things in your own words.
+
+The plugin also brings a skill, `/omnitrix:delegation`, which Claude loads by itself when a task involves reading many files or long logs, writing a first draft, making the same change in many places, reviewing code or getting a second opinion, and when its own usage is high. The MCP instructions that Claude Code shows every session are limited to 4,096 characters, so they hold only the core rule. The skill holds the rest: when to delegate and when not to, a lean mode for when Claude's 5-hour or weekly limit is above about 70% used, how to write a task that a worker completes the first time, which options fit which situation, how to check and rate results and merge code jobs, and what to do when a task cannot run. A second file holds task templates for summaries, log triage, tests, repeated changes, reviews, second opinions, structured data and first drafts; Claude reads it only when it needs a template. Until Claude uses the skill, only its short description is in context. A test checks that every tool, field, type and route the skill names exists in omnitrix and that `dispatch` accepts every template. `omnitrix setup-claude` installs the same skill as `omnitrix-delegation` in Claude Code's personal skills folder for an npm installation, and replaces that copy on every run, so it follows updates; `--no-skill` skips this step.
 
 ### Inside T3 Code
 
@@ -157,7 +159,7 @@ omnitrix test deepseek
 omnitrix setup-claude
 ```
 
-These commands list the available providers, add your local Ollama models and a DeepSeek key, sign in to Codex with your ChatGPT plan, confirm that DeepSeek responds, and register omnitrix with Claude Code as both an MCP server and a status line.
+These commands list the available providers, add your local Ollama models and a DeepSeek key, sign in to Codex with your ChatGPT plan, confirm that DeepSeek responds, and register omnitrix with Claude Code as an MCP server and a status line, and install the delegation skill.
 
 Restart Claude Code and give it a substantial task, such as "add tests for the billing module and document the API". Claude receives the omnitrix tools along with brief instructions on when to delegate work. Those instructions ask Claude to hand a step to the pool without being asked when it means reading or summarizing more than about 5 files or 500 lines that Claude will not edit itself, reading a log longer than about 200 lines, writing a first draft longer than about 100 lines, making the same change in many files, or getting a review. Small changes, work that needs the conversation's context, the plan and the final review stay with Claude. Claude Code keeps only the first 4,096 characters of a server's instructions, so they are kept shorter than that.
 
@@ -413,7 +415,7 @@ omnitrix run <prompt>           run one task and print the answer (--type, --pri
 omnitrix routes                 list the named routes; "routes add <name>" and "routes remove <name>" manage your own
 omnitrix settings               set the mode, private protection, pins, bans, the job time limit, the preview length, --open-dashboard, --auto-effort and --codex-tools
 omnitrix dashboard              open the live dashboard on 127.0.0.1:4590, which runs in the background (--stop, --port, --no-open, --serve)
-omnitrix setup-claude           register with Claude Code (--scope user|project|local, --no-statusline, --dry-run)
+omnitrix setup-claude           register with Claude Code and install the delegation skill (--scope user|project|local, --no-statusline, --no-skill, --dry-run)
 omnitrix mcp-config             print the MCP server entry for other apps, such as Cursor or VS Code
 omnitrix team                   join, review or leave a team file, and show your spending (join --as, --yes; leave; status)
 omnitrix usage                  requests, tokens and cost for the last 30 days (--by person|account|model, --days, --team)

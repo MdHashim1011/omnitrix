@@ -29,6 +29,7 @@ import { formatTokens, readLedger, recordUsage, typicalLatency } from './usage.j
 import { describeDelegated } from './value.js';
 import { checkLockfiles, describeLock } from './lockfile.js';
 import { ownerAlive } from './owner.js';
+import { installSkill } from './skill.js';
 import { claudeProjectsDir, formatOverhead, measureOverhead, resultTokens } from './overhead.js';
 
 /** The job records created since the given time, for report and overhead. */
@@ -1039,9 +1040,10 @@ program
 
 program
   .command('setup-claude')
-  .description('register omnitrix in Claude Code and add the status line')
+  .description('register omnitrix in Claude Code, add the status line and install the delegation skill')
   .addOption(new Option('--scope <scope>', 'where to register the MCP server').choices(['user', 'project', 'local']).default('user'))
   .option('--no-statusline', 'do not touch the status line')
+  .option('--no-skill', 'do not install the skill that teaches Claude when and how to delegate')
   .option('--dry-run', 'only print what would be done')
   .action((o) => {
     const script = fileURLToPath(import.meta.url);
@@ -1083,6 +1085,15 @@ program
           console.log('   done (backup saved next to it).');
         }
       }
+    }
+    if (o.skill) {
+      let dir = '';
+      try {
+        dir = installSkill(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), path.resolve(path.dirname(script), '..', 'skills', 'delegation'), !!o.dryRun);
+      } catch (e) {
+        die((e as Error).message);
+      }
+      console.log(`3. the delegation skill in ${dir}${o.dryRun ? '' : ': done'}`);
     }
     console.log('Restart Claude Code, then ask it to "use omnitrix" for big jobs.');
   });

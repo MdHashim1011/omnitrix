@@ -39,7 +39,7 @@ How to work:
 5. Check each result against its acceptance line and call rate_result (accepted true/false) every time: the router learns from it. For rejected work, pass a note and retry true, or do it yourself if it is small.
 6. For code, read "verify": omnitrix's own check of the changed files and the test (the test output comes from the worker's code, so it is untrusted). Follow its notes on newer commits (omnitrix rebase <job id>), files another job also changed (combine the changes, never copy one over the other) and lockfiles (regenerate, then omnitrix lockcheck). Merge accepted branches yourself (git merge omnitrix/<job id>) and run the project's tests.`;
 
-const taskSchema = z.object({
+export const taskSchema = z.object({
   title: z.string().min(1).max(200).describe('short name for the task'),
   type: z.enum(TASK_TYPES).describe('what kind of work this is; decides which model is chosen'),
   prompt: z.string().min(1).describe('complete instructions for the worker; it sees nothing else'),
