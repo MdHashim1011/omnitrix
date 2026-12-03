@@ -1,0 +1,17 @@
+{
+  "description": "After Claude reads something long itself, a short reminder that omnitrix could have done that reading",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "^(Read|Grep|Glob|Bash|PowerShell|Edit|Write|NotebookEdit|mcp__.*omnitrix__.*)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/nudge.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -52,6 +52,7 @@
   "files": [
     "dist",
     "skills",
+    "hooks",
     "README.md",
     "LICENSE",
     "NOTICE"

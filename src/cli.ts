@@ -29,8 +29,8 @@ import { formatTokens, readLedger, recordUsage, typicalLatency } from './usage.j
 import { describeDelegated } from './value.js';
 import { checkLockfiles, describeLock } from './lockfile.js';
 import { ownerAlive } from './owner.js';
-import { installSkill } from './skill.js';
-import { claudeProjectsDir, formatOverhead, measureOverhead, resultTokens } from './overhead.js';
+import { addNudgeHook, installSkill } from './skill.js';
+import { claudeProjectsDir, countNudges, formatOverhead, measureOverhead, resultTokens } from './overhead.js';
 
 /** The job records created since the given time, for report and overhead. */
 function jobsSince(since: number): Job[] {
@@ -1023,6 +1023,7 @@ program
   .action(async (o: { days: number; json?: boolean }) => {
     const since = Date.now() - o.days * 24 * 3600_000;
     const claude = await measureOverhead(claudeProjectsDir(), since);
+    claude.nudges = countNudges(files.nudges(), since);
     const { tokens, acceptedTokens } = buildReport(jobsSince(since), since).totals;
     const workers = { tokens, acceptedTokens };
     if (o.json) console.log(JSON.stringify({ days: o.days, claude: { ...claude, resultTokens: resultTokens(claude) }, workers }, null, 2));
@@ -1040,10 +1041,11 @@ program
 
 program
   .command('setup-claude')
-  .description('register omnitrix in Claude Code, add the status line and install the delegation skill')
+  .description('register omnitrix in Claude Code, add the status line, the delegation reminder and the delegation skill')
   .addOption(new Option('--scope <scope>', 'where to register the MCP server').choices(['user', 'project', 'local']).default('user'))
   .option('--no-statusline', 'do not touch the status line')
   .option('--no-skill', 'do not install the skill that teaches Claude when and how to delegate')
+  .option('--no-hook', 'do not add the hook that reminds Claude to hand long reading to omnitrix')
   .option('--dry-run', 'only print what would be done')
   .action((o) => {
     const script = fileURLToPath(import.meta.url);
@@ -1059,32 +1061,44 @@ program
         if (r.status !== 0) console.log('   that did not work; if omnitrix is already registered, remove it with "claude mcp remove omnitrix" and retry.');
       }
     }
+    const settingsFile = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'settings.json');
+    let settings: Record<string, any> = {};
+    let changed = false;
+    if (!o.dryRun && (o.statusline || o.hook) && fs.existsSync(settingsFile)) {
+      try {
+        settings = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
+      } catch {
+        die(`${settingsFile} is not valid JSON; fix it first`);
+      }
+      // keep a copy so the user can always get their old settings back
+      fs.copyFileSync(settingsFile, `${settingsFile}.bak-omnitrix`);
+    }
     if (o.statusline) {
-      const settingsFile = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'settings.json');
       const command = `"${node}" "${script}" statusline`;
       console.log(`2. statusLine in ${settingsFile}: ${command}`);
       if (!o.dryRun) {
-        let settings: Record<string, any> = {};
-        if (fs.existsSync(settingsFile)) {
-          try {
-            settings = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
-          } catch {
-            die(`${settingsFile} is not valid JSON; fix it first`);
-          }
-          // keep a copy so the user can always get their old settings back
-          fs.copyFileSync(settingsFile, `${settingsFile}.bak-omnitrix`);
-        }
         // never replace a status line someone set up themselves
         if (settings.statusLine && !String(settings.statusLine.command ?? '').includes('omnitrix') && !String(settings.statusLine.command ?? '').includes('statusline')) {
           console.log(`   you already have a status line (${settings.statusLine.command}); left it alone. Use --no-statusline to skip this step.`);
         } else {
           // Claude Code stops redrawing while it waits on tools, so refresh on a timer as well
           settings.statusLine = { type: 'command', command, refreshInterval: 15 };
-          fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
-          fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2) + '\n');
-          console.log('   done (backup saved next to it).');
+          changed = true;
         }
       }
+    }
+    if (o.hook) {
+      const command = `"${node}" "${path.resolve(path.dirname(script), '..', 'hooks', 'nudge.mjs')}"`;
+      console.log(`3. a hook in ${settingsFile} that reminds Claude to hand long reading to omnitrix: ${command}`);
+      if (!o.dryRun) {
+        settings = addNudgeHook(settings, command);
+        changed = true;
+      }
+    }
+    if (changed) {
+      fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
+      fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2) + '\n');
+      console.log(`   settings saved (a copy of the old ones, if any, is next to them).`);
     }
     if (o.skill) {
       let dir = '';
@@ -1093,7 +1107,7 @@ program
       } catch (e) {
         die((e as Error).message);
       }
-      console.log(`3. the delegation skill in ${dir}${o.dryRun ? '' : ': done'}`);
+      console.log(`4. the delegation skill in ${dir}${o.dryRun ? '' : ': done'}`);
     }
     console.log('Restart Claude Code, then ask it to "use omnitrix" for big jobs.');
   });

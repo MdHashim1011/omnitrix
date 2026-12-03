@@ -24,6 +24,8 @@ export const files = {
   seats: () => path.join(homeDir(), 'seats'),
   owners: () => path.join(homeDir(), 'owners'),
   dashboard: () => path.join(homeDir(), 'dashboard.json'),
+  /** one line per reminder the hook in hooks/nudge.mjs gave Claude */
+  nudges: () => path.join(homeDir(), 'nudges.jsonl'),
 };
 
 /** What job ids look like (see newId in engine.ts). Anything else could name a file outside the jobs folder. */

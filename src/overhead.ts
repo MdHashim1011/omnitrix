@@ -26,6 +26,8 @@ export interface Overhead {
   omnitrixRequests: number;
   /** all of Claude's work in the period, with or without omnitrix, to set the figures above against */
   all: ClaudeTotals;
+  /** reminders to delegate that the hook gave Claude in the period, when the caller counted them */
+  nudges?: number;
 }
 
 export interface ClaudeTotals {
@@ -37,6 +39,19 @@ export interface ClaudeTotals {
   inputTokens: number;
   cacheWriteTokens: number;
   cacheReadTokens: number;
+  /** requests whose reply only looked at the project (see isReading in hooks/nudge.mjs), and the conversation those requests read:
+   * the steps that omnitrix could often have taken in one dispatch */
+  readingRequests: number;
+  readingInputTokens: number;
+}
+
+type ReadingTest = (tool: string, input: unknown) => boolean;
+
+/** The reminder hook's own rule for a step that only looks at the project, so the count and the hook agree. The
+ * hook is plain JavaScript next to dist (it runs without a build), so it is loaded by path, not compiled in. */
+export async function readingRule(): Promise<ReadingTest> {
+  const hook = (await import(new URL('../hooks/nudge.mjs', import.meta.url).href)) as { isReading: ReadingTest };
+  return hook.isReading;
 }
 
 const tokens = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 0);
@@ -81,7 +96,7 @@ function textLength(content: unknown): number {
 }
 
 export async function measureOverhead(dir: string, since: number): Promise<Overhead> {
-  const all: ClaudeTotals = { requests: 0, sessions: 0, outputTokens: 0, inputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0 };
+  const all: ClaudeTotals = { requests: 0, sessions: 0, outputTokens: 0, inputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, readingRequests: 0, readingInputTokens: 0 };
   const out: Overhead = { found: fs.existsSync(dir), files: 0, unreadable: 0, sessions: 0, calls: 0, byTool: {}, outputTokens: 0, resultChars: 0, omnitrixRequests: 0, all };
   // A reply can be split over several lines with the same message id, and a forked or resumed session copies
   // earlier lines into a new file, so every call, reply and result is counted once by its id.
@@ -91,6 +106,10 @@ export async function measureOverhead(dir: string, since: number): Promise<Overh
   const sessions = new Set<string>();
   const requests = new Map<string, { output: number; input: number; cacheWrite: number; cacheRead: number }>();
   const allSessions = new Set<string>();
+  // replies that used a reading tool, and replies that used any other tool; a reading request is in the first only
+  const isReading = await readingRule();
+  const read = new Set<string>();
+  const other = new Set<string>();
   for (const file of out.found ? sessionFiles(dir, since, 0, []) : []) {
     out.files++;
     try {
@@ -121,6 +140,7 @@ export async function measureOverhead(dir: string, since: number): Promise<Overh
           }
           let ours = false;
           for (const c of content) {
+            if (c?.type === 'tool_use' && typeof j.message.id === 'string') (isReading(c.name, c.input) ? read : other).add(j.message.id);
             const m = c?.type === 'tool_use' && typeof c.name === 'string' && typeof c.id === 'string' ? TOOL.exec(c.name) : null;
             if (!m) continue;
             ours = true;
@@ -150,14 +170,38 @@ export async function measureOverhead(dir: string, since: number): Promise<Overh
   out.omnitrixRequests = replies.size;
   all.requests = requests.size;
   all.sessions = allSessions.size;
-  for (const r of requests.values()) {
+  for (const [id, r] of requests) {
     all.outputTokens += r.output;
     all.cacheWriteTokens += r.cacheWrite;
     all.cacheReadTokens += r.cacheRead;
     all.inputTokens += r.input + r.cacheWrite + r.cacheRead;
+    if (read.has(id) && !other.has(id)) {
+      all.readingRequests++;
+      all.readingInputTokens += r.input + r.cacheWrite + r.cacheRead;
+    }
   }
   for (const n of results.values()) out.resultChars += n;
   return out;
+}
+
+/** How many reminders the hook wrote to its log since the given time; lines it cannot read are skipped. */
+export function countNudges(file: string, since: number): number {
+  let text = '';
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    return 0;
+  }
+  let n = 0;
+  for (const line of text.split('\n')) {
+    try {
+      const at = JSON.parse(line)?.at;
+      if (typeof at === 'number' && at >= since) n++;
+    } catch {
+      // a torn or foreign line
+    }
+  }
+  return n;
 }
 
 /** About four characters to a token, for English text and code. */
@@ -186,14 +230,19 @@ export function formatOverhead(o: Overhead, workers: { tokens: number; acceptedT
   return lines.join('\n');
 }
 
+/** A share as a whole percentage, with "under 1%" rather than a misleading 0% for a small but real part. */
+const percent = (part: number, whole: number): string => (part && part * 100 < whole ? 'under 1%' : `${whole ? Math.round((100 * part) / whole) : 0}%`);
+
 /** All of Claude's work in the period, so the omnitrix figures can be read as a share of it. */
 function allWork(o: Overhead, days: number): string[] {
   const a = o.all;
   if (!a.requests) return [];
-  const share = o.omnitrixRequests && o.omnitrixRequests * 100 < a.requests ? 'under 1%' : `${Math.round((100 * o.omnitrixRequests) / a.requests)}%`;
+  const share = percent(o.omnitrixRequests, a.requests);
   return [
     `All of Claude's work in the last ${days} days: Claude Code sent Claude ${a.requests.toLocaleString('en-US')} request${a.requests === 1 ? '' : 's'} in ${plural(a.sessions, 'session')}, and ${plural(o.omnitrixRequests, 'reply', 'replies')} of them (${share}) called omnitrix.`,
     `Claude wrote ${formatTokens(a.outputTokens)} output tokens and read ${formatTokens(a.inputTokens)} tokens of conversation, ${formatTokens(a.cacheReadTokens)} of them again from the cache.`,
     `Each request read about ${formatTokens(Math.round(a.inputTokens / a.requests))} tokens on average: every step of a session reads the whole conversation again, so a long session costs more with each step.`,
+    `${plural(a.readingRequests, 'request')} (${percent(a.readingRequests, a.requests)}) only read files or searched the project, and they read ${formatTokens(a.readingInputTokens)} tokens of conversation (${percent(a.readingInputTokens, a.inputTokens)} of all). A run of such steps is the kind of work omnitrix can take in one dispatch.`,
+    ...(o.nudges ? [`The omnitrix hook reminded Claude ${plural(o.nudges, 'time')} to hand such reading over.`] : []),
   ];
 }
