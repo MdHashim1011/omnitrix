@@ -116,7 +116,7 @@ export async function measureOverhead(dir: string, since: number): Promise<Overh
       const lines = readline.createInterface({ input: fs.createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
       for await (const line of lines) {
         // most lines are neither; skip them before parsing, since session files can be large
-        if (!line.includes('omnitrix') && !line.includes('"tool_result"') && !line.includes('"usage"')) continue;
+        if (!line.includes('omnitrix') && !line.includes('"tool_result"') && !line.includes('"usage"') && !line.includes('"tool_use"')) continue;
         let j: any;
         try {
           j = JSON.parse(line);
@@ -242,7 +242,7 @@ function allWork(o: Overhead, days: number): string[] {
     `All of Claude's work in the last ${days} days: Claude Code sent Claude ${a.requests.toLocaleString('en-US')} request${a.requests === 1 ? '' : 's'} in ${plural(a.sessions, 'session')}, and ${plural(o.omnitrixRequests, 'reply', 'replies')} of them (${share}) called omnitrix.`,
     `Claude wrote ${formatTokens(a.outputTokens)} output tokens and read ${formatTokens(a.inputTokens)} tokens of conversation, ${formatTokens(a.cacheReadTokens)} of them again from the cache.`,
     `Each request read about ${formatTokens(Math.round(a.inputTokens / a.requests))} tokens on average: every step of a session reads the whole conversation again, so a long session costs more with each step.`,
-    `${plural(a.readingRequests, 'request')} (${percent(a.readingRequests, a.requests)}) only read files or searched the project, and they read ${formatTokens(a.readingInputTokens)} tokens of conversation (${percent(a.readingInputTokens, a.inputTokens)} of all). A run of such steps is the kind of work omnitrix can take in one dispatch.`,
+    `${a.readingRequests.toLocaleString('en-US')} request${a.readingRequests === 1 ? '' : 's'} (${percent(a.readingRequests, a.requests)}) only read files or searched the project, and they read ${formatTokens(a.readingInputTokens)} tokens of conversation (${percent(a.readingInputTokens, a.inputTokens)} of all). A run of such steps is the kind of work omnitrix can take in one dispatch.`,
     ...(o.nudges ? [`The omnitrix hook reminded Claude ${plural(o.nudges, 'time')} to hand such reading over.`] : []),
   ];
 }

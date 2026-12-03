@@ -1,9 +1,9 @@
 {
-  "description": "After Claude reads something long itself, a short reminder that omnitrix could have done that reading",
+  "description": "After a run of reading steps or a long result, a short reminder that omnitrix could have done that reading",
   "hooks": {
     "PostToolUse": [
       {
-        "matcher": "^(Read|Grep|Glob|Bash|PowerShell|Edit|Write|NotebookEdit|mcp__.*omnitrix__.*)$",
+        "matcher": "*",
         "hooks": [
           {
             "type": "command",

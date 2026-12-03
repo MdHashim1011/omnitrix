@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 // @ts-check
-// A Claude Code hook that runs after Claude's own tool calls and, when delegating would have saved Claude's limit,
-// adds one short line to Claude's context saying so. Every step Claude takes reads the whole conversation again,
-// so a run of reading steps (open a file, search, open the next one) costs far more than the files themselves:
-// ten steps in a 150k-token session read 1.5M tokens. omnitrix can do such reading in one dispatch. The MCP
-// instructions and the skill tell Claude this at the start of a session; this hook says it at the moment it
-// applies. It never blocks a tool, says at most one line in each 10-minute window of a session, and stays silent
-// when omnitrix has no accounts or OMNITRIX_NUDGE=off.
+// A Claude Code hook that runs after each of Claude's tool calls and, when delegating would have saved Claude's
+// limit, adds one short line to Claude's context saying so. Every step Claude takes reads the whole conversation
+// again, so a run of reading steps (open a file, search, open the next one) costs far more than the files
+// themselves: ten steps in a 150k-token session read 1.5M tokens. omnitrix can do such reading in one dispatch.
+// The MCP instructions and the skill tell Claude this at the start of a session; this hook says it at the moment
+// it applies. It never blocks a tool, says at most one line in each 10-minute window of a session, and stays
+// silent when omnitrix has no enabled account or OMNITRIX_NUDGE=off.
 // Plain JavaScript without dependencies, because the plugin runs it straight from its folder, where there is no
-// build, and it runs after many tool calls, so it must start fast.
+// build, and it runs after every tool call, so it must start fast and never hold Claude up.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,41 +24,67 @@ export const LONG_OUTPUT = 200;
 export const SMALL_CONTEXT = 30_000;
 export const WINDOW_MS = 10 * 60_000;
 
-/** Steps that only look at the project. A step that changes it, or a call to omnitrix, ends the run. */
+/** Claude Code's tools that only look at the project. */
 export const READING = ['Read', 'Grep', 'Glob'];
-export const WORKING = ['Edit', 'Write', 'NotebookEdit'];
 /** omnitrix's own tools, registered directly or by the plugin */
 const OWN_TOOL = /^mcp__(?:.+_)?omnitrix__[a-z_]+$/;
 
-/** Shell programs that only look at files or the repository. */
+/** Shell programs that only look at files or the repository, when used without the options checked below. */
 const LOOKERS = new Set(['cat', 'head', 'tail', 'grep', 'egrep', 'rg', 'ls', 'find', 'wc', 'sort', 'uniq', 'cut', 'tr', 'nl', 'od', 'file', 'stat', 'diff', 'jq', 'tree', 'du', 'pwd', 'echo', 'printf', 'true', 'basename', 'dirname', 'realpath', 'which', 'get-content', 'gc', 'select-string', 'sls', 'get-childitem', 'gci', 'dir', 'type', 'select-object', 'measure-object', 'format-list', 'format-table', 'out-string']);
-const GIT_LOOKS = new Set(['log', 'show', 'diff', 'status', 'blame', 'grep', 'ls-files', 'rev-parse', 'branch', 'remote', 'describe', 'shortlog']);
+const GIT_LOOKS = new Set(['log', 'show', 'diff', 'status', 'blame', 'grep', 'ls-files', 'rev-parse', 'describe', 'shortlog', 'branch', 'remote']);
+/** Options that make a reading program write, delete or run something. */
+const FIND_ACTS = /^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$/;
+const BRANCH_CHANGES = /^(-[dDmMcCfu]|--(delete|move|copy|force|set-upstream-to|unset-upstream|edit-description)\b)/;
 
 /**
  * Whether a shell command only reads: every part of it (split on ;, &&, || and |) starts with a program from
- * LOOKERS, a read-only git subcommand, sed without -i, a cd or a variable assignment, and nothing is written to
- * a file. Anything unclear counts as work, so a test run or a build never looks like reading.
+ * LOOKERS or a read-only git subcommand, a cd or a variable assignment, without an option that writes, and
+ * nothing is redirected to a file, run in the background or substituted. Anything unclear counts as work, so a
+ * test run or a build never looks like reading. It only decides whether a reminder is due; nothing is run.
  * @param {unknown} command
  */
 export function readsOnly(command) {
   if (typeof command !== 'string' || !command.trim() || command.length > 4000) return false;
   // redirections that only silence output or feed nothing in; any other > writes a file
-  const plain = command.replace(/\d?>\s*(\/dev\/null|\$null|&\d)|<\s*\/dev\/null/g, ' ');
-  // single quotes hide everything; double quotes still run $(...) and backticks
-  const noSingle = plain.replace(/'[^']*'/g, "''");
-  if (/`|\$\(/.test(noSingle)) return false;
-  const bare = noSingle.replace(/"[^"]*"/g, '""');
-  if (/[>\n]/.test(bare)) return false;
-  const parts = bare.split(/&&|\|\||[;|]/);
-  return parts.every((part) => {
-    const words = part.trim().split(/\s+/).filter((w) => !/^[A-Za-z_]\w*=/.test(w));
-    const program = (words[0] ?? '').replace(/^.*[\\/]/, '').replace(/\.exe$/i, '').toLowerCase();
-    if (!program) return true;
+  const plain = command.replace(/\d?>\s*(\/dev\/null|&\d)|<\s*\/dev\/null/g, ' ');
+  // quotes are read left to right, as the shell does; double quotes still run $(...) and backticks
+  let runs = false;
+  const bare = plain.replace(/'[^']*'|"[^"]*"/g, (q) => {
+    if (q.startsWith('"') && /`|\$\(/.test(q)) runs = true;
+    return "''";
+  });
+  if (runs || /[`>\n()]|\$\(|<<<|(^|[^&])&([^&]|$)/.test(bare)) return false;
+  return bare.split(/&&|\|\||[;|]/).every((part) => {
+    const words = part.trim().split(/\s+/).filter((w) => w && !/^[A-Za-z_]\w*=/.test(w));
+    const first = words[0] ?? '';
+    if (!first) return true;
+    // a script of the project named like a reading program could do anything
+    if (first.startsWith('.')) return false;
+    const program = first.replace(/^.*[\\/]/, '').replace(/\.exe$/i, '').toLowerCase();
+    const args = words.slice(1);
     if (program === 'cd') return true;
-    if (program === 'sed') return !words.some((w) => /^-[a-z]*i|^--in-place/.test(w));
-    if (program === 'git') return GIT_LOOKS.has(words.find((w, i) => i > 0 && !w.startsWith('-')) ?? '');
+    // sed writes with -i, and with the w and e commands inside its script
+    if (program === 'sed') return !args.some((w) => /^-[a-z]*i|^--in-place/.test(w)) && !/(^|[\s;'"{}/\d,$])[wWe] +\S/.test(command);
+    if (program === 'git') return gitReads(args);
+    if (program === 'find') return !args.some((w) => FIND_ACTS.test(w));
+    if (program === 'sort') return !args.some((w) => /^-[a-z]*o|^--output/.test(w));
+    if (program === 'uniq') return args.filter((w) => !w.startsWith('-')).length < 2;
     return LOOKERS.has(program);
   });
+}
+
+/** @param {string[]} args the words after git */
+function gitReads(args) {
+  let i = 0;
+  // global options before the subcommand; -C and -c take the next word
+  while (i < args.length && args[i]?.startsWith('-')) i += args[i] === '-C' || args[i] === '-c' ? 2 : 1;
+  const sub = args[i] ?? '';
+  const rest = args.slice(i + 1);
+  if (!GIT_LOOKS.has(sub) || rest.some((w) => w.startsWith('--output'))) return false;
+  // listing branches and remotes reads; naming one creates, deletes or changes it
+  if (sub === 'branch') return rest.every((w) => w.startsWith('-') && !BRANCH_CHANGES.test(w));
+  if (sub === 'remote') return rest.every((w) => w === '-v' || w === '--verbose');
+  return true;
 }
 
 /**
@@ -70,8 +97,8 @@ export function isReading(tool, input) {
   return (tool === 'Bash' || tool === 'PowerShell') && readsOnly(input?.command);
 }
 
-/** @param {unknown} s */
-const lines =(s) => (typeof s === 'string' && s ? s.split('\n').length : 0);
+/** Lines of text, where a final newline ends the last line rather than starting another. @param {unknown} s */
+const lines = (s) => (typeof s === 'string' && s ? s.split('\n').length - (s.endsWith('\n') ? 1 : 0) : 0);
 
 /**
  * How long the result of a tool call was, in lines, from the result Claude Code passes to the hook.
@@ -84,7 +111,10 @@ export function resultLines(tool, r) {
     const n = r.file?.numLines;
     return typeof n === 'number' && Number.isFinite(n) ? n : lines(r.file?.content);
   }
-  if (tool === 'Grep') return typeof r.numLines === 'number' ? r.numLines : lines(r.content);
+  if (tool === 'Grep' || tool === 'Glob') {
+    if (typeof r.numLines === 'number' && r.numLines > 0) return r.numLines;
+    return Array.isArray(r.filenames) ? r.filenames.length : lines(r.content);
+  }
   return lines(r.stdout) + lines(r.stderr);
 }
 
@@ -110,7 +140,7 @@ export function advice(c) {
       text: `omnitrix: that result was ${c.lines} lines, and it now stays in every later step. Long logs, test output and search results can go to omnitrix as a long_context or bulk task, which returns only what matters.`,
     };
   }
-  if (c.steps >= STEPS &&!(c.context !== undefined && c.context < SMALL_CONTEXT)) {
+  if (c.steps >= STEPS && !(c.context !== undefined && c.context < SMALL_CONTEXT)) {
     const size = c.context ? ` (about ${thousands(c.context)} tokens now)` : '';
     return {
       kind: 'steps',
@@ -158,6 +188,9 @@ export function contextSize(file) {
 }
 
 const homeDir = () => process.env.OMNITRIX_HOME || path.join(os.homedir(), '.omnitrix');
+/** In omnitrix's own folder, so the state is per user and the same whatever TEMP says. */
+export const stateDir = () => path.join(homeDir(), 'nudge');
+const off = () => String(process.env.OMNITRIX_NUDGE ?? '').toLowerCase() === 'off';
 
 /** Whether omnitrix has any account to hand work to; without one, a reminder would only cost Claude tokens. */
 function hasAccounts() {
@@ -171,42 +204,45 @@ function hasAccounts() {
 
 /**
  * Handles one hook call and returns the JSON for Claude Code, or nothing. State lives in small files, one set
- * per session, written so that tool calls Claude makes in parallel cannot lose a count or say two lines.
+ * per session, written so that tool calls Claude makes in parallel cannot say two lines, and a tool call that
+ * two installed copies of this hook both see counts once.
  * @param {any} input the hook's stdin, parsed
  * @param {{ now?: number, stateDir?: string }} [o]
  */
 export function handle(input, o = {}) {
-  if (String(process.env.OMNITRIX_NUDGE ?? '').toLowerCase() === 'off') return undefined;
+  if (off()) return undefined;
   const tool = typeof input?.tool_name === 'string' ? input.tool_name : '';
-  const session = typeof input?.session_id === 'string' ? input.session_id.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80) : '';
-  if (!tool || !session) return undefined;
-  const dir = o.stateDir ?? path.join(os.tmpdir(), 'omnitrix-nudge');
+  if (!tool || typeof input?.session_id !== 'string' || !input.session_id) return undefined;
+  // a hash keeps any session id a plain file name, also on Windows, where case and names such as CON matter
+  const session = crypto.createHash('sha256').update(input.session_id).digest('hex').slice(0, 32);
+  const dir = o.stateDir ?? stateDir();
   const stepsFile = path.join(dir, `${session}.steps`);
   const reading = isReading(tool, input.tool_input);
-  // a step that changes something, runs a program or calls omnitrix ends the run of reading steps
-  if (OWN_TOOL.test(tool) || WORKING.includes(tool) || ((tool === 'Bash' || tool === 'PowerShell') && !reading)) {
+  if (!reading) {
+    // any other step (an edit, a program run, a web search, a call to omnitrix) ends the run of reading steps
     fs.rmSync(stepsFile, { force: true });
-    if (OWN_TOOL.test(tool) || WORKING.includes(tool)) return undefined;
+    if (OWN_TOOL.test(tool) || !['Bash', 'PowerShell', 'Grep', 'Glob'].includes(tool)) return undefined;
   }
-  if (![...READING, 'Bash', 'PowerShell'].includes(tool)) return undefined;
+  if (!hasAccounts()) return undefined;
+  fs.mkdirSync(dir, { recursive: true });
   let steps = 0;
   if (reading) {
-    fs.mkdirSync(dir, { recursive: true });
     // appends of one short line do not interleave, so parallel steps all count without a lock
-    fs.appendFileSync(stepsFile, '.');
-    steps = fs.readFileSync(stepsFile, 'utf8').length;
+    const id = typeof input.tool_use_id === 'string' && input.tool_use_id ? input.tool_use_id.replace(/\s/g, '') : crypto.randomUUID();
+    fs.appendFileSync(stepsFile, `${id}\n`);
+    steps = new Set(fs.readFileSync(stepsFile, 'utf8').split('\n').filter(Boolean)).size;
   }
   const lineCount = resultLines(tool, input.tool_response);
+  const now = o.now ?? Date.now();
+  const windowFile = path.join(dir, `${session}.${Math.floor(now / WINDOW_MS)}`);
+  if (fs.existsSync(windowFile)) return undefined;
   // reading the session file costs a little, so only when a run is long enough to matter
   const context = steps >= STEPS && lineCount <= LONG_FILE ? contextSize(input.transcript_path) : undefined;
   const say = advice({ tool, lines: lineCount, steps, context });
-  if (!say || !hasAccounts()) return undefined;
-  const now = o.now ?? Date.now();
-  // one line per session in each fixed 10-minute window: only the call that creates the window's file speaks,
-  // even when two copies of this hook run at once (the plugin's and one from setup-claude)
+  if (!say) return undefined;
+  // one line per session in each fixed 10-minute window: only the call that creates the window's file speaks
   try {
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, `${session}.${Math.floor(now / WINDOW_MS)}`), '', { flag: 'wx' });
+    fs.writeFileSync(windowFile, '', { flag: 'wx' });
   } catch {
     return undefined;
   }
@@ -220,13 +256,15 @@ export function handle(input, o = {}) {
 }
 
 /**
- * Removes state files older than a day, so the folder does not grow without end.
+ * Removes state files older than a day, at most `budget` of them per call, so the folder does not grow without
+ * end and no single tool call waits long for the tidying.
  * @param {string} dir
  * @param {number} now
+ * @param {number} [budget]
  */
-export function tidy(dir, now) {
+export function tidy(dir, now, budget = 200) {
   try {
-    for (const name of fs.readdirSync(dir)) {
+    for (const name of fs.readdirSync(dir).slice(0, budget)) {
       const file = path.join(dir, name);
       if (now - fs.statSync(file).mtimeMs > 86_400_000) fs.rmSync(file, { force: true });
     }
@@ -235,18 +273,36 @@ export function tidy(dir, now) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+/** Whether this file is the program being run, also when it was started through a link or junction. */
+function isMain() {
+  try {
+    return !!process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isMain()) {
+  if (off()) process.exit(0);
+  // Claude Code closes stdin after the input; if it ever does not, give up quietly rather than hold Claude up
+  setTimeout(() => process.exit(0), 3000).unref();
   let text = '';
   process.stdin.setEncoding('utf8');
-  process.stdin.on('data', (d) => (text += d));
+  process.stdin.on('error', () => process.exit(0));
+  process.stdin.on('data', (d) => {
+    text += d;
+    if (text.length > 4_000_000) process.exit(0);
+  });
   process.stdin.on('end', () => {
+    let out;
     try {
-      const out = handle(JSON.parse(text));
-      if (out) process.stdout.write(JSON.stringify(out));
-      if (Math.random() < 0.02) tidy(path.join(os.tmpdir(), 'omnitrix-nudge'), Date.now());
+      out = handle(JSON.parse(text));
+      if (Math.random() < 0.02) tidy(stateDir(), Date.now());
     } catch {
       // a reminder is never worth breaking Claude's tool call over
     }
-    process.exit(0);
+    // exit only once the line is written, or a full pipe could swallow it
+    if (out) process.stdout.write(JSON.stringify(out), () => process.exit(0));
+    else process.exit(0);
   });
 }

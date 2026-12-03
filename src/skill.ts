@@ -1,21 +1,27 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-/** The tools after which the reminder hook runs: Claude's own reading, and the edits and omnitrix calls that end a run of it. */
-export const NUDGE_MATCHER = '^(Read|Grep|Glob|Bash|PowerShell|Edit|Write|NotebookEdit|mcp__.*omnitrix__.*)$';
+/** The reminder hook runs after every tool call: reading steps count, and any other step ends a run of them. */
+export const NUDGE_MATCHER = '*';
+
+/** omnitrix's own hook script, at the end of a command or as an argument, quoted or not, in any install folder. */
+const OUR_SCRIPT = /omnitrix[\\/]hooks[\\/]nudge\.mjs["']?\s*$/i;
 
 /**
  * Adds the hook that reminds Claude to hand reading to omnitrix to Claude Code settings, for users who installed
- * omnitrix from npm (the plugin brings its own copy in hooks/hooks.json). An entry from an earlier run, which
- * may point at an older install, is replaced rather than added again; hooks of other tools are kept as they are.
+ * omnitrix from npm (the plugin brings its own copy in hooks/hooks.json). It is written in exec form, node and the
+ * script as separate words, so no shell has to parse a quoted path: PowerShell, which Claude Code uses for hooks
+ * when Git Bash is missing, cannot run a command that starts with a quoted path. An entry from an earlier run,
+ * which may point at an older install, is replaced rather than added again; every other hook is kept as it is.
  */
-export function addNudgeHook(settings: Record<string, any>, command: string): Record<string, any> {
+export function addNudgeHook(settings: Record<string, any>, node: string, script: string): Record<string, any> {
   const hooks = settings.hooks && typeof settings.hooks === 'object' && !Array.isArray(settings.hooks) ? settings.hooks : {};
-  const ours = (h: any) => typeof h?.command === 'string' && /omnitrix/i.test(h.command) && h.command.includes('nudge.mjs');
+  const ours = (h: any) =>
+    (typeof h?.command === 'string' && OUR_SCRIPT.test(h.command)) || (Array.isArray(h?.args) && h.args.length === 1 && typeof h.args[0] === 'string' && OUR_SCRIPT.test(h.args[0]));
   const kept = (Array.isArray(hooks.PostToolUse) ? hooks.PostToolUse : [])
-    .map((group: any) => (Array.isArray(group?.hooks) ? { ...group, hooks: group.hooks.filter((h: any) => !ours(h)) } : group))
+    .map((group: any) => (Array.isArray(group?.hooks) && group.hooks.some(ours) ? { ...group, hooks: group.hooks.filter((h: any) => !ours(h)) } : group))
     .filter((group: any) => !Array.isArray(group?.hooks) || group.hooks.length);
-  kept.push({ matcher: NUDGE_MATCHER, hooks: [{ type: 'command', command, timeout: 10 }] });
+  kept.push({ matcher: NUDGE_MATCHER, hooks: [{ type: 'command', command: node, args: [script], timeout: 10 }] });
   return { ...settings, hooks: { ...hooks, PostToolUse: kept } };
 }
 

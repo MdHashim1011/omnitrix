@@ -57,7 +57,7 @@ describe("Claude's own work on omnitrix", () => {
     expect(m).toMatchObject({ calls: 2, byTool: { dispatch: 1, get_results: 1 }, outputTokens: 150, resultChars: 600, sessions: 2, files: 2, unreadable: 0 });
     // all of Claude's work in the period, omnitrix or not: four replies, each counted once, the old one left out
     expect(m.omnitrixRequests).toBe(2);
-    expect(m.all).toEqual({ requests: 4, sessions: 2, outputTokens: 2148, inputTokens: 4 * 90_005, cacheWriteTokens: 0, cacheReadTokens: 4 * 90_000 });
+    expect(m.all).toEqual({ requests: 4, sessions: 2, outputTokens: 2148, inputTokens: 4 * 90_005, cacheWriteTokens: 0, cacheReadTokens: 4 * 90_000, readingRequests: 0, readingInputTokens: 0 });
   });
 
   it('reads nothing but numbers: no prompt, answer or result text ends up in what it returns', async () => {
@@ -77,7 +77,7 @@ describe("Claude's own work on omnitrix", () => {
 
   it('puts the two sides next to each other without converting one into the other', () => {
     const text = formatOverhead(
-      { found: true, files: 3, unreadable: 1, sessions: 2, calls: 12, byTool: { dispatch: 4, get_results: 6, rate_result: 2 }, outputTokens: 45_000, resultChars: 480_000, omnitrixRequests: 10, all: { requests: 4_000, sessions: 9, outputTokens: 2_900_000, inputTokens: 1_270_000_000, cacheWriteTokens: 9_000_000, cacheReadTokens: 1_260_000_000 } },
+      { found: true, files: 3, unreadable: 1, sessions: 2, calls: 12, byTool: { dispatch: 4, get_results: 6, rate_result: 2 }, outputTokens: 45_000, resultChars: 480_000, omnitrixRequests: 10, all: { requests: 4_000, sessions: 9, outputTokens: 2_900_000, inputTokens: 1_270_000_000, cacheWriteTokens: 9_000_000, cacheReadTokens: 1_260_000_000, readingRequests: 1_000, readingInputTokens: 300_000_000 }, nudges: 3 },
       { tokens: 3_000_000, acceptedTokens: 2_700_000 },
       30,
     );
@@ -86,6 +86,8 @@ describe("Claude's own work on omnitrix", () => {
     expect(text).toContain('In the same period the workers used 2.7M tokens on work Claude accepted, 3.0M in all.');
     expect(text).toMatch(/not converted/);
     expect(text).toMatch(/1 session file could not be read/);
+    expect(text).toContain('1,000 requests (25%) only read files or searched the project, and they read 300.0M tokens of conversation (24% of all).');
+    expect(text).toContain('The omnitrix hook reminded Claude 3 times to hand such reading over.');
     // the omnitrix part set against all of Claude's work, which is what the plan limit counts
     expect(text).toContain("All of Claude's work in the last 30 days: Claude Code sent Claude 4,000 requests in 9 sessions, and 10 replies of them (under 1%) called omnitrix.");
     expect(text).toContain('Claude wrote 2.9M output tokens and read 1.27B tokens of conversation, 1.26B of them again from the cache.');

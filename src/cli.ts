@@ -1088,10 +1088,10 @@ program
       }
     }
     if (o.hook) {
-      const command = `"${node}" "${path.resolve(path.dirname(script), '..', 'hooks', 'nudge.mjs')}"`;
-      console.log(`3. a hook in ${settingsFile} that reminds Claude to hand long reading to omnitrix: ${command}`);
+      const hook = path.resolve(path.dirname(script), '..', 'hooks', 'nudge.mjs');
+      console.log(`3. a hook in ${settingsFile} that reminds Claude to hand runs of reading to omnitrix: "${node}" "${hook}"`);
       if (!o.dryRun) {
-        settings = addNudgeHook(settings, command);
+        settings = addNudgeHook(settings, node, hook);
         changed = true;
       }
     }
