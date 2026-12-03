@@ -23,7 +23,8 @@ function fakeTool(name: string, profileVar: string): void {
   const script = path.join(bin, `fake-${name}.js`);
   fs.writeFileSync(script, `require('fs').appendFileSync(${JSON.stringify(record)}, JSON.stringify({tool:${JSON.stringify(name)}, args:process.argv.slice(2), profile:process.env[${JSON.stringify(profileVar)}]||'', cwd:process.cwd()})+'\\n');`);
   if (process.platform === 'win32') fs.writeFileSync(path.join(bin, `${name}.cmd`), `@ECHO off\r\n"${process.execPath}" "${script}" %*\r\n`);
-  else fs.writeFileSync(path.join(bin, name), `#!/usr/bin/env node\nrequire(${JSON.stringify(script)})\n`, { mode: 0o755 });
+  // Node by its full path: the test's PATH holds only the fake tools and system folders, where CI has no Node
+  else fs.writeFileSync(path.join(bin, name), `#!${process.execPath}\nrequire(${JSON.stringify(script)})\n`, { mode: 0o755 });
 }
 
 beforeEach(() => {
