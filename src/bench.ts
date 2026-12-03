@@ -9,7 +9,7 @@ import type { Engine } from './engine.js';
 import { gitSync } from './programs.js';
 import { extractJson, readStructured } from './schema.js';
 import { findAccount, homeDir, writeJson } from './store.js';
-import { routeDef } from './router.js';
+import { routeDef, type Rejected } from './router.js';
 import type { Config, Job, TaskSpec } from './types.js';
 import { VERSION } from './version.js';
 
@@ -105,6 +105,12 @@ const FENCE = '```';
 
 /** Pass or fail for one finished job, decided only by code. */
 export function score(t: BenchTask, job: Job, output: string | undefined): Pick<BenchRow, 'status' | 'reason'> {
+  // a job that no account could ever start, such as a code task for an account without a code agent once its rest
+  // ended, says nothing about a model, so it is left out of the count like a task skipped at the start; an account
+  // that was still resting, as the router words it, is an outage and counts as an error
+  const error = job.error ?? '';
+  if (job.status === 'failed' && !job.attempts.length && /^no account can take this task/.test(error) && !/\b(?:cooling|exhausted|offline) until /.test(error))
+    return { status: 'skipped', reason: job.error!.slice(0, 200) };
   if (job.status !== 'done') return { status: 'error', reason: (job.error ?? job.status).slice(0, 200) };
   if (t.kind === 'code') {
     const v = job.verify;
@@ -169,7 +175,7 @@ export async function runBench(engine: Engine, o: BenchOptions): Promise<BenchRu
     const repo = path.join(root, String(n + 1));
     makeSampleRepo(repo);
     const specs = tasks.map((t) => benchSpec(t, repo, lane));
-    const ready = specs.map((s) => engine.preview(s).candidates.length > 0);
+    const ready = specs.map((s) => canRun(engine.preview(s)));
     for (const [i, t] of tasks.entries()) if (!ready[i]) run.rows.push({ task: t.id, kind: t.kind, lane, status: 'skipped', reason: 'no account can take it here' });
     const jobs = engine.dispatch(specs.filter((_, i) => ready[i]));
     log(`${lane}: ${jobs.length} of ${tasks.length} tasks sent`);
@@ -200,6 +206,14 @@ export async function runBench(engine: Engine, o: BenchOptions): Promise<BenchRu
   run.finishedAt = new Date().toISOString();
   save(run);
   return run;
+}
+
+/**
+ * Whether a task can run in its lane: some account can take it now, or one only rests for a while, such as after
+ * a provider's 503, in which case the engine queues the job until then. Skipping it would change the lane's count.
+ */
+export function canRun(p: { candidates: unknown[]; rejected: Rejected[] }, now = Date.now()): boolean {
+  return p.candidates.length > 0 || p.rejected.some((r) => r.until !== undefined && r.until > now);
 }
 
 /** Tokens of every attempt as the usage records count them, failed ones included; a job's own usage holds

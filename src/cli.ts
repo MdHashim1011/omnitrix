@@ -681,8 +681,11 @@ program
       const placeholder = path.join(os.tmpdir(), 'omnitrix-bench');
       for (const lane of lanes)
         for (const t of tasks) {
-          const best = engine.preview(benchSpec(t, placeholder, lane)).candidates[0];
-          console.log(`${lane.padEnd(8)} ${t.id.padEnd(16)} ${best ? `${best.accountId}/${best.model}` : 'nobody can take it'}`);
+          const p = engine.preview(benchSpec(t, placeholder, lane));
+          const best = p.candidates[0];
+          const resting = p.rejected.find((r) => r.until !== undefined && r.until > Date.now());
+          const who = best ? `${best.accountId}/${best.model}` : resting ? `${resting.accountId} after it rests (${resting.reason})` : 'nobody can take it';
+          console.log(`${lane.padEnd(8)} ${t.id.padEnd(16)} ${who}`);
         }
       return;
     }

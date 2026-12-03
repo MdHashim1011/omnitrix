@@ -4,10 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { BENCH_FILES, BENCH_TASKS, type CodeBench, type DraftBench } from '../src/bench-tasks.js';
-import { benchFile, benchSpec, benchTable, benchTasks, finished, laneProblem, makeSampleRepo, runBench, score, summarize, tokensOf, type BenchRun } from '../src/bench.js';
+import { benchFile, benchSpec, benchTable, benchTasks, canRun, finished, laneProblem, makeSampleRepo, runBench, score, summarize, tokensOf, type BenchRun } from '../src/bench.js';
 import { Engine } from '../src/engine.js';
 import { makeModel } from '../src/models.js';
-import { readJson } from '../src/store.js';
+import { readJson, saveHealth } from '../src/store.js';
 import type { Job } from '../src/types.js';
 import { account, chatReply, mockProvider, tempHome, writeConfig } from './helpers.js';
 
@@ -165,6 +165,21 @@ describe('scoring a benchmark result', () => {
     expect(score(t, job({ status: 'cancelled' }), '')).toEqual({ status: 'error', reason: 'cancelled' });
   });
 
+  it('leaves out a job that no account could start, and runs a task whose account only rests', () => {
+    expect(score(t, job({ status: 'failed', error: 'no account can take this task. gem: no code agent' }), '')).toEqual({ status: 'skipped', reason: 'no account can take this task. gem: no code agent' });
+    const tried = job({ status: 'failed', error: 'no account can take this task.', attempts: [{ accountId: 'gem', model: 'm', startedAt: 1 }] });
+    expect(score(t, tried, '').status).toBe('error');
+    // still resting when the engine gave up: an outage, not a skip
+    expect(score(t, job({ status: 'failed', error: 'no account can take this task. gemini-main: offline until 6:02:38 pm' }), '').status).toBe('error');
+    expect(score(t, job({ status: 'failed', error: 'no account can take this task. gem: cooling until 6:02:38 pm' }), '').status).toBe('error');
+    expect(score(t, job({ status: 'failed', error: 'all attempts failed. last error: 503' }), '').status).toBe('error');
+    const now = 1000;
+    expect(canRun({ candidates: [{}], rejected: [] }, now)).toBe(true);
+    expect(canRun({ candidates: [], rejected: [{ accountId: 'gem', reason: 'offline until 5 pm', until: now + 1 }] }, now)).toBe(true);
+    expect(canRun({ candidates: [], rejected: [{ accountId: 'gem', reason: 'rested', until: now }] }, now)).toBe(false);
+    expect(canRun({ candidates: [], rejected: [{ accountId: 'gem', reason: 'no code agent' }] }, now)).toBe(false);
+  });
+
   it('waits for the test of a finished code job', () => {
     expect(finished(job({ status: 'running' }))).toBe(false);
     expect(finished(job({ verify: { files: [], test: { command: 'node', status: 'running' } } }))).toBe(false);
@@ -279,6 +294,23 @@ describe('running the benchmark', () => {
     // the benchmark leaves verdicts to the user
     for (const r of cheap) expect(engine.getJob(r.jobId!)!.verdict).toBeUndefined();
   }, 60_000);
+
+  it('waits for an account that only rests, and skips what it can never take', async () => {
+    tempHome();
+    const p = await mockProvider(() => ({ json: chatReply('- Add a --json option to list.\n- Start up twice as fast.\n- Fix a crash on an empty configuration file.') }));
+    cleanups.push(p.close);
+    process.env.BENCH_TEST_KEY = 'sk-bench-test';
+    cleanups.push(() => delete process.env.BENCH_TEST_KEY);
+    writeConfig([account({ id: 'gem', baseUrl: p.url, apiKey: 'env:BENCH_TEST_KEY' })]);
+    // as after a provider's 503: the account rests for a moment
+    saveHealth({ gem: { state: 'cooling', until: Date.now() + 6000, reason: 'high demand', at: Date.now() } });
+    const engine = new Engine();
+    cleanups.push(() => engine.close());
+    const run = await runBench(engine, { lanes: ['use gem'], only: ['code-chunk', 'draft-release'], dir: tempDir('omnitrix-bench-rest-'), waitSec: 30 });
+    expect(run.rows.map((r) => [r.task, r.status])).toEqual([['code-chunk', 'skipped'], ['draft-release', 'pass']]);
+    expect(run.rows[0]!.reason).toMatch(/^no account can take/);
+    expect(p.calls).toHaveLength(1);
+  }, 40_000);
 
   it('cancels a job that is not finished in time and counts it as an error', async () => {
     tempHome();
