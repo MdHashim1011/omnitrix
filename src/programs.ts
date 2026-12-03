@@ -31,7 +31,21 @@ export function cmdProgram(): string {
   return fullPath(comspec) ? comspec : systemProgram('cmd');
 }
 
-const same = (a: string, b: string) => (win() ? a.toLowerCase() === b.toLowerCase() : a === b);
+/**
+ * One spelling for a folder, so two names for it compare equal: Windows short names (C:\Users\RUNNER~1),
+ * letter case on Windows, and links. A folder that does not exist keeps its plain absolute spelling.
+ */
+export function folderKey(dir: string): string {
+  let real = path.resolve(dir);
+  try {
+    real = fs.realpathSync.native(real);
+  } catch {
+    // missing: compare the name as written
+  }
+  return win() ? real.toLowerCase() : real;
+}
+
+const same = (a: string, b: string) => folderKey(a) === folderKey(b);
 
 /**
  * The PATH folders a program may come from: full paths only, without the current folder, because a

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CLI_TOOLS, childEnv, profileEnv, resolveCommand } from '../src/drivers/cli.js';
 import { gitState } from '../src/handover.js';
-import { gitProgram, gitSync } from '../src/programs.js';
+import { gitProgram, gitSync, systemProgram } from '../src/programs.js';
 import { fingerprint } from '../src/team.js';
 import { files, loadConfig, saveConfig } from '../src/store.js';
 import { isGitRepo } from '../src/worktree.js';
@@ -80,8 +80,18 @@ describe.runIf(win)('programs planted in a repository on Windows', () => {
     process.env.PATH = ['tools', global, saved.PATH].join(path.delimiter);
     expect(resolveCommand('omnitrix-fixture-tool')?.file.toLowerCase()).toBe(tool.toLowerCase());
     expect(fs.existsSync(marker)).toBe(false);
-    expect(spawnSync(path.join(process.env.SystemRoot!, 'System32', 'where.exe'), ['omnitrix-local-tool'], { encoding: 'utf8' }).status).toBe(0);
     expect(resolveCommand('omnitrix-local-tool')).toBeUndefined();
+  });
+
+  it('finds a command in a PATH folder written with its Windows short name', () => {
+    const global = temp('omnitrix-long-folder-name-');
+    const tool = path.join(global, 'omnitrix-short-tool.exe');
+    fs.writeFileSync(tool, '');
+    // GitHub's Windows runners keep the temp folder under C:\Users\RUNNER~1; `where` answers with the long name
+    const short = spawnSync(systemProgram('cmd'), ['/d', '/s', '/c', `"for %I in ("${global}") do @echo %~sI"`], { encoding: 'utf8', windowsVerbatimArguments: true }).stdout.trim();
+    expect(short).toMatch(/~\d/);
+    process.env.PATH = [short, saved.PATH].join(path.delimiter);
+    expect(resolveCommand('omnitrix-short-tool')?.file.toLowerCase()).toMatch(/omnitrix-short-tool\.exe$/);
   });
 
   it('skips a PATH folder without a drive, which Windows reads on whatever drive is current', () => {

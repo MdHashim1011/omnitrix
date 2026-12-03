@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getProvider } from '../providers.js';
-import { cmdProgram, systemProgram, trustedPathDirs } from '../programs.js';
+import { cmdProgram, folderKey, systemProgram, trustedPathDirs } from '../programs.js';
 import { files, loadConfig, redact, resolveKey } from '../store.js';
 import { loadTeam } from '../team.js';
 import { DriverError, type Account, type DriverRequest, type DriverResult, type Effort, type ErrorKind } from '../types.js';
@@ -305,9 +305,9 @@ export function resolveCommand(command: string): Resolved | undefined {
   const r = spawnSync(systemProgram('where'), [command], { encoding: 'utf8', windowsHide: true });
   // `where` looks in the current folder and in relative PATH entries (such as node_modules\.bin) too, so a
   // cloned repo could plant its own codex.cmd there; only hits in full-path PATH folders are taken.
-  const trusted = new Set(trustedPathDirs().map((d) => d.toLowerCase()));
+  const trusted = new Set(trustedPathDirs().map(folderKey));
   const hits = (r.stdout ?? '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
-    .filter((h) => trusted.has(path.dirname(path.resolve(h)).toLowerCase()));
+    .filter((h) => trusted.has(folderKey(path.dirname(h))));
   const exe = hits.find((h) => /\.exe$/i.test(h));
   if (exe) return { file: exe, prefix: [], shell: false };
   const cmd = hits.find((h) => /\.cmd$/i.test(h));
