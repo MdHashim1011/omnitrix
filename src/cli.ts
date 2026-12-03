@@ -57,6 +57,8 @@ function seconds(ms: number | undefined): string {
 }
 import { detect } from './init.js';
 import { describeSetup, readSetup, recordSetup } from './setup-time.js';
+import { benchFile, benchSpec, benchTable, benchTasks, laneProblem, runBench } from './bench.js';
+import type { BenchTask } from './bench-tasks.js';
 import { budgetFor, estimateCost, fingerprint, loadTeam, officialHost, parseTeam, periodStart, personSpend, readShared, reviewCode, shareRecord, teamAccounts, unpricedModels, type TeamFile } from './team.js';
 import { buildReport, formatReport } from './report.js';
 import { driftHint } from './drift.js';
@@ -648,6 +650,48 @@ program
       console.log('\nskipped:');
       for (const r of rejected.slice(0, 12)) console.log(`    ${r.accountId}${r.model ? '/' + r.model : ''}: ${r.reason}`);
     }
+  });
+
+program
+  .command('bench')
+  .description('run the fixed benchmark (8 code tasks, 6 reviews, 6 drafts) on routes or accounts and print a table; uses quota')
+  .option('--route <names...>', 'routes to run, one after another (cheap and deep when neither --route nor --use is given)')
+  .option('--use <accounts...>', 'accounts or account/model pairs to run every task on, one after another')
+  .option('--only <ids...>', 'run only these tasks (see --list)')
+  .option('--list', 'list the tasks without running anything')
+  .option('--preview', 'show which model would get each task, without running anything')
+  .option('--wait <minutes>', 'how long to wait for the tasks of one route or account', int, 120)
+  .action(async (o) => {
+    const given = [...((o.route as string[] | undefined) ?? []), ...((o.use as string[] | undefined) ?? []).map((u) => `use ${u}`)];
+    const lanes = given.length ? given : ['cheap', 'deep'];
+    let tasks: BenchTask[];
+    try {
+      tasks = benchTasks(o.only);
+    } catch (e) {
+      die((e as Error).message);
+    }
+    if (o.list) {
+      for (const t of tasks) console.log(`${t.id.padEnd(16)} ${t.kind.padEnd(7)} ${t.title}`);
+      return;
+    }
+    const engine = new Engine();
+    const problem = laneProblem(lanes, engine.config());
+    if (problem) die(problem);
+    if (o.preview) {
+      const placeholder = path.join(os.tmpdir(), 'omnitrix-bench');
+      for (const lane of lanes)
+        for (const t of tasks) {
+          const best = engine.preview(benchSpec(t, placeholder, lane)).candidates[0];
+          console.log(`${lane.padEnd(8)} ${t.id.padEnd(16)} ${best ? `${best.accountId}/${best.model}` : 'nobody can take it'}`);
+        }
+      return;
+    }
+    console.log(`Running ${tasks.length} tasks on ${lanes.join(', ')}. This uses the quota of the accounts that take them.`);
+    const run = await runBench(engine, { lanes, only: o.only, waitSec: o.wait * 60, log: (l) => console.log(l) });
+    console.log(`\n${benchTable(run)}\n`);
+    for (const r of run.rows.filter((x) => x.status !== 'pass')) console.log(`${r.lane} ${r.task}: ${r.status}${r.reason ? `, ${r.reason}` : ''}`);
+    console.log(`\nSaved in ${benchFile(run.id)}; the sample repository and the job branches are in ${run.repo}.`);
+    await engine.close();
   });
 
 program
