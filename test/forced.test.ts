@@ -37,7 +37,9 @@ async function pool(gemini: { status?: number; json: unknown } = { json: chatRep
   return { g, q };
 }
 
-const outUntil = (ms: number) => ({ gemini: { state: 'exhausted' as const, until: Date.now() + ms, reason: 'You exceeded your current quota' } });
+// The engine takes a saved entry only when it is newer than its own, and a job that just ended on Gemini can
+// stamp Gemini in the same millisecond, so this entry is stamped a little later to be read as the newer one.
+const outUntil = (ms: number) => ({ gemini: { state: 'exhausted' as const, until: Date.now() + ms, reason: 'You exceeded your current quota', at: Date.now() + 5 } });
 
 // From the owner's laptop: Claude forced review jobs onto Gemini while Gemini was out of quota, and they failed
 describe('a task that forces an account that cannot serve', () => {
