@@ -14,6 +14,7 @@ import { loadQuotas, refreshQuotas } from './quota.js';
 import { route, splitUse, subscriptionClaude, routeDef, routeList, effectivePrivacy, fit, contextLimitKey, minuteLimitKey, modelHealthKey, answerRoom, answerTokens, type Candidate, type Rejected, type RouteContext } from './router.js';
 import { freeSeat, takeSeat } from './seats.js';
 import { loadStats, recordVerdict } from './stats.js';
+import { recordAccepted } from './setup-time.js';
 import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, loadHealth, processAlive, readJson, redact, saveHealth, writeJson } from './store.js';
 import { DriverError, type Account, type AccountHealth, type Config, type Effort, type Job, type JobCheck, type JobVerify, type TaskSpec, type TaskType, type UsageRecord } from './types.js';
 import { statsKey } from './models.js';
@@ -871,6 +872,12 @@ export class Engine {
     job.updatedAt = Date.now();
     this.jobs.set(job.id, job);
     this.saveJob(job);
+    try {
+      // after the save, so the setup record never names a job whose verdict was not kept
+      if (accepted) recordAccepted(job);
+    } catch {
+      // only the setup timing misses this job; the verdict itself is unaffected
+    }
     return job;
   }
 

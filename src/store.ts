@@ -28,6 +28,8 @@ export const files = {
   nudges: () => path.join(homeDir(), 'nudges.jsonl'),
   /** briefs written by omnitrix handover */
   handover: () => path.join(homeDir(), 'handover'),
+  /** when the first setup began and ended, and when the first job after it was accepted */
+  setup: () => path.join(homeDir(), 'setup.json'),
 };
 
 /** What job ids look like (see newId in engine.ts). Anything else could name a file outside the jobs folder. */

@@ -150,6 +150,8 @@ omnitrix setup-claude
 
 It lists some tools without adding them: Claude Code, because Claude Code leads the work and would spend the same Claude quota as a worker; Google Antigravity, because Google has suspended accounts used through outside tools; and the Gemini CLI while `GEMINI_API_KEY` is not set, because it cannot run without a key. After `--apply`, CLI accounts that do not use an API key, such as Codex, OpenCode and Qwen Code, need `omnitrix login <id>` once before they can run jobs.
 
+On a computer with no accounts yet, `omnitrix init --apply` records in `setup.json`, in omnitrix's data folder, when it started and when it finished. The first time Claude then accepts a job that was dispatched after setup began, omnitrix adds that time and the job's id, so the time from setup to the first useful result can be measured. `omnitrix doctor` shows both on one line. The record is never replaced, and it does not leave your computer.
+
 To connect accounts one at a time instead:
 
 ```bash

@@ -56,6 +56,7 @@ function seconds(ms: number | undefined): string {
   return ms === undefined ? '-' : `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0).replace(/\.0$/, '')} s`;
 }
 import { detect } from './init.js';
+import { describeSetup, readSetup, recordSetup } from './setup-time.js';
 import { budgetFor, estimateCost, fingerprint, loadTeam, officialHost, parseTeam, periodStart, personSpend, readShared, reviewCode, shareRecord, teamAccounts, unpricedModels, type TeamFile } from './team.js';
 import { buildReport, formatReport } from './report.js';
 import { driftHint } from './drift.js';
@@ -802,8 +803,10 @@ program
   .option('--apply', 'connect what was found; without it, nothing is changed')
   .option('--no-open', 'do not open the dashboard afterwards')
   .action(async (o) => {
+    const startedAt = Date.now();
     // looking changes nothing; addAccount creates the data folder when something is connected
-    const found = await detect(loadConfig());
+    const before = loadConfig();
+    const found = await detect(before);
     // only --apply starts anything; looking, as the first step is described, changes nothing at all
     const dashboard = async () => {
       if (o.apply) await showDashboard(DEFAULT_PORT, o.open, true).catch((err) => console.log(`could not open the dashboard: ${err instanceof Error ? err.message : err}`));
@@ -832,6 +835,13 @@ program
     }
     console.log('\nTo use omnitrix from Claude Code, run "omnitrix setup-claude" once, then restart Claude Code.');
     await dashboard();
+    // Timed to the end of the whole command, dashboard included, because the user waits for all of it.
+    // Without --apply nothing was connected, so nothing is recorded and no file is created.
+    try {
+      recordSetup(startedAt, before.accounts.length, loadConfig().accounts.length, VERSION);
+    } catch {
+      // the accounts are connected; only the setup timing is missing
+    }
   });
 
 function money(v: number): string {
@@ -1326,6 +1336,8 @@ program
       if (drift) console.log(`note  ${drift}`);
       else if (!answered.has(a.id)) console.log(`note  ${a.id}: no request has been sent yet; "omnitrix test ${a.id}" sends one`);
     }
+    const setup = describeSetup(readSetup());
+    if (setup) console.log(`note  ${setup}`);
     if (cfg.accounts.some((a) => a.apiKey?.startsWith('env:'))) {
       console.log('note  Claude Code passes on only the key variables that existed when it started; restart it after setting one');
     }
