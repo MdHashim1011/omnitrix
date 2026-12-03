@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getProvider } from '../providers.js';
-import { files, redact, resolveKey } from '../store.js';
+import { cmdProgram, systemProgram, trustedPathDirs } from '../programs.js';
+import { files, loadConfig, redact, resolveKey } from '../store.js';
+import { loadTeam } from '../team.js';
 import { DriverError, type Account, type DriverRequest, type DriverResult, type Effort, type ErrorKind } from '../types.js';
 
 /**
@@ -299,11 +301,13 @@ export function resolveCommand(command: string): Resolved | undefined {
     const found = r.stdout?.trim();
     return found ? { file: found, prefix: [], shell: false } : undefined;
   }
-  const r = spawnSync('where', [command], { encoding: 'utf8' });
-  // `where` looks in the current folder before PATH, so a cloned repo could plant its own codex.cmd.
-  const cwd = path.resolve(process.cwd()).toLowerCase();
+  // where.exe from System32: a bare name would be looked up in the current folder first as well
+  const r = spawnSync(systemProgram('where'), [command], { encoding: 'utf8', windowsHide: true });
+  // `where` looks in the current folder and in relative PATH entries (such as node_modules\.bin) too, so a
+  // cloned repo could plant its own codex.cmd there; only hits in full-path PATH folders are taken.
+  const trusted = new Set(trustedPathDirs().map((d) => d.toLowerCase()));
   const hits = (r.stdout ?? '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
-    .filter((h) => path.dirname(path.resolve(h)).toLowerCase() !== cwd);
+    .filter((h) => trusted.has(path.dirname(path.resolve(h)).toLowerCase()));
   const exe = hits.find((h) => /\.exe$/i.test(h));
   if (exe) return { file: exe, prefix: [], shell: false };
   const cmd = hits.find((h) => /\.cmd$/i.test(h));
@@ -352,8 +356,7 @@ export function launch(resolved: Resolved, args: string[]): Launch {
     return { file: '', args: [], verbatim: true, env: {}, error: 'an argument contains a quotation mark, a percent sign or a line break, which cmd.exe could read as part of a command' };
   }
   const line = ['%OMNITRIX_PROGRAM%', ...all].map((a) => `"${a}"`).join(' ');
-  const comspec = process.env.ComSpec && path.isAbsolute(process.env.ComSpec) ? process.env.ComSpec : path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe');
-  return { file: comspec, args: ['/d', '/v:off', '/s', '/c', `"${line}"`], verbatim: true, env: { ...base, OMNITRIX_PROGRAM: resolved.file } };
+  return { file: cmdProgram(), args: ['/d', '/v:off', '/s', '/c', `"${line}"`], verbatim: true, env: { ...base, OMNITRIX_PROGRAM: resolved.file } };
 }
 
 export function profileEnv(tool: CliTool, dir: string): Record<string, string> {
@@ -364,17 +367,34 @@ export function profileEnv(tool: CliTool, dir: string): Record<string, string> {
 // Names that hold a secret: an agent CLI runs what a prompt tells it to, so it must never see them.
 const SECRET_NAME = /(KEY|TOKEN|SECRET|PASSW|CREDENTIAL|_AUTH|AUTH_|COOKIE|SESSION_ID)/i;
 // Settings that would point a CLI at the parent's provider or session instead of the account's own login.
-const PARENT_SETTING = /^(.*_BASE_URL|CLAUDECODE|CLAUDE_CODE_.*|GOOGLE_GENAI_USE_VERTEXAI|GOOGLE_CLOUD_PROJECT|GOOGLE_CLOUD_LOCATION|CODEX_HOME|GEMINI_CLI_.*)$/i;
+// Qwen Code reads QWEN_HOME (and QWEN_RUNTIME_DIR, which follows it) before the home folder its profile sets.
+const PARENT_SETTING = /^(.*_BASE_URL|CLAUDECODE|CLAUDE_CODE_.*|GOOGLE_GENAI_USE_VERTEXAI|GOOGLE_CLOUD_PROJECT|GOOGLE_CLOUD_LOCATION|CODEX_HOME|GEMINI_CLI_.*|QWEN_HOME|QWEN_RUNTIME_DIR)$/i;
+
+// Names are kept for the life of the process, so a config file that cannot be read for a moment never lets one through.
+const keyNamesSeen = new Set<string>();
 
 /**
- * The environment for an agent CLI: the parent's, without anything that looks like a credential or a
- * provider setting, then the tool's own variables (its profile folder, or the account's own key).
+ * The variables that configured accounts, team accounts included, read their keys from. A name chosen with
+ * --key-env can look harmless (ACME_LOGIN), so the name patterns above would let it through.
  */
-export function childEnv(parent: Record<string, string | undefined>, toolEnv: Record<string, string | undefined>): Record<string, string> {
+export function keyVariables(): Set<string> {
+  const cfg = loadConfig();
+  // a team account whose id a personal account also uses is left out of the config, but its variable may still be set
+  const team = cfg.settings.team ? loadTeam(cfg.settings.team).accounts : [];
+  for (const a of [...cfg.accounts, ...team]) if (a.apiKey?.startsWith('env:')) keyNamesSeen.add(a.apiKey.slice(4).toUpperCase());
+  return new Set(keyNamesSeen);
+}
+
+/**
+ * The environment for an agent CLI: the parent's, without anything that looks like a credential, any
+ * variable an account keeps its key in, or a provider setting; then the tool's own variables (its profile
+ * folder, or the selected account's own key, which env() adds back under the name the tool reads).
+ */
+export function childEnv(parent: Record<string, string | undefined>, toolEnv: Record<string, string | undefined>, keyNames: Set<string> = keyVariables()): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(parent)) {
     // a database address or proxy setting can carry a password inside it, such as postgres://user:pw@host
-    if (v === undefined || SECRET_NAME.test(k) || PARENT_SETTING.test(k) || /:\/\/[^/\s:@]*:[^/\s@]+@/.test(v)) continue;
+    if (v === undefined || SECRET_NAME.test(k) || PARENT_SETTING.test(k) || keyNames.has(k.toUpperCase()) || /:\/\/[^/\s:@]*:[^/\s@]+@/.test(v)) continue;
     env[k] = v;
   }
   for (const [k, v] of Object.entries(toolEnv)) if (v !== undefined) env[k] = v;
@@ -384,7 +404,7 @@ export function childEnv(parent: Record<string, string | undefined>, toolEnv: Re
 export function killTree(pid: number | undefined): void {
   if (!pid) return;
   try {
-    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' });
+    if (process.platform === 'win32') spawnSync(systemProgram('taskkill'), ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' });
     else process.kill(-pid, 'SIGKILL');
   } catch {
     /* already gone */

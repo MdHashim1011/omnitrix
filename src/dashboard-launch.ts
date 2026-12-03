@@ -3,6 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { dashboardFile } from './dashboard.js';
 import { homeDir, processAlive } from './store.js';
+import { cmdProgram } from './programs.js';
 import { VERSION } from './version.js';
 
 export const DEFAULT_PORT = 4590;
@@ -50,7 +51,8 @@ export function paneHint(url: string): string {
 
 /** Opens a page in the default browser. */
 export function openBrowser(url: string): void {
-  const [cmd, args] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+  // cmd.exe by its full path: a bare "cmd" would be looked up in the current folder first on Windows
+  const [cmd, args] = process.platform === 'win32' ? [cmdProgram(), ['/c', 'start', '', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
   spawnSync(cmd as string, args as string[], { stdio: 'ignore', windowsHide: true });
 }
 

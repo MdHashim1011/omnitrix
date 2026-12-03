@@ -10,6 +10,7 @@
 // contents and environment values never do, and every piece goes through redact() before it is cut to length.
 import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { gitSync } from './programs.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -216,7 +217,7 @@ export interface GitState {
 }
 
 function gitOut(cwd: string, args: string[]): string | undefined {
-  const r = spawnSync('git', ['-c', 'core.quotepath=false', ...args], { cwd, encoding: 'utf8', windowsHide: true, timeout: 15_000, maxBuffer: 16 * 1024 * 1024 });
+  const r = gitSync(['-c', 'core.quotepath=false', ...args], { cwd, encoding: 'utf8', windowsHide: true, timeout: 15_000, maxBuffer: 16 * 1024 * 1024 });
   return r.status === 0 ? r.stdout.trimEnd() : undefined;
 }
 

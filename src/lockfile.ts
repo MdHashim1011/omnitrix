@@ -1,7 +1,7 @@
 // Lockfiles record the exact version of every package a project installs. When several jobs each change one,
 // merging them by hand rarely works, and a regenerated lockfile can quietly change versions nobody reviewed.
 // This module tells, for a lockfile, which packages were added, changed or removed between two versions.
-import { spawnSync } from 'node:child_process';
+import { gitSync } from './programs.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -181,7 +181,7 @@ export function describeLock(d: LockDiff): string {
 }
 
 function git(cwd: string, args: string[]): { ok: boolean; out: string } {
-  const r = spawnSync('git', ['-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
+  const r = gitSync(['-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
   return { ok: r.status === 0, out: r.stdout ?? '' };
 }
 

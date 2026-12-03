@@ -1,16 +1,16 @@
-import { spawnSync } from 'node:child_process';
+import { gitSync } from './programs.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { files } from './store.js';
 
 function git(cwd: string, args: string[]) {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
+  const r = gitSync(args, { cwd, encoding: 'utf8', windowsHide: true });
   if (r.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${(r.stderr || r.stdout || '').trim()}`);
   return r.stdout.trim();
 }
 
 export function isGitRepo(dir: string): boolean {
-  const r = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: dir, encoding: 'utf8', windowsHide: true });
+  const r = gitSync(['rev-parse', '--is-inside-work-tree'], { cwd: dir, encoding: 'utf8', windowsHide: true });
   return r.status === 0 && r.stdout.trim() === 'true';
 }
 
@@ -67,7 +67,7 @@ export function createScratch(repo: string, jobId: string): { path: string; root
 export function removeScratch(root: string, dir: string): void {
   removeWorktree(root, dir);
   fs.rmSync(dir, { recursive: true, force: true });
-  spawnSync('git', ['worktree', 'prune'], { cwd: root, windowsHide: true });
+  gitSync(['worktree', 'prune'], { cwd: root, windowsHide: true });
 }
 
 /** Agent settings a repository can carry: hooks, MCP servers, plugins and permission overrides. */
@@ -89,12 +89,12 @@ export function finishWorktree(dir: string, message: string, gitDir?: string): {
   git(dir, [...safe, 'add', '-A']);
   // the files removed by stripAgentConfig must not show up as deletions
   for (const name of AGENT_CONFIG) {
-    spawnSync('git', [...safe, 'reset', '-q', 'HEAD', '--', name], { cwd: dir, windowsHide: true });
+    gitSync([...safe, 'reset', '-q', 'HEAD', '--', name], { cwd: dir, windowsHide: true });
   }
-  const staged = spawnSync('git', [...safe, 'diff', '--cached', '--quiet'], { cwd: dir, windowsHide: true });
+  const staged = gitSync([...safe, 'diff', '--cached', '--quiet'], { cwd: dir, windowsHide: true });
   if (staged.status === 0) return { diffStat: 'no changes', changed: false };
   // use the repo owner's git identity; only fall back when none is set
-  const hasIdentity = spawnSync('git', [...safe, 'config', 'user.email'], { cwd: dir, encoding: 'utf8', windowsHide: true }).stdout.trim() !== '';
+  const hasIdentity = gitSync([...safe, 'config', 'user.email'], { cwd: dir, encoding: 'utf8', windowsHide: true }).stdout.trim() !== '';
   const identity = hasIdentity ? [] : ['-c', 'user.name=omnitrix', '-c', 'user.email=omnitrix@localhost'];
   git(dir, [...safe, ...identity, 'commit', '-q', '--no-verify', '-m', message]);
   const stat = git(dir, [...safe, 'diff', '--stat', 'HEAD~1', 'HEAD']);
@@ -105,18 +105,18 @@ export function finishWorktree(dir: string, message: string, gitDir?: string): {
 export function changedFiles(dir: string, gitDir?: string): string[] {
   // without rename detection a moved file shows both its old and its new path, so a move cannot hide a
   // change to a file the task did not name; -z keeps unusual names exactly as they are
-  const out = spawnSync('git', [...workerGit(dir, gitDir), 'diff', '--name-only', '--no-renames', '-z', 'HEAD~1', 'HEAD'], { cwd: dir, encoding: 'utf8', windowsHide: true });
+  const out = gitSync([...workerGit(dir, gitDir), 'diff', '--name-only', '--no-renames', '-z', 'HEAD~1', 'HEAD'], { cwd: dir, encoding: 'utf8', windowsHide: true });
   return out.status === 0 ? out.stdout.split('\0').filter(Boolean) : [];
 }
 
 export function removeWorktree(repoRoot: string, dir: string): void {
-  spawnSync('git', ['worktree', 'remove', '--force', dir], { cwd: repoRoot, windowsHide: true });
+  gitSync(['worktree', 'remove', '--force', dir], { cwd: repoRoot, windowsHide: true });
 }
 
 /** Throw away a worker's copy and its branch (used before retrying a job on another account). */
 export function discardWorktree(repoRoot: string, dir: string, branch: string): void {
   removeWorktree(repoRoot, dir);
-  spawnSync('git', ['branch', '-D', branch], { cwd: repoRoot, windowsHide: true });
+  gitSync(['branch', '-D', branch], { cwd: repoRoot, windowsHide: true });
   try {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   } catch {
@@ -126,44 +126,44 @@ export function discardWorktree(repoRoot: string, dir: string, branch: string): 
 
 /** A file's text at a revision of the worker's branch, or undefined when it does not exist there. */
 export function fileText(dir: string, rev: string, file: string, gitDir?: string): string | undefined {
-  const out = spawnSync('git', [...workerGit(dir, gitDir), 'cat-file', 'blob', `${rev}:${file}`], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
+  const out = gitSync([...workerGit(dir, gitDir), 'cat-file', 'blob', `${rev}:${file}`], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
   return out.status === 0 ? out.stdout : undefined;
 }
 
 /** The git object id of a file at a revision, or '' when the file or the revision does not exist there. */
 export function fileVersion(repo: string, rev: string, file: string): string {
-  const out = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${rev}:${file}`], { cwd: repo, encoding: 'utf8', windowsHide: true });
+  const out = gitSync(['rev-parse', '--verify', '--quiet', `${rev}:${file}`], { cwd: repo, encoding: 'utf8', windowsHide: true });
   return out.status === 0 ? out.stdout.trim() : '';
 }
 
 /** True when everything on the branch is already in the repo's current HEAD. */
 export function branchMerged(repo: string, branch: string): boolean {
-  return spawnSync('git', ['merge-base', '--is-ancestor', `refs/heads/${branch}`, 'HEAD'], { cwd: repo, windowsHide: true }).status === 0;
+  return gitSync(['merge-base', '--is-ancestor', `refs/heads/${branch}`, 'HEAD'], { cwd: repo, windowsHide: true }).status === 0;
 }
 
 export function branchExists(repo: string, branch: string): boolean {
-  return spawnSync('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: repo, windowsHide: true }).status === 0;
+  return gitSync(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: repo, windowsHide: true }).status === 0;
 }
 
 export function deleteBranch(repo: string, branch: string): boolean {
-  return spawnSync('git', ['branch', '-D', branch], { cwd: repo, windowsHide: true }).status === 0;
+  return gitSync(['branch', '-D', branch], { cwd: repo, windowsHide: true }).status === 0;
 }
 
 /** Remove a finished job's checkout but keep its branch, so accepted work can still be merged later. */
 export function pruneWorktree(dir: string): boolean {
   if (!fs.existsSync(dir)) return false;
-  const common = spawnSync('git', ['rev-parse', '--git-common-dir'], { cwd: dir, encoding: 'utf8', windowsHide: true });
+  const common = gitSync(['rev-parse', '--git-common-dir'], { cwd: dir, encoding: 'utf8', windowsHide: true });
   if (common.status === 0) {
     const root = path.dirname(path.resolve(dir, common.stdout.trim()));
     removeWorktree(root, dir);
-    spawnSync('git', ['worktree', 'prune'], { cwd: root, windowsHide: true });
+    gitSync(['worktree', 'prune'], { cwd: root, windowsHide: true });
   }
   fs.rmSync(dir, { recursive: true, force: true });
   return true;
 }
 
 function tryGit(cwd: string, args: string[]): { ok: boolean; out: string } {
-  const r = spawnSync('git', ['-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  const r = gitSync(['-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
   return { ok: r.status === 0, out: (r.stdout ?? '').trim() };
 }
 
@@ -200,7 +200,7 @@ export function sinceCheck(repo: string, branch: string, commit: string, dir: st
   let uncommitted: string[] = [];
   // only with the git folder recorded when the checkout was made, never through the worker's own .git file
   if (gitDir && fs.existsSync(dir)) {
-    const r = spawnSync('git', ['--no-optional-locks', ...workerGit(dir, gitDir), 'status', '--porcelain=v1', '-z', '--untracked-files=no', '--no-renames'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+    const r = gitSync(['--no-optional-locks', ...workerGit(dir, gitDir), 'status', '--porcelain=v1', '-z', '--untracked-files=no', '--no-renames'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
     if (r.status === 0) {
       uncommitted = r.stdout.split('\0').filter(Boolean).map((line) => line.slice(3))
         // omnitrix removed these before the worker ran; their absence is not a change
@@ -218,13 +218,13 @@ export type RebaseOutcome =
 
 function dropCheckout(root: string, dir: string): boolean {
   // from the repository, never from inside the checkout, whose .git the worker could have changed
-  spawnSync('git', ['worktree', 'remove', '--force', dir], { cwd: root, windowsHide: true });
+  gitSync(['worktree', 'remove', '--force', dir], { cwd: root, windowsHide: true });
   try {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   } catch {
     // reported below
   }
-  spawnSync('git', ['worktree', 'prune'], { cwd: root, windowsHide: true });
+  gitSync(['worktree', 'prune'], { cwd: root, windowsHide: true });
   return !fs.existsSync(dir);
 }
 
@@ -246,7 +246,7 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
   // must not download from an address the worker chose, and no submodule it names is fetched.
   const noFetch = ['-c', 'filter.lfs.process=', '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.required=false', '-c', 'submodule.recurse=false'];
   const env = { ...process.env, GIT_LFS_SKIP_SMUDGE: '1' };
-  const run = (cwd: string, args: string[]) => spawnSync('git', [...noFetch, ...args], { cwd, encoding: 'utf8', windowsHide: true, env });
+  const run = (cwd: string, args: string[]) => gitSync([...noFetch, ...args], { cwd, encoding: 'utf8', windowsHide: true, env });
   const add = run(root, ['worktree', 'add', '--detach', tmp, tip]);
   if (add.status !== 0) {
     dropCheckout(root, tmp);
@@ -278,7 +278,7 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
   // the checkout may then stay detached or under its temporary name.
   run(tmp, [...safe, 'switch', '-q', branch]);
   let where = tmp;
-  if (spawnSync('git', ['worktree', 'move', tmp, oldPath], { cwd: root, windowsHide: true }).status === 0) where = oldPath;
+  if (gitSync(['worktree', 'move', tmp, oldPath], { cwd: root, windowsHide: true }).status === 0) where = oldPath;
   const gitDir = tryGit(where, ['rev-parse', '--absolute-git-dir']).out || path.join(root, '.git', 'worktrees', path.basename(where));
   const diffStat = tryGit(where, ['diff', '--no-ext-diff', '--no-textconv', '--stat', 'HEAD~1', 'HEAD']).out;
   return { status: 'rebased', path: where, gitDir, root, onto, diffStat };

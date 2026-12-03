@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { gitSync } from './programs.js';
 import { fileURLToPath } from 'node:url';
 import { serveDashboard } from './dashboard.js';
 import { DEFAULT_PORT, dashboardOpening, ensureDashboard, paneHint, stopDashboard } from './dashboard-launch.js';
@@ -839,7 +840,7 @@ function money(v: number): string {
 
 /** Who this developer is in the team: an explicit name, else their git email, else their login name. */
 function defaultUser(): string {
-  const git = spawnSync('git', ['config', '--global', 'user.email'], { encoding: 'utf8', windowsHide: true });
+  const git = gitSync(['config', '--global', 'user.email'], { encoding: 'utf8', windowsHide: true });
   return git.status === 0 && git.stdout.trim() ? git.stdout.trim() : os.userInfo().username;
 }
 
