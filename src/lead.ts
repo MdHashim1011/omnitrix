@@ -30,6 +30,8 @@ const STALE_MS = 15 * 60_000;
 const RESAVE_MS = 60_000;
 /** Used from this share of a window, Claude is asked to delegate more. */
 const HIGH = 70;
+/** from here on, pool_status tells Claude to mention omnitrix handover */
+const NEARLY_OUT = 90;
 
 const NAMES = [['five_hour', '5 hours'], ['seven_day', '7 days']] as const;
 
@@ -117,6 +119,10 @@ export function describeLead(q: LeadQuota | undefined, now = Date.now()): string
   if (q.stale) line += q.seenAt > now ? '; the time of this reading is in the future, so it may be wrong' : `; seen ${Math.round((now - q.seenAt) / 60_000)} min ago. ${ASK_APP}`;
   if (q.windows.some((w) => w.usedPercent >= HIGH)) {
     line += q.stale ? '; your own limit was running low when last seen, so delegate more unless you know it has reset' : '; your own limit is running low, so delegate more, keep your own reading short and start no more Claude subagents: dispatch their work to the pool instead';
+  }
+  // said while Claude can still say it: once the limit is spent, Claude cannot tell the user anything
+  if (!q.stale && q.windows.some((w) => w.usedPercent >= NEARLY_OUT)) {
+    line += '. Tell the user now: if your limit runs out mid-task, they can type "omnitrix handover" in a terminal in the project folder, and a connected Codex, Gemini or Qwen account carries on from a brief of this session, without retyping the task';
   }
   return line;
 }

@@ -26,6 +26,8 @@ export const files = {
   dashboard: () => path.join(homeDir(), 'dashboard.json'),
   /** one line per reminder the hook in hooks/nudge.mjs gave Claude */
   nudges: () => path.join(homeDir(), 'nudges.jsonl'),
+  /** briefs written by omnitrix handover */
+  handover: () => path.join(homeDir(), 'handover'),
 };
 
 /** What job ids look like (see newId in engine.ts). Anything else could name a file outside the jobs folder. */

@@ -21,7 +21,7 @@ import { loadStats } from './stats.js';
 import { PROVIDERS, getProvider } from './providers.js';
 import { renderStatusLine } from './statusline.js';
 import { routeDef, routeList, subscriptionClaude } from './router.js';
-import { deleteSecret, dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, loadHealth, updateConfig, readJson, redact, saveConfig, saveHealth, setSecret, uniqueAccountId } from './store.js';
+import { deleteSecret, dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, loadHealth, updateConfig, readJson, redact, resolveKey, saveConfig, saveHealth, setSecret, uniqueAccountId } from './store.js';
 import { branchExists, branchMerged, deleteBranch, pruneWorktree } from './worktree.js';
 import { EFFORTS, DriverError, TASK_TYPES, type Account, type Config, type Job, type Limits, type RouteDef, type TaskType, type UsageRecord } from './types.js';
 import { refreshQuotas } from './quota.js';
@@ -31,6 +31,7 @@ import { checkLockfiles, describeLock } from './lockfile.js';
 import { ownerAlive } from './owner.js';
 import { addNudgeHook, installSkill } from './skill.js';
 import { claudeProjectsDir, countNudges, formatOverhead, measureOverhead, resultTokens } from './overhead.js';
+import { canTakeOver, findSessions, gitState, installed, interactiveArgs, openJobs, readSession, saveBrief, startWorker, writeBrief, type SessionBrief } from './handover.js';
 
 /** The job records created since the given time, for report and overhead. */
 function jobsSince(since: number): Job[] {
@@ -1028,6 +1029,72 @@ program
     const workers = { tokens, acceptedTokens };
     if (o.json) console.log(JSON.stringify({ days: o.days, claude: { ...claude, resultTokens: resultTokens(claude) }, workers }, null, 2));
     else console.log(formatOverhead(claude, workers, o.days));
+  });
+
+program
+  .command('handover')
+  .description("when Claude's limit is used up, carry the current Claude Code task on in Codex, Gemini or Qwen, from a brief of the session")
+  .option('--print', 'print the brief and start nothing')
+  .option('--use <account>', 'the worker account to start (default: the strongest Codex, Gemini or Qwen account with quota)')
+  .option('--session <id>', 'a Claude Code session id or .jsonl file (default: the newest session of this folder or a folder above it)')
+  .action(async (o: { print?: boolean; use?: string; session?: string }) => {
+    const cwd = process.cwd();
+    const cfg = loadConfig();
+    // every key omnitrix keeps is known to redact() before any text is read, so a key pasted into the chat
+    // is masked even when it has no recognizable shape
+    for (const a of cfg.accounts) {
+      try {
+        resolveKey(a);
+      } catch {
+        // an account whose key cannot be read has nothing to mask
+      }
+    }
+    // the newest session with a request in it; a session file of another folder whose name happens to look the
+    // same is passed over by the folder it records
+    let session: SessionBrief | undefined;
+    let file: string | undefined;
+    for (const f of findSessions(claudeProjectsDir(), cwd, o.session)) {
+      const s = await readSession(f);
+      if (s.firstRequest === undefined || (!o.session && s.cwd && !inside(cwd, s.cwd))) continue;
+      [session, file] = [s, f];
+      break;
+    }
+    if (!session || !file) return die(o.session ? `no Claude Code session "${o.session}" with a request in it for this folder or a folder above it` : 'no Claude Code session found for this folder or a folder above it; run this in the folder Claude Code was working in, or pass --session');
+    const engine = new Engine();
+    const git = gitState(cwd);
+    const brief = writeBrief(session, cwd, git, openJobs(engine.listJobs(), git?.root ?? cwd));
+    if (o.print) {
+      console.log(brief);
+      return;
+    }
+    let pick: { account: Account; model?: string } | undefined;
+    if (o.use) {
+      const a = findAccount(cfg, o.use);
+      if (!a) return die(`no account "${o.use}"`);
+      if (!canTakeOver(a)) return die(`${a.id} cannot take over a task: use an enabled Codex, Gemini or Qwen account`);
+      // the brief holds private work, so the rules that keep it from such accounts apply when one is named too
+      if (a.trainsOnData) return die(`${a.id} may train on prompts, and the brief is private work`);
+      if (cfg.settings.bannedProviders.includes(a.provider)) return die(`${a.provider} is banned in your settings`);
+      pick = { account: a };
+    } else {
+      // the router's own order for private code work, so quota, rests, bans and past verdicts all count
+      const { candidates } = engine.preview({ title: 'Hand-over', type: 'code', prompt: brief, privacy: 'private' });
+      for (const c of candidates) {
+        const a = findAccount(cfg, c.accountId);
+        if (a && canTakeOver(a) && installed(a)) {
+          pick = { account: a, model: c.model };
+          break;
+        }
+      }
+    }
+    if (!pick) return die(`no Codex, Gemini or Qwen account is ready to take over. Run "omnitrix handover --print" and paste the brief into any assistant, or add an account with "omnitrix add codex --login"`);
+    const saved = saveBrief(brief, path.basename(file, '.jsonl'));
+    process.stderr.write(`Brief saved to ${saved}\nStarting ${pick.account.id}${pick.model && pick.model !== 'default' ? ` (${pick.model})` : ''} in ${cwd}. When Claude is back, ask it to read the brief and check the changes.\n`);
+    try {
+      process.exitCode = startWorker(pick.account, interactiveArgs(pick.account, saved, pick.model), cwd);
+    } catch (err) {
+      die((err as Error).message);
+    }
   });
 
 program
