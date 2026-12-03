@@ -1,0 +1,26 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.MdHashim1011/omnitrix",
+  "description": "Claude hands tasks to your other AI accounts, routed by quota left, and checks every result.",
+  "version": "0.8.28",
+  "repository": {
+    "url": "https://github.com/MdHashim1011/omnitrix",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "omnitrix",
+      "version": "0.8.28",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}

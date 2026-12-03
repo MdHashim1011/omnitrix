@@ -577,7 +577,7 @@ export async function retry(fn, times) {
       if (CONTRACTION.test(t)) return 'it uses a contraction';
       if (!t.includes('settings.bak') || !t.includes('settings.json')) return 'settings.bak or settings.json is not named';
       if (!/sorry|apolog/i.test(t)) return 'it does not apologize';
-      if (!/rename/i.test(t)) return 'it does not say to rename the backup';
+      if (!/\brenam(?:e|es|ed|ing)\b/i.test(t)) return 'it does not say to rename the backup';
       return undefined;
     },
   },

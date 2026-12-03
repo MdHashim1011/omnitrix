@@ -137,6 +137,9 @@ describe('the benchmark task set', () => {
     expect(draft('draft-readme').check('## Installation\n\nexample-tool needs Node.js 20 or later.\n\n~~~sh\n$ npm install -g example-tool\n~~~\n')).toBeUndefined();
     // a possessive is not a contraction
     expect(draft('draft-reply').check("I am sorry about the upgrade.\n\nThe user's settings were kept in settings.bak.\n\nRename it to settings.json.")).toBeUndefined();
+    // any form of the verb counts, as in a real answer that said "by renaming"
+    expect(draft('draft-reply').check('I am sorry.\n\nThe settings were kept in settings.bak.\n\nYou can restore them by renaming that file to settings.json.')).toBeUndefined();
+    expect(draft('draft-reply').check('I am sorry.\n\nThe settings were kept in settings.bak.\n\nOnce it is renamed to settings.json, they are back.')).toBeUndefined();
   });
 });
 

@@ -147,15 +147,33 @@ describe('omnitrix providers --free', () => {
 });
 
 describe('the Claude Code plugin', () => {
-  it('has the same version as the package and starts omnitrix from npm', async () => {
+  it('has the same version as the package and starts exactly that version from npm', async () => {
     const fs = await import('node:fs');
     const path = await import('node:path');
     const root = path.resolve(__dirname, '..');
     const plugin = JSON.parse(fs.readFileSync(path.join(root, '.claude-plugin', 'plugin.json'), 'utf8'));
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
     expect(plugin.version).toBe(pkg.version);
-    expect(plugin.mcpServers.omnitrix).toEqual({ command: 'npx', args: ['-y', 'omnitrix', 'mcp'] });
+    // pinned, so that the server matches the skill and hook of this plugin version, and because plugin directories
+    // refuse a launcher that runs whatever version npm has at the time
+    expect(plugin.mcpServers.omnitrix).toEqual({ command: 'npx', args: ['-y', `omnitrix@${pkg.version}`, 'mcp'] });
     const market = JSON.parse(fs.readFileSync(path.join(root, '.claude-plugin', 'marketplace.json'), 'utf8'));
     expect(market.plugins).toEqual([expect.objectContaining({ name: 'omnitrix', source: './' })]);
+  });
+
+  it('describes the same package and version to the MCP Registry', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const root = path.resolve(__dirname, '..');
+    const server = JSON.parse(fs.readFileSync(path.join(root, 'server.json'), 'utf8'));
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    // the registry accepts the npm package only when its mcpName is the server's name
+    expect(server.name).toBe('io.github.MdHashim1011/omnitrix');
+    expect(pkg.mcpName).toBe(server.name);
+    expect(server.version).toBe(pkg.version);
+    expect(server.packages).toEqual([expect.objectContaining({ registryType: 'npm', identifier: pkg.name, version: pkg.version, transport: { type: 'stdio' } })]);
+    expect(server.packages[0].packageArguments).toEqual([{ type: 'positional', value: 'mcp' }]);
+    expect(server.description.length).toBeGreaterThan(0);
+    expect(server.description.length).toBeLessThanOrEqual(100);
   });
 });

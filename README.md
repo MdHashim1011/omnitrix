@@ -29,6 +29,16 @@ The other side of the question is how much of Claude's own limit goes into runni
 
 Reports and ratings depend on the tasks that one person happened to send, so `omnitrix bench` runs the same 20 tasks on each route or account that you name, which makes results comparable between models and between releases. There are 8 code tasks, each with a test that fails at first, 6 reviews of a file with one planted bug each, and 6 drafts with rules that a program can check, such as a word limit or a required heading. A program scores every result, never a model: a code task passes when the worker changed only the file it was given and the test that omnitrix runs on the worker's branch passes and reports its assertions, a review passes when its JSON answer names the function that holds the bug, with a line and a description, and a draft passes when it meets every rule. Each route or account gets its own copy of a sample repository in your temporary folder, and the file to review is sent inside the prompt under its name in the sample, so no local path leaves the computer. The content of the tasks is public, so they may also go to providers that train on prompts. As with the `test` option of a code task, omnitrix runs the workers' code on your computer without a sandbox. The command prints a table with the number of tasks passed of each kind, the median time from the start of a task's first attempt to the end of its last, and the tokens of all attempts, and saves the run in `~/.omnitrix/bench` together with the omnitrix and Node.js versions. It does not rate the jobs, so a benchmark never changes how the router ranks models. It uses the quota of the accounts that take the tasks; `omnitrix bench --preview` shows which model would get each task without running anything, and `--use gemini-main` runs every task on that account alone. A task that no account on its route can take, such as a code task for an account without a coding tool, is reported as skipped and left out of that route's count. When the only accounts that could take a task are resting, the task waits for them, and it counts as an error if they are still resting when its turn comes.
 
+The first runs, on 3 December 2026 with omnitrix 0.8.28 on Windows, used one ChatGPT Plus plan through Codex and one free Gemini API key. They are single runs on one person's accounts, so they show what the benchmark reports rather than how these models compare in general:
+
+| Route or account | Passed | Code | Reviews | Drafts | Median time | Tokens |
+|---|---|---|---|---|---|---|
+| `deep` | 18/20 | 8/8 | 6/6 | 4/6 | 17.5 s | 1,069,414 |
+| `cheap` | 19/20 | 8/8 | 6/6 | 5/6 | 35.8 s | 1,238,687 |
+| `--use gemini-main` | 11/12 | not run | 6/6 | 5/6 | 8.4 s | 3,598 |
+
+Codex (`gpt-6.2-sol`) took every code task on both routes. On `deep`, Gemini's Flash models took the 6 reviews and 2 of the drafts; on `cheap`, Codex took the reviews and 1 draft, and Gemini took the other 5 drafts. In the `deep` row, one summary had 42 words where the task allowed 40, and one draft ended with an error because Gemini's free tier was overloaded. The failed draft in the `cheap` row was correct: it said "renaming", which the check in 0.8.28 did not accept, and 0.8.29 fixes the check. The Gemini account has no coding tool on this computer, so its code tasks were skipped, and its one missing draft also ended with the overload error. Most tokens in the first two rows are Codex reading the sample repository for the code tasks.
+
 ## Who it is for
 
 omnitrix suits you if you work in Claude Code, have other AI accounts that sit idle (a ChatGPT plan, free or paid API keys, local models), and want Claude to hand work to them and check the results instead of switching between tools yourself. It is a weaker fit if you prefer to drive several agents by hand in one window, which an app such as [T3 Code](https://github.com/pingdotgg/t3code) does well (omnitrix also works inside it, see [Inside T3 Code](#inside-t3-code)), or if you need one OpenAI-compatible endpoint for other applications, which a gateway such as FreeLLMAPI or OpenRouter provides.
@@ -39,22 +49,23 @@ Claude Code can already split work across subagents, including cheaper ones such
 
 ## How omnitrix compares
 
-Several projects connect Claude Code or other tools to many models. They solve different problems, so the right choice depends on what you need. This comparison is based on each project's own documentation as of November 2026.
+Several projects connect Claude Code to other models or agents. They solve different problems, so the right choice depends on what you need. This comparison is based on each project's own documentation and its latest stable release as of 3 December 2026. "Not described" means that the documentation does not mention the feature, not that it cannot exist.
 
-| | omnitrix | [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) | [PAL MCP](https://github.com/BeehiveInnovations/pal-mcp-server) | [OpenRouter](https://openrouter.ai) |
-|---|---|---|---|---|
-| What it is | MCP server: Claude plans, other models do typed tasks, Claude reviews | Self-hosted gateway: one OpenAI- and Anthropic-compatible endpoint over many free tiers | MCP server: Claude calls other models through tools such as chat, consensus and code review | Hosted gateway: one paid API for many models |
-| Claude stays the lead | Yes | No: Claude Code itself can run on the free models | Yes | Not applicable |
-| ChatGPT plan through Codex, API keys and local models in one pool | Yes | API keys and local models | Yes, the CLIs through its clink tool | API models only |
-| Remaining quota measured, with forecasts and reset-aware routing | Yes | Usage counted per key against free-tier limits | No | Credits on your OpenRouter account |
-| Code edits in their own git worktree, with omnitrix's own test run | Yes | No | No | No |
-| Several independent answers, a second-model check, retries with the reason | Yes | Combines several models into one answer | Consensus across models | Fallback to another model on errors |
-| Learns from the results that Claude accepts or rejects | Yes | No | No | No |
-| Privacy levels per task, including work that may only go to local models | Yes | No | No | Provider filters by data policy |
-| Installation | One npm command, also on Windows | Install script with Docker, or a desktop app | Python and uv, with a WSL setup guide for Windows | Nothing to install |
-| Where prompts go | From your computer straight to each provider | Through your own gateway to the providers | From your computer to each provider | Through OpenRouter |
+| | omnitrix | [Codex plugin](https://github.com/openai/codex-plugin-cc) (OpenAI) | [oh-my-claudecode](https://github.com/Yeachan-Heo/oh-my-claudecode) | [OmniRoute](https://github.com/cheaper-inference/OmniRoute) | [T3 Code](https://github.com/pingdotgg/t3code) |
+|---|---|---|---|---|---|
+| What it is | MCP server and Claude Code plugin: Claude plans, other models do typed tasks, Claude reviews | Claude Code plugin that hands tasks and reviews to Codex | Claude Code plugin that runs teams of agents, with optional Codex and Gemini CLI workers | Self-hosted gateway: one endpoint in front of many providers | Desktop and web app for running coding agents side by side |
+| Claude stays the lead | Yes; when Claude's limit is used up, `omnitrix handover` opens Codex, Gemini or Qwen on a brief of the session | Yes, with Codex as the only worker; `/codex:transfer` continues the session in Codex | Yes | No: Claude Code itself can run on other models | Optional: a Claude thread can delegate to other providers, and another provider can lead instead |
+| ChatGPT plan through Codex, API keys and local models | All three in one pool | Whatever Codex is set up to use, one at a time | Codex and Gemini CLI workers; local models not described | All three | All three, each through its own agent |
+| Chooses where work goes by the quota left | Yes, with measured windows, forecasts and reset times | Not described | Can pause until Claude's 5-hour limit resets; workers are not chosen by quota | Yes, including 5-hour and weekly subscription windows | Shows subscription limits; no automatic switching between accounts |
+| Code changes in their own git worktree | Every code task | No: the same checkout as Claude | Optional | No: the client applies the changes | Optional, for delegated agents |
+| Checks the result itself | Lists the changed files, runs the test command given with a code task on the worker's branch, and can have another model check the result | Codex reviews, including an optional review when Claude stops | Build and test checks and a verifier stage | Optional review of a worker's tool results by a planner model | Can run a configured test script and delegate reviews |
+| Learns from the results that Claude accepts or rejects | Yes | Not described | Not described | Adapts to request outcomes; user verdicts not described | Not described |
+| Keeps a task on local models, or away from providers that train on prompts | Yes, per task | Through Codex's provider setting | Can limit workers to Claude; no local-only setting described | A request can name a local model; no filter by training policy described | Administrators can restrict providers; a thread can use a local model |
+| Installation | One npm command or the plugin; native Windows | Plugin, with the Codex CLI; native Windows with Git Bash | Plugin and a CLI; native Windows is experimental | npm or a desktop app; Windows supported | Desktop app, `winget` on Windows, or `npx t3` |
+| Where prompts go | From your computer straight to each provider | Through the local Codex CLI to its provider | From Claude Code and the local worker CLIs to their providers | Through the OmniRoute proxy that you run | From the computer that runs the agents to each provider |
+| Latest release, GitHub stars | 0.8.28, 10 | 1.0.6 (8 July 2026), 35.7k | 5.8.10 (1 December 2026), 41.2k | 3.8.54 (17 November 2026), 92.0k | 0.1.13 (26 November 2026), 88.3k |
 
-omnitrix is not a gateway. If you need one OpenAI-compatible endpoint for other applications, FreeLLMAPI or OpenRouter fits that job better. omnitrix is for keeping Claude in charge of your work while your other accounts do the parts they handle well, with every result checked before you rely on it.
+If you only want Claude to hand work to Codex, the official Codex plugin is the simpler choice. If you need one OpenAI-compatible endpoint for other applications, or want Claude Code itself to run on other models when its limit is spent, a gateway such as OmniRoute, FreeLLMAPI or OpenRouter fits that job better. If you want to drive several agents by hand in one window, T3 Code does that well, and omnitrix works inside it. omnitrix is for keeping Claude in charge of your work while all your other accounts do the parts they handle well, with every result checked before you rely on it.
 
 ## Installation
 
@@ -70,7 +81,7 @@ omnitrix is also a Claude Code plugin. In Claude Code 2.1.275 or later, this com
 /plugin install omnitrix --marketplace MdHashim1011/omnitrix
 ```
 
-From a terminal, `claude plugin marketplace add MdHashim1011/omnitrix` followed by `claude plugin install omnitrix@omnitrix` does the same. The plugin starts the latest omnitrix from npm with `npx`, so it needs Node.js 20 or later as well. It registers the MCP server and adds the commands and the skill described below, but no accounts: add your accounts with `npx omnitrix init --apply`, or install the package globally with the command above to have the `omnitrix` command itself.
+From a terminal, `claude plugin marketplace add MdHashim1011/omnitrix` followed by `claude plugin install omnitrix@omnitrix` does the same. The plugin starts omnitrix from npm with `npx`, so it needs Node.js 20 or later as well. Each plugin version starts exactly the omnitrix version that it was released with, such as `omnitrix@0.8.28`, so the server always matches the plugin's commands, skill and hook, and a new omnitrix release reaches plugin users when Claude Code updates the plugin. It registers the MCP server and adds the commands and the skill described below, but no accounts: add your accounts with `npx omnitrix init --apply`, or install the package globally with the command above to have the `omnitrix` command itself.
 
 The plugin also adds four commands that you can type in Claude Code:
 

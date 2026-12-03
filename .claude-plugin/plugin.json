@@ -22,7 +22,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "omnitrix",
+        "omnitrix@0.8.28",
         "mcp"
       ]
     }
