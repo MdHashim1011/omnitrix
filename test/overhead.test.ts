@@ -60,6 +60,37 @@ describe("Claude's own work on omnitrix", () => {
     expect(m.all).toEqual({ requests: 4, sessions: 2, outputTokens: 2148, inputTokens: 4 * 90_005, cacheWriteTokens: 0, cacheReadTokens: 4 * 90_000, readingRequests: 0, readingInputTokens: 0 });
   });
 
+  it('finds the reminders in the session files and counts those that Claude followed within five steps', async () => {
+    const reminder = (uuid: string, text: string, msAgo = 59_000) =>
+      JSON.stringify({ type: 'attachment', sessionId: 's1', timestamp: at(msAgo), uuid, attachment: { type: 'hook_additional_context', content: [text], hookEvent: 'PostToolUse' } });
+    const read = (id: string) => assistant(id, 's1', [{ name: 'Read', id: `t-${id}` }], 10);
+    const lines = [
+      // followed: a reading step, then a dispatch in the second step after the reminder, split over two lines
+      reminder('n1', 'omnitrix: you have taken 6 reading steps in a row'),
+      read('a1'),
+      assistant('a2', 's1', [], 10, 60_000, true),
+      assistant('a2', 's1', [{ name: 'mcp__omnitrix__dispatch', id: 'd1' }], 10),
+      // not followed: five other steps first, so the dispatch in the sixth does not count
+      reminder('n2', 'omnitrix: that result was 400 lines'),
+      read('b1'),
+      read('b2'),
+      read('b3'),
+      read('b4'),
+      read('b5'),
+      assistant('b6', 's1', [{ name: 'mcp__omnitrix__dispatch', id: 'd2' }], 10),
+      // another hook's context, and a reminder from before the period, are not counted
+      reminder('n3', 'lint: 3 warnings'),
+      reminder('n4', 'omnitrix: you read 900 lines of that file yourself', 40 * DAY),
+      assistant('c1', 's1', [{ name: 'mcp__omnitrix__dispatch', id: 'd3' }], 10),
+    ];
+    session('p/s1.jsonl', lines);
+    // a forked session copies the first reminder and its steps; it is still one reminder, followed once
+    session('p/s1/subagents/fork.jsonl', lines.slice(0, 4));
+    const m = await measureOverhead(path.join(claude, 'projects'), NOW - 30 * DAY);
+    expect(m.reminders).toEqual({ seen: 2, followed: 1 });
+    expect(JSON.stringify(m)).not.toMatch(/reading steps|lines/);
+  });
+
   it('reads nothing but numbers: no prompt, answer or result text ends up in what it returns', async () => {
     session('p/s.jsonl', [assistant('m1', 's1', [{ name: 'mcp__omnitrix__dispatch', id: 't' }], 10, 60_000, true), result('t', 'secret result')]);
     const m = await measureOverhead(path.join(claude, 'projects'), NOW - DAY);
@@ -77,7 +108,7 @@ describe("Claude's own work on omnitrix", () => {
 
   it('puts the two sides next to each other without converting one into the other', () => {
     const text = formatOverhead(
-      { found: true, files: 3, unreadable: 1, sessions: 2, calls: 12, byTool: { dispatch: 4, get_results: 6, rate_result: 2 }, outputTokens: 45_000, resultChars: 480_000, omnitrixRequests: 10, all: { requests: 4_000, sessions: 9, outputTokens: 2_900_000, inputTokens: 1_270_000_000, cacheWriteTokens: 9_000_000, cacheReadTokens: 1_260_000_000, readingRequests: 1_000, readingInputTokens: 300_000_000 }, nudges: 3 },
+      { found: true, files: 3, unreadable: 1, sessions: 2, calls: 12, byTool: { dispatch: 4, get_results: 6, rate_result: 2 }, outputTokens: 45_000, resultChars: 480_000, omnitrixRequests: 10, all: { requests: 4_000, sessions: 9, outputTokens: 2_900_000, inputTokens: 1_270_000_000, cacheWriteTokens: 9_000_000, cacheReadTokens: 1_260_000_000, readingRequests: 1_000, readingInputTokens: 300_000_000 }, nudges: 3, reminders: { seen: 4, followed: 1 } },
       { tokens: 3_000_000, acceptedTokens: 2_700_000 },
       30,
     );
@@ -88,6 +119,7 @@ describe("Claude's own work on omnitrix", () => {
     expect(text).toMatch(/1 session file could not be read/);
     expect(text).toContain('1,000 requests (25%) only read files or searched the project, and they read 300.0M tokens of conversation (24% of all).');
     expect(text).toContain('The omnitrix hook reminded Claude 3 times to hand such reading over.');
+    expect(text).toContain('Claude called omnitrix within 5 steps after 1 of the 4 reminders found in the session files (25%).');
     // the omnitrix part set against all of Claude's work, which is what the plan limit counts
     expect(text).toContain("All of Claude's work in the last 30 days: Claude Code sent Claude 4,000 requests in 9 sessions, and 10 replies of them (under 1%) called omnitrix.");
     expect(text).toContain('Claude wrote 2.9M output tokens and read 1.27B tokens of conversation, 1.26B of them again from the cache.');

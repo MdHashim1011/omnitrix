@@ -28,7 +28,14 @@ export interface Overhead {
   all: ClaudeTotals;
   /** reminders to delegate that the hook gave Claude in the period, when the caller counted them */
   nudges?: number;
+  /** the hook's reminders found in the session files, and those after which Claude called omnitrix within FOLLOW_STEPS steps */
+  reminders?: { seen: number; followed: number };
 }
+
+/** How many of Claude's next steps after a reminder still count as following it. */
+export const FOLLOW_STEPS = 5;
+/** Every reminder the hook writes starts with this, so other hooks' context is never counted as one. */
+const REMINDER = 'omnitrix: ';
 
 export interface ClaudeTotals {
   /** requests Claude Code sent to Claude; every step of a reply that uses a tool is one */
@@ -110,8 +117,13 @@ export async function measureOverhead(dir: string, since: number): Promise<Overh
   const isReading = await readingRule();
   const read = new Set<string>();
   const other = new Set<string>();
+  // reminders by the id of their line, which a forked session copies unchanged, so each is counted once
+  const reminders = new Set<string>();
+  const followed = new Set<string>();
   for (const file of out.found ? sessionFiles(dir, since, 0, []) : []) {
     out.files++;
+    // the reminders of this file still waiting for Claude's next steps, and the replies seen since each
+    let open: { id: string; steps: Set<string> }[] = [];
     try {
       const lines = readline.createInterface({ input: fs.createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
       for await (const line of lines) {
@@ -124,6 +136,15 @@ export async function measureOverhead(dir: string, since: number): Promise<Overh
           continue;
         }
         const t = Date.parse(j?.timestamp);
+        const a = j?.attachment;
+        if (j?.type === 'attachment' && a?.type === 'hook_additional_context') {
+          const ours = Array.isArray(a.content) && a.content.some((s: unknown) => typeof s === 'string' && s.startsWith(REMINDER));
+          if (ours && t >= since && typeof j.uuid === 'string') {
+            reminders.add(j.uuid);
+            open.push({ id: j.uuid, steps: new Set() });
+          }
+          continue;
+        }
         const content = j?.message?.content;
         if (!(t >= since) || !Array.isArray(content)) continue;
         if (j.type === 'assistant') {
@@ -148,8 +169,20 @@ export async function measureOverhead(dir: string, since: number): Promise<Overh
             calls.add(c.id);
             out.byTool[m[1]!] = (out.byTool[m[1]!] ?? 0) + 1;
           }
-          const n = j.message.usage?.output_tokens;
           const id = j.message.id;
+          if (open.length && typeof id === 'string') {
+            // a reply split over several lines is one step; a reminder lapses once Claude starts a step beyond the limit
+            open = open.filter((w) => {
+              if (!w.steps.has(id)) {
+                if (w.steps.size >= FOLLOW_STEPS) return false;
+                w.steps.add(id);
+              }
+              if (!ours) return true;
+              followed.add(w.id);
+              return false;
+            });
+          }
+          const n = j.message.usage?.output_tokens;
           if (ours && typeof id === 'string' && typeof n === 'number' && Number.isFinite(n) && n >= 0) {
             replies.set(id, Math.max(replies.get(id) ?? 0, n));
             if (typeof j.sessionId === 'string') sessions.add(j.sessionId);
@@ -181,6 +214,7 @@ export async function measureOverhead(dir: string, since: number): Promise<Overh
     }
   }
   for (const n of results.values()) out.resultChars += n;
+  if (reminders.size) out.reminders = { seen: reminders.size, followed: followed.size };
   return out;
 }
 
@@ -244,5 +278,8 @@ function allWork(o: Overhead, days: number): string[] {
     `Each request read about ${formatTokens(Math.round(a.inputTokens / a.requests))} tokens on average: every step of a session reads the whole conversation again, so a long session costs more with each step.`,
     `${a.readingRequests.toLocaleString('en-US')} request${a.readingRequests === 1 ? '' : 's'} (${percent(a.readingRequests, a.requests)}) only read files or searched the project, and they read ${formatTokens(a.readingInputTokens)} tokens of conversation (${percent(a.readingInputTokens, a.inputTokens)} of all). A run of such steps is the kind of work omnitrix can take in one dispatch.`,
     ...(o.nudges ? [`The omnitrix hook reminded Claude ${plural(o.nudges, 'time')} to hand such reading over.`] : []),
+    ...(o.reminders
+      ? [`Claude called omnitrix within ${FOLLOW_STEPS} steps after ${o.reminders.followed} of the ${plural(o.reminders.seen, 'reminder')} found in the session files (${percent(o.reminders.followed, o.reminders.seen)}).`]
+      : []),
   ];
 }
