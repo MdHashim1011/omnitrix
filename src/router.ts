@@ -26,6 +26,8 @@ export interface Candidate {
   strength: number;
   /** the score before a busy account is halved, so the queue can tell which busy account would rank first */
   rank: number;
+  /** a Claude subscription account, which takes a task only when no other account can */
+  lastResort?: boolean;
   why: string[];
 }
 
@@ -97,6 +99,18 @@ const RESET_SOON_BONUS = 1.05;
 // work to a weaker model.
 const RUNNING_OUT_PENALTY = 0.97;
 const PUBLIC_ONLY_BONUS = 1.03;
+// Taken off the score and rank of a Claude subscription account. Every other score stays below this, pins
+// included, so such an account always ranks after all the others.
+const LAST_RESORT = 100;
+
+/**
+ * Claude Code signed in to the user's own Claude plan. It spends the same 5-hour and weekly limits as the
+ * Claude session that leads omnitrix, so it is the last account to get work. With a base URL, Claude Code
+ * drives another provider's coding plan instead, which is ranked like any other account.
+ */
+export function subscriptionClaude(account: Pick<Account, 'provider' | 'driver' | 'baseUrl'>): boolean {
+  return account.provider === 'claude-code' && account.driver === 'cli' && !account.baseUrl;
+}
 
 /** No price is known. Prices are only set by hand, so this does not prove the model is free. */
 function unpriced(model: ModelInfo): boolean {
@@ -123,6 +137,7 @@ export const BUILTIN_ROUTES: Record<string, RouteDef> = {
   deep: { description: 'the strongest models, ranked by strength alone; for hard reviews, reasoning and tricky code', mode: 'quality' },
   cheap: { description: 'free, local and plan-included models first; for bulk work and first drafts', mode: 'saver' },
   local: { description: 'models on this computer only; nothing leaves the machine', local: true },
+  claude: { description: 'the user\'s own Claude subscription through Claude Code, when added; it spends the same Claude limit as you, so only when the user asks for it', claude: true },
 };
 
 export function routeDef(name: string, settings: Settings): RouteDef | undefined {
@@ -168,6 +183,7 @@ export function route(task: TaskSpec, ctx: RouteContext): { candidates: Candidat
     if (!account.enabled) { reject('disabled'); continue; }
     if (via?.use && !via.use.some((u) => u === account.id || u.startsWith(`${account.id}/`))) { reject(`not in route "${routeName}"`); continue; }
     if (via?.local && !(account.local && loopback(account.baseUrl))) { reject(`route "${routeName}": models on this computer only`); continue; }
+    if (via?.claude && !subscriptionClaude(account)) { reject(`route "${routeName}": the Claude subscription account only`); continue; }
     if (settings.bannedProviders.includes(account.provider)) { reject('provider is banned in settings'); continue; }
 
     const h = ctx.health[account.id];
@@ -285,11 +301,21 @@ export function route(task: TaskSpec, ctx: RouteContext): { candidates: Candidat
 
       // tiny tie-breaker so the order is stable
       score -= account.priority * 0.0001;
-      candidates.push({ accountId: account.id, model: model.id, score, strength, rank: pinIndex >= 0 ? rank + 10 - pinIndex : rank, why });
+      let ranked = pinIndex >= 0 ? rank + 10 - pinIndex : rank;
+      // named with "use" or the claude route, it is what the task asked for; otherwise it goes after every other account
+      // a route of the user's own may take the name "claude"; naming it still asks for this account
+      const lastResort = subscriptionClaude(account) && !forcedAccount && !via?.claude && routeName !== 'claude';
+      if (lastResort) {
+        score -= LAST_RESORT;
+        ranked -= LAST_RESORT;
+        why.push('spends the same Claude plan limit as the lead, so it goes last');
+      }
+      candidates.push({ accountId: account.id, model: model.id, score, strength, rank: ranked, ...(lastResort ? { lastResort } : {}), why });
     }
   }
 
-  candidates.sort((a, b) => b.score - a.score);
+  // last whatever the scores, so no setting such as a large priority number can lift it above another account
+  candidates.sort((a, b) => Number(!!a.lastResort) - Number(!!b.lastResort) || b.score - a.score);
   return { candidates, rejected };
 }
 

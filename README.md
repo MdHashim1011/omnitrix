@@ -189,7 +189,7 @@ Together these adjustments can raise a score by about 8% or lower it by 3%, so t
 
 omnitrix also notes how long each answer took. A model's typical answer time is the median of its last 20 successful answers in the last 30 days, once it has at least 3, and `omnitrix models <id>` shows it in the "typical" column. A task that sets `fast` to `true`, or `omnitrix run --fast` and `omnitrix route --fast`, prefers quick models: the model with the quickest typical time keeps its score, and one ten times slower loses about half of it. A model without a typical time yet is judged by its speed score, a little below the quickest measured model, so that a guess does not beat a measurement. Without `fast`, answer times do not affect routing.
 
-A task can also name a route, which changes how that one task is routed without changing your settings. There are four built-in routes: `fast` ranks as a fast task does, `deep` ranks as quality mode does, `cheap` ranks as saver mode does, and `local` uses only models on this computer. `omnitrix routes add review --description "second opinions" --use deepseek,home/qwen3 --mode quality` adds a route of your own that uses only the accounts and models it names; a route of your own with the name of a built-in route replaces it. `pool_status` lists every route with its description, so Claude can choose one by what it is for. A route never loosens privacy: a private task still skips providers that train on prompts, and an unknown route name is refused instead of being ignored. `omnitrix run --route` and `omnitrix route --route` use a route from the command line.
+A task can also name a route, which changes how that one task is routed without changing your settings. There are five built-in routes: `fast` ranks as a fast task does, `deep` ranks as quality mode does, `cheap` ranks as saver mode does, `local` uses only models on this computer, and `claude` uses only a Claude Code account on your own Claude subscription. `omnitrix routes add review --description "second opinions" --use deepseek,home/qwen3 --mode quality` adds a route of your own that uses only the accounts and models it names; a route of your own with the name of a built-in route replaces it. `pool_status` lists every route with its description, so Claude can choose one by what it is for. A route never loosens privacy: a private task still skips providers that train on prompts, and an unknown route name is refused instead of being ignored. `omnitrix run --route` and `omnitrix route --route` use a route from the command line.
 
 A task with `escalate` set to `true` tries the cheap route first. When its second-model check returns FAIL, its answer does not match its `output_schema`, or the test of a code task fails, omnitrix runs the task once more on the deep route, avoids the model that failed, and tells the new worker why the first attempt failed without showing it the failed answer. A check that is unclear or could not run, and a test that could not start, do not count as a failure. The task needs `check` with an acceptance line, an `output_schema`, or `test` for a code task, and cannot be combined with `use`, `route`, `copies` or `follow_up_of`. `get_results` for the first job waits for the second and returns both, with `escalated_to` on the first and `escalated_from` on the second. omnitrix does not record a verdict on the failed attempt by itself, because a check is advice; Claude rates both jobs.
 
@@ -283,7 +283,7 @@ An OpenRouter key without credits can use only the models whose id ends in `:fre
 | Account type | Command |
 |---|---|
 | ChatGPT plan through Codex | `omnitrix add codex --login` |
-| Your own Claude subscription | `omnitrix add claude-code --login` |
+| Your own Claude subscription, as a last resort (see below) | `omnitrix add claude-code --model sonnet,haiku --login` |
 | An API key | `omnitrix add kimi --key-env MOONSHOT_API_KEY` |
 | Gemini | `omnitrix add gemini --key-env GEMINI_API_KEY` with a key from Google AI Studio. A Google AI Pro sign-in works only through `antigravity`, which is experimental. |
 | A coding plan (GLM, Kimi, MiniMax) | `omnitrix add claude-code --base-url https://api.z.ai/api/anthropic --key-env ZAI_API_KEY` |
@@ -305,6 +305,14 @@ omnitrix set deepseek --tpd 4000000      # tokens per day
 ```
 
 The available options are `--rpm` (requests per minute), `--r5h` (requests per 5 hours), `--rpd` (requests per day), `--rpw` (requests per week), `--tpd` (tokens per day) and `--tpm` (tokens per month). Minutes, hours, days and weeks are rolling windows, and the month is the calendar month in local time. Only requests that omnitrix sends are counted, and a request counts once it has finished, so parallel jobs can go somewhat past a limit.
+
+### Your Claude subscription as a worker
+
+A Claude Code account on your own Claude subscription uses the same 5-hour and weekly limits as the Claude session that leads omnitrix, whichever model it runs, so it is not free. Anthropic does not document whether Sonnet or Haiku use those limits more slowly than Opus. For these reasons `omnitrix init` never adds it, and `omnitrix add claude-code` prints a warning when you add it yourself. `--model sonnet,haiku` gives it Claude Code's model aliases. omnitrix gives such an account a task only when no other account can take it: while any other account could, even one that is busy, the job waits for that account, and when the others rest for a short while, the job waits for them as it would otherwise. A copy of a task with `copies` goes to it only when the other accounts have no further model to offer. A task that names the account with `use`, or names the route `claude`, goes to it directly. A Claude Code account with a base URL drives another provider's coding plan instead and is ranked like any other account.
+
+`omnitrix set <id> --advisor opus` turns on Claude Code's advisor for that account: on review and reasoning tasks, omnitrix passes `--advisor opus` to Claude Code, whose main model then consults Opus at decision points. The advisor is an experimental Claude Code feature, every consultation also counts toward your plan limits, and Claude Code expects the advisor to be at least as capable as the main model. Haiku cannot act as an advisor, and an advisor that ranks below the main model is not used. On every other task, and after `--advisor off`, omnitrix starts Claude Code with `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1`, so an advisor saved in the account's own Claude Code settings does not run either. `pool_status`, `omnitrix list` and the dashboard mark the account as using your Claude limit and show its advisor. `omnitrix disable <id>` stops it from taking work, and `omnitrix enable <id>` turns it on again.
+
+Anthropic's help center says that `claude -p`, signed in with a Claude plan, draws from the plan's limits ([Use the Claude Agent SDK with your Claude plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan)). Anthropic's Consumer Terms do not allow automated access to its services except where Anthropic permits it, so read both and decide whether this use fits your plan.
 
 ## Team mode
 
@@ -395,7 +403,7 @@ omnitrix list                   show accounts, usage and remaining quota (also "
 omnitrix test <id>              send a small request to check an account (--model picks one); a model that gives an empty answer, or that the provider has retired, counts as failed and the next model is tried, unless --model names one
 omnitrix test --all             check every enabled account in turn; exits with 1 when any fails, so it suits a weekly scheduled check
 omnitrix rename <id> <name>     give an account the name shown everywhere, such as "🚀 Fast Gemini"
-omnitrix set <id>               change limits, label, owner, key, base URL, priority, concurrency, --effort, --trains-on-data or --free-only
+omnitrix set <id>               change limits, label, owner, key, base URL, priority, concurrency, --effort, --trains-on-data, --free-only or --advisor
 omnitrix enable|disable <id>    enable or disable an account
 omnitrix remove <id>            remove an account (--purge also deletes its login)
 omnitrix models <id>            show model scores and rated jobs (--refresh queries the provider again)

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { serveDashboard } from './dashboard.js';
 import { DEFAULT_PORT, dashboardOpening, ensureDashboard, paneHint, stopDashboard } from './dashboard-launch.js';
 import { discoverModels, runDriver, upgradeCodexModels } from './drivers/index.js';
-import { CLI_TOOLS, loginCli, providerTool, resolveCommand } from './drivers/cli.js';
+import { ADVISOR_NAME, CLI_TOOLS, loginCli, providerTool, resolveCommand } from './drivers/cli.js';
 import { Engine } from './engine.js';
 import { verifySummary } from './verify.js';
 import { describeAccount } from './mcp.js';
@@ -20,7 +20,7 @@ import { basisOf, isChatModel, makeModel, statsKey } from './models.js';
 import { loadStats } from './stats.js';
 import { PROVIDERS, getProvider } from './providers.js';
 import { renderStatusLine } from './statusline.js';
-import { routeDef, routeList } from './router.js';
+import { routeDef, routeList, subscriptionClaude } from './router.js';
 import { deleteSecret, dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, loadHealth, updateConfig, readJson, redact, saveConfig, saveHealth, setSecret, uniqueAccountId } from './store.js';
 import { branchExists, branchMerged, deleteBranch, pruneWorktree } from './worktree.js';
 import { EFFORTS, DriverError, TASK_TYPES, type Account, type Config, type Job, type Limits, type RouteDef, type TaskType, type UsageRecord } from './types.js';
@@ -166,6 +166,21 @@ limitOptions(
     .option('--login', 'for CLI accounts: sign in right away'),
 ).action(addAccount);
 
+/**
+ * What a user must know before a Claude Code account on their own subscription does work: it is not free, and
+ * the terms question is theirs to decide. Nothing here claims that one Claude model spends the limit more
+ * slowly than another, because Anthropic does not document that.
+ */
+export function claudeWorkerWarning(id: string): string[] {
+  return [
+    'warning: this account runs Claude Code on your Claude subscription. It uses the same 5-hour and weekly limits as the Claude you talk to, whichever model it runs, so it is not free.',
+    'omnitrix gives it a task only when no other account can take it, when a task names it with "use", or when a task names the route "claude".',
+    "note: Anthropic's help center says that \"claude -p\", signed in with your Claude plan, draws from your plan's limits (https://support.claude.com/en/articles/15036540). Anthropic's Consumer Terms do not allow automated access except where Anthropic permits it, so read both and decide whether this use fits your plan.",
+    `to pause it: omnitrix disable ${id}   to use it again: omnitrix enable ${id}   to remove it: omnitrix remove ${id}`,
+    `optional: omnitrix set ${id} --advisor opus   (Claude Code consults that model on review and reasoning tasks; experimental, and every consultation uses the same limit)`,
+  ];
+}
+
 /** Shared by `add` and `init --apply`, so both connect an account in exactly the same way. */
 async function addAccount(providerId: string, o: Record<string, any>): Promise<void> {
   const spec = getProvider(providerId);
@@ -259,6 +274,7 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
   });
   console.log(`added ${id} (${spec.name}, ${account.models.length} model${account.models.length === 1 ? '' : 's'}, owner ${account.owner})`);
   if (spec.note) console.log(`note: ${spec.note}`);
+  if (subscriptionClaude(account)) for (const line of claudeWorkerWarning(id)) console.log(line);
   if (account.owner !== 'me' && (spec.id === 'claude-code' || spec.id === 'antigravity')) {
     console.log('warning: Anthropic and Google do not allow letting other people use an account. Use accounts you own.');
   }
@@ -332,7 +348,8 @@ limitOptions(
     .option('--key <value>')
     .option('--key-env <NAME>')
     .option('--base-url <url>')
-    .addOption(new Option('--effort <level>', 'how hard reasoning models think when a task does not say; "auto" lets omnitrix choose from the kind of task on Codex accounts and leaves it to the model elsewhere ("model" means the same)').choices([...EFFORTS, 'auto', 'model'])),
+    .addOption(new Option('--effort <level>', 'how hard reasoning models think when a task does not say; "auto" lets omnitrix choose from the kind of task on Codex accounts and leaves it to the model elsewhere ("model" means the same)').choices([...EFFORTS, 'auto', 'model']))
+    .option('--advisor <model>', 'Claude subscription accounts: the model Claude Code consults as its advisor on review and reasoning tasks, such as opus; "off" turns it off'),
 ).action((id: string, o: Record<string, any>) => {
   updateConfig((cfg) => {
     const acc = ownAccount(cfg, id);
@@ -341,6 +358,14 @@ limitOptions(
     if (o.concurrency !== undefined) acc.concurrency = Math.max(1, o.concurrency);
     if (o.priority !== undefined) acc.priority = o.priority;
     if (o.effort) acc.effort = o.effort === 'model' || o.effort === 'auto' ? undefined : o.effort;
+    if (o.advisor !== undefined) {
+      if (!subscriptionClaude(acc)) die(`${id} is not a Claude Code account on a Claude subscription; only those have an advisor`);
+      if (o.advisor === 'off') delete acc.advisor;
+      // Claude Code refuses to start with Haiku as the advisor
+      else if (/haiku/i.test(o.advisor)) die('Haiku cannot act as an advisor; use opus, or sonnet for a Haiku worker');
+      else if (ADVISOR_NAME.test(o.advisor)) acc.advisor = o.advisor;
+      else die(`"${o.advisor}" is not a model name; use an alias such as opus, or a full model id`);
+    }
     if (o.trainsOnData !== undefined) acc.trainsOnData = o.trainsOnData;
     if (o.freeOnly === true) {
       checkFreeOnly(acc.provider);

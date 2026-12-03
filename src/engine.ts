@@ -11,7 +11,7 @@ import { beat, isMine, OWNER, ownerAlive, sweepOwners } from './owner.js';
 import { reachable } from './init.js';
 import { budgetBlocks, budgetFor, estimateCost, loadTeam, periodStart, personSpend, readShared, shareRecord, type Reserved, type TeamSummary } from './team.js';
 import { loadQuotas, refreshQuotas } from './quota.js';
-import { route, splitUse, routeDef, routeList, effectivePrivacy, fit, contextLimitKey, minuteLimitKey, modelHealthKey, answerRoom, answerTokens, type Candidate, type Rejected, type RouteContext } from './router.js';
+import { route, splitUse, subscriptionClaude, routeDef, routeList, effectivePrivacy, fit, contextLimitKey, minuteLimitKey, modelHealthKey, answerRoom, answerTokens, type Candidate, type Rejected, type RouteContext } from './router.js';
 import { freeSeat, takeSeat } from './seats.js';
 import { loadStats, recordVerdict } from './stats.js';
 import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, loadHealth, processAlive, readJson, redact, saveHealth, writeJson } from './store.js';
@@ -154,6 +154,10 @@ export interface PoolAccountView {
   team?: boolean;
   /** how many jobs it runs at once */
   seats: number;
+  /** Claude Code on the user's own Claude plan: it spends the lead's limit, so it gets work last */
+  claudeLimit?: boolean;
+  /** the advisor model Claude Code consults on review and reasoning tasks */
+  advisor?: string;
 }
 
 // A free account counts as strong enough for a job when it has at least this share of the strength of the best
@@ -506,6 +510,7 @@ export class Engine {
         trainsOnData: a.trainsOnData,
         team: a.team || undefined,
         seats: a.concurrency,
+        ...(subscriptionClaude(a) ? { claudeLimit: true, ...(a.advisor ? { advisor: a.advisor } : {}) } : {}),
       };
     });
   }
@@ -532,11 +537,15 @@ export class Engine {
       return m ? fit(m.skills, task.type) : 0;
     };
     const all = this.preview(task).candidates;
-    const minFit = Math.max(0, ...all.map(fitOf)) - CHECKER_MARGIN;
-    const ranked = all.filter((c) => fitOf(c) >= minFit).map((c) => ({ account: c.accountId, key: `${c.accountId}/${c.model}` }));
+    // the floor comes from the other accounts, or the Claude account would set it above all of them
+    const others = all.filter((c) => !c.lastResort);
+    const minFit = Math.max(0, ...(others.length ? others : all).map(fitOf)) - CHECKER_MARGIN;
+    const ranked = all.filter((c) => fitOf(c) >= minFit).map((c) => ({ account: c.accountId, key: `${c.accountId}/${c.model}`, last: !!c.lastResort }));
     const picks: string[] = [];
     const accounts = new Set<string>();
-    for (const c of ranked) if (picks.length < copies && !accounts.has(c.account)) { picks.push(c.key); accounts.add(c.account); }
+    // the Claude subscription account makes a copy only when the other accounts' models run out
+    for (const c of ranked) if (picks.length < copies && !c.last && !accounts.has(c.account)) { picks.push(c.key); accounts.add(c.account); }
+    for (const c of ranked) if (picks.length < copies && !c.last && !picks.includes(c.key)) picks.push(c.key);
     for (const c of ranked) if (picks.length < copies && !picks.includes(c.key)) picks.push(c.key);
     if (picks.length < 2) return [task];
     return picks.map((pick, i) => ({
@@ -1095,8 +1104,24 @@ export class Engine {
         }
         return best;
       };
+      // the Claude subscription account shares the lead's limit: while another account could take the job, the
+      // job waits for that one, however long, rather than spend it
+      const others = fresh.some((c) => !c.lastResort);
+      // and when it is the only one left because the others rest for a short while, the job waits for them too
+      const back = fresh.length && !others ? this.nextChance(job, ctx!, rejected, tried, true) : undefined;
+      if (back !== undefined) {
+        if (job.waitingUntil !== back) {
+          job.waitingUntil = back;
+          job.waitingFor = undefined;
+          job.updatedAt = Date.now();
+          this.saveJob(job);
+          this.notify();
+        }
+        continue;
+      }
       const free = fresh.find((c) => {
         const acc = findAccount(cfg, c.accountId)!;
+        if (c.lastResort && others) return false;
         if (fullNow(acc.id)) return false;
         const better = strict ? stronger(c) : undefined;
         if (better) { waitFor ??= better; return false; }
@@ -1161,10 +1186,11 @@ export class Engine {
    * task, is not waited for. A resting account hides the rests of its models, so each look ahead also adds the
    * rests it uncovers.
    */
-  private nextChance(job: Job, ctx: RouteContext, rejected: Rejected[], tried: Set<string>): number | undefined {
+  private nextChance(job: Job, ctx: RouteContext, rejected: Rejected[], tried: Set<string>, othersOnly = false): number | undefined {
     // the same moment the router just used, so a rest that ends in between is not missed
     const now = ctx.now ?? Date.now();
-    if (now - job.createdAt > MAX_RESTING_WAIT_MS) return undefined;
+    // waiting for the other accounts instead of the Claude account has no time limit, like waiting for a busy one
+    if (!othersOnly && now - job.createdAt > MAX_RESTING_WAIT_MS) return undefined;
     const cutoff = now + WAIT_FOR_REST_MS;
     const ends = new Set(rejected.map((r) => r.until ?? 0).filter((u) => u > now && u <= cutoff));
     const looked = new Set<number>();
@@ -1173,7 +1199,7 @@ export class Engine {
       if (!Number.isFinite(end)) break;
       looked.add(end);
       const later = route(job.task, { ...ctx, now: end + 1 });
-      if (later.candidates.some((c) => !tried.has(c.accountId))) return end + 1;
+      if (later.candidates.some((c) => !tried.has(c.accountId) && !(othersOnly && c.lastResort))) return end + 1;
       for (const r of later.rejected) if (r.until && r.until > end && r.until <= cutoff) ends.add(r.until);
     }
     return undefined;
@@ -1286,6 +1312,7 @@ export class Engine {
           timeoutMs: requestTimeoutMs(agent ? 'cli' : account.driver, job.task.size, cfg.settings.jobTimeoutSec),
           signal: ctrl.signal,
           effort: job.effort,
+          advisor: advisorFor(job.task, account),
           lean: cfg.settings.codexTools !== 'all',
           maxOutputTokens: asked,
         },
@@ -1555,6 +1582,15 @@ export function chooseEffort(task: TaskSpec, account: Account, escalated: boolea
   if (chosen) return { effort: chosen, auto: false };
   if (setting === 'off' || account.provider !== 'codex' || account.driver !== 'cli') return { effort: undefined, auto: false };
   return { effort: escalated ? 'high' : EFFORT_BY_TYPE[task.type], auto: true };
+}
+
+/**
+ * The advisor model for a run on a Claude subscription account. Only reviews and reasoning get one: the advisor
+ * is consulted at decision points, and every consultation spends the same Claude plan limit.
+ */
+export function advisorFor(task: TaskSpec, account: Account): string | undefined {
+  if (!account.advisor || !subscriptionClaude(account)) return undefined;
+  return task.type === 'review' || task.type === 'reasoning' ? account.advisor : undefined;
 }
 
 export function readVerdict(text: string): Pick<JobCheck, 'status' | 'note'> {

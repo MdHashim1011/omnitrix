@@ -74,7 +74,7 @@ describe('named routes', () => {
 
   it('lists every route with its description, own routes after the built-in ones', () => {
     const list = routeList({ ...defaultSettings, routes: { review: { description: 'second opinions' }, deep: { description: 'mine' } } });
-    expect(list.map((r) => r.name)).toEqual(['fast', 'deep', 'cheap', 'local', 'review']);
+    expect(list.map((r) => r.name)).toEqual(['fast', 'deep', 'cheap', 'local', 'claude', 'review']);
     expect(list.find((r) => r.name === 'deep')!.description).toBe('mine');
     expect(list.every((r) => r.description.length > 0)).toBe(true);
   });

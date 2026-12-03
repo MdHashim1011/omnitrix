@@ -53,7 +53,7 @@ const taskSchema = z.object({
   effort: z.enum(EFFORTS).optional().describe('how hard a reasoning model should think: low, medium or high. Higher is slower and uses more quota. Leave it unset unless the task is clearly easier or harder than its type suggests: on ChatGPT (Codex) accounts omnitrix then picks low for bulk, writing, code_snippet and vision, medium for code and long_context, and high for review and reasoning, unless the user set a level for the account'),
   check: z.boolean().optional().describe("after the result, a different account checks it against 'acceptance' (required) and reports pass or fail. Uses that account's quota too. For code tasks it reads the worker's report, not the diff"),
   fast: z.boolean().optional().describe('prefer models that answered quickly before, judged by their typical answer time on this computer; for small lookups and quick drafts where waiting matters more than depth'),
-  route: z.string().min(1).max(40).optional().describe('a named route from pool_status "routes": fast, deep (strongest models), cheap (free and plan-included first), local (this computer only), or one the user defined. It changes how this task is ranked; quota, privacy and past results still apply'),
+  route: z.string().min(1).max(40).optional().describe('a named route from pool_status "routes": fast, deep (strongest models), cheap (free and plan-included first), local (this computer only), claude (the Claude subscription of the user, only when the user asks for it), or one the user defined. It changes how this task is ranked; quota, privacy and past results still apply'),
   escalate: z.boolean().optional().describe('try free and low-cost models first; when check finds that the result fails its acceptance line, or the test of a code task fails, omnitrix runs the task once more on the strongest models and tells that worker why. Needs check, or test for a code task; cannot be combined with use, route, copies or follow_up_of. get_results on the first job waits for the second and returns both'),
   output_schema: z.record(z.string(), z.unknown()).optional().describe('a JSON Schema for the answer, for tasks other than code. The worker is asked for only that JSON, and get_results says in "structured" whether the answer matched it, lists what is wrong if not, and gives the parsed value. Local $ref only'),
   follow_up_of: JOB_ID_ARG.optional().describe('the id of a finished job, other than a code job, to continue: the same model gets that task and its own answer before this prompt, so a follow-up question needs no repetition. Without a privacy level it keeps the earlier task\'s; with one, the stricter of the two applies. If that model is unavailable, the job fails; send a new task instead'),
@@ -85,6 +85,8 @@ const accountOut = z.object({
   windows: z.array(z.object({ name: z.string(), unit: z.enum(['requests', 'tokens', 'percent']), used: z.number(), limit: z.number(), remaining: z.number(), source: z.enum(['provider', 'counted']), readAt: z.number().nullable(), resetsAt: z.number().nullable(), runsOutAt: z.number().nullable() })).describe("the same windows as quota, as numbers; source provider is the provider's own reading, taken at readAt (epoch ms), and counted is omnitrix's count on this computer against a limit the user set; resetsAt is epoch ms; runsOutAt (epoch ms) is set when the current pace uses the window up before it resets"),
   pausedModels: z.array(z.string()).describe('models resting after errors; the router skips them until their break ends'),
   stale: z.boolean().describe("true when the provider's numbers could not be read again lately and may be out of date"),
+  claude_limit: z.boolean().optional().describe("true for Claude Code on the user's own Claude plan: it spends the same limit as you, so omnitrix gives it a task only when no other account can take it, or when the task names it with use or the route claude"),
+  advisor: z.string().optional().describe('the model this Claude account consults as its advisor on review and reasoning tasks'),
 });
 const teamOut = z.object({
   name: z.string(), user: z.string(), spentToday: z.number(), spentMonth: z.number(),
@@ -237,6 +239,7 @@ export function describeAccount(a: PoolAccountView): string {
   if (a.reason) bits.push(a.reason);
   bits.push(`runs ${a.seats} job${a.seats === 1 ? '' : 's'} at once${a.running ? `, ${a.running} running` : ''}`);
   bits.push(`models: ${a.models.slice(0, 6).join(', ')}${a.models.length > 6 ? ` +${a.models.length - 6}` : ''}`);
+  if (a.claudeLimit) bits.push(`uses the same Claude plan limit as you, so it gets a task only when no other account can take it or the task names it (use, or route claude); the user turns it off with "omnitrix disable ${a.id}"${a.advisor ? `; advisor ${a.advisor} on reviews and reasoning` : ''}`);
   return '- ' + bits.join(' | ');
 }
 
@@ -382,6 +385,8 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
         windows: a.usage.windows.map((w) => ({ name: w.name, unit: w.unit, used: w.used, limit: w.limit, remaining: w.remaining, source: w.source, readAt: w.readAt ?? null, resetsAt: w.resetsAt ?? null, runsOutAt: w.runsOutAt ?? null })),
         pausedModels: a.pausedModels,
         stale: !!a.usage.stale,
+        ...(a.claudeLimit ? { claude_limit: true } : {}),
+        ...(a.advisor ? { advisor: a.advisor } : {}),
       }));
       const pages = dashboard ? (await ping(Number(new URL(dashboard).port)))?.viewers ?? 0 : 0;
       const shown = dashboardLine(dashboard, pages);

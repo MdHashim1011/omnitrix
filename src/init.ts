@@ -22,7 +22,7 @@ export interface DetectDeps {
 
 // Found but never added by init: the lead itself, and a tool whose provider suspends accounts used this way.
 const NOT_AUTOMATIC: Record<string, string> = {
-  'claude-code': 'Claude Code is the lead; as a worker it would spend the same Claude quota',
+  'claude-code': 'Claude Code is the lead; as a worker it spends the same Claude plan limit, so it is added only by hand: omnitrix add claude-code --model sonnet,haiku',
   antigravity: 'Google has suspended accounts used through outside tools; add it yourself if you accept that risk',
   // these variables are often set for other tools, with tokens that may lack the permission needed here
   'github-models': 'GITHUB_TOKEN is often set for other tools; if yours has the models:read permission, run "omnitrix add github-models"',

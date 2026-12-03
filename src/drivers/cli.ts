@@ -17,7 +17,7 @@ export interface CliTool {
   /** env var that points the tool at a config folder; "HOME" means override the home folder */
   profileEnv: string;
   /** args for a run; edit=true when the task may change files */
-  args(opts: { model?: string; edit: boolean; cwd: string; outFile: string; effort?: Effort; off?: string[] }): string[];
+  args(opts: { model?: string; edit: boolean; cwd: string; outFile: string; effort?: Effort; off?: string[]; advisor?: string }): string[];
   parse(stdout: string, outFile: string): { text: string; inputTokens: number; outputTokens: number; costUsd?: number; error?: string };
   loginArgs: string[];
   /** extra env for a run */
@@ -29,6 +29,8 @@ export interface CliTool {
 }
 
 const SAFE_ARG = /^[\w.:@\/=,+\-]+$/;
+/** A Claude model alias or id for --advisor; it may not start with "-", where it would read as an option */
+export const ADVISOR_NAME = /^[A-Za-z0-9][\w.:-]{0,79}$/;
 
 function lines(stdout: string): any[] {
   const out: any[] = [];
@@ -133,13 +135,15 @@ export const CLI_TOOLS: Record<string, CliTool> = {
     id: 'claude',
     command: 'claude',
     profileEnv: 'CLAUDE_CONFIG_DIR',
-    args: ({ model, edit }) => [
+    args: ({ model, edit, advisor }) => [
       // documented as `cat file | claude -p '...'`: the short prompt here, the task on standard input
       '-p', 'Follow the instructions given on standard input.',
       '--output-format', 'json', '--permission-prompts', 'none',
       '--permission-mode', edit ? 'acceptEdits' : 'dontAsk',
       '--allowedTools', edit ? 'Read,Edit,Write,Glob,Grep' : 'Read,Glob,Grep',
       ...(model && model !== 'default' ? ['--model', model] : []),
+      // experimental in Claude Code: the main model consults this one at decision points (2.1.330 has the flag)
+      ...(advisor ? ['--advisor', advisor] : []),
     ],
     parse(stdout) {
       const j = lastJson(stdout);
@@ -556,6 +560,7 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
   const tool = via?.tool ?? CLI_TOOLS[providerTool(account.provider)];
   if (!tool) throw new DriverError(`unknown CLI tool for provider ${account.provider}`, 'bad_request');
   if (req.model && !SAFE_ARG.test(req.model)) throw new DriverError(`unsafe model name: ${req.model}`, 'bad_request');
+  if (req.advisor && !ADVISOR_NAME.test(req.advisor)) throw new DriverError(`unsafe advisor model name: ${req.advisor}`, 'bad_request');
 
   const resolved = resolveCommand(tool.command);
   if (!resolved) throw new DriverError(`"${tool.command}" is not installed or not on PATH`, 'auth');
@@ -569,14 +574,16 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
     if (tempCwd) fs.rmSync(tempCwd, { recursive: true, force: true });
     throw new DriverError('cancelled', 'cancelled');
   }
-  const start = launch(resolved, tool.args({ model: req.model, edit, cwd, outFile, effort: req.effort, off }));
+  const start = launch(resolved, tool.args({ model: req.model, edit, cwd, outFile, effort: req.effort, off, advisor: req.advisor }));
   if (start.error) {
     if (tempCwd) fs.rmSync(tempCwd, { recursive: true, force: true });
     throw new DriverError(`cannot start ${tool.command} safely: ${start.error}`, 'bad_request');
   }
 
   // never let the parent's keys leak into a worker, which may run whatever a prompt asks
-  const env = childEnv(process.env, via ? { ...via.env, ...start.env } : { ...profile, ...(tool.env?.(account) ?? {}), ...start.env });
+  // an advisor saved in the profile with /advisor would otherwise run on every task; omnitrix decides per task
+  const advisorOff = tool.id === 'claude' && !req.advisor ? { CLAUDE_CODE_DISABLE_ADVISOR_TOOL: '1' } : {};
+  const env = childEnv(process.env, via ? { ...via.env, ...start.env } : { ...profile, ...(tool.env?.(account) ?? {}), ...advisorOff, ...start.env });
   // some tools (OpenCode among them) take their folder from PWD, which still names the parent's folder
   env.PWD = cwd;
 

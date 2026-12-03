@@ -72,6 +72,8 @@ export interface Account {
   profileDir?: string;
   /** how hard this account's reasoning models think when a task does not say; the model's own default otherwise */
   effort?: Effort;
+  /** Claude Code subscription accounts: the model Claude Code consults as its advisor on review and reasoning tasks */
+  advisor?: string;
   models: ModelInfo[];
   limits: Limits;
   /** max jobs at the same time on this account */
@@ -116,6 +118,8 @@ export interface RouteDef {
   fast?: boolean;
   /** only models on this computer */
   local?: boolean;
+  /** only Claude Code accounts on the user's own Claude subscription */
+  claude?: boolean;
 }
 
 export interface Settings {
@@ -351,6 +355,8 @@ export interface DriverRequest {
   effort?: Effort;
   /** leave out Codex's tools that a worker never needs; see settings.codexTools */
   lean?: boolean;
+  /** Claude Code only: the model to consult as the advisor during this run */
+  advisor?: string;
   /** pictures sent with the prompt, for drivers that can send them */
   images?: { mime: string; data: string }[];
 }
