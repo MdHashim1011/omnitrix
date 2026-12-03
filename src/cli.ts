@@ -9,13 +9,13 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { serveDashboard } from './dashboard.js';
 import { DEFAULT_PORT, dashboardOpening, ensureDashboard, paneHint, stopDashboard } from './dashboard-launch.js';
-import { codexModelInfo, discoverModels, runDriver, upgradeCodexModels } from './drivers/index.js';
+import { discoverModels, runDriver, upgradeCodexModels } from './drivers/index.js';
 import { CLI_TOOLS, loginCli, providerTool, resolveCommand } from './drivers/cli.js';
 import { Engine } from './engine.js';
 import { verifySummary } from './verify.js';
 import { describeAccount } from './mcp.js';
 import { checkLabel, cleanName } from './label.js';
-import { localModels } from './drivers/ollama.js';
+import { FREE_ENDING, capped, freeIds, mergeModels, modelsFor, skipped, wanted } from './refresh.js';
 import { basisOf, isChatModel, makeModel, statsKey } from './models.js';
 import { loadStats } from './stats.js';
 import { PROVIDERS, getProvider } from './providers.js';
@@ -23,7 +23,7 @@ import { renderStatusLine } from './statusline.js';
 import { routeDef, routeList } from './router.js';
 import { deleteSecret, dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, loadHealth, updateConfig, readJson, redact, saveConfig, saveHealth, setSecret, uniqueAccountId } from './store.js';
 import { branchExists, branchMerged, deleteBranch, pruneWorktree } from './worktree.js';
-import { EFFORTS, DriverError, TASK_TYPES, type Account, type Config, type Job, type Limits, type ModelInfo, type RouteDef, type TaskType, type UsageRecord } from './types.js';
+import { EFFORTS, DriverError, TASK_TYPES, type Account, type Config, type Job, type Limits, type RouteDef, type TaskType, type UsageRecord } from './types.js';
 import { refreshQuotas } from './quota.js';
 import { formatTokens, readLedger, recordUsage, typicalLatency } from './usage.js';
 import { describeDelegated } from './value.js';
@@ -238,8 +238,8 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
     account.models = [makeModel('default')];
   } else {
     try {
-      const found = freeIds(account, (await discoverModels(account)).filter(isChatModel));
-      account.models = await modelsFor(account, found.slice(0, 200));
+      const found = wanted(account, await discoverModels(account));
+      account.models = await modelsFor(account, capped(account, found));
       console.log(`found ${found.length} models`);
     } catch (err) {
       console.log(`could not list models (${err instanceof Error ? redact(err.message) : err})`);
@@ -393,20 +393,8 @@ program
     console.log(`removed ${id}${acc.profileDir && !o.purge ? ` (profile kept at ${acc.profileDir})` : ''}`);
   });
 
-/** Only OpenRouter names its free models in a way omnitrix can read, so free-only is offered there only. */
-const FREE_ENDING = ':free';
-function freeIds(account: Pick<Account, 'freeOnly'>, ids: string[]): string[] {
-  return account.freeOnly ? ids.filter((m) => m.endsWith(FREE_ENDING)) : ids;
-}
 function checkFreeOnly(provider: string): void {
   if (provider !== 'openrouter') die('--free-only works for OpenRouter accounts only: other providers do not mark which of their models are free');
-}
-
-/** Model entries for an account: local servers describe their own models, others are scored from the name. */
-async function modelsFor(account: Account, ids: string[]): Promise<ModelInfo[]> {
-  if (account.provider === 'ollama' && account.baseUrl) return localModels(account.baseUrl, ids);
-  if (account.driver === 'cli' && account.provider === 'codex') return codexModelInfo(ids);
-  return ids.map((m) => makeModel(m, {}, { local: account.local }));
 }
 
 program
@@ -416,22 +404,22 @@ program
   .action(async (id: string, o) => {
     let acc = o.refresh ? ownAccount(loadConfig(), id) : findAccount(loadConfig(), id) ?? die(`no account "${id}"`);
     if (o.refresh) {
-      const found = freeIds(acc, (await discoverModels(acc)).filter(isChatModel));
+      const listed = await discoverModels(acc);
+      const found = capped(acc, wanted(acc, listed));
       if (!found.length) die(acc.freeOnly ? 'the provider returned no free models' : 'the provider returned no models');
       const fresh = await modelsFor(acc, found);
       acc = updateConfig((cfg) => {
         const latest = ownAccount(cfg, id);
-        const old = new Map(latest.models.map((m) => [m.id, m]));
-        // scores set by hand stay; guesses are made again, with what the server now reports. The free-only
-        // setting is read again here, since "set --free-only" may have run while the provider answered.
-        latest.models = freeIds(latest, fresh.map((m) => m.id)).map((mid) => fresh.find((m) => m.id === mid)!).map((m) => {
-          const before = old.get(m.id);
-          if (before?.pinned) return { ...before, digest: m.digest ?? before.digest };
-          return { ...m, inputPrice: before?.inputPrice, outputPrice: before?.outputPrice };
-        });
+        // the free-only setting and removed models are read again, since either may change while the provider answers
+        const keep = new Set(wanted(latest, fresh.map((m) => m.id)));
+        const next = mergeModels(latest.models, fresh.filter((m) => keep.has(m.id)));
+        // models removed by hand while the provider answered can leave nothing; the old list is better than none
+        if (next.length) latest.models = next;
+        latest.modelsReadAt = Date.now();
         return latest;
       });
-      console.log(`now ${acc.models.length} models`);
+      const left = listed.filter((m) => isChatModel(m) && skipped(acc, m));
+      console.log(`now ${acc.models.length} models${left.length ? `; left out ${left.length} that were removed earlier (${left.slice(0, 5).join(', ')}${left.length > 5 ? ', ...' : ''}); add one back with "omnitrix model ${id} <model> --add"` : ''}`);
     }
     const stats = loadStats();
     // the name column fits the longest name, so a long one never runs into the scores
@@ -474,6 +462,7 @@ program
       updateConfig((cfg) => {
         const acc = ownAccount(cfg, id);
         acc.models = acc.models.filter((m) => m.id !== modelId);
+        acc.skipModels = { ...acc.skipModels, [modelId]: 0 };
       });
       return console.log(`removed ${modelId} from ${id}`);
     }
@@ -485,6 +474,7 @@ program
         // a model added by hand to a local account follows the local rules: its name proves nothing
         m = makeModel(modelId, {}, { local: acc.local });
         acc.models.push(m);
+        if (acc.skipModels) delete acc.skipModels[modelId];
       }
       const clamp = (n: number) => Math.max(0, Math.min(10, n));
       const map: Record<string, keyof typeof m.skills> = { coding: 'coding', reasoning: 'reasoning', writing: 'writing', longContext: 'longContext', vision: 'vision', speed: 'speed' };

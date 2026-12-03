@@ -252,7 +252,10 @@ describe('MCP job ids', () => {
     } finally {
       await client.close();
     }
-    expect(fs.readFileSync(files.config(), 'utf8')).toBe(before);
+    // omnitrix notes when it last read each account's model list as it starts; nothing else may change
+    const after = JSON.parse(fs.readFileSync(files.config(), 'utf8'));
+    for (const a of after.accounts) delete a.modelsReadAt;
+    expect(after).toEqual(JSON.parse(before));
   }, 30_000);
 });
 

@@ -127,7 +127,7 @@ describe('describing the lead quota for Claude', () => {
   it('gives structured data that matches the schema', () => {
     saveLeadQuota(readLeadInput(JSON.parse(input(40, 20))), NOW);
     const out = leadOut(loadLeadQuota(NOW));
-    expect(out).toEqual({ windows: [{ name: '5 hours', used_percent: 40, resets_at: sec(NOW + 3600_000) * 1000 }, { name: '7 days', used_percent: 20, resets_at: sec(NOW + 4 * 86400_000) * 1000 }], seen_at: NOW, stale: false });
+    expect(out).toEqual({ windows: [{ name: '5 hours', used_percent: 40, resets_at: sec(NOW + 3600_000) * 1000 }, { name: '7 days', used_percent: 20, resets_at: sec(NOW + 4 * 86400_000) * 1000 }], seen_at: NOW, stale: false, source: 'statusline' });
     expect(leadOut(undefined)).toBeNull();
   });
 });

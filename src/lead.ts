@@ -17,7 +17,12 @@ export interface LeadQuota {
   seenAt: number;
   /** true when that was long ago, for example because no Claude Code session is open */
   stale: boolean;
+  /** who reported it: the Claude Code status line, or Claude itself from the Claude app's usage figures */
+  source: LeadSource;
 }
+
+/** The status line runs only in the terminal; in the Claude app, Claude reads its usage there and passes it on. */
+export type LeadSource = 'statusline' | 'app';
 
 /** A reading older than this is reported as old: the status line runs only while a session is open. */
 const STALE_MS = 15 * 60_000;
@@ -54,6 +59,7 @@ export function readLeadInput(json: unknown): LeadWindow[] {
 interface Saved {
   seenAt: number;
   windows: LeadWindow[];
+  source?: LeadSource;
 }
 
 function load(): Saved | undefined {
@@ -65,20 +71,20 @@ function load(): Saved | undefined {
     if (!w || (w.name !== '5 hours' && w.name !== '7 days') || typeof w.usedPercent !== 'number' || !Number.isFinite(w.usedPercent)) continue;
     windows.push({ name: w.name, usedPercent: Math.min(100, Math.max(0, w.usedPercent)), resetsAt: time(w.resetsAt) });
   }
-  return windows.length ? { seenAt: s.seenAt, windows } : undefined;
+  return windows.length ? { seenAt: s.seenAt, windows, source: s.source === 'app' ? 'app' : 'statusline' } : undefined;
 }
 
 /** Saves a reading. Skipped when nothing was read, or when the same reading was saved less than a minute ago. */
-export function saveLeadQuota(windows: LeadWindow[], now = Date.now()): void {
+export function saveLeadQuota(windows: LeadWindow[], now = Date.now(), source: LeadSource = 'statusline'): void {
   if (!windows.length) return;
   const old = load();
-  if (old && now - old.seenAt < RESAVE_MS && JSON.stringify(old.windows) === JSON.stringify(windows)) return;
+  if (old && now - old.seenAt < RESAVE_MS && old.source === source && JSON.stringify(old.windows) === JSON.stringify(windows)) return;
   // One quick try: the status line must stay fast, and the next run saves again if this one is refused.
   const file = files.lead();
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${now}.tmp`;
   try {
-    fs.writeFileSync(tmp, JSON.stringify({ seenAt: now, windows } satisfies Saved) + '\n');
+    fs.writeFileSync(tmp, JSON.stringify({ seenAt: now, windows, source } satisfies Saved) + '\n');
     fs.renameSync(tmp, file);
   } catch {
     fs.rmSync(tmp, { force: true });
@@ -93,19 +99,22 @@ export function loadLeadQuota(now = Date.now()): LeadQuota | undefined {
   const windows = s.windows.filter((w) => w.resetsAt === null || w.resetsAt > now);
   if (!windows.length) return undefined;
   // a time in the future can only come from a changed clock or a hand edit, so it is not trusted as fresh
-  return { windows, seenAt: s.seenAt, stale: now - s.seenAt > STALE_MS || s.seenAt > now + RESAVE_MS };
+  return { windows, seenAt: s.seenAt, stale: now - s.seenAt > STALE_MS || s.seenAt > now + RESAVE_MS, source: s.source ?? 'statusline' };
 }
 
 function clock(t: number): string {
   return new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 }
 
+// The status line reports usage only in the terminal, so in the Claude app Claude passes on what the app shows.
+const ASK_APP = 'In the terminal the omnitrix status line reports it on a Pro or Max plan. In the Claude app, if you have a tool that reads the plan usage (such as get_usage), call it and then pool_status with claude_usage set to its 5-hour and weekly figures';
+
 /** One line for pool_status. */
 export function describeLead(q: LeadQuota | undefined, now = Date.now()): string {
-  if (!q) return 'Claude (you, the lead): usage not reported yet; the omnitrix status line reports it while a Claude Code session on a Pro or Max plan is open';
+  if (!q) return `Claude (you, the lead): usage not reported yet. ${ASK_APP}`;
   const parts = q.windows.map((w) => `${w.name} ${Math.round(w.usedPercent)}% used${w.resetsAt ? ` (resets ${clock(w.resetsAt)})` : ''}`);
   let line = `Claude (you, the lead): ${parts.join(', ')}`;
-  if (q.stale) line += q.seenAt > now ? '; the time of this reading is in the future, so it may be wrong' : `; seen ${Math.round((now - q.seenAt) / 60_000)} min ago`;
+  if (q.stale) line += q.seenAt > now ? '; the time of this reading is in the future, so it may be wrong' : `; seen ${Math.round((now - q.seenAt) / 60_000)} min ago. ${ASK_APP}`;
   if (q.windows.some((w) => w.usedPercent >= HIGH)) {
     line += q.stale ? '; your own limit was running low when last seen, so delegate more unless you know it has reset' : '; your own limit is running low, so delegate more, keep your own reading short and start no more Claude subagents: dispatch their work to the pool instead';
   }
@@ -115,5 +124,5 @@ export function describeLead(q: LeadQuota | undefined, now = Date.now()): string
 /** The structured form for pool_status. */
 export function leadOut(q: LeadQuota | undefined) {
   if (!q) return null;
-  return { windows: q.windows.map((w) => ({ name: w.name, used_percent: w.usedPercent, resets_at: w.resetsAt })), seen_at: q.seenAt, stale: q.stale };
+  return { windows: q.windows.map((w) => ({ name: w.name, used_percent: w.usedPercent, resets_at: w.resetsAt })), seen_at: q.seenAt, stale: q.stale, source: q.source };
 }

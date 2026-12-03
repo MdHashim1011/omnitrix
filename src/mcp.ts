@@ -5,6 +5,7 @@ import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod';
 import { Engine, type PoolAccountView } from './engine.js';
 import { refreshQuotas } from './quota.js';
+import { refreshModelLists } from './refresh.js';
 import { routeList } from './router.js';
 import { extractJson } from './schema.js';
 import { upgradeCodexModels } from './drivers/index.js';
@@ -16,7 +17,7 @@ import { VERSION } from './version.js';
 import { DEFAULT_PORT, ensureDashboard, ping, runningDashboard, refreshDashboards } from './dashboard-launch.js';
 import { installedVersion, updateNote } from './installed.js';
 import { JOB_ID } from './store.js';
-import { describeLead, leadOut, loadLeadQuota } from './lead.js';
+import { describeLead, leadOut, loadLeadQuota, saveLeadQuota } from './lead.js';
 import { isLockfile } from './lockfile.js';
 
 // a job id from Claude becomes a file name, so nothing else is accepted
@@ -31,7 +32,7 @@ export const INSTRUCTIONS = `omnitrix gives you a team of other AI models (ChatG
 When to delegate, without waiting to be asked: everything you read stays in your context, usually for the rest of the session, and the whole context is read again with every later request. Claude subagents use your own Claude limit just as you do, so keep them for work that needs Claude itself. Dispatch a step to the pool instead of doing it yourself when it means reading or summarizing more than about 5 files or 500 lines that you will not edit yourself, reading a log or test output longer than about 200 lines, writing a first draft longer than about 100 lines (code, tests, docs, translations), making the same change in many files, or getting a review or second opinion. Pass the paths in "files" so the worker reads them, not you. Do it yourself when the whole job is small, when it needs this conversation's context or a decision the user made here, and for the plan, the tricky decisions and the final review. Mark anything confidential as privacy "private" (no providers that train on prompts) or "secret" (local models only).
 
 How to work:
-1. Call pool_status to see which accounts are ready and how much quota is left. When the user's status line reports it, pool_status also shows how much of your own Claude limit is used; when little of it is left, delegate more and read less yourself. When the user asks to see the pool and your client can draw visual widgets, show its structured data as a panel: one card per account with a meter for each window, its reset time and any paused models.
+1. Call pool_status to see which accounts are ready and how much quota is left. It also shows how much of your own Claude limit is used (if it says not reported, do what it says); when little of it is left, delegate more and read less yourself. When a result asks you to open the dashboard in your browser pane, do it at once. When the user asks to see the pool and your client can draw visual widgets, show its structured data as a panel: one card per account with a meter for each window, its reset time and any paused models.
 2. Split the work into small, independent tasks, each with a title, a type (code, code_snippet, review, reasoning, long_context, bulk, writing, vision), a complete prompt (the worker does not see this conversation) and an "acceptance" line that says what done means. Tasks that edit files need type "code" and the repo path; each runs in its own git worktree and branch, so give parallel tasks separate files, and give a test command when the project has tests.
 3. Call dispatch with all independent tasks at once and let omnitrix choose the accounts: hard work waits up to 10 minutes for a seat on the strongest model with quota left rather than go to a clearly weaker one, then takes a free account; bulk, fast, cheap, escalating and evenly matched work spreads over every free account. Do not force accounts with "use" to spread work out; a route from pool_status ("deep", "cheap", "fast", "local") steers instead, and route_preview shows who would get each task. Options: check true has another account check the result (advice, not a verdict); copies 2 to 5 for an important review (a finding several models report is more likely real); escalate true with check or test tries a cheap model first and the strongest only when it fails (rate both jobs); output_schema when you need data; follow_up_of to ask the same worker more.
 4. Call get_results. Previews are short to save your context; use read_output only when you need the full text.
@@ -98,12 +99,14 @@ const poolOut = z.object({
   dashboard: z.string().nullable().describe('address of the live dashboard when it runs'),
   dashboard_open: z.boolean().optional().describe('a page already shows the dashboard; do not open another one unless the user asks'),
   update: z.string().optional().describe('a newer omnitrix is installed than the one running; tell the user to restart the app'),
+  next: z.string().optional().describe('something to do for the user now, such as opening the live dashboard in your browser pane'),
   delegated: z.object({ days: z.number(), jobs: z.number(), accepted: z.number(), rejected: z.number(), tokens: z.number() }).optional()
     .describe('work other accounts did instead of Claude in the last days: jobs answered, how many Claude accepted or rejected, and their tokens'),
   lead: z.object({
     windows: z.array(z.object({ name: z.string(), used_percent: z.number(), resets_at: z.number().nullable() })),
     seen_at: z.number(),
     stale: z.boolean(),
+    source: z.enum(['statusline', 'app']).describe('statusline: the Claude Code status line in the terminal; app: figures Claude passed on from the Claude app'),
   }).nullable().optional().describe("Claude's own plan usage as the Claude Code status line last saw it; null when it has not reported any"),
 });
 
@@ -197,6 +200,12 @@ function text(t: string, structured?: Record<string, unknown>) {
 
 function fail(t: string) {
   return { content: [{ type: 'text' as const, text: t }], isError: true };
+}
+
+/** A reset time Claude copied from the app; one in the past or beyond a week is a copying mistake, so it is dropped. */
+export function appTime(v: string | undefined, now = Date.now()): number | null {
+  const t = v ? Date.parse(v) : NaN;
+  return Number.isFinite(t) && t > now && t <= now + 8 * 24 * 3600_000 ? t : null;
 }
 
 export function describeWindow(w: WindowUse, now = Date.now()): string {
@@ -321,11 +330,24 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     {
       title: 'Pool status',
       description: 'List every connected AI account with its state, owner, models and how much quota is used and left.',
-      inputSchema: z.object({}),
+      inputSchema: z.object({
+        claude_usage: z.array(z.object({
+          window: z.enum(['5 hours', '7 days']).describe('"5 hours" for the 5-hour limit, "7 days" for the weekly limit of all models'),
+          used_percent: z.number().min(0).max(100),
+          resets_at: z.string().max(40).optional().describe('when the window resets, as an ISO date and time'),
+        })).min(1).max(2).optional()
+          .describe("your own Claude plan usage, copied from a tool of the Claude app that reads it (such as get_usage), where the status line does not run. omnitrix saves it so that you, the user and the dashboard see it. Only pass figures that tool just gave you"),
+      }),
       outputSchema: poolOut,
       annotations: { readOnlyHint: true },
     },
-    async () => {
+    async ({ claude_usage }) => {
+      if (claude_usage) {
+        const now = Date.now();
+        // a window whose reset time has passed was read before it reset, so its figure no longer holds
+        const current = claude_usage.filter((w) => !(w.resets_at && Date.parse(w.resets_at) <= now));
+        saveLeadQuota(current.map((w) => ({ name: w.window, usedPercent: w.used_percent, resetsAt: appTime(w.resets_at, now) })), now, 'app');
+      }
       // Wait briefly for fresh quota; a slow Codex keeps reading in the background and the saved numbers are used meanwhile.
       await Promise.all([refreshQuotas(engine.config().accounts, 60_000, 5_000), engine.checkLocal()]);
       const pool = engine.pool();
@@ -370,7 +392,11 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       if (delegated.jobs) lines.push(describeDelegated(delegated));
       const routes = routeList(engine.config().settings);
       lines.push(`routes: ${routes.map((r) => `${r.name} (${r.description})`).join('; ')}`);
-      return text(lines.join('\n'), { ready, total: pool.length, accounts, ...(team ? { team } : {}), dashboard, ...(dashboard ? { dashboard_open: pages > 0 } : {}), ...(update ? { update } : {}), delegated, lead, routes });
+      // In the Claude app omnitrix cannot open the browser pane itself, so the first look at the pool asks Claude to.
+      // Elsewhere the dashboard still opens at the first dispatch, as before.
+      const next = process.env.CLAUDE_CODE_ENTRYPOINT === 'claude-desktop' ? await hooks.dashboardNote?.() : undefined;
+      if (next) lines.unshift(next);
+      return text(lines.join('\n'), { ready, total: pool.length, accounts, ...(team ? { team } : {}), dashboard, ...(dashboard ? { dashboard_open: pages > 0 } : {}), ...(update ? { update } : {}), delegated, lead, routes, ...(next ? { next } : {}) });
     },
   );
 
@@ -599,4 +625,10 @@ export function startMcp(): void {
   } catch (err) {
     process.stderr.write(`omnitrix: could not read Codex's model list: ${err instanceof Error ? err.message : err}\n`);
   }
+  // free models come and go, so each start of Claude reads every account's list again, in the background
+  void refreshModelLists()
+    .then((done) => {
+      for (const r of done) if (r.error) process.stderr.write(`omnitrix: kept ${r.id}'s model list, the provider did not answer: ${r.error}\n`);
+    })
+    .catch((err) => process.stderr.write(`omnitrix: could not refresh model lists: ${err instanceof Error ? err.message : err}\n`));
 }

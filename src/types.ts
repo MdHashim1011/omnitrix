@@ -81,6 +81,13 @@ export interface Account {
   trainsOnData: boolean;
   /** keep only the provider's free models; OpenRouter marks them with a ":free" ending */
   freeOnly?: boolean;
+  /**
+   * Models a refresh of the list leaves out, with when they went: 0 for one the user removed (until added again),
+   * a time for one the provider said is gone. Providers keep listing retired models, so those stay out a while.
+   */
+  skipModels?: Record<string, number>;
+  /** when omnitrix last asked the provider for its model list, so that starting several sessions asks once */
+  modelsReadAt?: number;
   local: boolean;
   /** lower number = preferred when scores tie */
   priority: number;

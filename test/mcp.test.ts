@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { account, chatReply, mockProvider, tempHome, writeConfig } from './helpers.js';
 import { files, writeJson } from '../src/store.js';
 import { Engine } from '../src/engine.js';
-import { buildServer, INSTRUCTIONS, INSTRUCTIONS_LIMIT } from '../src/mcp.js';
+import { appTime, buildServer, INSTRUCTIONS, INSTRUCTIONS_LIMIT } from '../src/mcp.js';
 
 const cli = path.resolve(__dirname, '..', 'dist', 'cli.js');
 
@@ -242,7 +242,7 @@ describe('MCP retry after a rejection', () => {
       const newId = /retry: (\S+)/.exec(r.content[0].text)![1];
       const res: any = await client.callTool({ name: 'get_results', arguments: { job_ids: [newId], wait_seconds: 10 } });
       expect(res.structuredContent.jobs[0]).toMatchObject({ status: 'done', account: 'second' });
-      expect(JSON.stringify(second.calls[0]!.body.messages)).toContain('the deadline is missing');
+      expect(JSON.stringify(second.calls.find((c) => c.body?.messages)!.body.messages)).toContain('the deadline is missing');
     } finally {
       await client.close();
       await first.close();
@@ -293,6 +293,83 @@ describe('what Claude is asked to do next', () => {
     const got: any = await client.callTool({ name: 'get_results', arguments: { job_ids: sent.structuredContent.job_ids, wait_seconds: 0 } });
     expect(got.structuredContent.next).toMatch(/^Open the dashboard in your browser pane\./);
     expect(got.content[0].text).toMatch(/^Open the dashboard in your browser pane\./);
+    await client.close();
+  });
+
+  // The owner's report: in the Claude app the dashboard did not open, because the request came only after a dispatch
+  it('asks at the first look at the pool too, inside the Claude app only', async () => {
+    const ask = async (entry: string | undefined) => {
+      tempHome();
+      writeConfig([account({ id: 'a' })]);
+      const was = process.env.CLAUDE_CODE_ENTRYPOINT;
+      if (entry) process.env.CLAUDE_CODE_ENTRYPOINT = entry;
+      else delete process.env.CLAUDE_CODE_ENTRYPOINT;
+      try {
+        const server = buildServer(new Engine(), { dashboardNote: async () => 'Open the dashboard in your browser pane.' });
+        const [one, two] = InMemoryTransport.createLinkedPair();
+        const client = new Client({ name: 'test', version: '1.0.0' });
+        await Promise.all([server.connect(one), client.connect(two)]);
+        const status: any = await client.callTool({ name: 'pool_status', arguments: {} });
+        await client.close();
+        return status;
+      } finally {
+        if (was === undefined) delete process.env.CLAUDE_CODE_ENTRYPOINT;
+        else process.env.CLAUDE_CODE_ENTRYPOINT = was;
+      }
+    };
+    const app = await ask('claude-desktop');
+    expect(app.isError).toBeFalsy();
+    expect(app.structuredContent.next).toBe('Open the dashboard in your browser pane.');
+    expect(app.content[0].text).toMatch(/^Open the dashboard in your browser pane\./);
+    const terminal = await ask('cli');
+    expect(terminal.structuredContent.next).toBeUndefined();
+    expect(terminal.content[0].text).not.toMatch(/Open the dashboard/);
+  });
+});
+
+// The owner's report: Claude's own usage never showed, because the Claude app does not run the status line
+describe("Claude's usage passed on from the Claude app", () => {
+  const connect = async () => {
+    const server = buildServer(new Engine());
+    const [one, two] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test', version: '1.0.0' });
+    await Promise.all([server.connect(one), client.connect(two)]);
+    return client;
+  };
+
+  it('tells Claude how to report it, then saves and shows what Claude passes', async () => {
+    tempHome();
+    writeConfig([account({ id: 'a' })]);
+    const client = await connect();
+    const before: any = await client.callTool({ name: 'pool_status', arguments: {} });
+    expect(before.structuredContent.lead).toBeNull();
+    expect(before.content[0].text).toMatch(/usage not reported yet.*Claude app.*get_usage.*claude_usage/);
+    const resets = new Date(Date.now() + 2 * 3600_000).toISOString();
+    const after: any = await client.callTool({ name: 'pool_status', arguments: { claude_usage: [{ window: '5 hours', used_percent: 82, resets_at: resets }, { window: '7 days', used_percent: 15 }] } });
+    expect(after.isError).toBeFalsy();
+    expect(after.structuredContent.lead).toMatchObject({ source: 'app', stale: false, windows: [{ name: '5 hours', used_percent: 82, resets_at: Date.parse(resets) }, { name: '7 days', used_percent: 15, resets_at: null }] });
+    expect(after.content[0].text).toMatch(/5 hours 82% used.*delegate more/);
+    // a later call without figures still shows the saved ones
+    const again: any = await client.callTool({ name: 'pool_status', arguments: {} });
+    expect(again.structuredContent.lead.windows[0].used_percent).toBe(82);
+    await client.close();
+  });
+
+  it('refuses figures outside 0 to 100, and drops a reset time that cannot be right', async () => {
+    tempHome();
+    writeConfig([account({ id: 'a' })]);
+    const client = await connect();
+    const bad: any = await client.callTool({ name: 'pool_status', arguments: { claude_usage: [{ window: '5 hours', used_percent: 140 }] } });
+    expect(bad.isError).toBe(true);
+    const now = Date.now();
+    expect(appTime(new Date(now - 60_000).toISOString(), now)).toBeNull();
+    expect(appTime(new Date(now + 9 * 24 * 3600_000).toISOString(), now)).toBeNull();
+    expect(appTime('not a date', now)).toBeNull();
+    expect(appTime(undefined, now)).toBeNull();
+    // From a review: a window read just before it reset must not come back as nearly used up
+    const late: any = await client.callTool({ name: 'pool_status', arguments: { claude_usage: [{ window: '5 hours', used_percent: 99, resets_at: new Date(now - 1000).toISOString() }, { window: '7 days', used_percent: 20 }] } });
+    expect(late.structuredContent.lead.windows).toEqual([{ name: '7 days', used_percent: 20, resets_at: null }]);
+    expect(appTime(new Date(now + 3600_000).toISOString(), now)).toBe(now + 3600_000);
     await client.close();
   });
 });

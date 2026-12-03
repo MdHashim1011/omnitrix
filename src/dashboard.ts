@@ -686,12 +686,12 @@ function leadHtml(l){
   if(!l||!l.windows||!l.windows.length)return '';
   var high=l.windows.some(function(w){return w.used_percent>=70});
   var wins=l.windows.map(function(w){return windowHtml({name:w.name,unit:'percent',remaining:100-w.used_percent,resetsAt:w.resets_at})}).join('');
-  var notes=l.stale?'<div class="note warn">These figures are from '+esc(clock(l.seen_at))+'. They update only while a Claude Code session is open, so they may be out of date.</div>':'';
+  var notes=l.stale?'<div class="note warn">These figures are from '+esc(clock(l.seen_at))+'. '+(l.source==='app'?'They update when Claude checks the pool in the Claude app':'They update only while a Claude Code session is open in the terminal')+', so they may be out of date.</div>':'';
   if(high)notes+='<div class="note warn">'+(l.stale?'Claude was running low when last seen.':'Claude is running low.')+' omnitrix asks it to hand more work to the other accounts.</div>';
   return '<article class="card" aria-label="Claude, the lead">'
     +'<div class="head"><div class="title">'+icon('lead')+'<div><h3>Claude</h3><div class="sub">The lead: plans the work and checks every result</div></div></div><span class="state s-busy"><i aria-hidden="true"></i>Lead</span></div>'
     +'<div>'+wins+'</div>'+notes
-    +'<div class="stats"><span class="prov">From the Claude Code status line'+(l.stale?'':', updated '+esc(ago(l.seen_at)))+'</span></div></article>';
+    +'<div class="stats"><span class="prov">'+(l.source==='app'?'From the Claude app, passed on by Claude':'From the Claude Code status line')+(l.stale?'':', updated '+esc(ago(l.seen_at)))+'</span></div></article>';
 }
 var JOB={done:['Done','s-ok'],running:['Running','s-busy'],queued:['Waiting','s-idle'],failed:['Failed','s-bad'],cancelled:['Cancelled','s-idle']};
 function jobHtml(j,open){

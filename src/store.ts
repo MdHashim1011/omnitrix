@@ -282,6 +282,8 @@ export function dropModel(accountId: string, modelId: string): void {
     // a team account is rebuilt from the team file on every load; its model rests instead (see the engine)
     if (!acc || acc.team || !acc.models.some((m) => m.id === modelId)) return;
     acc.models = acc.models.filter((m) => m.id !== modelId);
+    // the provider may still list it, so the next refresh of the list must not bring it back at once
+    acc.skipModels = { ...acc.skipModels, [modelId]: Date.now() };
   });
 }
 
