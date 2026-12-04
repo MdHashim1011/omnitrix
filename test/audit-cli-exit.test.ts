@@ -23,7 +23,8 @@ function fakeCodex(code: number, body = "fs.writeFileSync(args[args.indexOf('-o'
 process.stdin.resume();process.stdin.on('end',()=>{
   ${body}
   console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:1,output_tokens:1}}));
-  process.exit(${code});
+  // not process.exit: on Linux and macOS it drops output still waiting in the pipe, which a real CLI never loses
+  process.exitCode=${code};
 });`);
   if (process.platform === 'win32') fs.writeFileSync(path.join(bin, 'codex.cmd'), `@ECHO off\r\nnode "${script}" %*\r\n`);
   else fs.writeFileSync(path.join(bin, 'codex'), `#!/usr/bin/env node\nrequire(${JSON.stringify(script)})\n`, { mode: 0o755 });
