@@ -549,7 +549,9 @@ export class Engine {
     for (const c of ranked) if (picks.length < copies && !c.last && !picks.includes(c.key)) picks.push(c.key);
     for (const c of ranked) if (picks.length < copies && !picks.includes(c.key)) picks.push(c.key);
     if (picks.length < 2) return [task];
+    const copyGroup = randomBytes(6).toString('hex');
     return picks.map((pick, i) => ({
+      copyGroup,
       ...task,
       title: `${task.title.slice(0, 190)} [${i + 1}/${picks.length}]`,
       avoid: [...(task.avoid ?? []), ...picks.filter((p) => p !== pick)],

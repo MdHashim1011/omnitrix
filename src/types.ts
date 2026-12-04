@@ -241,6 +241,8 @@ export interface TaskSpec {
   textOnly?: boolean;
   /** models whose fit for this task type is lower are not used; set on checks, so a checker is not much weaker than the worker */
   minFit?: number;
+  /** set by omnitrix on each copy of a task with `copies`, the same for all of them, so their answers can be compared */
+  copyGroup?: string;
 }
 
 export interface JobCheck {

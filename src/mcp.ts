@@ -8,6 +8,7 @@ import { refreshQuotas } from './quota.js';
 import { refreshModelLists } from './refresh.js';
 import { routeList } from './router.js';
 import { extractJson } from './schema.js';
+import { copyAgreements } from './agreement.js';
 import { upgradeCodexModels } from './drivers/index.js';
 import { EFFORTS, TASK_TYPES, type Job, type TaskSpec } from './types.js';
 import { formatTokens, roughSpan, type WindowUse } from './usage.js';
@@ -57,7 +58,7 @@ export const taskSchema = z.object({
   escalate: z.boolean().optional().describe('try free and low-cost models first; when check finds that the result fails its acceptance line, or the test of a code task fails, omnitrix runs the task once more on the strongest models and tells that worker why. Needs check, or test for a code task; cannot be combined with use, route, copies or follow_up_of. get_results on the first job waits for the second and returns both'),
   output_schema: z.record(z.string(), z.unknown()).optional().describe('a JSON Schema for the answer, for tasks other than code. The worker is asked for only that JSON, and get_results says in "structured" whether the answer matched it, lists what is wrong if not, and gives the parsed value. Local $ref only'),
   follow_up_of: JOB_ID_ARG.optional().describe('the id of a finished job, other than a code job, to continue: the same model gets that task and its own answer before this prompt, so a follow-up question needs no repetition. Without a privacy level it keeps the earlier task\'s; with one, the stricter of the two applies. If that model is unavailable, the job fails; send a new task instead'),
-  copies: z.number().int().min(2).max(5).optional().describe('not for code tasks: send the task to this many different models, preferring different accounts, and get one job per copy (titles end in [1/3] and so on) to compare. Fewer copies are made when fewer models qualify. Each copy uses its own quota'),
+  copies: z.number().int().min(2).max(5).optional().describe('not for code tasks: send the task to this many different models, preferring different accounts, and get one job per copy (titles end in [1/3] and so on) to compare. Fewer copies are made when fewer models qualify. Each copy uses its own quota. With an output_schema whose answer lists findings with a file, function or line, get_results lines up by place the findings the copies share under "agreement" when it is given all of the copies\' job ids together'),
   test: z.array(z.string().min(1).max(500).refine((a) => !a.includes('\0'), 'no null characters')).min(1).max(30).optional().describe('code tasks only: a test command as the program and its arguments, such as ["npm", "install-test"] or ["pytest", "-q"]. The worktree is a fresh copy without installed packages, so for Node.js use ["npm", "install-test"], which installs them first. The program must be a plain program name found on PATH or an existing absolute path, so not "./node_modules/.bin/vitest" or a shell line; for a .cmd program on Windows, arguments may not contain " or %. omnitrix runs it in the job\'s worktree after the worker finishes and reports the result in "verify". It runs the worker\'s code on this computer without a sandbox, with no keys in its environment and its own home folder, so give one only for repositories whose tests the user would run'),
 });
 
@@ -161,6 +162,18 @@ const resultsOut = z.object({
   jobs: z.array(jobOut),
   pending: z.number().describe('jobs still queued or running, or waiting for a check or a test'),
   unknown: z.array(z.string()).describe('ids that match no job'),
+  agreement: z
+    .array(
+      z.object({
+        title: z.string(),
+        copies: z.number(),
+        shared: z.number(),
+        findings: z.array(z.object({ found_by: z.number(), jobs: z.array(z.string()), file: z.string().optional(), function: z.string().optional(), line: z.number().optional(), text: z.string().optional() })),
+        more: z.number().optional(),
+      }),
+    )
+    .optional()
+    .describe("for copies of a task with an output_schema whose answer lists findings (objects with a file, function or line): the findings lined up by place across the copies, the places reported by the most copies first. 'copies' counts the answers compared, one per model; a finding that only one copy reports is more likely a false alarm. Places match, not what the findings say. Shown for a task once all of its copies in this call have finished, so ask for every copy's job id together"),
   next: z.string().optional().describe('what to do now: call get_results again for unfinished jobs, or rate each checked result'),
 });
 
@@ -469,16 +482,24 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       const jobs = [...asked, ...extra];
       const missing = job_ids.filter((id) => !jobs.some((j) => j.id === id));
       const views = jobs.map((j) => jobView(j, !!full, engine));
-      const pending = jobs.filter((j) => j.status === 'queued' || j.status === 'running' || j.check?.status === 'pending' || j.verify?.test?.status === 'running').length;
+      const agree = copyAgreements(jobs, (id) => engine.readOutput(id));
+      const sharedCount = agree.reduce((n, g) => n + g.shared, 0);
+      const agreeNote = agree.length
+        ? `Copies compared in "agreement": more than one copy reported a finding at ${sharedCount} place${sharedCount === 1 ? '' : 's'}. The comparison is by place only, so read what each copy says there, and check a finding that only one copy reports before you act on it.\n\n`
+        : '';
+      const pending =jobs.filter((j) => j.status === 'queued' || j.status === 'running' || j.check?.status === 'pending' || j.verify?.test?.status === 'running').length;
       // A report from another computer: 59 jobs, none rated, so the router had learned nothing from any of them.
       const unrated = jobs.filter((j) => j.status === 'done' && !j.verdict).length;
       const head =
-        (pending ? `${pending} still working; call get_results again for them.\n\n` : '') +
+        (pending
+          ? `${pending} still working; call get_results again for them${jobs.some((j) => j.task.copyGroup && j.task.outputSchema) ? ', together with the finished copies of the same task, so that their findings can be compared' : ''}.\n\n`
+          : '') +
         (unrated ? `When you have checked ${unrated === 1 ? 'this result' : `these ${unrated} results`}, rate ${unrated === 1 ? 'it' : 'each one'} with rate_result; the router learns only from rated jobs.\n\n` : '');
       const miss = missing.length ? `\nunknown job ids: ${missing.join(', ')}` : '';
       const ask = await hooks.dashboardNote?.();
-      const next = ((ask ? ask + ' ' : '') + head).replace(/\s+/g, ' ').trim();
-      return text((ask ? ask + '\n\n' : '') + head + JSON.stringify(views, null, 2) + miss, { jobs: views, pending, unknown: missing, ...(next ? { next } : {}) });
+      const next = ((ask ? ask + ' ' : '') + head + agreeNote).replace(/\s+/g, ' ').trim();
+      const body = JSON.stringify(views, null, 2) + (agree.length ? `\n\n"agreement": ${JSON.stringify(agree, null, 2)}` : '');
+      return text((ask ? ask + '\n\n' : '') + head + agreeNote + body + miss, { jobs: views, pending, unknown: missing, ...(agree.length ? { agreement: agree } : {}), ...(next ? { next } : {}) });
     },
   );
 
