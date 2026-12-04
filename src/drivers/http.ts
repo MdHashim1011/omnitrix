@@ -52,7 +52,7 @@ export function classifyStatus(status: number, body: string): ErrorKind {
     if (/(enforced_spend_limit|reached your api usage limits)/.test(text)) return 'quota';
     // "limit: 0" means the plan includes no allowance for this model at all (Gemini's free tier and Pro
     // models, for example). That is the model's problem, not a sign that the whole account is used up.
-    if (/limit: 0(?![\d.])/.test(text)) return 'model_gone';
+    if (/limit:? 0(?![\d.])/.test(text)) return 'model_gone';
     // OpenRouter's daily allowance of free requests is the key's, shared by all its free models
     if (/free-models-per-day/.test(text)) return 'quota';
     // OpenRouter's "Provider returned error" is the upstream provider of one model, not the key's own limit
@@ -101,6 +101,8 @@ export function retryDelayInBody(body: string): number | undefined {
 }
 
 function retiredModel(text: string): boolean {
+  // OpenAI-style errors always carry "param", set to null when no parameter is at fault
+  text = text.replace(/"param"\s*:\s*null/g, '');
   if (/(parameter|\bparam\b|argument|max_tokens|max_completion_tokens|reasoning_effort|temperature)/.test(text)) return false;
   // NVIDIA lists models that a given key cannot call and answers them with "Function '<id>': Not found for account"
   if (/function '[^']*': not found for account/.test(text)) return true;
@@ -302,7 +304,9 @@ export async function postJson(url: string, headers: Record<string, string>, bod
     if (signal?.aborted) throw new DriverError('cancelled', 'cancelled');
     if (ctrl.signal.aborted) throw new DriverError(`no answer after ${Math.round(timeoutMs / 1000)}s`, 'timeout');
     const msg = err instanceof Error ? (err.cause instanceof Error ? `${err.message}: ${err.cause.message}` : err.message) : String(err);
-    throw new DriverError(`cannot reach ${new URL(url).host}: ${redact(msg)}`, 'network');
+    // a malformed address fails here too, so it must not be parsed again to name the host
+    const host = URL.canParse(url) ? new URL(url).host : 'the provider (the address is not a valid URL)';
+    throw new DriverError(`cannot reach ${host}: ${redact(msg)}`, 'network');
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);

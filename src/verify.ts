@@ -20,6 +20,8 @@ function norm(p: string): string {
 export function outsideFiles(changed: string[], task: TaskSpec, repoRoot: string): string[] | undefined {
   if (!task.files?.length) return undefined;
   const named = task.files.map((f) => norm(path.isAbsolute(f) ? path.relative(repoRoot, f) : f));
+  // "." or the repository's own path names the whole repository
+  if (named.some((n) => n === '' || n === '.')) return [];
   return changed.filter((c) => !named.some((n) => c === n || c.startsWith(`${n}/`)));
 }
 

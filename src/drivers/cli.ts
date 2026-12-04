@@ -435,7 +435,9 @@ export function classifyCliError(text: string): ErrorKind {
   const t = text.toLowerCase();
   // a prompt that is too long is the task's problem, wherever it ran
   if (/(context length|context window|too many tokens|prompt is too long|maximum.{0,20}tokens)/.test(t)) return 'bad_request';
-  // "rate limit exceeded" is a short wait, not a used-up plan, so it is checked first
+  // a 429 that says the quota or credit is gone is a used-up plan, however the status reads
+  if (/(insufficient_quota|exceeded your current quota|check your plan and billing|out of credits)/.test(t)) return 'quota';
+  // "rate limit exceeded" is a short wait, not a used-up plan, so it is checked before the other quota words
   if (/(rate limit|rate-limit|too many requests|\b429\b)/.test(t)) return 'rate_limit';
   // "insufficient permissions" is a login problem, not a used-up plan. A bare "permission denied" or a file
   // called login.ts is not: an agent that could not write a file must not take the account out of the pool.
