@@ -90,14 +90,19 @@ export function runTest(command: string[], cwd: string, timeoutMs: number, signa
       resolve({ ...r, output: text, durationMs: Date.now() - t0 });
     };
     let stopped: string | undefined;
-    const timer = setTimeout(() => {
-      stopped = `stopped after ${Math.round(timeoutMs / 1000)} s`;
+    // A program the test started outside its own process tree can keep the output open after the test is
+    // stopped, and the output would then never close; the result is given a few seconds later regardless.
+    const stop = (why: string) => {
+      stopped = why;
       killTree(child?.pid);
-    }, timeoutMs);
-    const onAbort = () => {
-      stopped = 'cancelled';
-      killTree(child?.pid);
+      setTimeout(() => {
+        child?.stdout?.destroy();
+        child?.stderr?.destroy();
+        finish({ command: shown, status: 'error', output: `${out}\n${why}` });
+      }, 5000).unref();
     };
+    const timer = setTimeout(() => stop(`stopped after ${Math.round(timeoutMs / 1000)} s`), timeoutMs);
+    const onAbort = () => stop('cancelled');
     let child: ReturnType<typeof spawn> | undefined;
     try {
       child = spawn(start.file, start.args, { cwd, env: testEnv(home, start.env), windowsVerbatimArguments: start.verbatim, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });

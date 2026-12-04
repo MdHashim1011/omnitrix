@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Engine } from '../src/engine.js';
 import { makeModel } from '../src/models.js';
 import { files, writeJson } from '../src/store.js';
-import { verifySummary } from '../src/verify.js';
+import { runTest, verifySummary } from '../src/verify.js';
 import { account, tempHome, writeConfig } from './helpers.js';
 
 const cleanups: (() => unknown)[] = [];
@@ -263,4 +263,26 @@ describe('the check omnitrix makes of a code job', () => {
     // the folder name reached cmd.exe as text, so "%TEMP%" stayed as it is
     expect(r.output).toContain('omnitrix %TEMP% ');
   });
+});
+
+describe('a test that leaves a program running', () => {
+  it('reports the time limit even when a program it started keeps its output open', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-test-left-'));
+    const pidFile = path.join(dir, 'pid');
+    // the test starts a program of its own that keeps the output pipe, and exits before it
+    const script = path.join(dir, 'left.js');
+    fs.writeFileSync(script, `const { spawn } = require('child_process'); const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] }); require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); c.unref();`);
+    cleanups.push(() => {
+      try {
+        process.kill(Number(fs.readFileSync(pidFile, 'utf8')));
+      } catch {
+        // already gone
+      }
+    });
+    const started = Date.now();
+    const r = await runTest([process.execPath, script], dir, 2000);
+    expect(r.status).toBe('error');
+    expect(r.output).toContain('stopped after 2 s');
+    expect(Date.now() - started).toBeLessThan(20_000);
+  }, 60_000);
 });
