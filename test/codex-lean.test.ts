@@ -54,13 +54,14 @@ describe('the features Codex lists', () => {
 });
 
 describe('a Codex job', () => {
-  function fakeCodex(featureExit = 0): string {
+  function fakeCodex(featureExit: number | 'hang' = 0): string {
     const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-codex-lean-'));
     const script = path.join(bin, 'fake-codex.js');
     const log = path.join(bin, 'args.log');
     fs.writeFileSync(script, `const fs=require('fs');const args=process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(args)+'\\n');
-if(args[0]==='features'){fs.writeFileSync(${JSON.stringify(log)}+'.cwd',process.cwd());process.stdout.write(${JSON.stringify(LIST)});process.exit(${featureExit});}
+if(args[0]==='features'&&${JSON.stringify(featureExit)}==='hang'){fs.writeFileSync(${JSON.stringify(log)}+'.pid',String(process.pid));setInterval(()=>{},1000);return;}
+if(args[0]==='features'){fs.writeFileSync(${JSON.stringify(log)}+'.cwd',process.cwd());process.stdout.write(${JSON.stringify(LIST)});process.exit(${featureExit === 'hang' ? 0 : featureExit});}
 process.stdin.resume();process.stdin.on('end',()=>{
   fs.writeFileSync(args[args.indexOf('-o')+1],'fine');
   console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:1,output_tokens:1}}));
@@ -109,5 +110,15 @@ process.stdin.resume();process.stdin.on('end',()=>{
     const broken = fakeCodex(1);
     await one();
     expect(runs(broken)[0]!.join(' ')).not.toContain('features.');
+  }, 60_000);
+
+  // On Windows the probe is stopped with taskkill /T; elsewhere it must lead its own process group to be stopped.
+  it.skipIf(process.platform === 'win32')('stops a feature list that never ends, and still runs the job', async () => {
+    const log = fakeCodex('hang');
+    await one();
+    expect(runs(log)[0]!.join(' ')).not.toContain('features.');
+    const pid = Number(fs.readFileSync(`${log}.pid`, 'utf8'));
+    await new Promise((r) => setTimeout(r, 500));
+    expect(() => process.kill(pid, 0)).toThrow();
   }, 60_000);
 });

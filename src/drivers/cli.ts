@@ -563,7 +563,8 @@ function codexFeatures(resolved: Resolved, env: Record<string, string>): Promise
       let child: ReturnType<typeof spawn>;
       try {
         // from the temp folder: the current one may be a repository, and Windows looks for programs there first
-        child = spawn(start.file, start.args, { cwd: os.tmpdir(), env: { ...env, ...start.env } as NodeJS.ProcessEnv, windowsVerbatimArguments: start.verbatim, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+        // its own process group elsewhere than Windows, so that killTree, which stops the group, can stop it
+        child = spawn(start.file, start.args, { cwd: os.tmpdir(), env: { ...env, ...start.env } as NodeJS.ProcessEnv, windowsVerbatimArguments: start.verbatim, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'ignore'] });
       } catch {
         return done(new Set());
       }
