@@ -269,4 +269,36 @@ describe('environment of agent CLIs, after review', () => {
     expect(env.HTTPS_PROXY).toBeUndefined();
     expect(env.PLAIN_URL).toBe('https://example.com/x');
   });
+
+  it('drops settings whose value carries a password as a named field', () => {
+    const env = childEnv({
+      PATH: '/bin',
+      ACME_DB_URL: 'postgres://h/db?user=u&password=pw',
+      ConnectionStrings__Main: 'Server=h;Database=d;User Id=u;Password=pw;',
+      MYSQL_DSN: 'h;Uid=u;Pwd=pw',
+      SEARCH_PAGE: 'https://example.com/search?q=password+reset',
+      NOTE: 'the password field is required',
+    }, {});
+    expect(env.ACME_DB_URL).toBeUndefined();
+    expect(env.ConnectionStrings__Main).toBeUndefined();
+    expect(env.MYSQL_DSN).toBeUndefined();
+    expect(env.SEARCH_PAGE).toBe('https://example.com/search?q=password+reset');
+    expect(env.NOTE).toBe('the password field is required');
+  });
+
+  it('drops the other common ways a value carries a password, after review', () => {
+    const secret = {
+      REDIS_CONNECTION: 'cache.example:6379,password=pw,ssl=True',
+      AZURE_STORAGE: 'DefaultEndpointsProtocol=https;AccountName=demo;AccountKey=ZXhhbXBsZQ==;EndpointSuffix=core.windows.net',
+      RESOURCE_URL: 'https://api.example/resource?access_token=abc',
+      SPRING_APPLICATION_JSON: '{"spring":{"datasource":{"password":"pw"}}}',
+      JAVA_TOOL_OPTIONS: '-Djavax.net.ssl.keyStorePassword=pw',
+      DB_CONNECTION: 'Server=db;Integrated Security=true;Password=;',
+    };
+    const plain = { NODE_OPTIONS: '--max-old-space-size=4096', PSModulePath: 'C:\\Program Files\\WindowsPowerShell\\Modules', PATH: 'C:\\Tools\\Acme Token=Public\\bin;C:\\Windows' };
+    const env = childEnv({ ...secret, ...plain }, {}, new Set());
+    for (const k of Object.keys(secret)) expect(env[k], k).toBeUndefined();
+    // PATH is needed to start anything and never holds a password, so its value is not read
+    expect(env).toMatchObject(plain);
+  });
 });

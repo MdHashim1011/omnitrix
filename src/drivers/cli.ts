@@ -386,6 +386,9 @@ export function profileEnv(tool: CliTool, dir: string): Record<string, string> {
 
 // Names that hold a secret: an agent CLI runs what a prompt tells it to, so it must never see them.
 const SECRET_NAME = /(KEY|TOKEN|SECRET|PASSW|CREDENTIAL|_AUTH|AUTH_|COOKIE|SESSION_ID)/i;
+// A value that sets a password field, as a connection string (Password=pw; or ,password=pw), an address
+// (?access_token=x), a Java option (-Dx.keyStorePassword=pw) or JSON ("password": "pw") does.
+const SECRET_FIELD = /(?:^|[;?&,\s"'{])[\w.-]*?(?:password|passwd|pwd|secret|token|api_?key|access_?key|account_?key)["']?\s*[=:]/i;
 // Settings that would point a CLI at the parent's provider or session instead of the account's own login.
 // Qwen Code reads QWEN_HOME (and QWEN_RUNTIME_DIR, which follows it) before the home folder its profile sets.
 const PARENT_SETTING = /^(.*_BASE_URL|CLAUDECODE|CLAUDE_CODE_.*|GOOGLE_GENAI_USE_VERTEXAI|GOOGLE_CLOUD_PROJECT|GOOGLE_CLOUD_LOCATION|CODEX_HOME|GEMINI_CLI_.*|QWEN_HOME|QWEN_RUNTIME_DIR)$/i;
@@ -413,9 +416,10 @@ export function keyVariables(): Set<string> {
 export function childEnv(parent: Record<string, string | undefined>, toolEnv: Record<string, string | undefined>, keyNames: Set<string> = keyVariables()): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(parent)) {
-    // a database address or proxy setting can carry a password inside it, such as postgres://user:pw@host
+    // a database address or proxy setting can carry a password inside it, such as postgres://user:pw@host,
+    // a connection string with Password=pw; or an address with ?password=pw
     // git's own location variables would point the worker's git at another repository
-    if (v === undefined || SECRET_NAME.test(k) || PARENT_SETTING.test(k) || GIT_LOCATION.test(k) || keyNames.has(k.toUpperCase()) || /:\/\/[^/\s:@]*:[^/\s@]+@/.test(v)) continue;
+    if (v === undefined || SECRET_NAME.test(k) || PARENT_SETTING.test(k) || GIT_LOCATION.test(k) || keyNames.has(k.toUpperCase()) || /:\/\/[^/\s:@]*:[^/\s@]+@/.test(v) || (SECRET_FIELD.test(v) && k.toUpperCase() !== 'PATH')) continue;
     env[k] = v;
   }
   for (const [k, v] of Object.entries(toolEnv)) if (v !== undefined) env[k] = v;
