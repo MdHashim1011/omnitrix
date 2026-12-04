@@ -320,6 +320,28 @@ describe('check lifecycle', () => {
     expect(engine.getJob(job!.id)).toMatchObject({ verdict: 'rejected', verdictNote: 'untimed' });
   });
 
+  it('keeps a newer rating from another process when it saves a finished job in the background', async () => {
+    const worker = await mockProvider(() => ({ json: chatReply('answer') }));
+    closers.push(worker.close);
+    writeConfig([account({ id: 'worker', baseUrl: worker.url, local: true })]);
+    const engine = new Engine();
+    const [job] = engine.dispatch([task()]);
+    await engine.wait([job!.id], 10);
+    engine.verdict(job!.id, true, 'mine');
+    // the copy this process holds, as a test result or a retried save would hold it
+    const held = (engine as unknown as { jobs: Map<string, Job> }).jobs.get(job!.id)!;
+    const disk = readJson<Job | null>(jobFile(job!.id), null)!;
+    writeJson(jobFile(job!.id), { ...disk, verdict: 'rejected', verdictNote: 'theirs', verdictAt: disk.verdictAt! + 1000 });
+    held.updatedAt = Date.now();
+    (engine as unknown as { saveJob(j: Job): void }).saveJob(held);
+    expect(readJson<Job | null>(jobFile(job!.id), null)).toMatchObject({ verdict: 'rejected', verdictNote: 'theirs', verdictAt: disk.verdictAt! + 1000 });
+    // a rating given here after that is still saved, without waiting for the lock it holds itself
+    const started = Date.now();
+    engine.verdict(job!.id, true, 'after it');
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(readJson<Job | null>(jobFile(job!.id), null)).toMatchObject({ verdict: 'accepted', verdictNote: 'after it' });
+  });
+
   it('moves the routing count when it changes a rating that another process changed first', async () => {
     const worker = await mockProvider(() => ({ json: chatReply('answer') }));
     closers.push(worker.close);

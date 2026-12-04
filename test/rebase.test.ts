@@ -161,7 +161,8 @@ describe('a job whose repository moved on', () => {
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
     saved.worktree.path = moved;
     saved.check = { status: 'pass', job_id: 'jcheck0001', by: 'x/y' };
-    saved.rebased.at = Date.now() + 1;
+    // stamped by a clock that runs ahead, or before this clock went back: the new rebase must still count as newer
+    saved.rebased.at = Date.now() + 60_000;
     fs.writeFileSync(file, JSON.stringify(saved));
     r.commit('README.md', 'v3');
     expect((await new Engine().rebase(job.id)).status).toBe('rebased');

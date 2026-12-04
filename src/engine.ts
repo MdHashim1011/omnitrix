@@ -193,6 +193,8 @@ export class Engine {
   private ledger = new LedgerTail();
   private listeners = new Set<() => void>();
   private unsaved = new Set<string>();
+  /** ids of the jobs whose file lock this process holds, so a save inside it does not wait for itself */
+  private lockedJobs = new Set<string>();
   /** tests that run after a code job, so cancel_job can stop them */
   private testControllers = new Map<string, AbortController>();
   private compactedAt = Date.now();
@@ -728,7 +730,8 @@ export class Engine {
     const latest = disk && disk.id === job.id ? disk : job;
     latest.verify = verify;
     latest.worktree = { ...job.worktree, path: out.path, diffStat: out.diffStat, gitDir: out.gitDir };
-    latest.rebased = { at: Date.now(), onto: out.onto };
+    // later than the rebase it replaces even if the clock went back, because saving keeps the newer rebase
+    latest.rebased = { at: Math.max(Date.now(), (latest.rebased?.at ?? 0) + 1), onto: out.onto };
     // a check looked at the code before the rebase
     delete latest.check;
     latest.updatedAt = Date.now();
@@ -863,7 +866,7 @@ export class Engine {
     const model = job.modelKey ?? job.model;
     // One process at a time reads, changes and saves a job's verdict, so two processes that rate it at once
     // see each other's verdict: each counts only its own change, and each new verdict is later than the last.
-    withLock(path.join(files.jobs(), `${job.id}.json`), () => {
+    this.withJobLock(job.id, () => {
       this.mergeDisk(job);
       const before = job.verdict === undefined ? undefined : job.verdict === 'accepted';
       job.verdict = accepted ? 'accepted' : 'rejected';
@@ -946,9 +949,19 @@ export class Engine {
 
   // A save that still fails after writeJson's retries must not crash the server or turn a finished job into
   // a failed one. The in-memory state stays correct, and tick() saves it again until it sticks.
+  // Only a finished job can be rated, so only its save reads the copy on disk first, under the lock that
+  // verdict() holds, to keep a rating another process gave since this copy was read.
   private saveJob(job: Job): void {
+    const file = path.join(files.jobs(), `${job.id}.json`);
     try {
-      writeJson(path.join(files.jobs(), `${job.id}.json`), job);
+      if (job.status === 'done') {
+        this.withJobLock(job.id, () => {
+          this.mergeDisk(job);
+          writeJson(file, job);
+        });
+      } else {
+        writeJson(file, job);
+      }
       this.unsaved.delete(job.id);
     } catch (err) {
       if (!this.unsaved.has(job.id)) process.stderr.write(`omnitrix: could not save job ${job.id}, will retry: ${err instanceof Error ? err.message : err}\n`);
@@ -1041,6 +1054,18 @@ export class Engine {
     else if (check ? !ownerAlive(check.owner, check.pid) : !ownerAlive(job.owner, job.pid) || job.check.jobId) {
       this.setCheck(job, { status: 'unavailable', jobId: job.check.jobId, note: 'the check was interrupted' });
     }
+  }
+
+  private withJobLock(id: string, fn: () => void): void {
+    if (this.lockedJobs.has(id)) return fn();
+    withLock(path.join(files.jobs(), `${id}.json`), () => {
+      this.lockedJobs.add(id);
+      try {
+        fn();
+      } finally {
+        this.lockedJobs.delete(id);
+      }
+    });
   }
 
   /** Takes Claude's verdict and a retry that another process saved for this job, which this copy may lack. */
