@@ -246,9 +246,10 @@ let cache: { key: string; checkedAt: number; state: TeamState } | undefined;
 // a team file on a network share is looked at no more than this often, so a slow share cannot stall routing
 const RECHECK_MS = 5_000;
 
-function copy(state: TeamState): TeamState {
+function copy(state: TeamState, membership: TeamMembership): TeamState {
   // callers change accounts (a test points one at a mock, dropModel trims models); the cached copy must not change
-  return { ...state, accounts: structuredClone(state.accounts) };
+  // the cache is keyed by file and contents, so the same file joined under another name must answer with that name
+  return { ...state, membership, accounts: structuredClone(state.accounts) };
 }
 
 /**
@@ -259,7 +260,7 @@ function copy(state: TeamState): TeamState {
 export function loadTeam(membership: TeamMembership): TeamState {
   const now = Date.now();
   const same = cache && cache.key.startsWith(`${membership.file}|${membership.sha256}|`);
-  if (same && now - cache!.checkedAt < RECHECK_MS) return copy(cache!.state);
+  if (same && now - cache!.checkedAt < RECHECK_MS) return copy(cache!.state, membership);
   let stat: fs.Stats;
   try {
     stat = fs.statSync(membership.file);
@@ -270,7 +271,7 @@ export function loadTeam(membership: TeamMembership): TeamState {
   const key = `${membership.file}|${membership.sha256}|${stat.size}|${stat.mtimeMs}`;
   if (cache?.key === key) {
     cache.checkedAt = now;
-    return copy(cache.state);
+    return copy(cache.state, membership);
   }
   let text: string;
   try {
@@ -290,7 +291,7 @@ export function loadTeam(membership: TeamMembership): TeamState {
     }
   }
   cache = { key, checkedAt: now, state };
-  return copy(state);
+  return copy(state, membership);
 }
 
 const usd = (v: number) => `$${v.toFixed(2)}`;

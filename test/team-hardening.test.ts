@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Engine } from '../src/engine.js';
 import { loadConfig, saveConfig } from '../src/store.js';
-import { budgetBlocks, fingerprint, parseTeam, readShared } from '../src/team.js';
+import { budgetBlocks, fingerprint, loadTeam, parseTeam, readShared } from '../src/team.js';
 import { recordUsage } from '../src/usage.js';
 import { account, chatReply, mockProvider, tempHome, writeConfig } from './helpers.js';
 
@@ -102,6 +102,18 @@ describe('shared folder hardening', () => {
     fs.appendFileSync(file, good('busy@acme.com', { costUsd: 7 }) + '\n');
     const records = readShared(dir, now - 86_400_000);
     expect(records.map((r) => r.costUsd)).toEqual([7]);
+  });
+});
+
+describe('team membership', () => {
+  it('answers with the membership asked for, even when the same file was loaded for another user', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-team-'));
+    const file = path.join(dir, 'omnitrix.team.json');
+    const text = JSON.stringify(base);
+    fs.writeFileSync(file, text);
+    const sha256 = fingerprint(text);
+    expect(loadTeam({ file, user: 'alice@acme.com', sha256 }).membership.user).toBe('alice@acme.com');
+    expect(loadTeam({ file, user: 'bob@acme.com', sha256 }).membership.user).toBe('bob@acme.com');
   });
 });
 
