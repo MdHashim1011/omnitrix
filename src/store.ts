@@ -299,10 +299,32 @@ export function findAccount(cfg: Config, id: string): Account | undefined {
 
 type Secrets = Record<string, string>;
 
+/**
+ * The saved keys, in an object without a prototype, so an account id such as "constructor" or "__proto__"
+ * is an ordinary entry. A missing file is empty; a file that exists but cannot be read or parsed is an
+ * error, because writing over it would erase every key in it.
+ */
+function readSecrets(): Secrets {
+  let text: string;
+  try {
+    text = fs.readFileSync(files.secrets(), 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return Object.create(null) as Secrets;
+    throw new Error(`the secrets file ${files.secrets()} cannot be read (${(err as NodeJS.ErrnoException).code ?? 'error'}); it was left as it is`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error(`the secrets file ${files.secrets()} is not valid JSON; fix it or move it away, then add the keys again`);
+  }
+  return Object.assign(Object.create(null) as Secrets, parsed);
+}
+
 export function setSecret(accountId: string, value: string): void {
   ensureHome();
   withLock(files.secrets(), () => {
-    const all = readJson<Secrets>(files.secrets(), {});
+    const all = readSecrets();
     all[accountId] = value;
     writeJson(files.secrets(), all, 0o600);
   });
@@ -310,8 +332,8 @@ export function setSecret(accountId: string, value: string): void {
 
 export function deleteSecret(accountId: string): void {
   withLock(files.secrets(), () => {
-    const all = readJson<Secrets>(files.secrets(), {});
-    if (accountId in all) {
+    const all = readSecrets();
+    if (Object.hasOwn(all, accountId)) {
       delete all[accountId];
       writeJson(files.secrets(), all, 0o600);
     }
@@ -323,7 +345,16 @@ export function resolveKey(account: Account): string | undefined {
   const ref = account.apiKey;
   if (!ref) return undefined;
   if (ref.startsWith('env:')) return known(process.env[ref.slice(4)] || undefined);
-  if (ref === 'secret') return known(readJson<Secrets>(files.secrets(), {})[account.id]);
+  if (ref === 'secret') {
+    let all: Secrets;
+    try {
+      all = readSecrets();
+    } catch {
+      return undefined;
+    }
+    const key = all[account.id];
+    return known(typeof key === 'string' ? key : undefined);
+  }
   return undefined;
 }
 
@@ -380,5 +411,7 @@ export function redact(text: string): string {
     .replace(/\bfw_[A-Za-z0-9]{16,}/g, 'fw_***')
     .replace(/\b(sk|pk|rk|gsk|xai|nvapi|hf)[-_][A-Za-z0-9_\-]{12,}/g, '$1-***')
     .replace(/(Bearer\s+)[A-Za-z0-9._\-]{12,}/gi, '$1***')
+    // Basic carries the user name and password, only encoded
+    .replace(/(Basic\s+)[A-Za-z0-9+/]{8,}={0,2}/gi, '$1***')
     .replace(/("?(api[_-]?key|authorization|x-api-key|token)"?\s*[:=]\s*"?)[^"\s,}]{8,}/gi, '$1***');
 }

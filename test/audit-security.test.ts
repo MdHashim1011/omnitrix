@@ -302,3 +302,29 @@ describe('environment of agent CLIs, after review', () => {
     expect(env).toMatchObject(plain);
   });
 });
+
+describe('the secrets file, after review', () => {
+  it('is never replaced when it exists but cannot be read', async () => {
+    const { setSecret } = await import('../src/store.js');
+    setSecret('a', 'key-aaaaaaaaaaaaaaaa');
+    fs.writeFileSync(files.secrets(), '{"a": "key-aaaaaaaaaaaaaaaa", ');
+    expect(() => setSecret('b', 'key-bbbbbbbbbbbbbbbb')).toThrow(/secrets/);
+    expect(fs.readFileSync(files.secrets(), 'utf8')).toContain('key-aaaaaaaaaaaaaaaa');
+    // a file that cannot be read at all, here because a folder took its name, is refused the same way
+    fs.rmSync(files.secrets());
+    fs.mkdirSync(files.secrets());
+    expect(() => setSecret('b', 'key-bbbbbbbbbbbbbbbb')).toThrow(/cannot be read/);
+  });
+
+  it('keeps a key for an account named like a built-in property', async () => {
+    const { resolveKey, setSecret } = await import('../src/store.js');
+    expect(resolveKey({ id: 'constructor', apiKey: 'secret' } as any)).toBeUndefined();
+    setSecret('__proto__', 'key-pppppppppppppppp');
+    expect(resolveKey({ id: '__proto__', apiKey: 'secret' } as any)).toBe('key-pppppppppppppppp');
+  });
+
+  it('hides Basic authorization', async () => {
+    const { redact } = await import('../src/store.js');
+    expect(redact('Authorization: Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==')).not.toContain('QWxhZGRpbjpvcGVuIHNlc2FtZQ');
+  });
+});
