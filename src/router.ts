@@ -112,6 +112,14 @@ export function subscriptionClaude(account: Pick<Account, 'provider' | 'driver' 
   return account.provider === 'claude-code' && account.driver === 'cli' && !account.baseUrl;
 }
 
+/**
+ * Priority only orders accounts whose scores tie. Team accounts start at 1000, and a plain multiple of the
+ * number took 0.1 off their score, enough to send work to a clearly weaker model of the developer's own.
+ */
+function tieBreak(priority: number): number {
+  return priority * 1e-9;
+}
+
 /** No price is known. Prices are only set by hand, so this does not prove the model is free. */
 function unpriced(model: ModelInfo): boolean {
   return !model.inputPrice && !model.outputPrice;
@@ -293,14 +301,14 @@ export function route(task: TaskSpec, ctx: RouteContext): { candidates: Candidat
         why.push(known ? `typical ${(typical / 1000).toFixed(typical < 10_000 ? 1 : 0).replace(/\.0$/, '')} s` : 'speed not measured yet');
       }
 
-      const rank = score - account.priority * 0.0001;
+      const rank = score - tieBreak(account.priority);
       if (busy) { score *= 0.5; why.push('busy, will queue'); }
 
       const pinIndex = pins.findIndex((p) => p === account.id || p === `${account.id}/${model.id}`);
       if (pinIndex >= 0) { score += 10 - pinIndex; why.push('pinned'); }
 
       // tiny tie-breaker so the order is stable
-      score -= account.priority * 0.0001;
+      score -= tieBreak(account.priority);
       let ranked = pinIndex >= 0 ? rank + 10 - pinIndex : rank;
       // named with "use" or the claude route, it is what the task asked for; otherwise it goes after every other account
       // a route of the user's own may take the name "claude"; naming it still asks for this account

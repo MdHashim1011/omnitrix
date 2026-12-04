@@ -45,6 +45,17 @@ describe('router', () => {
     expect(route(task({ privacy: 'private' }), ctx([free, paid], {}, { protectPrivate: false })).candidates).toHaveLength(2);
   });
 
+  it('uses priority only to break ties, so a team account with a high number still wins on strength', () => {
+    const strong = makeModel('strong', { skills: { coding: 9, reasoning: 9, writing: 9, speed: 9, longContext: 9, vision: 0 } });
+    const weaker = makeModel('weaker', { skills: { coding: 8, reasoning: 8, writing: 8, speed: 8, longContext: 8, vision: 0 } });
+    const team = account({ id: 'team', priority: 1000, team: true, models: [strong] });
+    const mine = account({ id: 'mine', priority: 0, models: [weaker] });
+    expect(route(task(), ctx([mine, team])).candidates[0]!.accountId).toBe('team');
+    // equal strength: the lower number goes first
+    const twin = account({ id: 'twin', priority: 1000, models: [makeModel('weaker', { skills: weaker.skills })] });
+    expect(route(task(), ctx([twin, mine])).candidates[0]!.accountId).toBe('mine');
+  });
+
   it('sends secret work only to local models', () => {
     const local = account({ id: 'local', local: true });
     const cloud = account({ id: 'cloud' });
