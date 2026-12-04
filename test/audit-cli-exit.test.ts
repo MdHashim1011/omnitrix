@@ -16,12 +16,12 @@ afterEach(() => {
 });
 
 /** A fake codex that writes a full answer and then exits with `code`. */
-function fakeCodex(code: number): void {
+function fakeCodex(code: number, body = "fs.writeFileSync(args[args.indexOf('-o')+1],'half an answer');"): void {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-codex-exit-'));
   const script = path.join(bin, 'fake-codex.js');
   fs.writeFileSync(script, `const fs=require('fs');const args=process.argv.slice(2);
 process.stdin.resume();process.stdin.on('end',()=>{
-  fs.writeFileSync(args[args.indexOf('-o')+1],'half an answer');
+  ${body}
   console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:1,output_tokens:1}}));
   process.exit(${code});
 });`);
@@ -36,6 +36,13 @@ process.stdin.resume();process.stdin.on('end',()=>{
 }
 
 describe('an agent CLI that crashes', () => {
+  it('keeps the end of a long error output, where the reason is', async () => {
+    // a long run of progress lines first, then the one line that says why it stopped
+    fakeCodex(1, "process.stderr.write('working on it\\n'.repeat(20000));process.stderr.write('Error: You have hit your usage limit\\n');");
+    const err = await runCli({ account: acc(), model: 'default', prompt: 'p', timeoutMs: 20_000 }, false).catch((e: unknown) => e);
+    expect(err).toMatchObject({ kind: 'quota' });
+  }, 30_000);
+
   const acc = () => account({ id: 'cx', provider: 'codex', driver: 'cli', models: [makeModel('default')], profileDir: path.join(home, 'profiles', 'cx') });
 
   it('fails even when it wrote an answer first, because the answer may be cut off', async () => {

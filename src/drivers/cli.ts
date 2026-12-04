@@ -679,7 +679,9 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
       if (stdout.length > 2 * MAX_OUTPUT) stdout = stdout.slice(-MAX_OUTPUT);
     });
     child.stderr.on('data', (d: string) => {
-      if (stderr.length < 200_000) stderr += d;
+      // the reason a tool stopped comes last, after any progress lines, so the end is kept
+      stderr += d;
+      if (stderr.length > 400_000) stderr = stderr.slice(-200_000);
     });
     child.on('error', (err) => finish(() => reject(new DriverError(`cannot start ${tool.command}: ${err.message}`, 'network'))));
     child.on('close', (code) => {
