@@ -315,8 +315,8 @@ export function summarize(account: Account, records: UsageRecord[], health: Acco
 
   let percentUsed: number | undefined;
   for (const w of windows) {
-    // Rounding up would mark an account with 0.5% left as exhausted and stop routing to it.
-    const p = Math.min(100, w.unit === 'percent' ? Math.floor(w.used) : Math.round((w.used / w.limit) * 100));
+    // Rounding up would mark an account with 0.5% left (199 of 200 requests) as exhausted and stop routing to it.
+    const p = Math.min(100, Math.floor(w.unit === 'percent' ? w.used : (w.used / w.limit) * 100));
     percentUsed = Math.max(percentUsed ?? 0, p);
   }
 

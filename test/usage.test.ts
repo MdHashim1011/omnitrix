@@ -40,6 +40,18 @@ describe('usage ledger', () => {
     expect(stale.source).toBe('untracked');
   });
 
+  it('keeps routing to an account that still has a request left in a counted window', () => {
+    const now = Date.now();
+    const acc = account({ id: 'a', limits: { requestsPerDay: 200 } });
+    const records = Array.from({ length: 199 }, (_, i) => ({ ts: now - i * 1000, accountId: 'a', model: 'm', inputTokens: 1, outputTokens: 1, ok: true, latencyMs: 5 }));
+    const s = summarize(acc, records, undefined, now);
+    expect(s.windows[0]!.remaining).toBe(1);
+    expect(s.percentUsed).toBe(99);
+    expect(headroom(s)).toBeGreaterThan(0);
+    const full = summarize(acc, [...records, { ...records[0]!, ts: now }], undefined, now);
+    expect(headroom(full)).toBe(0);
+  });
+
   it('skips broken lines in the ledger', async () => {
     const fs = await import('node:fs');
     const { files } = await import('../src/store.js');
