@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createScratch, createWorktree, discardWorktree, finishWorktree, rebaseBranch, removeScratch } from '../src/worktree.js';
+import { childEnv } from '../src/drivers/cli.js';
 import { tempHome } from './helpers.js';
 
 beforeEach(() => {
@@ -24,6 +25,30 @@ function repoWithHook(): { dir: string; marker: string } {
   fs.chmodSync(hook, 0o755);
   return { dir, marker };
 }
+
+describe("git's location variables, which git sets for its hooks", () => {
+  it('do not send omnitrix or its workers to another repository', () => {
+    const a = repoWithHook().dir;
+    const b = repoWithHook().dir;
+    const saved = { GIT_DIR: process.env.GIT_DIR, GIT_INDEX_FILE: process.env.GIT_INDEX_FILE };
+    process.env.GIT_DIR = path.join(a, '.git');
+    process.env.GIT_INDEX_FILE = path.join(a, '.git', 'index');
+    try {
+      const job = createWorktree(b, 'jgitdir1');
+      const branches = (dir: string) => spawnSync('git', ['--git-dir', path.join(dir, '.git'), 'branch', '--list', 'omnitrix/*'], { encoding: 'utf8', env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot } }).stdout;
+      expect(branches(b)).toContain('omnitrix/jgitdir1');
+      expect(branches(a)).not.toContain('omnitrix/jgitdir1');
+      discardWorktree(job.root, job.path, job.branch);
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+    const env = childEnv({ PATH: '/bin', GIT_DIR: '/x/.git', git_work_tree: '/x', GIT_CONFIG_PARAMETERS: "'core.hookspath'='/x'", GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_TERMINAL_PROMPT: '0' }, {}, new Set());
+    expect(env).toEqual({ PATH: '/bin', GIT_TERMINAL_PROMPT: '0' });
+  }, 60_000);
+});
 
 describe('the repository hooks', () => {
   it('do not run when omnitrix makes a checkout for a job or a read-only copy', () => {

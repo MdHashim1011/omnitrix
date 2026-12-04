@@ -118,12 +118,22 @@ export function gitProgram(): string | undefined {
   return undefined;
 }
 
+/**
+ * Variables that tell git which repository, index or settings to use. Git sets them for its hooks, so an
+ * omnitrix started from a hook would otherwise run every git command against that hook's repository.
+ */
+export const GIT_LOCATION = /^GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|COMMON_DIR|NAMESPACE|PREFIX|CONFIG_PARAMETERS|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+)$/i;
+
+function withoutGitLocation(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !GIT_LOCATION.test(k)));
+}
+
 /** spawnSync for git. Without a trusted git it fails the way a missing program does, instead of searching. */
 export function gitSync(args: string[], options: SpawnSyncOptionsWithStringEncoding): SpawnSyncReturns<string>;
 export function gitSync(args: string[], options?: SpawnSyncOptions): SpawnSyncReturns<string | Buffer>;
 export function gitSync(args: string[], options: SpawnSyncOptions = {}): SpawnSyncReturns<string | Buffer> {
   const git = gitProgram();
-  if (git) return spawnSync(git, args, options);
+  if (git) return spawnSync(git, args, { ...options, env: withoutGitLocation(options.env ?? process.env) });
   const message = 'git was not found in any trusted PATH folder';
   const text = !!options.encoding && options.encoding !== 'buffer';
   const stdout = text ? '' : Buffer.alloc(0);

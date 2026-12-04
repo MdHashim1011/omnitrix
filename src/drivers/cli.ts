@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getProvider } from '../providers.js';
-import { cmdProgram, pathMatches, systemProgram } from '../programs.js';
+import { cmdProgram, GIT_LOCATION, pathMatches, systemProgram } from '../programs.js';
 import { files, loadConfig, redact, resolveKey } from '../store.js';
 import { loadTeam } from '../team.js';
 import { DriverError, type Account, type DriverRequest, type DriverResult, type Effort, type ErrorKind } from '../types.js';
@@ -414,7 +414,8 @@ export function childEnv(parent: Record<string, string | undefined>, toolEnv: Re
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(parent)) {
     // a database address or proxy setting can carry a password inside it, such as postgres://user:pw@host
-    if (v === undefined || SECRET_NAME.test(k) || PARENT_SETTING.test(k) || keyNames.has(k.toUpperCase()) || /:\/\/[^/\s:@]*:[^/\s@]+@/.test(v)) continue;
+    // git's own location variables would point the worker's git at another repository
+    if (v === undefined || SECRET_NAME.test(k) || PARENT_SETTING.test(k) || GIT_LOCATION.test(k) || keyNames.has(k.toUpperCase()) || /:\/\/[^/\s:@]*:[^/\s@]+@/.test(v)) continue;
     env[k] = v;
   }
   for (const [k, v] of Object.entries(toolEnv)) if (v !== undefined) env[k] = v;
