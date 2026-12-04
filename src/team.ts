@@ -391,6 +391,18 @@ export function shareRecord(auditDir: string, user: string, rec: UsageRecord): v
   }
 }
 
+/** The last `bytes` bytes of a file. The line cut at the start fails to parse and is skipped like any damaged line. */
+function lastBytes(file: string, bytes: number): string {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(bytes);
+    const n = fs.readSync(fd, buf, 0, bytes, Math.max(0, fs.fstatSync(fd).size - bytes));
+    return buf.subarray(0, n).toString('utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 const int = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0;
 
 /** A record from the shared folder that is well formed and belongs to the file it was found in. */
@@ -424,8 +436,10 @@ export function readShared(auditDir: string, from = 0): UsageRecord[] {
     let raw = '';
     try {
       const st = fs.lstatSync(file);
-      if (!st.isFile() || st.size > MAX_SHARED_BYTES || st.mtimeMs < from) continue;
-      raw = fs.readFileSync(file, 'utf8');
+      if (!st.isFile() || st.mtimeMs < from) continue;
+      // Records are appended in time order, so a log past the cap is read from its end: skipping it whole
+      // would drop that person's current spending from every account limit.
+      raw = st.size > MAX_SHARED_BYTES ? lastBytes(file, MAX_SHARED_BYTES) : fs.readFileSync(file, 'utf8');
     } catch {
       continue;
     }

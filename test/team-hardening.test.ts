@@ -93,6 +93,16 @@ describe('shared folder hardening', () => {
     fs.writeFileSync(path.join(dir, 'ok@acme.com.jsonl'), good('ok@acme.com') + '\n');
     expect(readShared(dir).map((r) => r.user)).toEqual(['ok@acme.com']);
   });
+
+  it('still counts the latest records of a log that has grown past the size cap', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-audit-'));
+    const file = path.join(dir, 'busy@acme.com.jsonl');
+    const old = good('busy@acme.com', { ts: now - 40 * 86_400_000 }) + '\n';
+    fs.writeFileSync(file, old.repeat(Math.ceil((10.5 * 1024 * 1024) / old.length)));
+    fs.appendFileSync(file, good('busy@acme.com', { costUsd: 7 }) + '\n');
+    const records = readShared(dir, now - 86_400_000);
+    expect(records.map((r) => r.costUsd)).toEqual([7]);
+  });
 });
 
 describe('budgets in practice', () => {
