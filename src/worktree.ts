@@ -23,7 +23,7 @@ export function createWorktree(repo: string, jobId: string): { path: string; bra
   const branch = `omnitrix/${jobId}`;
   const dir = path.join(files.worktrees(), jobId);
   fs.mkdirSync(path.dirname(dir), { recursive: true });
-  git(root, ['worktree', 'add', '-b', branch, dir, 'HEAD']);
+  git(root, [...workerGit(root, undefined), 'worktree', 'add', '-b', branch, dir, 'HEAD']);
   try {
     // read before any worker runs: afterwards the worker could point .git anywhere
     const gitDir = git(dir, ['rev-parse', '--absolute-git-dir']);
@@ -53,7 +53,7 @@ export function createScratch(repo: string, jobId: string): { path: string; root
   // a new name for each attempt, so a copy that Windows would not let go of never blocks the next one
   const dir = path.join(files.worktrees(), `${jobId}-ro-${Date.now().toString(36)}`);
   fs.mkdirSync(path.dirname(dir), { recursive: true });
-  git(root, ['worktree', 'add', '--detach', dir, 'HEAD']);
+  git(root, [...workerGit(root, undefined), 'worktree', 'add', '--detach', dir, 'HEAD']);
   try {
     stripAgentConfig(dir);
   } catch (err) {
@@ -247,7 +247,7 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
   const noFetch = ['-c', 'filter.lfs.process=', '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.required=false', '-c', 'submodule.recurse=false'];
   const env = { ...process.env, GIT_LFS_SKIP_SMUDGE: '1' };
   const run = (cwd: string, args: string[]) => gitSync([...noFetch, ...args], { cwd, encoding: 'utf8', windowsHide: true, env });
-  const add = run(root, ['worktree', 'add', '--detach', tmp, tip]);
+  const add = run(root, [...workerGit(root, undefined), 'worktree', 'add', '--detach', tmp, tip]);
   if (add.status !== 0) {
     dropCheckout(root, tmp);
     return { status: 'not_possible', reason: `a checkout for the rebase could not be made: ${(add.stderr || '').trim().slice(0, 300)}` };
@@ -271,7 +271,7 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
   // moves the branch only if nothing else moved it meanwhile, for example a second rebase of the same job
   if (tryGit(root, ['update-ref', `refs/heads/${branch}`, newTip, tip]).ok === false) {
     dropCheckout(root, tmp);
-    run(root, ['worktree', 'add', oldPath, branch]);
+    run(root, [...workerGit(root, undefined), 'worktree', 'add', oldPath, branch]);
     return { status: 'not_possible', reason: `the branch ${branch} changed while it was being rebased; it was left as it is` };
   }
   // From here on the branch holds the rebased commit, so the result is reported even if a step below fails:
