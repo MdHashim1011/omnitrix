@@ -244,7 +244,7 @@ export function route(task: TaskSpec, ctx: RouteContext): { candidates: Candidat
         continue;
       }
       // Ollama's "-cloud" models run on Ollama's servers, even through a local Ollama
-      if (privacy === 'secret' && /[-:]cloud$/i.test(model.id)) { reject('secret task: this model runs in the cloud', model.id); continue; }
+      if ((privacy === 'secret' || via?.local) && /[-:]cloud$/i.test(model.id)) { reject(`${privacy === 'secret' ? 'secret task' : `route "${routeName}"`}: this model runs in the cloud`, model.id); continue; }
       if (task.type === 'vision' && account.local && !model.visionChecked && !model.pinned) { reject('the server has not reported that this model reads images', model.id); continue; }
       if (task.type === 'vision' && model.skills.vision < 5) { reject('model cannot read images', model.id); continue; }
       const why: string[] = [];

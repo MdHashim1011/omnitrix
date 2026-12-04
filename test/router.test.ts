@@ -45,6 +45,13 @@ describe('router', () => {
     expect(route(task({ privacy: 'private' }), ctx([free, paid], {}, { protectPrivate: false })).candidates).toHaveLength(2);
   });
 
+  it('keeps Ollama cloud models off the local route, which promises that nothing leaves the machine', () => {
+    const ollama = account({ id: 'ollama', provider: 'ollama', local: true, models: [makeModel('llama3.2:3b'), makeModel('gpt-oss:120b-cloud')] });
+    const { candidates, rejected } = route(task({ route: 'local' }), ctx([ollama]));
+    expect(candidates.map((c) => c.model)).toEqual(['llama3.2:3b']);
+    expect(rejected).toContainEqual(expect.objectContaining({ model: 'gpt-oss:120b-cloud', reason: expect.stringMatching(/runs in the cloud/) }));
+  });
+
   it('uses priority only to break ties, so a team account with a high number still wins on strength', () => {
     const strong = makeModel('strong', { skills: { coding: 9, reasoning: 9, writing: 9, speed: 9, longContext: 9, vision: 0 } });
     const weaker = makeModel('weaker', { skills: { coding: 8, reasoning: 8, writing: 8, speed: 8, longContext: 8, vision: 0 } });
