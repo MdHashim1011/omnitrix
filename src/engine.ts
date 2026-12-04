@@ -15,7 +15,7 @@ import { route, splitUse, subscriptionClaude, routeDef, routeList, effectivePriv
 import { freeSeat, takeSeat } from './seats.js';
 import { loadStats, recordVerdict } from './stats.js';
 import { recordAccepted } from './setup-time.js';
-import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, loadHealth, processAlive, readJson, redact, saveHealth, writeJson } from './store.js';
+import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, loadHealth, processAlive, readJson, redact, saveHealth, withLock, writeJson } from './store.js';
 import { DriverError, type Account, type AccountHealth, type Config, type Effort, type Job, type JobCheck, type JobVerify, type TaskSpec, type TaskType, type UsageRecord } from './types.js';
 import { statsKey } from './models.js';
 import { compactLedger, headroom, LedgerTail, recordUsage, summarize, typicalLatency, type UsageSummary } from './usage.js';
@@ -860,20 +860,28 @@ export class Engine {
   verdict(id: string, accepted: boolean, note?: string): Job | undefined {
     const job = this.getJob(id);
     if (!job || !job.model || job.status !== 'done') return undefined;
-    this.mergeDisk(job);
-    const before = job.verdict === undefined ? undefined : job.verdict === 'accepted';
-    job.verdict = accepted ? 'accepted' : 'rejected';
-    job.verdictNote = note;
-    try {
-      // a repeated verdict counts once, and a changed one moves its count to the other side
-      if (before !== accepted) recordVerdict(job.modelKey ?? job.model, job.task.type, accepted, Date.now(), before !== undefined);
-    } catch (err) {
-      // the verdict is still saved on the job; only the router's tally misses this one
-      process.stderr.write(`omnitrix: could not save routing stats: ${err instanceof Error ? err.message : err}\n`);
-    }
-    job.updatedAt = Date.now();
-    this.jobs.set(job.id, job);
-    this.saveJob(job);
+    const model = job.modelKey ?? job.model;
+    // One process at a time reads, changes and saves a job's verdict, so two processes that rate it at once
+    // see each other's verdict: each counts only its own change, and each new verdict is later than the last.
+    withLock(path.join(files.jobs(), `${job.id}.json`), () => {
+      this.mergeDisk(job);
+      const before = job.verdict === undefined ? undefined : job.verdict === 'accepted';
+      job.verdict = accepted ? 'accepted' : 'rejected';
+      job.verdictNote = note;
+      // later than the verdict it replaces, even if the clocks of two processes differ
+      job.verdictAt = Math.max(Date.now(), (job.verdictAt ?? 0) + 1);
+      job.updatedAt = Date.now();
+      this.jobs.set(job.id, job);
+      // saved before it is counted: a process that stops in between leaves a count short, never one twice
+      this.saveJob(job);
+      try {
+        // a repeated verdict counts once, and a changed one moves its count to the other side
+        if (before !== accepted) recordVerdict(model, job.task.type, accepted, Date.now(), before !== undefined);
+      } catch (err) {
+        // the verdict is still saved on the job; only the router's tally misses this one
+        process.stderr.write(`omnitrix: could not save routing stats: ${err instanceof Error ? err.message : err}\n`);
+      }
+    });
     try {
       // after the save, so the setup record never names a job whose verdict was not kept
       if (accepted) recordAccepted(job);
@@ -1039,9 +1047,12 @@ export class Engine {
   private mergeDisk(job: Job): void {
     const disk = readJson<Job | null>(path.join(files.jobs(), `${job.id}.json`), null);
     if (!disk || disk.id !== job.id) return;
-    if (disk.verdict && !job.verdict) {
+    // the newest verdict wins; one saved in the same millisecond, or by a version without times, is taken from disk,
+    // which is the copy every process shares
+    if (disk.verdict && (!job.verdict || (disk.verdictAt ?? 0) >= (job.verdictAt ?? 0))) {
       job.verdict = disk.verdict;
       job.verdictNote = disk.verdictNote;
+      job.verdictAt = disk.verdictAt;
     }
     if (disk.retriedAs && !job.retriedAs) job.retriedAs = disk.retriedAs;
     if (disk.escalatedTo && !job.escalatedTo) job.escalatedTo = disk.escalatedTo;

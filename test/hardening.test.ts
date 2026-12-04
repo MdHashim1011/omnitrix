@@ -38,6 +38,24 @@ describe('files that several omnitrix processes change', () => {
     expect(loadStats()['m|review']!.ok).toBeCloseTo(100, 3);
   }, 60_000);
 
+  it('count one job once when several processes change its rating at once', async () => {
+    fs.mkdirSync(path.join(home, 'jobs'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ version: 1, accounts: [], settings: {} }));
+    const job = {
+      id: 'jrated1', task: { title: 't', type: 'review', prompt: 'p' }, status: 'done', createdAt: Date.now(), updatedAt: Date.now(),
+      attempts: [], accountId: 'a', model: 'm', pid: 2_000_000_000, owner: '2000000000.crashed',
+    };
+    fs.writeFileSync(path.join(home, 'jobs', 'jrated1.json'), JSON.stringify(job));
+    const url = JSON.stringify('file:///' + path.join(dist, 'engine.js').replace(/\\/g, '/'));
+    // each process flips the rating back and forth; every change moves one count from one side to the other
+    await inParallel(4, `const { Engine } = await import(${url}); const e = new Engine(); const p = Number(process.argv[1]); for (let i = 0; i < 12; i++) e.verdict('jrated1', (i + p) % 2 === 0, 'p' + p); await e.close();`);
+    const cell = loadStats()['m|review']!;
+    // one job holds one rating, whatever order the processes ran in
+    expect(cell.ok + cell.bad).toBeCloseTo(1, 3);
+    const saved = JSON.parse(fs.readFileSync(path.join(home, 'jobs', 'jrated1.json'), 'utf8'));
+    expect(saved.verdict === 'accepted' ? cell.ok : cell.bad).toBeCloseTo(1, 3);
+  }, 60_000);
+
   it('lose no account health when several processes save it at once', async () => {
     fs.mkdirSync(home, { recursive: true });
     const url = JSON.stringify('file:///' + path.join(dist, 'store.js').replace(/\\/g, '/'));

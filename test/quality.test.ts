@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Engine, readVerdict } from '../src/engine.js';
+import { loadStats } from '../src/stats.js';
 import { makeModel } from '../src/models.js';
 import { route, type RouteContext } from '../src/router.js';
 import { defaultSettings, files, readJson, redact, setSecret, writeJson } from '../src/store.js';
@@ -279,6 +280,65 @@ describe('check lifecycle', () => {
     const [done] = await engine.wait([job!.id], 10);
     expect(done!.check!.status).toBe('pass');
     expect(readJson<Job | null>(jobFile(job!.id), null)).toMatchObject({ verdict: 'accepted', verdictNote: 'from another process' });
+  });
+
+  it('takes a newer rating that another process saved over the one it holds, and keeps its own when newer', async () => {
+    const worker = await mockProvider(() => ({ json: chatReply('answer') }));
+    closers.push(worker.close);
+    writeConfig([account({ id: 'worker', baseUrl: worker.url, local: true })]);
+    const engine = new Engine();
+    const [job] = engine.dispatch([task()]);
+    await engine.wait([job!.id], 10);
+    engine.verdict(job!.id, true, 'mine');
+    const mine = readJson<Job | null>(jobFile(job!.id), null)!;
+    expect(mine.verdictAt).toEqual(expect.any(Number));
+    // another process changes its mind later; this one must not keep, or save back, the old rating
+    writeJson(jobFile(job!.id), { ...mine, verdict: 'rejected', verdictNote: 'theirs', verdictAt: mine.verdictAt! + 1000 });
+    expect(engine.getJob(job!.id)).toMatchObject({ verdict: 'rejected', verdictNote: 'theirs' });
+    engine.hideJobs({ ids: [job!.id] });
+    // saved again with the other process's time, so a third process still sees which rating is newest
+    expect(readJson<Job | null>(jobFile(job!.id), null)).toMatchObject({ verdict: 'rejected', verdictNote: 'theirs', hidden: true, verdictAt: mine.verdictAt! + 1000 });
+    // an older rating on disk does not replace a newer one held here
+    engine.verdict(job!.id, true, 'mine again');
+    const held = engine.getJob(job!.id)!;
+    writeJson(jobFile(job!.id), { ...readJson<Job | null>(jobFile(job!.id), null)!, verdict: 'rejected', verdictNote: 'stale', verdictAt: held.verdictAt! - 5000 });
+    expect(engine.getJob(job!.id)).toMatchObject({ verdict: 'accepted', verdictNote: 'mine again' });
+    // a rating given here after one stamped by a clock that runs ahead is still the newer one
+    writeJson(jobFile(job!.id), { ...readJson<Job | null>(jobFile(job!.id), null)!, verdict: 'rejected', verdictNote: 'ahead', verdictAt: Date.now() + 60_000 });
+    // a second engine that already holds the rating from that clock must see the new one as newer
+    const other = new Engine();
+    expect(other.getJob(job!.id)).toMatchObject({ verdict: 'rejected', verdictNote: 'ahead' });
+    engine.verdict(job!.id, true, 'after it');
+    expect(engine.getJob(job!.id)).toMatchObject({ verdict: 'accepted', verdictNote: 'after it' });
+    expect(other.getJob(job!.id)).toMatchObject({ verdict: 'accepted', verdictNote: 'after it' });
+    await other.close();
+    // ratings saved before ratings had times: the shared copy on disk wins
+    const old = engine.getJob(job!.id)!;
+    delete old.verdictAt;
+    const { verdictAt: _t, ...untimed } = readJson<Job | null>(jobFile(job!.id), null)!;
+    writeJson(jobFile(job!.id), { ...untimed, verdict: 'rejected', verdictNote: 'untimed' });
+    expect(engine.getJob(job!.id)).toMatchObject({ verdict: 'rejected', verdictNote: 'untimed' });
+  });
+
+  it('moves the routing count when it changes a rating that another process changed first', async () => {
+    const worker = await mockProvider(() => ({ json: chatReply('answer') }));
+    closers.push(worker.close);
+    writeConfig([account({ id: 'worker', baseUrl: worker.url, local: true })]);
+    const engine = new Engine();
+    const [job] = engine.dispatch([task({ type: 'review' })]);
+    await engine.wait([job!.id], 10);
+    engine.verdict(job!.id, true);
+    // the other process rejects it and moves the count to the rejected side, as verdict() does
+    const disk = readJson<Job | null>(jobFile(job!.id), null)!;
+    new Engine().verdict(job!.id, false, 'theirs');
+    expect(readJson<Job | null>(jobFile(job!.id), null)!.verdict).toBe('rejected');
+    expect(disk.verdict).toBe('accepted');
+    engine.verdict(job!.id, true, 'back');
+    // one job, accepted in the end: one acceptance and no rejection left
+    const cells = Object.values(loadStats());
+    expect(cells).toHaveLength(1);
+    expect(cells[0]!.ok).toBeCloseTo(1, 3);
+    expect(cells[0]!.bad).toBeCloseTo(0, 3);
   });
 
   it('cancels the check when the job is cancelled, and when it is retried', async () => {

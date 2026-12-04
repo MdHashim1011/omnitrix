@@ -321,6 +321,8 @@ export interface Job {
   verdict?: 'accepted' | 'rejected';
   /** why Claude accepted or rejected the result, as it said in rate_result */
   verdictNote?: string;
+  /** when the verdict was given, so that a process keeps the newest one when another changes it */
+  verdictAt?: number;
   /** the rejected job this one retries */
   retryOf?: string;
   /** the job that retried this one, after Claude rejected it */
