@@ -225,6 +225,7 @@ process.stdin.on('data',d=>stdin+=d);process.stdin.on('end',()=>{
   const cwd=args[args.indexOf('-C')+1];const out=args[args.indexOf('-o')+1];
   if(!process.env.CODEX_HOME){console.error('no CODEX_HOME');process.exit(2)}
   if(args.includes('--approve-for-me')) fs.writeFileSync(path.join(cwd,'hello.txt'),'written by worker\\n');
+  if(stdin.includes('SELFCOMMIT')){const g=(...x)=>require('child_process').spawnSync('git',['-c','user.name=w','-c','user.email=w@w',...x],{cwd});g('add','-A');g('commit','-q','-m','worker commit');}
   fs.writeFileSync(out, stdin.includes('QUIET') ? '' : 'did it. home='+path.basename(process.env.CODEX_HOME)+' prompt_has_task='+stdin.includes('# Task:'));
   console.log(JSON.stringify({type:'thread.started'}));
   console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:100,output_tokens:20}}));
@@ -286,6 +287,13 @@ describe('agent CLI accounts and code tasks', () => {
       const [quietDone] = await engine.wait([quiet!.id], 30);
       expect(quietDone!.status).toBe('done');
       expect(quietDone!.worktree!.diffStat).toMatch(/hello\.txt/);
+
+      // a worker that commits its own work is still reported as a change, with the changed files
+      const [own] = engine.dispatch([{ title: 'Own commit', type: 'code', prompt: 'SELFCOMMIT create hello.txt', repo }]);
+      const [ownDone] = await engine.wait([own!.id], 30);
+      expect(ownDone!.status).toBe('done');
+      expect(ownDone!.worktree!.diffStat).toMatch(/hello\.txt/);
+      expect(ownDone!.verify!.files).toEqual(['hello.txt']);
     } finally {
       process.env.PATH = oldPath;
     }

@@ -51,6 +51,122 @@ describe('a code worker that tampers with its git folder', () => {
   }, 60_000);
 });
 
+describe('a code worker that commits its own work', () => {
+  it('reports every change since the job started as one commit', async () => {
+    const r = repo();
+    const wt = createWorktree(r, 'jselfcommit1');
+    const g = (...a: string[]) => spawnSync('git', ['-c', 'user.name=w', '-c', 'user.email=w@w', ...a], { cwd: wt.path, encoding: 'utf8' });
+    fs.writeFileSync(path.join(wt.path, 'b.txt'), 'b');
+    g('add', '-A');
+    g('commit', '-q', '-m', 'worker one');
+    fs.writeFileSync(path.join(wt.path, 'c.txt'), 'c');
+    g('add', '-A');
+    g('commit', '-q', '-m', 'worker two');
+    const fin = finishWorktree(wt.path, 'work', wt.gitDir, { base: wt.base, branch: wt.branch });
+    expect(fin.changed).toBe(true);
+    const { changedFiles } = await import('../src/worktree.js');
+    expect(changedFiles(wt.path, wt.gitDir).sort()).toEqual(['b.txt', 'c.txt']);
+    // the job's branch holds one commit on top of where it started
+    expect(spawnSync('git', ['rev-list', '--count', `${wt.base}..omnitrix/jselfcommit1`], { cwd: r, encoding: 'utf8' }).stdout.trim()).toBe('1');
+  }, 60_000);
+});
+
+describe('a code worker that moves HEAD away from its job branch, after review', () => {
+  const tip = (r: string, ref: string) => spawnSync('git', ['rev-parse', ref], { cwd: r, encoding: 'utf8' }).stdout.trim();
+  const show = (r: string, ref: string) => spawnSync('git', ['show', '--name-only', '--format=', ref], { cwd: r, encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean).sort();
+
+  it('never moves another branch, and puts the work on the job branch', () => {
+    const r = repo();
+    spawnSync('git', ['branch', 'release'], { cwd: r });
+    const release = tip(r, 'release');
+    const wt = createWorktree(r, 'jswitch1');
+    const g = (...a: string[]) => spawnSync('git', ['-c', 'user.name=w', '-c', 'user.email=w@w', ...a], { cwd: wt.path, encoding: 'utf8' });
+    g('checkout', '-q', 'release');
+    fs.writeFileSync(path.join(wt.path, 'b.txt'), 'b');
+    const fin = finishWorktree(wt.path, 'work', wt.gitDir, { base: wt.base, branch: wt.branch });
+    expect(fin.changed).toBe(true);
+    expect(tip(r, 'release')).toBe(release);
+    expect(show(r, wt.branch)).toEqual(['b.txt']);
+    expect(tip(r, `${wt.branch}~1`)).toBe(wt.base);
+  }, 60_000);
+
+  it('lists what is in the job branch when the worker detached and deleted it', () => {
+    const r = repo();
+    const wt = createWorktree(r, 'jdetach1');
+    const g = (...a: string[]) => spawnSync('git', ['-c', 'user.name=w', '-c', 'user.email=w@w', ...a], { cwd: wt.path, encoding: 'utf8' });
+    fs.writeFileSync(path.join(wt.path, 'outside.txt'), 'o');
+    g('add', '-A');
+    g('commit', '-q', '-m', 'one');
+    g('checkout', '-q', '--detach');
+    g('branch', '-D', wt.branch);
+    fs.writeFileSync(path.join(wt.path, 'ok.txt'), 'k');
+    g('add', '-A');
+    g('commit', '-q', '-m', 'two');
+    const fin = finishWorktree(wt.path, 'work', wt.gitDir, { base: wt.base, branch: wt.branch });
+    expect(fin.changed).toBe(true);
+    expect(show(r, wt.branch)).toEqual(['ok.txt', 'outside.txt']);
+    expect(tip(r, `${wt.branch}~1`)).toBe(wt.base);
+  }, 60_000);
+
+  it('makes one plain commit when the worker left a merge half done', () => {
+    const r = repo();
+    spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'side'], { cwd: r });
+    spawnSync('git', ['branch', 'topic'], { cwd: r });
+    spawnSync('git', ['reset', '-q', '--hard', 'HEAD~1'], { cwd: r });
+    const wt = createWorktree(r, 'jmerge1');
+    const g = (...a: string[]) => spawnSync('git', ['-c', 'user.name=w', '-c', 'user.email=w@w', ...a], { cwd: wt.path, encoding: 'utf8' });
+    fs.writeFileSync(path.join(wt.path, 'b.txt'), 'b');
+    g('add', '-A');
+    g('commit', '-q', '-m', 'one');
+    g('merge', '--no-ff', '--no-commit', 'topic');
+    expect(fs.existsSync(path.join(wt.gitDir, 'MERGE_HEAD'))).toBe(true);
+    const fin = finishWorktree(wt.path, 'work', wt.gitDir, { base: wt.base, branch: wt.branch });
+    expect(fin.changed).toBe(true);
+    expect(spawnSync('git', ['rev-list', '--parents', '-n', '1', wt.branch], { cwd: r, encoding: 'utf8' }).stdout.trim().split(' ')).toHaveLength(2);
+    expect(tip(r, `${wt.branch}~1`)).toBe(wt.base);
+  }, 60_000);
+
+  it('counts a changed submodule pointer even when git is set to ignore submodules', async () => {
+    const r = repo();
+    spawnSync('git', ['config', 'diff.ignoreSubmodules', 'all'], { cwd: r });
+    const wt = createWorktree(r, 'jsubmod1');
+    const g = (...a: string[]) => spawnSync('git', ['-c', 'user.name=w', '-c', 'user.email=w@w', ...a], { cwd: wt.path, encoding: 'utf8' });
+    const lib = path.join(wt.path, 'deps', 'lib');
+    fs.mkdirSync(lib, { recursive: true });
+    const gl = (...a: string[]) => spawnSync('git', ['-c', 'user.name=w', '-c', 'user.email=w@w', ...a], { cwd: lib, encoding: 'utf8' });
+    gl('init', '-q');
+    gl('commit', '-q', '--allow-empty', '-m', 'lib');
+    g('add', 'deps/lib');
+    const fin = finishWorktree(wt.path, 'work', wt.gitDir, { base: wt.base, branch: wt.branch });
+    expect(fin.changed).toBe(true);
+    const { changedFiles } = await import('../src/worktree.js');
+    expect(changedFiles(wt.path, wt.gitDir)).toEqual(['deps/lib']);
+  }, 60_000);
+
+  it('refuses to give an empty list when git cannot list the changes', async () => {
+    const r = repo();
+    const wt = createWorktree(r, 'jnolist1');
+    const { changedFiles } = await import('../src/worktree.js');
+    // the job's first commit has no parent here, so the list cannot be made
+    expect(() => changedFiles(wt.path, path.join(wt.gitDir, 'missing'))).toThrow(/changed files/);
+  }, 60_000);
+});
+
+describe('a code worker that changes a great many files', () => {
+  it('still has every changed file listed, so none can hide from the scope check', async () => {
+    const r = repo();
+    const wt = createWorktree(r, 'jmanyfiles1');
+    const g = (input: string | undefined, ...a: string[]) => spawnSync('git', ['-c', 'user.name=w', '-c', 'user.email=w@w', ...a], { cwd: wt.path, encoding: 'utf8', input, maxBuffer: 64 * 1024 * 1024 });
+    const blob = g('x', 'hash-object', '-w', '--stdin').stdout.trim();
+    // the paths go straight into the index, so no long names are needed on disk; together they pass 1 MiB
+    const names = Array.from({ length: 12_000 }, (_, i) => `deep/${'n'.repeat(100)}${i}.txt`);
+    g(names.map((n) => `100644 ${blob}\t${n}`).join('\n') + '\n', 'update-index', '--index-info');
+    g(undefined, 'commit', '-q', '-m', 'many');
+    const { changedFiles } = await import('../src/worktree.js');
+    expect(changedFiles(wt.path, wt.gitDir)).toHaveLength(12_000);
+  }, 120_000);
+});
+
 describe('files attached to a task without a repository', () => {
   it('never include credential files, and attached text has keys hidden', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-att-'));

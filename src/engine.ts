@@ -714,7 +714,12 @@ export class Engine {
       return { status: 'not_possible', reason: err instanceof Error ? err.message : String(err) };
     }
     if (out.status !== 'rebased') return out;
-    const changed = changedFiles(out.path, out.gitDir);
+    let changed: string[];
+    try {
+      changed = changedFiles(out.path, out.gitDir);
+    } catch (err) {
+      return { status: 'not_possible', reason: err instanceof Error ? err.message : String(err) };
+    }
     const verify: JobVerify = { files: changed, outside: outsideFiles(changed, job.task, out.root), commit: branchTip(repo, branch) };
     const locks = changed.filter(isLockfile).map((f) => diffLock(f, fileText(out.path, 'HEAD~1', f, out.gitDir), fileText(out.path, 'HEAD', f, out.gitDir)));
     if (locks.length) verify.lockfiles = locks;
@@ -1337,7 +1342,7 @@ export class Engine {
     }
 
     const t0 = Date.now();
-    let worktree: { path: string; branch: string; root: string; gitDir?: string } | undefined;
+    let worktree: { path: string; branch: string; root: string; gitDir?: string; base?: string } | undefined;
     let scratch: { path: string; root: string } | undefined;
     // only a failure while the provider is being called is the provider's; a broken checkout or a full disk is ours
     let calling = false;
@@ -1419,7 +1424,7 @@ export class Engine {
 
       let text = result.text;
       if (worktree) {
-        const fin = finishWorktree(worktree.path, `${job.task.title}\n\nomnitrix job ${job.id}`, worktree.gitDir);
+        const fin = finishWorktree(worktree.path, `${job.task.title}\n\nomnitrix job ${job.id}`, worktree.gitDir, worktree.base ? { base: worktree.base, branch: worktree.branch } : undefined);
         job.worktree = { path: worktree.path, branch: worktree.branch, diffStat: fin.diffStat, ...(worktree.gitDir ? { gitDir: worktree.gitDir } : {}) };
         text += `\n\n---\nbranch: ${worktree.branch}\n${fin.diffStat}`;
         // facts for Claude's review, found by omnitrix itself rather than reported by the worker

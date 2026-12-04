@@ -3,8 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { files } from './store.js';
 
+// a worker can change tens of thousands of files; a list cut short by the default 1 MiB buffer would read as no list
+const MAX_GIT_OUTPUT = 256 * 1024 * 1024;
+
 function git(cwd: string, args: string[]) {
-  const r = gitSync(args, { cwd, encoding: 'utf8', windowsHide: true });
+  const r = gitSync(args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT });
   if (r.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${(r.stderr || r.stdout || '').trim()}`);
   return r.stdout.trim();
 }
@@ -18,7 +21,7 @@ export function isGitRepo(dir: string): boolean {
  * Give a job its own copy of the repo on a new branch, so parallel workers never touch each other's files.
  * The branch starts from the repo's current HEAD.
  */
-export function createWorktree(repo: string, jobId: string): { path: string; branch: string; root: string; gitDir: string } {
+export function createWorktree(repo: string, jobId: string): { path: string; branch: string; root: string; gitDir: string; base: string } {
   const root = git(repo, ['rev-parse', '--show-toplevel']);
   const branch = `omnitrix/${jobId}`;
   const dir = path.join(files.worktrees(), jobId);
@@ -27,8 +30,9 @@ export function createWorktree(repo: string, jobId: string): { path: string; bra
   try {
     // read before any worker runs: afterwards the worker could point .git anywhere
     const gitDir = git(dir, ['rev-parse', '--absolute-git-dir']);
+    const base = git(dir, ['rev-parse', 'HEAD']);
     stripAgentConfig(dir);
-    return { path: dir, branch, root, gitDir };
+    return { path: dir, branch, root, gitDir, base };
   } catch (err) {
     discardWorktree(root, dir, branch);
     throw err;
@@ -84,20 +88,31 @@ export function stripAgentConfig(dir: string): void {
 }
 
 /** Commit whatever the worker changed and report a short diff summary. */
-export function finishWorktree(dir: string, message: string, gitDir?: string): { diffStat: string; changed: boolean } {
+export function finishWorktree(dir: string, message: string, gitDir?: string, start?: { base: string; branch: string }): { diffStat: string; changed: boolean } {
   const safe = workerGit(dir, gitDir);
+  if (start && gitDir) {
+    // The worker may have committed, switched branches, detached HEAD, deleted its branch or left a merge
+    // half done. Whatever it did, the job's result is the folder as it is now, as one commit on the job
+    // branch on top of the point the job started from: no other branch is moved, nothing is reported as
+    // unchanged, and HEAD~1 stays the start, which the scope and lockfile checks compare against.
+    for (const name of ['MERGE_HEAD', 'MERGE_MSG', 'MERGE_MODE', 'AUTO_MERGE', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer']) {
+      fs.rmSync(path.join(gitDir, name), { recursive: true, force: true });
+    }
+    git(dir, [...safe, 'update-ref', `refs/heads/${start.branch}`, start.base]);
+    git(dir, [...safe, 'symbolic-ref', 'HEAD', `refs/heads/${start.branch}`]);
+  }
   git(dir, [...safe, 'add', '-A']);
   // the files removed by stripAgentConfig must not show up as deletions
   for (const name of AGENT_CONFIG) {
     gitSync([...safe, 'reset', '-q', 'HEAD', '--', name], { cwd: dir, windowsHide: true });
   }
-  const staged = gitSync([...safe, 'diff', '--cached', '--quiet'], { cwd: dir, windowsHide: true });
+  const staged = gitSync([...safe, 'diff', '--cached', '--quiet', '--ignore-submodules=none'], { cwd: dir, windowsHide: true });
   if (staged.status === 0) return { diffStat: 'no changes', changed: false };
   // use the repo owner's git identity; only fall back when none is set
   const hasIdentity = gitSync([...safe, 'config', 'user.email'], { cwd: dir, encoding: 'utf8', windowsHide: true }).stdout.trim() !== '';
   const identity = hasIdentity ? [] : ['-c', 'user.name=omnitrix', '-c', 'user.email=omnitrix@localhost'];
   git(dir, [...safe, ...identity, 'commit', '-q', '--no-verify', '-m', message]);
-  const stat = git(dir, [...safe, 'diff', '--stat', 'HEAD~1', 'HEAD']);
+  const stat = git(dir, [...safe, 'diff', '--stat', '--ignore-submodules=none', 'HEAD~1', 'HEAD']);
   return { diffStat: stat, changed: true };
 }
 
@@ -105,8 +120,11 @@ export function finishWorktree(dir: string, message: string, gitDir?: string): {
 export function changedFiles(dir: string, gitDir?: string): string[] {
   // without rename detection a moved file shows both its old and its new path, so a move cannot hide a
   // change to a file the task did not name; -z keeps unusual names exactly as they are
-  const out = gitSync([...workerGit(dir, gitDir), 'diff', '--name-only', '--no-renames', '-z', 'HEAD~1', 'HEAD'], { cwd: dir, encoding: 'utf8', windowsHide: true });
-  return out.status === 0 ? out.stdout.split('\0').filter(Boolean) : [];
+  // a submodule set to be ignored still counts: its pointer is a change like any other
+  const out = gitSync([...workerGit(dir, gitDir), 'diff', '--name-only', '--no-renames', '--ignore-submodules=none', '-z', 'HEAD~1', 'HEAD'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT });
+  // an empty list would read as "changed nothing outside the task", so a list that cannot be made is an error
+  if (out.status !== 0 || out.error) throw new Error(`the changed files could not be listed: ${(out.error?.message ?? out.stderr ?? '').trim().slice(0, 300)}`);
+  return out.stdout.split('\0').filter(Boolean);
 }
 
 export function removeWorktree(repoRoot: string, dir: string): void {
