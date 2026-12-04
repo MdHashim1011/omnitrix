@@ -132,3 +132,25 @@ describe('NVIDIA and other provider messages (field report)', () => {
     expect(String(err)).toMatch(/restart Claude Code/);
   });
 });
+
+describe('an answer cut off before it began', () => {
+  it('is an error, not an empty result', async () => {
+    const reply = { choices: [{ index: 0, message: { role: 'assistant', content: '' }, finish_reason: 'length' }], usage: { prompt_tokens: 5, completion_tokens: 4096 } };
+    const p = await mockProvider(() => ({ json: reply }));
+    try {
+      const err = await runOpenAI({ account: account({ id: 'a', baseUrl: p.url, local: true }), model: 'test-model', prompt: 'p', timeoutMs: 5000 }).catch((e: Error) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toMatch(/whole answer allowance/);
+      // an empty answer that the model ended by itself is still its answer
+      const done = { ...reply, choices: [{ ...reply.choices[0], finish_reason: 'stop' }] };
+      const q = await mockProvider(() => ({ json: done }));
+      try {
+        expect((await runOpenAI({ account: account({ id: 'a', baseUrl: q.url, local: true }), model: 'test-model', prompt: 'p', timeoutMs: 5000 })).text).toBe('');
+      } finally {
+        await q.close();
+      }
+    } finally {
+      await p.close();
+    }
+  });
+});

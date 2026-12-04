@@ -60,6 +60,8 @@ export async function runOpenAI(req: DriverRequest): Promise<DriverResult> {
   const content = choice?.message?.content;
   const text = withoutThinking(typeof content === 'string' ? content : Array.isArray(content) ? content.map((p: any) => p?.text ?? '').join('') : '');
   if (!text && !choice) throw new DriverError(`unexpected response: ${JSON.stringify(json).slice(0, 200)}`, 'server');
+  // a reasoning model can spend the whole allowance on thinking and stop before it writes anything
+  if (!text && choice?.finish_reason === 'length') throw new DriverError('the model used its whole answer allowance before it wrote any answer; a larger task size or a lower effort leaves it more room', 'unknown');
 
   const usage = json?.usage ?? {};
   const read = Number(usage.prompt_tokens ?? usage.input_tokens);
