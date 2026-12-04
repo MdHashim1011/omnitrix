@@ -557,3 +557,24 @@ describe('local models that time out or are too big (field report)', () => {
     expect(avoidAfterTimeout('a', 'unknown', sizes)).toEqual(['a/unknown']);
   });
 });
+
+describe('route_preview of a follow-up, after review', () => {
+  it('shows the model the follow-up will really go to', async () => {
+    const a = await mockProvider(() => ({ json: chatReply('other') }));
+    const b = await mockProvider(() => ({ json: chatReply('first answer') }));
+    closers.push(a.close, b.close);
+    writeConfig([account({ id: 'a', baseUrl: a.url, local: true, priority: 0 }), account({ id: 'b', baseUrl: b.url, local: true, priority: 1 })]);
+    const engine = new Engine();
+    const [first] = engine.dispatch([task({ title: 'Total', prompt: 'What is the total?', use: 'b' })]);
+    await engine.wait([first!.id], 10);
+    const { buildServer } = await import('../src/mcp.js');
+    const { Client, InMemoryTransport } = await import('@modelcontextprotocol/client');
+    const [one, two] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test', version: '1.0.0' });
+    await Promise.all([buildServer(engine).connect(one), client.connect(two)]);
+    const res: any = await client.callTool({ name: 'route_preview', arguments: { tasks: [{ title: 'Tax', type: 'writing', prompt: 'And the tax?', follow_up_of: first!.id }] } });
+    // b ranks below a, so only the follow-up rule puts b first
+    expect(res.content[0].text).toMatch(/1\. b\//);
+    await client.close();
+  });
+});

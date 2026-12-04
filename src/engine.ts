@@ -520,6 +520,11 @@ export class Engine {
     });
   }
 
+  /** What route_preview shows: the task as dispatch would route it, a follow-up on its earlier model. */
+  previewTask(task: TaskSpec): { candidates: Candidate[]; rejected: Rejected[] } {
+    return this.preview(this.followUp(task));
+  }
+
   preview(task: TaskSpec): { candidates: Candidate[]; rejected: Rejected[] } {
     const cfg = this.config();
     knownRoute(task, cfg.settings);

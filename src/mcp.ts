@@ -428,8 +428,10 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     },
     async ({ tasks }) => {
       const lines: string[] = [];
-      for (const t of tasks as TaskSpec[]) {
-        const { candidates, rejected } = engine.preview(t);
+      for (const { follow_up_of, output_schema: _schema, ...rest } of tasks) {
+        // a follow-up is previewed as dispatch would send it, on the model that gave the earlier answer
+        const t = { ...rest, ...(follow_up_of ? { followUpOf: follow_up_of } : {}) } as TaskSpec;
+        const { candidates, rejected } = engine.previewTask(t);
         lines.push(`## ${t.title} (${t.type})`);
         if (!candidates.length) lines.push('  nobody can take it: ' + rejected.slice(0, 6).map((r) => `${r.accountId}: ${r.reason}`).join('; '));
         candidates.slice(0, 3).forEach((c, i) => lines.push(`  ${i + 1}. ${c.accountId}/${c.model}  score ${c.score.toFixed(2)}  (${c.why.join(', ')})`));
