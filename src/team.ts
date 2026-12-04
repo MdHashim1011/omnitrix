@@ -354,7 +354,7 @@ export function budgetBlocks(team: TeamFile, user: string, own: UsageRecord[], e
       continue;
     }
     const on = (r: UsageRecord) => r.accountId === a.id && r.team === team.name;
-    const extra = reserved[a.id] ?? 0;
+    const extra = Object.hasOwn(reserved, a.id) ? reserved[a.id]! : 0;
     const aDay = spent(everyone, periodStart(now, 'day'), on) + extra;
     const aMonth = spent(everyone, periodStart(now, 'month'), on) + extra;
     if (a.usdPerDay !== undefined && aDay >= a.usdPerDay) blocked[a.id] = `the team's daily limit for this account is used up (${usd(aDay)} of ${usd(a.usdPerDay)})`;

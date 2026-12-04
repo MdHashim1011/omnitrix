@@ -186,7 +186,7 @@ export function route(task: TaskSpec, ctx: RouteContext): { candidates: Candidat
     if (forcedAccount && account.id !== forcedAccount) continue;
     if (task.avoid?.includes(account.id)) { reject('avoided for this task'); continue; }
     // only a team account is held to the team's budgets, even when the developer has an account with the same id
-    if (account.team && ctx.blocked?.[account.id]) { reject(ctx.blocked[account.id]!); continue; }
+    if (account.team && ctx.blocked && Object.hasOwn(ctx.blocked, account.id)) { reject(ctx.blocked[account.id]!); continue; }
     if (task.textOnly && account.driver === 'cli') { reject('this task runs without tools, so agent CLIs are not used'); continue; }
     if (!account.enabled) { reject('disabled'); continue; }
     if (via?.use && !via.use.some((u) => u === account.id || u.startsWith(`${account.id}/`))) { reject(`not in route "${routeName}"`); continue; }

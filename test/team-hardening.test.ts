@@ -103,6 +103,12 @@ describe('shared folder hardening', () => {
     const records = readShared(dir, now - 86_400_000);
     expect(records.map((r) => r.costUsd)).toEqual([7]);
   });
+
+  it('reads a reserved cost only when it is set for that account, so an id like "constructor" keeps its limit', () => {
+    const team = parseTeam(JSON.stringify({ ...base, accounts: [{ ...base.accounts[0], id: 'constructor', usdPerDay: 1 }] }));
+    const spentRecord = JSON.parse(good('me@acme.com', { accountId: 'constructor', costUsd: 2 }));
+    expect(budgetBlocks(team, 'me@acme.com', [], [spentRecord])['constructor']).toMatch(/daily limit/);
+  });
 });
 
 describe('team membership', () => {

@@ -63,6 +63,11 @@ describe('router', () => {
     expect(route(task(), ctx([twin, mine])).candidates[0]!.accountId).toBe('mine');
   });
 
+  it('reads a team block only when it is set for that account, so an id like "constructor" is not blocked', () => {
+    const team = account({ id: 'constructor', team: true });
+    expect(route(task(), ctx([team], { blocked: {} })).candidates.map((c) => c.accountId)).toEqual(['constructor']);
+  });
+
   it('sends secret work only to local models', () => {
     const local = account({ id: 'local', local: true });
     const cloud = account({ id: 'cloud' });
