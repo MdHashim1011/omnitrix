@@ -195,6 +195,8 @@ export class Engine {
   private unsaved = new Set<string>();
   /** ids of the jobs whose file lock this process holds, so a save inside it does not wait for itself */
   private lockedJobs = new Set<string>();
+  /** a pump that was asked for while a job's lock was held */
+  private pumpLater = false;
   /** tests that run after a code job, so cancel_job can stop them */
   private testControllers = new Map<string, AbortController>();
   private compactedAt = Date.now();
@@ -837,26 +839,31 @@ export class Engine {
   retry(id: string, note: string): Job | undefined {
     const job = this.getJob(id);
     if (!job || !job.accountId || !job.model || job.status !== 'done') return undefined;
-    this.mergeDisk(job);
-    // a check is advice about another job, and a job is retried once; the retry can be retried in turn
-    if (job.checkOf || job.retriedAs) return undefined;
-    if (job.verdict !== 'rejected') this.verdict(id, false, note);
-    if (job.check?.status === 'pending') this.cancel(job.id);
-    // A follow-up's prompt already holds the earlier task and answer; dispatching it as a follow-up again would
-    // add them twice and force the model that was just rejected.
-    const { use: _forced, strict: _strict, followUpOf: _built, ...task } = job.task;
-    const [again] = this.dispatch([{
-      ...task,
-      avoid: [...(task.avoid ?? []), `${job.accountId}/${job.model}`],
-      prompt: `${otherModelPrompt(job.task)}\n\n## An earlier attempt was rejected\n${note}`,
-    }], { retryOf: job.id });
-    if (again) {
-      const latest = this.getJob(job.id) ?? job;
-      latest.retriedAs = again.id;
-      latest.updatedAt = Date.now();
-      this.jobs.set(latest.id, latest);
-      this.saveJob(latest);
-    }
+    let again: Job | undefined;
+    // One process at a time sees whether the job was retried and claims it, so processes that retry it at
+    // once send the task again only once.
+    this.withJobLock(job.id, () => {
+      this.mergeDisk(job);
+      // a check is advice about another job, and a job is retried once; the retry can be retried in turn
+      if (job.checkOf || job.retriedAs) return;
+      if (job.verdict !== 'rejected') this.verdict(id, false, note);
+      if (job.check?.status === 'pending') this.cancel(job.id);
+      // A follow-up's prompt already holds the earlier task and answer; dispatching it as a follow-up again would
+      // add them twice and force the model that was just rejected.
+      const { use: _forced, strict: _strict, followUpOf: _built, ...task } = job.task;
+      [again] = this.dispatch([{
+        ...task,
+        avoid: [...(task.avoid ?? []), `${job.accountId}/${job.model}`],
+        prompt: `${otherModelPrompt(job.task)}\n\n## An earlier attempt was rejected\n${note}`,
+      }], { retryOf: job.id });
+      if (again) {
+        const latest = this.getJob(job.id) ?? job;
+        latest.retriedAs = again.id;
+        latest.updatedAt = Date.now();
+        this.jobs.set(latest.id, latest);
+        this.saveJob(latest);
+      }
+    });
     return again;
   }
 
@@ -1019,27 +1026,29 @@ export class Engine {
    */
   private escalate(job: Job, why: string): void {
     if (!job.task.escalate || job.status !== 'done' || !job.accountId || !job.model || !isMine(job)) return;
-    this.mergeDisk(job);
-    if (job.escalatedTo || job.retriedAs) return;
-    const { escalate: _cheapFirst, route: _route, ...task } = job.task;
     let again: Job | undefined;
+    // under the job's lock, so a retry from another process and this escalation never both run
     try {
-      [again] = this.dispatch([{
-        ...task,
-        route: 'deep',
-        avoid: [...(task.avoid ?? []), `${job.accountId}/${job.model}`],
-        prompt: `${task.prompt}\n\n## An earlier attempt did not pass\n${redact(why)}`,
-      }], { escalatedFrom: job.id });
+      this.withJobLock(job.id, () => {
+        this.mergeDisk(job);
+        if (job.escalatedTo || job.retriedAs) return;
+        const { escalate: _cheapFirst, route: _route, ...task } = job.task;
+        [again] = this.dispatch([{
+          ...task,
+          route: 'deep',
+          avoid: [...(task.avoid ?? []), `${job.accountId}/${job.model}`],
+          prompt: `${task.prompt}\n\n## An earlier attempt did not pass\n${redact(why)}`,
+        }], { escalatedFrom: job.id });
+        if (!again) return;
+        job.escalatedTo = again.id;
+        job.updatedAt = Date.now();
+        this.jobs.set(job.id, job);
+        this.saveJob(job);
+      });
     } catch (err) {
       process.stderr.write(`omnitrix: could not escalate job ${job.id}: ${err instanceof Error ? err.message : err}\n`);
-      return;
     }
-    if (!again) return;
-    job.escalatedTo = again.id;
-    job.updatedAt = Date.now();
-    this.jobs.set(job.id, job);
-    this.saveJob(job);
-    this.notify();
+    if (again) this.notify();
   }
 
   /**
@@ -1058,14 +1067,22 @@ export class Engine {
 
   private withJobLock(id: string, fn: () => void): void {
     if (this.lockedJobs.has(id)) return fn();
-    withLock(path.join(files.jobs(), `${id}.json`), () => {
-      this.lockedJobs.add(id);
-      try {
-        fn();
-      } finally {
-        this.lockedJobs.delete(id);
+    try {
+      withLock(path.join(files.jobs(), `${id}.json`), () => {
+        this.lockedJobs.add(id);
+        try {
+          fn();
+        } finally {
+          this.lockedJobs.delete(id);
+        }
+      });
+    } finally {
+      // jobs dispatched under the lock start only now, so a slow start never holds it
+      if (this.pumpLater && !this.lockedJobs.size) {
+        this.pumpLater = false;
+        this.pump();
       }
-    });
+    }
   }
 
   /** Takes Claude's verdict and a retry that another process saved for this job, which this copy may lack. */
@@ -1115,6 +1132,11 @@ export class Engine {
   /** Start every queued job that has a free account. */
   private pump(): void {
     if (this.closed) return;
+    // starting a job can take a while and save other jobs, which must not happen while a job's lock is held
+    if (this.lockedJobs.size) {
+      this.pumpLater = true;
+      return;
+    }
     const cfg = this.config();
     // only start our own jobs; another live process is responsible for its queue
     const queued = [...this.jobs.values()].filter((j) => j.status === 'queued' && isMine(j)).sort((a, b) => a.createdAt - b.createdAt);

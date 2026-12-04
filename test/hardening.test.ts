@@ -56,6 +56,24 @@ describe('files that several omnitrix processes change', () => {
     expect(saved.verdict === 'accepted' ? cell.ok : cell.bad).toBeCloseTo(1, 3);
   }, 60_000);
 
+  it('retry a job once when several processes retry it at once', async () => {
+    fs.mkdirSync(path.join(home, 'jobs'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ version: 1, accounts: [], settings: {} }));
+    const job = {
+      id: 'jretry1', task: { title: 't', type: 'review', prompt: 'p' }, status: 'done', createdAt: Date.now(), updatedAt: Date.now(),
+      attempts: [], accountId: 'a', model: 'm', pid: 2_000_000_000, owner: '2000000000.crashed',
+    };
+    fs.writeFileSync(path.join(home, 'jobs', 'jretry1.json'), JSON.stringify(job));
+    const url = JSON.stringify('file:///' + path.join(dist, 'engine.js').replace(/\\/g, '/'));
+    // every process waits for the same moment, so the retries meet; they start at very different times
+    const start = Date.now() + 6000;
+    await inParallel(6, `const { Engine } = await import(${url}); const e = new Engine(); e.getJob('jretry1'); while (Date.now() < ${start}); e.retry('jretry1', 'note ' + process.argv[1]); await e.close();`);
+    const jobs = fs.readdirSync(path.join(home, 'jobs')).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(fs.readFileSync(path.join(home, 'jobs', f), 'utf8')));
+    const retries = jobs.filter((j) => j.retryOf === 'jretry1');
+    expect(retries).toHaveLength(1);
+    expect(jobs.find((j) => j.id === 'jretry1')?.retriedAs).toBe(retries[0].id);
+  }, 60_000);
+
   it('lose no account health when several processes save it at once', async () => {
     fs.mkdirSync(home, { recursive: true });
     const url = JSON.stringify('file:///' + path.join(dist, 'store.js').replace(/\\/g, '/'));
