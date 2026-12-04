@@ -109,7 +109,7 @@ describe('refreshQuotas', () => {
     else process.env.PATH = oldPath;
   });
 
-  function installFakeCodex(mode: 'answer' | 'exit' | 'slow' = 'answer') {
+  function installFakeCodex(mode: 'answer' | 'exit' | 'slow' | 'race' = 'answer') {
     const bin = path.join(process.env.OMNITRIX_HOME!, 'bin');
     fs.mkdirSync(bin);
     const counter = path.join(bin, 'starts');
@@ -129,6 +129,8 @@ lines.on('line', line => {
     console.log(JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} }));
   }
   if (message.id === 2 && message.method === 'account/rateLimits/read') {
+    // another omnitrix process saves a newer reading of the same account while this one is still reading
+    if (${JSON.stringify(mode)} === 'race') fs.writeFileSync(${JSON.stringify(files.quota())}, JSON.stringify({ 'refresh-race': { at: Date.now() + 60000, windows: [{ name: '5 hours', minutes: 300, usedPercent: 100 }] } }));
     console.log(JSON.stringify({ jsonrpc: '2.0', id: 2, result: { rateLimits: { primary: { usedPercent: 3, windowDurationMins: 300, resetsAt: ${resetsAt} }, planType: 'plus' } } }));
   }
 });`);
@@ -157,6 +159,13 @@ lines.on('line', line => {
     expect(seen.key).toBeNull();
     expect(seen.home).toBe(process.env.OMNITRIX_HOME);
     expect(path.resolve(seen.cwd)).not.toBe(path.resolve(process.cwd()));
+  });
+
+  it('keeps a newer reading that another process saved while this one was reading', async () => {
+    installFakeCodex('race');
+    const acc = account({ id: 'refresh-race', provider: 'codex', profileDir: process.env.OMNITRIX_HOME });
+    await refreshQuotas([acc], 60_000);
+    expect(loadQuotas()['refresh-race']!.windows[0]!.usedPercent).toBe(100);
   });
 
   it('returns after waitMs while a slow read carries on', async () => {

@@ -99,7 +99,11 @@ export function saveQuotaFailure(accountId: string, now = Date.now()): void {
 async function refreshOne(account: Account, profileDir: string): Promise<void> {
   try {
     const quota = await readCodexQuota(profileDir);
-    if (quota) withLock(files.quota(), () => writeJson(files.quota(), { ...loadQuotas(), [account.id]: quota }));
+    // Another process may have saved a newer reading while this one ran; the lock alone keeps writes whole, not in order.
+    if (quota) withLock(files.quota(), () => {
+      const all = loadQuotas();
+      if ((all[account.id]?.at ?? 0) <= quota.at) writeJson(files.quota(), { ...all, [account.id]: quota });
+    });
     else saveQuotaFailure(account.id);
   } catch {
     // Quota is a nice-to-have; a failed read must never fail the caller.
