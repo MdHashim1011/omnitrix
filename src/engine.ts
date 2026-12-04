@@ -844,8 +844,9 @@ export class Engine {
     // once send the task again only once.
     this.withJobLock(job.id, () => {
       this.mergeDisk(job);
-      // a check is advice about another job, and a job is retried once; the retry can be retried in turn
-      if (job.checkOf || job.retriedAs) return;
+      // a check is advice about another job, and a job is retried once; the retry can be retried in turn. A job
+      // that a stronger model already replaced is not retried beside it; its replacement can be.
+      if (job.checkOf || job.retriedAs || job.escalatedTo) return;
       if (job.verdict !== 'rejected') this.verdict(id, false, note);
       if (job.check?.status === 'pending') this.cancel(job.id);
       // A follow-up's prompt already holds the earlier task and answer; dispatching it as a follow-up again would

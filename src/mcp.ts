@@ -542,6 +542,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       if (!retry) return text(`recorded: ${job.model} ${accepted ? 'accepted' : 'rejected'} for ${job.task.type}`);
       if (job.checkOf) return fail(`job ${job_id} is a check of another job; retry that job instead`);
       if (job.retriedAs) return fail(`job ${job_id} was already retried as ${job.retriedAs}; rate that job instead`);
+      if (job.escalatedTo) return fail(`job ${job_id} was already sent to a stronger model as ${job.escalatedTo}; rate that job instead`);
       const again = engine.retry(job_id, note!.trim());
       if (!again) return fail(`job ${job_id} could not be retried`);
       const where = again.status === 'failed' ? `failed: ${again.error}` : again.accountId ? `${again.accountId}/${again.model}` : 'queued';

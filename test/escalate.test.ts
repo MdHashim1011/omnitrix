@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Engine } from '../src/engine.js';
-import { jobView } from '../src/mcp.js';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import { buildServer, jobView } from '../src/mcp.js';
 import { makeModel } from '../src/models.js';
 import { route, type RouteContext } from '../src/router.js';
 import { defaultSettings, setSecret } from '../src/store.js';
@@ -72,6 +73,19 @@ describe('cheap first, then a stronger model', () => {
     expect(prompt).not.toContain('draft A');
     // a check is advice; only Claude's own verdict counts for the router's records
     expect(done!.verdict).toBeUndefined();
+    // the stronger attempt already replaced it, so a retry would run the task a third time beside it
+    const jobs = engine.listJobs(100).length;
+    expect(engine.retry(first!.id, 'wrong deadline')).toBeUndefined();
+    expect(engine.listJobs(100)).toHaveLength(jobs);
+    const server = buildServer(engine);
+    const [one, two] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test', version: '1.0.0' });
+    await Promise.all([server.connect(one), client.connect(two)]);
+    cleanups.push(() => client.close());
+    const rated: any = await client.callTool({ name: 'rate_result', arguments: { job_id: first!.id, accepted: false, note: 'wrong deadline', retry: true } });
+    expect(rated.isError).toBe(true);
+    expect(rated.content[0].text).toBe(`job ${first!.id} was already sent to a stronger model as ${second.id}; rate that job instead`);
+    expect(engine.listJobs(100)).toHaveLength(jobs);
   }, 30_000);
 
   it('does not escalate a result that passes its check', async () => {
