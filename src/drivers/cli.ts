@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getProvider } from '../providers.js';
-import { cmdProgram, folderKey, systemProgram, trustedPathDirs } from '../programs.js';
+import { cmdProgram, pathMatches, systemProgram } from '../programs.js';
 import { files, loadConfig, redact, resolveKey } from '../store.js';
 import { loadTeam } from '../team.js';
 import { DriverError, type Account, type DriverRequest, type DriverResult, type Effort, type ErrorKind } from '../types.js';
@@ -294,20 +294,40 @@ export interface Resolved {
   shell: boolean;
 }
 
-/** Find how to start a command. On Windows, npm installs ".cmd" shims; we run the script inside with node directly. */
+const resolved = new Map<string, Resolved>();
+
+/**
+ * Find how to start a command. On Windows, npm installs ".cmd" shims; we run the script inside with node directly.
+ * A command found is kept per PATH, PATHEXT and folder, and its file is checked again before each use, because a
+ * lookup reads every PATH folder (most of a second on some computers). A miss is not kept, so a program
+ * installed while omnitrix runs is found at the next call.
+ */
 export function resolveCommand(command: string): Resolved | undefined {
+  const key = [command, process.env.PATH ?? '', process.env.PATHEXT ?? '', process.cwd()].join('\0');
+  const kept = resolved.get(key);
+  if (kept && fs.existsSync(kept.prefix[0] ?? kept.file)) return kept;
+  resolved.delete(key);
+  const found = findCommand(command);
+  if (found) resolved.set(key, found);
+  return found;
+}
+
+function findCommand(command: string): Resolved | undefined {
   if (process.platform !== 'win32') {
     const r = spawnSync('sh', ['-c', `command -v ${command}`], { encoding: 'utf8' });
     const found = r.stdout?.trim();
     return found ? { file: found, prefix: [], shell: false } : undefined;
   }
-  // where.exe from System32: a bare name would be looked up in the current folder first as well
-  const r = spawnSync(systemProgram('where'), [command], { encoding: 'utf8', windowsHide: true });
-  // `where` looks in the current folder and in relative PATH entries (such as node_modules\.bin) too, so a
-  // cloned repo could plant its own codex.cmd there; only hits in full-path PATH folders are taken.
-  const trusted = new Set(trustedPathDirs().map(folderKey));
-  const hits = (r.stdout ?? '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
-    .filter((h) => trusted.has(folderKey(path.dirname(h))));
+  // The same search as where.exe, without starting it (it took most of a second on some computers and blocked the
+  // server meanwhile), and only in full-path PATH folders: the current folder and relative entries such as
+  // node_modules\.bin depend on where omnitrix runs, so a cloned repo could plant its own codex.cmd there.
+  // a name, not a path or a pattern, so every candidate stays inside the folder it is looked up in
+  if (/[\\/:*?"<>|]/.test(command)) return undefined;
+  // only .exe and .cmd files are ever started, so only those PATHEXT entries are looked for (each check reads the disk)
+  const exts = (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter((e) => /^\.(exe|cmd)$/i.test(e));
+  // like where.exe, a name with an extension of its own ("codex.exe", but also "python3.12") is tried as written too
+  const names = exts.map((e) => command + e.toLowerCase());
+  const hits = pathMatches(path.extname(command) ? [command, ...names] : names);
   const exe = hits.find((h) => /\.exe$/i.test(h));
   if (exe) return { file: exe, prefix: [], shell: false };
   const cmd = hits.find((h) => /\.cmd$/i.test(h));

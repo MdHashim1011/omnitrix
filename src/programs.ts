@@ -19,7 +19,7 @@ export function fullPath(p: string | undefined): p is string {
   return win() ? /^([a-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/i.test(p) : path.isAbsolute(p);
 }
 
-/** A program from Windows' own System32 folder, such as where.exe or taskkill.exe. */
+/** A program from Windows' own System32 folder, such as taskkill.exe or cmd.exe. */
 export function systemProgram(name: string): string {
   const root = fullPath(process.env.SystemRoot) ? process.env.SystemRoot : 'C:\\Windows';
   return path.join(root, 'System32', `${name}.exe`);
@@ -45,7 +45,6 @@ export function folderKey(dir: string): string {
   return win() ? real.toLowerCase() : real;
 }
 
-const same = (a: string, b: string) => folderKey(a) === folderKey(b);
 
 /**
  * The PATH folders a program may come from: full paths only, without the current folder, because a
@@ -54,12 +53,13 @@ const same = (a: string, b: string) => folderKey(a) === folderKey(b);
 export function trustedPathDirs(): string[] {
   // with no PATH at all, Node's own lookup on Unix searches the system folders
   const PATH = process.env.PATH ?? (win() ? '' : '/usr/bin:/bin');
-  const cwd = path.resolve(process.cwd());
+  // the current folder's key once, since finding it reads the disk
+  const cwd = folderKey(path.resolve(process.cwd()));
   const dirs: string[] = [];
   for (const raw of PATH.split(path.delimiter)) {
     // Windows allows a PATH folder in quotes; on Unix quotes and spaces belong to the name
     const dir = win() ? raw.trim().replace(/^"(.*)"$/, '$1') : raw;
-    if (fullPath(dir) && !same(path.resolve(dir), cwd)) dirs.push(path.resolve(dir));
+    if (fullPath(dir) && folderKey(path.resolve(dir)) !== cwd) dirs.push(path.resolve(dir));
   }
   return dirs;
 }
@@ -69,9 +69,31 @@ function runnable(file: string): boolean {
     if (!fs.statSync(file).isFile()) return false;
     if (!win()) fs.accessSync(file, fs.constants.X_OK);
     return true;
-  } catch {
-    return false;
+  } catch (e) {
+    // An app execution alias (as for Microsoft Store Python, in WindowsApps) cannot be opened for stat, but it
+    // starts like a program, and where.exe lists it. A link to a missing file fails with ENOENT instead.
+    if (!win() || (e as NodeJS.ErrnoException).code !== 'EACCES') return false;
+    try {
+      return !fs.lstatSync(file).isDirectory();
+    } catch {
+      return false;
+    }
   }
+}
+
+/**
+ * Every file with one of these names in the trusted PATH folders, folder by folder in PATH order and, within a
+ * folder, in the order given. Looked up here rather than with where.exe, which can take most of a second.
+ */
+export function pathMatches(names: string[]): string[] {
+  const hits: string[] = [];
+  for (const dir of trustedPathDirs()) {
+    for (const name of names) {
+      const file = path.join(dir, name);
+      if (runnable(file)) hits.push(file);
+    }
+  }
+  return hits;
 }
 
 const found = new Map<string, string>();

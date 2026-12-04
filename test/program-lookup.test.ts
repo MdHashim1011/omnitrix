@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLI_TOOLS, childEnv, profileEnv, resolveCommand } from '../src/drivers/cli.js';
 import { gitState } from '../src/handover.js';
 import { gitProgram, gitSync, systemProgram } from '../src/programs.js';
@@ -65,7 +65,7 @@ describe.runIf(win)('programs planted in a repository on Windows', () => {
     expect(fs.existsSync(marker)).toBe(false);
   });
 
-  it('finds a command with System32 where.exe, and only in full-path PATH folders', () => {
+  it('finds a command only in full-path PATH folders, and never runs a planted where.exe', () => {
     delete process.env.NoDefaultCurrentDirectoryInExePath;
     const dir = temp('omnitrix-planted-');
     const marker = path.join(temp('omnitrix-marker-'), 'planted');
@@ -93,6 +93,111 @@ describe.runIf(win)('programs planted in a repository on Windows', () => {
     expect(short).toMatch(/~\d/);
     process.env.PATH = [short, saved.PATH].join(path.delimiter);
     expect(resolveCommand('omnitrix-short-tool')?.file.toLowerCase()).toMatch(/omnitrix-short-tool\.exe$/);
+  });
+
+  it('looks in the PATH folders itself instead of starting where.exe', () => {
+    // where.exe took about 850 ms per lookup on one computer and blocked the server while it ran
+    const savedRoot = process.env.SystemRoot;
+    process.env.SystemRoot = temp('omnitrix-no-system-');
+    try {
+      const global = temp('omnitrix-own-lookup-');
+      fs.writeFileSync(path.join(global, 'omnitrix-own-tool.exe'), '');
+      process.env.PATH = [global, saved.PATH].join(path.delimiter);
+      expect(resolveCommand('omnitrix-own-tool')?.file).toBe(path.join(global, 'omnitrix-own-tool.exe'));
+    } finally {
+      process.env.SystemRoot = savedRoot;
+    }
+  });
+
+  it('keeps a command it found, and looks again once that file is gone or PATH changes', () => {
+    const earlier = temp('omnitrix-keep-earlier-');
+    const first = temp('omnitrix-keep-first-');
+    const second = temp('omnitrix-keep-second-');
+    fs.writeFileSync(path.join(first, 'omnitrix-keep-tool.exe'), '');
+    fs.writeFileSync(path.join(second, 'omnitrix-keep-tool.exe'), '');
+    process.env.PATH = [earlier, first, second, saved.PATH].join(path.delimiter);
+    expect(resolveCommand('omnitrix-keep-tool')?.file).toBe(path.join(first, 'omnitrix-keep-tool.exe'));
+    // kept: a copy that appears in an earlier folder afterwards is not looked for while the kept one is there
+    fs.writeFileSync(path.join(earlier, 'omnitrix-keep-tool.exe'), '');
+    expect(resolveCommand('omnitrix-keep-tool')?.file).toBe(path.join(first, 'omnitrix-keep-tool.exe'));
+    fs.rmSync(path.join(first, 'omnitrix-keep-tool.exe'));
+    expect(resolveCommand('omnitrix-keep-tool')?.file).toBe(path.join(earlier, 'omnitrix-keep-tool.exe'));
+    // another PATH is another lookup
+    process.env.PATH = [second, earlier, saved.PATH].join(path.delimiter);
+    expect(resolveCommand('omnitrix-keep-tool')?.file).toBe(path.join(second, 'omnitrix-keep-tool.exe'));
+    // a miss is not kept: a program installed afterwards is found at once
+    expect(resolveCommand('omnitrix-later-tool')).toBeUndefined();
+    fs.writeFileSync(path.join(second, 'omnitrix-later-tool.exe'), '');
+    expect(resolveCommand('omnitrix-later-tool')?.file).toBe(path.join(second, 'omnitrix-later-tool.exe'));
+  });
+
+  it('prefers a program to a shim in an earlier folder, and the earlier folder among equals', () => {
+    const first = temp('omnitrix-first-');
+    const second = temp('omnitrix-second-');
+    const third = temp('omnitrix-third-');
+    fs.writeFileSync(path.join(first, 'omnitrix-pick-tool.cmd'), '@echo off\r\n');
+    fs.writeFileSync(path.join(second, 'omnitrix-pick-tool.exe'), '');
+    fs.writeFileSync(path.join(third, 'omnitrix-pick-tool.exe'), '');
+    process.env.PATH = [first, second, third, saved.PATH].join(path.delimiter);
+    expect(resolveCommand('omnitrix-pick-tool')?.file).toBe(path.join(second, 'omnitrix-pick-tool.exe'));
+  });
+
+  it('takes the extensions from PATHEXT, a name that has one as it is, and files only', () => {
+    const savedExt = process.env.PATHEXT;
+    try {
+      const dir = temp('omnitrix-ext-');
+      fs.writeFileSync(path.join(dir, 'omnitrix-ext-tool.cmd'), '@echo off\r\n');
+      // a folder with a program's name is not a program
+      fs.mkdirSync(path.join(dir, 'omnitrix-ext-tool.exe'));
+      process.env.PATH = [dir, saved.PATH].join(path.delimiter);
+      expect(resolveCommand('omnitrix-ext-tool')).toEqual({ file: path.join(dir, 'omnitrix-ext-tool.cmd'), prefix: [], shell: true });
+      expect(resolveCommand('omnitrix-ext-tool.cmd')?.file).toBe(path.join(dir, 'omnitrix-ext-tool.cmd'));
+      process.env.PATHEXT = '.EXE';
+      expect(resolveCommand('omnitrix-ext-tool')).toBeUndefined();
+      // a name with its own extension is tried as written, even one that PATHEXT does not list
+      expect(resolveCommand('omnitrix-ext-tool.cmd')?.file).toBe(path.join(dir, 'omnitrix-ext-tool.cmd'));
+      fs.writeFileSync(path.join(dir, 'omnitrix-dot-tool.12.exe'), '');
+      expect(resolveCommand('omnitrix-dot-tool.12')?.file).toBe(path.join(dir, 'omnitrix-dot-tool.12.exe'));
+      // an entry that is not a plain extension could point out of the folder
+      const elsewhere = temp('omnitrix-elsewhere-');
+      fs.writeFileSync(path.join(elsewhere, 'omnitrix-ext-tool.exe'), '');
+      process.env.PATHEXT = `.CMD\\..\\..\\${path.basename(elsewhere)}\\omnitrix-ext-tool.exe;.EXE`;
+      expect(resolveCommand('omnitrix-ext-tool')).toBeUndefined();
+      // a path or a pattern is not a name
+      for (const bad of [`..\\${path.basename(elsewhere)}\\omnitrix-ext-tool`, 'omnitrix-ext-*', 'C:omnitrix-ext-tool']) expect(resolveCommand(bad)).toBeUndefined();
+      // with PATHEXT unset, Windows' own default list applies
+      delete process.env.PATHEXT;
+      expect(resolveCommand('omnitrix-ext-tool')?.file).toBe(path.join(dir, 'omnitrix-ext-tool.cmd'));
+    } finally {
+      if (savedExt === undefined) delete process.env.PATHEXT;
+      else process.env.PATHEXT = savedExt;
+    }
+  });
+
+  it('finds an app execution alias, which cannot be opened for stat', () => {
+    const apps = temp('omnitrix-windowsapps-');
+    const alias = path.join(apps, 'omnitrix-alias-tool.exe');
+    fs.writeFileSync(alias, '');
+    // a folder with a program's name stays out even when it refuses access the same way
+    fs.mkdirSync(path.join(apps, 'omnitrix-alias-dir.exe'));
+    process.env.PATH = [apps, saved.PATH].join(path.delimiter);
+    const real = fs.statSync;
+    // a link whose target is gone fails with ENOENT, and is no program
+    const gone = path.join(apps, 'omnitrix-gone-tool.exe');
+    fs.writeFileSync(gone, '');
+    const refused = (p: fs.PathLike) => String(p).startsWith(apps);
+    const spy = vi.spyOn(fs, 'statSync').mockImplementation(((p: fs.PathLike, o?: fs.StatSyncOptions) => {
+      if (String(p) === gone) throw Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' });
+      if (refused(p)) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      return real(p, o);
+    }) as typeof fs.statSync);
+    try {
+      expect(resolveCommand('omnitrix-alias-tool')?.file).toBe(alias);
+      expect(resolveCommand('omnitrix-alias-dir')).toBeUndefined();
+      expect(resolveCommand('omnitrix-gone-tool')).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('skips a PATH folder without a drive, which Windows reads on whatever drive is current', () => {
