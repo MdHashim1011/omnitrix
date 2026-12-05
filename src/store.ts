@@ -269,14 +269,19 @@ function readConfig(): Config | null {
   } catch {
     throw new Error(`the config file ${files.config()} is not valid JSON; fix it or move it away, then add the accounts again`);
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error(`the config file ${files.config()} does not hold a configuration; fix it or move it away`);
-  return parsed as Config;
+  const cfg = parsed as Partial<Config> | null;
+  const accounts = cfg?.accounts;
+  if (typeof cfg !== 'object' || cfg === null || Array.isArray(cfg) || (accounts !== undefined && (!Array.isArray(accounts) || !accounts.every((a) => a && typeof a === 'object')))) {
+    throw new Error(`the config file ${files.config()} does not hold a valid configuration; fix it or move it away`);
+  }
+  return cfg as Config;
 }
 
 export function loadConfig(): Config {
   const cfg = readConfig();
-  if (!cfg) return { version: 1, accounts: [], settings: { ...defaultSettings } };
-  cfg.settings = { ...defaultSettings, ...cfg.settings };
+  // a copy of the defaults for each load, so a change to one loaded config never reaches the next
+  if (!cfg) return { version: 1, accounts: [], settings: structuredClone(defaultSettings) };
+  cfg.settings = { ...structuredClone(defaultSettings), ...cfg.settings };
   cfg.accounts ??= [];
   if (cfg.settings.team) {
     // the developer's own account wins when an id is used by both

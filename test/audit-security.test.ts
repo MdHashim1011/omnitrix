@@ -336,6 +336,10 @@ describe('the secrets file, after review', () => {
     fs.writeFileSync(files.config(), 'null');
     expect(() => updateConfig(() => undefined)).toThrow(/config/);
     expect(fs.readFileSync(files.config(), 'utf8')).toBe('null');
+    for (const text of ['{"accounts":{}}', '{"accounts":[null]}']) {
+      fs.writeFileSync(files.config(), text);
+      expect(() => loadConfig(), text).toThrow(/config/);
+    }
     fs.rmSync(files.config());
     fs.mkdirSync(files.config());
     expect(() => loadConfig()).toThrow(/cannot be read/);
@@ -343,6 +347,22 @@ describe('the secrets file, after review', () => {
     const engine = new Engine();
     cleanups.push(() => engine.close());
     expect(() => (engine as any).pump()).not.toThrow();
+  });
+
+  it('gives each loaded config its own default lists', async () => {
+    const { loadConfig } = await import('../src/store.js');
+    writeConfig([account({ id: 'a' })]);
+    const raw = JSON.parse(fs.readFileSync(files.config(), 'utf8'));
+    delete raw.settings;
+    fs.writeFileSync(files.config(), JSON.stringify(raw));
+    const first = loadConfig();
+    first.settings.pins.code = ['a'];
+    first.settings.bannedProviders.push('x');
+    expect(loadConfig().settings).toMatchObject({ pins: {}, bannedProviders: [] });
+    fs.rmSync(files.config());
+    const empty = loadConfig();
+    empty.settings.pins.code = ['a'];
+    expect(loadConfig().settings.pins).toEqual({});
   });
 
   it('counts a folder whose name starts with two dots as inside its parent', async () => {
