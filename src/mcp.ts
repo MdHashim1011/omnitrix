@@ -218,6 +218,21 @@ function fail(t: string) {
 }
 
 /** A reset time Claude copied from the app; one in the past or beyond a week is a copying mistake, so it is dropped. */
+const highSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+
+/**
+ * One page of a job's output. A page never ends or starts between the two halves of a character outside the
+ * basic plane (an emoji, for example), which would turn both pages' halves into replacement characters.
+ */
+export function outputPage(out: string, offset: number, length: number): string {
+  let start = offset;
+  if (highSurrogate(out.charCodeAt(start - 1))) start--;
+  let end = Math.min(start + length, out.length);
+  if (end < out.length && highSurrogate(out.charCodeAt(end - 1))) end--;
+  const rest = out.length - end;
+  return out.slice(start, end) + (rest > 0 ? `\n\n[${rest} more chars; next offset ${end}]` : '');
+}
+
 export function appTime(v: string | undefined, now = Date.now()): number | null {
   const t = v ? Date.parse(v) : NaN;
   return Number.isFinite(t) && t > now && t <= now + 8 * 24 * 3600_000 ? t : null;
@@ -517,11 +532,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     async ({ job_id, offset, length }) => {
       const out = engine.readOutput(job_id);
       if (out === undefined) return fail(`no output for job ${job_id}`);
-      const start = offset ?? 0;
-      const len = length ?? 12000;
-      const part = out.slice(start, start + len);
-      const rest = out.length - (start + part.length);
-      return text(part + (rest > 0 ? `\n\n[${rest} more chars; next offset ${start + part.length}]` : ''));
+      return text(outputPage(out, offset ?? 0, length ?? 12000));
     },
   );
 
