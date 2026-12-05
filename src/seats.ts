@@ -1,5 +1,6 @@
 // Seats cap how many jobs run on one account at once, across every omnitrix process on this computer.
 // Each running job holds an empty file named `<pid>-<job id>` in the account's folder.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ownerAlive } from './owner.js';
@@ -79,8 +80,17 @@ function seatHeld(name: string): boolean {
 }
 
 /** Returns the seat to pass to freeSeat, or undefined when the account is full (or the lock is busy). */
+/**
+ * The account's seat folder. An ordinary id is its own name; any other id, or one too long for a folder name,
+ * gets a hash, because slug() cuts ids at 40 characters and folds other characters, so two accounts would share.
+ */
+function seatFolder(accountId: string): string {
+  if (/^[a-z0-9][a-z0-9-]{0,79}$/.test(accountId)) return accountId;
+  return `${slug(accountId)}-${crypto.createHash('sha256').update(accountId).digest('hex').slice(0, 12)}`;
+}
+
 export function takeSeat(accountId: string, limit: number, jobId: string): string | undefined {
-  const dir = path.join(files.seats(), slug(accountId));
+  const dir = path.join(files.seats(), seatFolder(accountId));
   try {
     fs.mkdirSync(dir, { recursive: true });
   } catch {

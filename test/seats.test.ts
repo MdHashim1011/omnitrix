@@ -22,6 +22,18 @@ describe('account seats', () => {
     expect(takeSeat('acc', 2, 'j3')).toBeTruthy();
   });
 
+  it('keeps the seats of two accounts apart when their ids differ only after 40 characters', () => {
+    // uniqueAccountId makes the second id from the same 40-character name plus "-2"
+    const first = 'a'.repeat(40);
+    expect(takeSeat(first, 1, 'j1')).toBeTruthy();
+    expect(takeSeat(`${first}-2`, 1, 'j2')).toBeTruthy();
+    // ids that differ only in characters a folder name cannot hold stay apart too
+    expect(takeSeat('team/x', 1, 'j3')).toBeTruthy();
+    expect(takeSeat('team:x', 1, 'j4')).toBeTruthy();
+    // an id longer than a folder name may be still gets a seat
+    expect(takeSeat('c'.repeat(300), 1, 'j5')).toBeTruthy();
+  });
+
   it('reclaims a seat held by a process that died', () => {
     const dir = path.join(files.seats(), 'acc');
     fs.mkdirSync(dir, { recursive: true });
