@@ -645,7 +645,11 @@ export class Engine {
       return job;
     });
     this.pump();
-    void refreshQuotas(this.config().accounts);
+    try {
+      void refreshQuotas(this.config().accounts);
+    } catch {
+      // the jobs are saved and queued, so the caller must get their ids; quotas are read again at the next dispatch
+    }
     return created;
   }
 

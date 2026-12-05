@@ -182,6 +182,23 @@ describe('jobs owned by another process', () => {
     expect(saved.status).toBe('cancelled');
   });
 
+  it('returns the jobs it saved even when the config cannot be read any more by the end of dispatch', async () => {
+    writeConfig([account({ id: 'a', baseUrl: 'http://127.0.0.1:9', local: true })]);
+    const engine = new Engine();
+    const real = fs.renameSync;
+    // another program leaves config.json damaged just as the first job is saved
+    vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      real(from, to);
+      if (String(to).startsWith(files.jobs())) fs.writeFileSync(files.config(), '{ not json');
+    });
+    let jobs: Job[] = [];
+    expect(() => { jobs = engine.dispatch([{ title: 't', type: 'writing', prompt: 'q' }]); }).not.toThrow();
+    vi.restoreAllMocks();
+    expect(jobs).toHaveLength(1);
+    expect(readJson<Job | null>(path.join(files.jobs(), `${jobs[0]!.id}.json`), null)!.status).toBe('queued');
+    await engine.close();
+  });
+
   it('does not route a job again that a job failing at its start already started', async () => {
     const p = await mockProvider(() => ({ json: chatReply('ok'), delayMs: 800 }));
     closers.push(p.close);
