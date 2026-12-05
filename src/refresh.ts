@@ -63,11 +63,17 @@ function shape(a: Account): string {
  */
 export function mergeModels(old: ModelInfo[], fresh: ModelInfo[]): ModelInfo[] {
   const before = new Map(old.map((m) => [m.id, m]));
-  return fresh.map((m) => {
-    const was = before.get(m.id);
-    if (was?.pinned) return { ...was, digest: m.digest ?? was.digest };
-    return { ...m, inputPrice: was?.inputPrice, outputPrice: was?.outputPrice };
-  });
+  const listed = new Set(fresh.map((m) => m.id));
+  return [
+    ...fresh.map((m) => {
+      const was = before.get(m.id);
+      if (was?.pinned) return { ...was, digest: m.digest ?? was.digest };
+      return { ...m, inputPrice: was?.inputPrice, outputPrice: was?.outputPrice };
+    }),
+    // a model the user pinned stays when the list leaves it out, as a gateway's own models often are; if it is
+    // really gone, its first failed request pauses it, and the user decides whether to remove it
+    ...old.filter((m) => m.pinned && !listed.has(m.id)),
+  ];
 }
 
 export interface Refreshed {

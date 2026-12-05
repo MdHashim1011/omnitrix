@@ -28,6 +28,17 @@ describe('model lists are read again when omnitrix starts', () => {
     expect(acc.modelsReadAt).toBeGreaterThan(0);
   });
 
+  it('keeps a model the user pinned even when the provider stops listing it', async () => {
+    tempHome();
+    const custom = { ...makeModel('my-custom'), pinned: true, skills: { coding: 7, reasoning: 7, writing: 7, longContext: 7, vision: 0, speed: 7 } };
+    writeConfig([account({ id: 'gw', models: [custom, makeModel('old-public')] })]);
+    const [r] = await refreshModelLists(lister({ gw: ['public-chat'] }));
+    expect(r).toEqual({ id: 'gw', added: ['public-chat'], removed: ['old-public'] });
+    const acc = loadConfig().accounts[0]!;
+    expect(acc.models.map((m) => m.id)).toEqual(['public-chat', 'my-custom']);
+    expect(acc.models[1]!.skills.coding).toBe(7);
+  });
+
   it('keeps only free models on a free-only account', async () => {
     tempHome();
     writeConfig([account({ id: 'or', freeOnly: true, models: [makeModel('a:free')] })]);
