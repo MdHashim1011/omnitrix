@@ -762,7 +762,7 @@ export class Engine {
     try {
       return await this.rebaseClaimed(job, repo, branch, where);
     } finally {
-      fs.rmSync(claim, { force: true });
+      releaseClaim(claim);
     }
   }
 
@@ -1770,28 +1770,42 @@ export function readVerdict(text: string): Pick<JobCheck, 'status' | 'note'> {
 
 /** Takes a claim file for this process. A claim left by a process that is gone is taken over. */
 function claimFile(file: string): boolean {
-  for (let i = 0; i < 2; i++) {
-    try {
-      fs.writeFileSync(file, JSON.stringify({ owner: OWNER, pid: process.pid }), { flag: 'wx' });
-      return true;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return false;
-      const held = readJson<{ owner?: string; pid?: number } | null>(file, null);
-      let stale: boolean;
-      if (held) stale = !ownerAlive(held.owner, held.pid);
-      else {
-        // empty while its process writes it; empty for a minute when that process died in between
+  // Under the claim's lock, so two processes that both find a stale claim never both take it over, and
+  // one never removes the claim the other has just written.
+  try {
+    return withLock(file, () => {
+      for (let i = 0; i < 2; i++) {
         try {
-          stale = Date.now() - fs.statSync(file).mtimeMs > 60_000;
-        } catch {
-          stale = true;
+          fs.writeFileSync(file, JSON.stringify({ owner: OWNER, pid: process.pid }), { flag: 'wx' });
+          return true;
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return false;
+          const held = readJson<{ owner?: string; pid?: number } | null>(file, null);
+          let stale: boolean;
+          if (held) stale = !ownerAlive(held.owner, held.pid);
+          else {
+            // empty while its process writes it; empty for a minute when that process died in between
+            try {
+              stale = Date.now() - fs.statSync(file).mtimeMs > 60_000;
+            } catch {
+              stale = true;
+            }
+          }
+          if (!stale) return false;
+          fs.rmSync(file, { force: true });
         }
       }
-      if (!stale) return false;
-      fs.rmSync(file, { force: true });
-    }
+      return false;
+    });
+  } catch {
+    return false;
   }
-  return false;
+}
+
+/** Removes a claim file only while it is still this process's, never one another process took over. */
+function releaseClaim(file: string): void {
+  const held = readJson<{ owner?: string } | null>(file, null);
+  if (held?.owner === OWNER) fs.rmSync(file, { force: true });
 }
 
 function ended(job: Job): boolean {

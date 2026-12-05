@@ -2,7 +2,7 @@ import { execFile, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Engine } from '../src/engine.js';
 import { behindNote, jobView, sinceCheckNote } from '../src/mcp.js';
 import { makeModel } from '../src/models.js';
@@ -275,6 +275,44 @@ describe('a job whose repository moved on', () => {
     r.commit('README.md', 'v2');
     expect((await engine.rebase(job.id)).status).toBe('rebased');
     expect(fs.existsSync(path.join(files.jobs(), `${job.id}.rebasing`))).toBe(false);
+  }, 40_000);
+
+  it('lets only one process take over a claim whose process is gone', async () => {
+    const r = makeRepo();
+    const { engine, job } = await codeJob(r.dir);
+    const claim = path.join(files.jobs(), `${job.id}.rebasing`);
+    fs.writeFileSync(claim, JSON.stringify({ owner: '2000000000.deadbeef', pid: 2_000_000_000 }));
+    r.commit('README.md', 'v2');
+    // another process also finds the claim stale and takes it over right after this one read it, unless this
+    // one holds the claim's lock while it looks
+    const real = fs.readFileSync;
+    let taken = false;
+    vi.spyOn(fs, 'readFileSync').mockImplementation(((p: fs.PathOrFileDescriptor, o?: unknown) => {
+      const out = (real as (p: fs.PathOrFileDescriptor, o?: unknown) => string | Buffer)(p, o);
+      if (!taken && String(p) === claim && String(out).includes('deadbeef') && !fs.existsSync(`${claim}.lock`)) {
+        taken = true;
+        fs.rmSync(claim);
+        fs.writeFileSync(claim, JSON.stringify({ pid: process.pid }));
+      }
+      return out;
+    }) as typeof fs.readFileSync);
+    const result = await engine.rebase(job.id);
+    vi.restoreAllMocks();
+    if (taken) {
+      expect(result).toMatchObject({ status: 'not_possible' });
+      expect(fs.existsSync(claim)).toBe(true);
+    } else expect(result.status).toBe('rebased');
+  }, 40_000);
+
+  it('leaves a claim that another process holds when its own rebase ends', async () => {
+    const r = makeRepo();
+    const jobs = files.jobs();
+    // during the rebase's test the claim is found taken by another live process
+    const test = [process.execPath, '-e', `const fs=require('fs'),p=require('path');if(fs.readFileSync('README.md','utf8')==='v2')for(const n of fs.readdirSync(${JSON.stringify(jobs)}))if(n.endsWith('.rebasing'))fs.writeFileSync(p.join(${JSON.stringify(jobs)},n),JSON.stringify({pid:${process.pid}}))`];
+    const { engine, job } = await codeJob(r.dir, test);
+    r.commit('README.md', 'v2');
+    expect((await engine.rebase(job.id)).status).toBe('rebased');
+    expect(fs.existsSync(path.join(jobs, `${job.id}.rebasing`))).toBe(true);
   }, 40_000);
 
   it('does not leave a test marked as running when the answer could not be saved', async () => {
