@@ -506,6 +506,21 @@ describe('follow-up questions', () => {
     expect(a.calls.filter((c) => /invoice total|how much of it is tax/.test(JSON.stringify(c.body?.messages ?? '')))).toHaveLength(0);
   });
 
+  it('keeps the latest question when it follows up a follow-up with a long history', async () => {
+    const p = await mockProvider(() => ({ json: chatReply('OK') }));
+    closers.push(p.close);
+    writeConfig([account({ id: 'a', baseUrl: p.url, local: true })]);
+    const engine = new Engine();
+    const [first] = engine.dispatch([task({ prompt: `Background:\n${'x'.repeat(9000)}` })]);
+    await engine.wait([first!.id], 10);
+    const [second] = engine.dispatch([task({ prompt: 'Call the project Slate from now on.', followUpOf: first!.id })]);
+    await engine.wait([second!.id], 10);
+    const [third] = engine.dispatch([task({ prompt: 'What is the project called?', followUpOf: second!.id })]);
+    expect(third!.task.prompt).toContain('Call the project Slate from now on.');
+    expect(third!.task.prompt).toContain('What is the project called?');
+    await engine.wait([third!.id], 10);
+  });
+
   it('refuses a follow-up of a job that has not finished or that changed code', () => {
     writeConfig([account({ id: 'a' })]);
     const engine = new Engine();

@@ -611,7 +611,9 @@ export class Engine {
     const before = effectivePrivacy(prev.task);
     const privacy = t.privacy ? order[Math.max(order.indexOf(before), order.indexOf(effectivePrivacy(t)))] : before;
     const answer = (this.readOutput(prev.id) ?? prev.preview ?? '').slice(0, FOLLOW_UP_ANSWER_CHARS);
-    const prompt = ['## Earlier task', prev.task.prompt.slice(0, FOLLOW_UP_TASK_CHARS), '', '## Your earlier answer', answer, '', '## Follow-up', t.prompt].join('\n');
+    // a follow-up's own prompt ends with the question its answer replies to, so of a long one the end is kept
+    const earlier = prev.task.followUpOf ? prev.task.prompt.slice(-FOLLOW_UP_TASK_CHARS) : prev.task.prompt.slice(0, FOLLOW_UP_TASK_CHARS);
+    const prompt = ['## Earlier task', earlier, '', '## Your earlier answer', answer, '', '## Follow-up', t.prompt].join('\n');
     return { ...t, prompt, privacy, use: t.use ?? `${prev.accountId}/${prev.model}` };
   }
 
