@@ -1799,7 +1799,11 @@ export function buildPrompt(task: TaskSpec, account: Account, cwd: string | unde
   if (task.acceptance) parts.push('', '## Done means', task.acceptance.trim());
   if (task.files?.length) {
     if (runsAsAgent(account, task.type === 'code') && cwd && inlineFrom === cwd) {
-      parts.push('', '## Files to look at', ...task.files.map((f) => `- ${f}`));
+      // the agent works in its own checkout, so a path into the repository the task came from is given relative to
+      // it; otherwise the agent would read, or edit, the user's working copy instead
+      const repo = task.repo && path.resolve(task.repo);
+      const shown = (f: string) => (repo && path.isAbsolute(f) && inside(f, repo) ? path.relative(repo, f) || '.' : f);
+      parts.push('', '## Files to look at', ...task.files.map((f) => `- ${shown(f)}`));
     } else {
       let budget = MAX_FILE_BYTES;
       // a finding that names a line is easy to check; in writing or code the numbers could end up in the answer

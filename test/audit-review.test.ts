@@ -218,6 +218,15 @@ describe('files attached through a link', () => {
     expect(p).not.toContain('fixture-password');
   });
 
+  it("names an agent's files inside its own checkout, not in the repository the task came from", () => {
+    const r = repo();
+    const wt = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-wt-'));
+    const agent = account({ id: 'cx', provider: 'codex', driver: 'cli' });
+    const p = buildPrompt({ title: 't', type: 'code', prompt: 'p', repo: r, files: [path.join(r, 'src', 'a.ts'), 'b.ts'] }, agent, wt);
+    expect(p).toContain(`## Files to look at\n- ${path.join('src', 'a.ts')}\n- b.ts`);
+    expect(p).not.toContain(r);
+  });
+
   it.skipIf(process.platform === 'win32')('refuses a named pipe, which would block the read', () => {
     const r = repo();
     expect(spawnSync('mkfifo', [path.join(r, 'pipe')]).status).toBe(0);
