@@ -228,6 +228,26 @@ describe('jobs owned by another process', () => {
     expect(readJson<Job | null>(path.join(files.jobs(), `${job.id}.json`), null)!).toMatchObject({ status: 'done', preview: 'the answer' });
   });
 
+  it('keeps a settled check that another process saved after this one read the job', () => {
+    writeConfig([account({ id: 'a' })]);
+    const job = writeJob({ pid: liveForeignPid(), status: 'done', accountId: 'a', model: 'm', check: { status: 'pending' } });
+    const file = path.join(files.jobs(), `${job.id}.json`);
+    const engine = new Engine();
+    const real = fs.readFileSync;
+    let first = true;
+    vi.spyOn(fs, 'readFileSync').mockImplementation(((p: fs.PathOrFileDescriptor, o?: unknown) => {
+      const out = (real as (p: fs.PathOrFileDescriptor, o?: unknown) => string | Buffer)(p, o);
+      if (first && String(p) === file) {
+        first = false;
+        writeJson(file, { ...job, check: { status: 'pass', jobId: 'jcheck00001', by: 'b/m' } });
+      }
+      return out;
+    }) as typeof fs.readFileSync);
+    engine.verdict(job.id, true);
+    vi.restoreAllMocks();
+    expect(readJson<Job | null>(file, null)!.check).toEqual({ status: 'pass', jobId: 'jcheck00001', by: 'b/m' });
+  });
+
   it('keeps an answer when the usage log cannot be written', async () => {
     const p = await mockProvider(() => ({ json: chatReply('the answer') }));
     closers.push(p.close);
@@ -254,6 +274,29 @@ describe('jobs owned by another process', () => {
     const [done] = await engine.wait([job!.id], 5);
     fs.rmSync(files.ledger(), { recursive: true, force: true });
     expect(done!.status).toBe('failed');
+  });
+
+  it('takes a finished test from disk over a copy that still says it is running', () => {
+    writeConfig([account({ id: 'a' })]);
+    const job = writeJob({ pid: liveForeignPid(), status: 'done', accountId: 'a', model: 'm', verify: { files: [], outside: [], test: { command: 'npm test', status: 'running' } } });
+    const file = path.join(files.jobs(), `${job.id}.json`);
+    const engine = new Engine();
+    const real = fs.readFileSync;
+    let first = true;
+    // the owner saves the test result right after this process read the job
+    vi.spyOn(fs, 'readFileSync').mockImplementation(((p: fs.PathOrFileDescriptor, o?: unknown) => {
+      const out = (real as (p: fs.PathOrFileDescriptor, o?: unknown) => string | Buffer)(p, o);
+      if (first && String(p) === file) {
+        first = false;
+        writeJson(file, { ...job, verify: { files: [], outside: [], test: { command: 'npm test', status: 'passed', exitCode: 0 } } });
+      }
+      return out;
+    }) as typeof fs.readFileSync);
+    engine.verdict(job.id, true);
+    vi.restoreAllMocks();
+    const saved = readJson<Job | null>(file, null)!;
+    expect(saved.verdict).toBe('accepted');
+    expect(saved.verify!.test!.status).toBe('passed');
   });
 
   it('removes a cancel note that arrives after its job finished', async () => {

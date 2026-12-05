@@ -1136,6 +1136,11 @@ export class Engine {
     if (disk.escalatedTo && !job.escalatedTo) job.escalatedTo = disk.escalatedTo;
     // the dashboard hides jobs from its own process; the owner's later saves must keep that
     if (disk.hidden && !job.hidden) job.hidden = true;
+    // A test or a check only moves forward. A copy read while it ran, by the dashboard hiding the job or by a
+    // verdict from another process, must not save it back as still running.
+    const test = disk.verify?.test;
+    if (job.verify?.test?.status === 'running' && test && test.status !== 'running' && disk.verify!.commit === job.verify.commit) job.verify.test = test;
+    if (job.check?.status === 'pending' && disk.check && (disk.check.status !== 'pending' || (disk.check.jobId && !job.check.jobId))) job.check = disk.check;
     // `omnitrix rebase` runs in its own process and saves the moved branch and its new check
     if (disk.rebased && disk.rebased.at > (job.rebased?.at ?? 0)) {
       job.rebased = disk.rebased;
