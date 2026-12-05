@@ -228,6 +228,19 @@ describe('checking a lockfile against a git revision', () => {
     fs.symlinkSync(outside, path.join(dir, 'package-lock.json'), 'junction');
     expect(checkLockfiles(dir, 'HEAD', ['package-lock.json'])[0]).toMatchObject({ unreadable: true });
     fs.rmSync(path.join(dir, 'package-lock.json'));
+    // a linked parent folder leads outside the repository just the same
+    fs.rmSync(path.join(dir, 'web'), { recursive: true, force: true });
+    fs.symlinkSync(outside, path.join(dir, 'web'), 'junction');
+    const viaParent = checkLockfiles(dir, 'HEAD', ['web/Cargo.lock'])[0]!;
+    expect(viaParent).toMatchObject({ unreadable: true });
+    expect(JSON.stringify(viaParent)).not.toContain('secret');
+    fs.rmSync(path.join(dir, 'web'));
+    // a file where the lockfile's folder was means the lockfile is gone
+    fs.writeFileSync(path.join(dir, 'web'), 'now a file');
+    expect(checkLockfiles(dir, 'HEAD', ['web/Cargo.lock'])[0]).toMatchObject({ removed: ['serde@1.0.0'] });
+    // a format omnitrix cannot read stays marked as such
+    fs.mkdirSync(path.join(dir, 'yarn.lock'));
+    expect(checkLockfiles(dir, 'HEAD', ['yarn.lock'])[0]).toMatchObject({ supported: false });
     fs.rmSync(outside, { recursive: true, force: true });
     fs.rmSync(dir, { recursive: true, force: true });
   });

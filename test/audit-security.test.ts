@@ -332,6 +332,10 @@ describe('the secrets file, after review', () => {
     expect(() => loadConfig()).toThrow(/config/);
     expect(() => updateConfig(() => undefined)).toThrow(/not valid JSON/);
     expect(fs.readFileSync(files.config(), 'utf8')).toBe(damaged);
+    // valid JSON that is not a configuration is refused the same way
+    fs.writeFileSync(files.config(), 'null');
+    expect(() => updateConfig(() => undefined)).toThrow(/config/);
+    expect(fs.readFileSync(files.config(), 'utf8')).toBe('null');
     fs.rmSync(files.config());
     fs.mkdirSync(files.config());
     expect(() => loadConfig()).toThrow(/cannot be read/);

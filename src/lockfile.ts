@@ -2,7 +2,7 @@
 // merging them by hand rarely works, and a regenerated lockfile can quietly change versions nobody reviewed.
 // This module tells, for a lockfile, which packages were added, changed or removed between two versions.
 import { gitSync } from './programs.js';
-import { leaves } from './store.js';
+import { inside, leaves } from './store.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -234,9 +234,15 @@ export function checkLockfiles(repo: string, rev = 'HEAD', named?: string[]): Lo
   return targets.map((f) => {
     const before = git(root, ['cat-file', 'blob', `${rev}:${f}`]);
     const file = path.join(root, f);
-    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-    // a link can point outside the repository and a folder cannot be read; neither is a real lockfile
-    if (stat && !stat.isFile()) return { file: f, supported: true, unreadable: true, added: [], changed: [], removed: [] };
+    let stat: fs.Stats | undefined;
+    try {
+      stat = fs.lstatSync(file);
+    } catch (err) {
+      // ENOTDIR: a file now stands where the lockfile's folder was, so the lockfile is gone
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT' && (err as NodeJS.ErrnoException).code !== 'ENOTDIR') throw err;
+    }
+    // a link, here or in a parent folder, can lead outside the repository, and a folder cannot be read
+    if (stat && (!stat.isFile() || !inside(file, root))) return { file: f, supported: !!READERS[path.posix.basename(f)], unreadable: true, added: [], changed: [], removed: [] };
     const after = stat ? fs.readFileSync(file, 'utf8') : undefined;
     return diffLock(f, before.ok ? before.out : undefined, after);
   });

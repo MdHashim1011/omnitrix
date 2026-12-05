@@ -48,7 +48,8 @@ function realish(p: string): string {
 
 /** True when a path from path.relative leaves its folder. A name that only starts with two dots, such as "..cache", stays inside. */
 export function leaves(rel: string): boolean {
-  return rel.split(/[\\/]/)[0] === '..' || path.isAbsolute(rel);
+  // path.relative joins with path.sep only; on Linux and macOS a backslash belongs to a name
+  return rel.split(path.sep)[0] === '..' || path.isAbsolute(rel);
 }
 
 /** True when `child` is `parent` or inside it, after following links as far as each path exists. */
@@ -262,11 +263,14 @@ function readConfig(): Config | null {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw new Error(`the config file ${files.config()} cannot be read (${(err as NodeJS.ErrnoException).code ?? 'error'}); it was left as it is`);
   }
+  let parsed: unknown;
   try {
-    return JSON.parse(text) as Config | null;
+    parsed = JSON.parse(text);
   } catch {
     throw new Error(`the config file ${files.config()} is not valid JSON; fix it or move it away, then add the accounts again`);
   }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error(`the config file ${files.config()} does not hold a configuration; fix it or move it away`);
+  return parsed as Config;
 }
 
 export function loadConfig(): Config {
