@@ -737,8 +737,25 @@ export class Engine {
     if (!this.ownCheckout(job)) {
       return { status: 'not_possible', reason: 'its branch or checkout is not the one omnitrix made for it' };
     }
+    // A second rebase of the same job would remove the checkout the first one is testing in, and the first one
+    // would then save its result over the second's. One runs at a time.
+    const claim = path.join(files.jobs(), `${job.id}.rebasing`);
+    if (!claimFile(claim)) return { status: 'not_possible', reason: 'another rebase of this job is running' };
+    try {
+      return await this.rebaseClaimed(job, repo, branch, where);
+    } finally {
+      fs.rmSync(claim, { force: true });
+    }
+  }
+
+  private async rebaseClaimed(job: Job, repo: string, branch: string, where: string): ReturnType<Engine['rebase']> {
+    if (!job.worktree) return { status: 'not_possible', reason: 'only a finished code job with its own branch can be rebased' };
     if (!branchExists(repo, branch)) return { status: 'not_possible', reason: `its branch ${branch} is gone` };
     if (branchMerged(repo, branch)) return { status: 'not_possible', reason: `its branch ${branch} is already merged` };
+    // the rebase replaces the checkout, so edits made there and not committed would be lost
+    const gitDir = job.worktree.gitDir && path.basename(path.dirname(path.resolve(job.worktree.gitDir))) === 'worktrees' ? job.worktree.gitDir : undefined;
+    const edits = sinceCheck(repo, branch, job.verify?.commit ?? '', where, gitDir)?.uncommitted ?? [];
+    if (edits.length) return { status: 'not_possible', reason: `its checkout has changes that are not committed (${edits.slice(0, 5).join(', ')}${edits.length > 5 ? ' and more' : ''}); commit or discard them first` };
     let out: RebaseOutcome;
     try {
       out = rebaseBranch(repo, job.id, branch, where);
@@ -1715,6 +1732,32 @@ export function readVerdict(text: string): Pick<JobCheck, 'status' | 'note'> {
   const first = (lines[0] ?? '').replace(/[*_`#>]/g, '').trim().toUpperCase().replace(/[.!:]$/, '');
   const status = first === 'PASS' ? 'pass' : first === 'FAIL' ? 'fail' : 'unclear';
   return { status, note: (status === 'unclear' ? lines[0] : lines[1])?.slice(0, 300) };
+}
+
+/** Takes a claim file for this process. A claim left by a process that is gone is taken over. */
+function claimFile(file: string): boolean {
+  for (let i = 0; i < 2; i++) {
+    try {
+      fs.writeFileSync(file, JSON.stringify({ owner: OWNER, pid: process.pid }), { flag: 'wx' });
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return false;
+      const held = readJson<{ owner?: string; pid?: number } | null>(file, null);
+      let stale: boolean;
+      if (held) stale = !ownerAlive(held.owner, held.pid);
+      else {
+        // empty while its process writes it; empty for a minute when that process died in between
+        try {
+          stale = Date.now() - fs.statSync(file).mtimeMs > 60_000;
+        } catch {
+          stale = true;
+        }
+      }
+      if (!stale) return false;
+      fs.rmSync(file, { force: true });
+    }
+  }
+  return false;
 }
 
 function ended(job: Job): boolean {

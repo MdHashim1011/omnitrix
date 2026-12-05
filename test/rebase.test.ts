@@ -204,6 +204,79 @@ describe('a job whose repository moved on', () => {
     expect(saved.rebased).toBeDefined();
   }, 60_000);
 
+  it('moves only the job commit when HEAD is now on another branch', async () => {
+    const r = makeRepo();
+    const main = r.g('rev-parse', '--abbrev-ref', 'HEAD').stdout.trim();
+    r.g('checkout', '-q', '-b', 'release');
+    r.commit('release.txt', 'only on release');
+    const { engine, job } = await codeJob(r.dir);
+    r.g('checkout', '-q', main);
+    r.commit('README.md', 'v2');
+    expect((await engine.rebase(job.id)).status).toBe('rebased');
+    const branch = job.worktree!.branch;
+    expect(r.g('rev-parse', `${branch}~1`).stdout.trim()).toBe(r.head());
+    // the release commit the job started from is not part of the job's work
+    expect(r.g('cat-file', '-e', `${branch}:release.txt`).status).not.toBe(0);
+    expect(r.g('cat-file', '-e', `${branch}:hello.txt`).status).toBe(0);
+  }, 40_000);
+
+  it("says so when the repository already holds the job's change, instead of showing HEAD's commit as the job's", async () => {
+    const r = makeRepo();
+    const { engine, job } = await codeJob(r.dir);
+    const tip = r.g('rev-parse', job.worktree!.branch).stdout.trim();
+    r.commit('hello.txt', 'hi');
+    r.commit('README.md', 'v2');
+    expect(await engine.rebase(job.id)).toMatchObject({ status: 'not_possible', reason: expect.stringMatching(/already in the repository/) });
+    expect(r.g('rev-parse', job.worktree!.branch).stdout.trim()).toBe(tip);
+    expect(fs.readdirSync(files.worktrees()).filter((n) => n.startsWith(`${job.id}.rebase`))).toEqual([]);
+  }, 40_000);
+
+  it('refuses to rebase while the checkout holds changes that are not committed', async () => {
+    const r = makeRepo();
+    const { engine, job } = await codeJob(r.dir);
+    const tip = r.g('rev-parse', job.worktree!.branch).stdout.trim();
+    fs.writeFileSync(path.join(job.worktree!.path, 'hello.txt'), 'edited by hand');
+    r.commit('README.md', 'v2');
+    expect(await engine.rebase(job.id)).toMatchObject({ status: 'not_possible', reason: expect.stringMatching(/hello\.txt/) });
+    expect(fs.readFileSync(path.join(job.worktree!.path, 'hello.txt'), 'utf8')).toBe('edited by hand');
+    expect(r.g('rev-parse', job.worktree!.branch).stdout.trim()).toBe(tip);
+  }, 40_000);
+
+  it('runs one rebase of a job at a time, so a second one cannot replace the checkout under the first', async () => {
+    const r = makeRepo();
+    const marks = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-rebase-marks-'));
+    cleanups.push(() => fs.rmSync(marks, { recursive: true, force: true }));
+    const started = path.join(marks, 'started');
+    const go = path.join(marks, 'go');
+    // after the first rebase (README v2) the test says it started and waits until it may go on
+    const held = [process.execPath, '-e', `const fs=require('fs');if(fs.readFileSync('README.md','utf8')==='v2'){fs.writeFileSync(${JSON.stringify(started)},'1');const t=Date.now();while(!fs.existsSync(${JSON.stringify(go)})&&Date.now()-t<30000)Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,50)}`];
+    const { engine, job } = await codeJob(r.dir, held);
+    r.commit('README.md', 'v2');
+    const first = new Engine().rebase(job.id);
+    const t = Date.now();
+    while (!fs.existsSync(started) && Date.now() - t < 20_000) await new Promise((res) => setTimeout(res, 50));
+    expect(fs.existsSync(started)).toBe(true);
+    r.commit('README.md', 'v3');
+    expect(await new Engine().rebase(job.id)).toMatchObject({ status: 'not_possible', reason: expect.stringMatching(/another rebase/) });
+    fs.writeFileSync(go, '1');
+    expect((await first).status).toBe('rebased');
+    const saved = engine.getJob(job.id)!;
+    expect(saved.verify!.commit).toBe(r.g('rev-parse', job.worktree!.branch).stdout.trim());
+    expect(fs.readFileSync(path.join(saved.worktree!.path, 'hello.txt'), 'utf8')).toBe('hi');
+    // the claim is gone, so the job can be rebased again now
+    expect((await new Engine().rebase(job.id)).status).toBe('rebased');
+    expect(engine.getJob(job.id)!.rebased!.onto).toBe(r.head());
+  }, 90_000);
+
+  it('takes over the claim of a rebase whose process is gone', async () => {
+    const r = makeRepo();
+    const { engine, job } = await codeJob(r.dir);
+    fs.writeFileSync(path.join(files.jobs(), `${job.id}.rebasing`), JSON.stringify({ owner: '2000000000.deadbeef', pid: 2_000_000_000 }));
+    r.commit('README.md', 'v2');
+    expect((await engine.rebase(job.id)).status).toBe('rebased');
+    expect(fs.existsSync(path.join(files.jobs(), `${job.id}.rebasing`))).toBe(false);
+  }, 40_000);
+
   it('refuses jobs that cannot be rebased', async () => {
     const r = makeRepo();
     const { engine, job } = await codeJob(r.dir);

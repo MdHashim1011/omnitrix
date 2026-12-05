@@ -273,7 +273,9 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
   const safe = workerGit(tmp, undefined);
   const hasIdentity = tryGit(tmp, ['config', 'user.email']).out !== '';
   const identity = hasIdentity ? [] : ['-c', 'user.name=omnitrix', '-c', 'user.email=omnitrix@localhost'];
-  const r = run(tmp, [...safe, ...identity, 'rebase', '--quiet', onto]);
+  // only the job's own commit moves: with HEAD now on another branch, a plain rebase would also carry the commits
+  // of the branch the job started from
+  const r = run(tmp, [...safe, ...identity, 'rebase', '--quiet', '--onto', onto, base]);
   if (r.status !== 0) {
     const conflicts = tryGit(tmp, ['diff', '--name-only', '--diff-filter=U', '-z']).out.split('\0').filter(Boolean);
     // removing the temporary checkout also drops the stopped rebase, which lives in that checkout's own git folder
@@ -282,6 +284,11 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
     return { status: 'conflict', files: conflicts };
   }
   const newTip = git(tmp, ['rev-parse', 'HEAD']);
+  // git skips a commit whose change HEAD already holds; the branch would then show HEAD's own last commit as the job's
+  if (newTip === onto) {
+    dropCheckout(root, tmp);
+    return { status: 'not_possible', reason: "its change is already in the repository's HEAD" };
+  }
   if (!dropCheckout(root, oldPath)) {
     dropCheckout(root, tmp);
     return { status: 'not_possible', reason: `the job's checkout ${oldPath} could not be removed; a program may still have files open in it` };
