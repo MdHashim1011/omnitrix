@@ -24,6 +24,8 @@ const MINUTE = /per[ _]?min(ute)?(?![a-z])|perminute|per_minute|\b[rt]pm\b/;
 const DAY = /per[ _]?day|perday|\b[rt]pd\b/;
 // an allowance that names its model: Groq's "rate limit reached for model `m`", Gemini's "PerModel" quota ids,
 // OpenAI's "rate limit reached for gpt-x in organization"
+// "limit: 0", also at the end of a sentence ("limit: 0."), but not "limit: 0.5"
+const ZERO_LIMIT = /limit:? 0(?!\d|\.\d)/;
 const MODEL_SCOPE = /(for model\b|per[ _]?model|"model"\s*:\s*"|rate limit reached for \S+ in organization)/;
 
 export function classifyStatus(status: number, body: string): ErrorKind {
@@ -31,6 +33,8 @@ export function classifyStatus(status: number, body: string): ErrorKind {
   if (status === 401 || status === 403) return 'auth';
   // Gemini answers a wrong key with 400; the key is the problem, not the task
   if (status === 400 && /(api_key_invalid|api key not valid|invalid api key)/.test(text)) return 'auth';
+  // Anthropic answers an empty prepaid balance with 400: no request on the account works until it is topped up
+  if (status === 400 && /credit balance is too low/.test(text)) return 'quota';
   if (status === 402) {
     // OpenRouter's limit on spending in flight passes in a moment
     if (/in_flight_budget/.test(text)) return 'rate_limit';
@@ -43,7 +47,7 @@ export function classifyStatus(status: number, body: string): ErrorKind {
   }
   // One request bigger than the model's whole allowance for a minute (Groq on a free key), or too large for the
   // server at all: waiting never helps, a smaller request or another model does. A limit of 0 is handled below.
-  if (status === 413 || (status === 429 && /request too large/.test(text) && !/limit:? 0(?![\d.])/.test(text))) return 'too_long';
+  if (status === 413 || (status === 429 && /request too large/.test(text) && !ZERO_LIMIT.test(text))) return 'too_long';
   if (status === 429) {
     // "high demand" or "overloaded" is about one busy model, and so is a model that OpenRouter's upstream
     // provider is throttling; "at capacity" is left out, since providers also say it about the account's own limit
@@ -52,7 +56,7 @@ export function classifyStatus(status: number, body: string): ErrorKind {
     if (/(enforced_spend_limit|reached your api usage limits)/.test(text)) return 'quota';
     // "limit: 0" means the plan includes no allowance for this model at all (Gemini's free tier and Pro
     // models, for example). That is the model's problem, not a sign that the whole account is used up.
-    if (/limit:? 0(?![\d.])/.test(text)) return 'model_gone';
+    if (ZERO_LIMIT.test(text)) return 'model_gone';
     // OpenRouter's daily allowance of free requests is the key's, shared by all its free models
     if (/free-models-per-day/.test(text)) return 'quota';
     // OpenRouter's "Provider returned error" is the upstream provider of one model, not the key's own limit
@@ -87,8 +91,9 @@ export function classifyStatus(status: number, body: string): ErrorKind {
  * answer, the other one the prompt too. A limit in other units, such as the bytes of a request, is not one.
  */
 export function minuteLimit(body: string): { tokens: number; outputOnly: boolean } | undefined {
+  // the limit is named soon after "request too large"; a bounded look keeps a long body from taking seconds
   const text = body.toLowerCase();
-  const on = /request too large.*?\bon ((input |output )?tokens per min(ute)?\b)[^:]*:\s*limit:?\s+(\d+)/.exec(text);
+  const on = /request too large.{0,400}?\bon ((input |output )?tokens per min(ute)?\b)[^:]*:\s*limit:?\s+(\d+)/.exec(text);
   if (!on || Number(on[4]) <= 0) return undefined;
   // a limit on the prompt alone leaves the answer free, which a limit on both covers safely
   return { tokens: Number(on[4]), outputOnly: on[2] === 'output ' };
@@ -102,6 +107,8 @@ export function retryDelayInBody(body: string): number | undefined {
 
 function retiredModel(text: string): boolean {
   // OpenAI-style errors always carry "param", set to null when no parameter is at fault
+  // a code that names a missing model settles it, whatever "param" holds
+  if (/"code"\s*:\s*"model_not_found"/.test(text)) return true;
   text = text.replace(/"param"\s*:\s*null/g, '');
   if (/(parameter|\bparam\b|argument|max_tokens|max_completion_tokens|reasoning_effort|temperature)/.test(text)) return false;
   // NVIDIA lists models that a given key cannot call and answers them with "Function '<id>': Not found for account"
@@ -155,7 +162,11 @@ function send(url: string, headers: Record<string, string>, body: string, limit:
         }
         chunks.push(chunk);
       });
-      stream.on('error', reject);
+      // a broken compressed answer must not leave the connection open once the request has failed
+      stream.on('error', (err) => {
+        reject(err);
+        req.destroy();
+      });
       res.on('error', reject);
       res.on('close', () => {
         if (!res.complete) reject(new Error('the connection closed before the answer was complete'));
@@ -212,9 +223,12 @@ function waitFromHeaders(headers: Headers, now: number): number | undefined {
     const date = Date.parse(ra);
     if (Number.isFinite(date)) return Math.max(0, date - now);
   }
-  const reset = headers.get('x-ratelimit-reset-requests') ?? headers.get('x-ratelimit-reset');
-  if (reset) return parseDuration(reset, now);
-  return undefined;
+  // the counter that ran out may be the tokens one, which can reset later than the requests one
+  const waits = ['x-ratelimit-reset-requests', 'x-ratelimit-reset-tokens', 'x-ratelimit-reset']
+    .map((name) => headers.get(name))
+    .map((v) => (v ? parseDuration(v, now) : undefined))
+    .filter((ms): ms is number => ms !== undefined && Number.isFinite(ms));
+  return waits.length ? Math.max(...waits) : undefined;
 }
 
 /** "1m30s", "12.5s", "250ms", a unix timestamp, or plain seconds. */
@@ -241,7 +255,7 @@ export function parseDuration(value: string, now = Date.now()): number | undefin
 export function readRateHeaders(headers: Headers, now = Date.now()) {
   const num = (name: string) => {
     const v = headers.get(name);
-    if (v === null) return undefined;
+    if (v === null || v.trim() === '') return undefined;
     const n = Number(v);
     return Number.isFinite(n) ? n : undefined;
   };
@@ -252,7 +266,8 @@ export function readRateHeaders(headers: Headers, now = Date.now()) {
   const reset = headers.get('x-ratelimit-reset-requests') ?? headers.get('anthropic-ratelimit-requests-reset');
   if (reset) {
     const ms = parseDuration(reset, now);
-    if (ms !== undefined) resetAt = now + ms;
+    // an absurd reset (a 400-digit number reads as Infinity) is held to a day, like Retry-After
+    if (ms !== undefined && !Number.isNaN(ms)) resetAt = now + Math.min(ms, MAX_WAIT);
   }
   return { remainingRequests, remainingTokens, resetAt };
 }
@@ -321,5 +336,14 @@ export async function getJson(url: string, headers: Record<string, string>, time
 }
 
 export function joinUrl(base: string, path: string): string {
-  return base.replace(/\/+$/, '') + '/' + path.replace(/^\/+/, '');
+  // a query in the base URL (Azure's ?api-version=) stays at the end
+  const cut = base.search(/[?#]/);
+  const [root, query] = cut < 0 ? [base, ''] : [base.slice(0, cut), base.slice(cut)];
+  return root.replace(/\/+$/, '') + '/' + path.replace(/^\/+/, '') + query;
+}
+
+/** A token count from a provider: a whole number of zero or more, else 0. */
+export function tokenCount(value: unknown): number {
+  const n = Number(value ?? 0);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
 }

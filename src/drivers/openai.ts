@@ -1,6 +1,6 @@
-import { resolveKey } from '../store.js';
+import { redact, resolveKey } from '../store.js';
 import { DriverError, type Account, type DriverRequest, type DriverResult } from '../types.js';
-import { getJson, joinUrl, missingKey, postJson, readRateHeaders } from './http.js';
+import { getJson, joinUrl, missingKey, postJson, readRateHeaders, tokenCount } from './http.js';
 import { loadedContext, modelMaxContext, ollamaRoom } from './ollama.js';
 
 function authHeaders(account: Account): Record<string, string> {
@@ -19,8 +19,9 @@ function authHeaders(account: Account): Record<string, string> {
  * goes; a block later on is part of the answer, and an answer that is only thinking is kept whole.
  */
 export function withoutThinking(text: string): string {
-  const m = /^\s*<(think|thought|thinking)>[\s\S]*?<\/\1>\s*/i.exec(text);
-  return m && m[0].length < text.length ? text.slice(m[0].length) : text;
+  // the line breaks after the block go, but not the indentation of the answer's first line
+  const m = /^\s*<(think|thought|thinking)>[\s\S]*?<\/\1>(?:(?:[ \t]*\r?\n)+|[ \t]*)/i.exec(text);
+  return m && text.slice(m[0].length).trim() ? text.slice(m[0].length) : text;
 }
 
 /** Chat Completions: the format almost every provider and local runtime speaks. */
@@ -59,7 +60,9 @@ export async function runOpenAI(req: DriverRequest): Promise<DriverResult> {
   const choice = json?.choices?.[0];
   const content = choice?.message?.content;
   const text = withoutThinking(typeof content === 'string' ? content : Array.isArray(content) ? content.map((p: any) => p?.text ?? '').join('') : '');
-  if (!text && !choice) throw new DriverError(`unexpected response: ${JSON.stringify(json).slice(0, 200)}`, 'server');
+  if (!text && !choice) throw new DriverError(`unexpected response: ${redact(JSON.stringify(json).slice(0, 2000)).slice(0, 200)}`, 'server');
+  // OpenRouter ends a completion whose upstream failed part way with "error"; the text so far is cut off
+  if (choice?.finish_reason === 'error') throw new DriverError('the provider stopped the answer part way with an error', 'server');
   // a reasoning model can spend the whole allowance on thinking and stop before it writes anything
   if (!text && choice?.finish_reason === 'length') throw new DriverError('the model used its whole answer allowance before it wrote any answer; a larger task size or a lower effort leaves it more room', 'unknown');
 
@@ -75,8 +78,8 @@ export async function runOpenAI(req: DriverRequest): Promise<DriverResult> {
   }
   return {
     text,
-    inputTokens: Number(usage.prompt_tokens ?? usage.input_tokens ?? 0),
-    outputTokens: Number(usage.completion_tokens ?? usage.output_tokens ?? 0),
+    inputTokens: tokenCount(usage.prompt_tokens ?? usage.input_tokens),
+    outputTokens: tokenCount(usage.completion_tokens ?? usage.output_tokens),
     costUsd: typeof usage.cost === 'number' ? usage.cost : undefined, // OpenRouter reports this
     rate: readRateHeaders(headers),
   };
@@ -99,7 +102,7 @@ async function runOllamaChat(req: DriverRequest, baseUrl: string, room: number):
   if (req.effort) body.think = req.effort;
   const { json, headers } = await postJson(`${root}/api/chat`, authHeaders(req.account), body, req.timeoutMs, req.signal);
   const content = json?.message?.content;
-  if (typeof content !== 'string') throw new DriverError(`unexpected response: ${JSON.stringify(json).slice(0, 200)}`, 'server');
+  if (typeof content !== 'string') throw new DriverError(`unexpected response: ${redact(JSON.stringify(json).slice(0, 2000)).slice(0, 200)}`, 'server');
   const read = Number(json?.prompt_eval_count);
   if (Number.isFinite(read) && read > 0 && promptCut(sent, read)) {
     // the size asked for did not hold, so what Ollama really loaded, or else what arrived, is the model's limit
@@ -112,7 +115,7 @@ async function runOllamaChat(req: DriverRequest, baseUrl: string, room: number):
       loaded && loaded > read && loaded < room ? loaded : read,
     );
   }
-  return { text: withoutThinking(content), inputTokens: Number.isFinite(read) ? read : 0, outputTokens: Number(json?.eval_count ?? 0), rate: readRateHeaders(headers) };
+  return { text: withoutThinking(content), inputTokens: tokenCount(read), outputTokens: tokenCount(json?.eval_count), rate: readRateHeaders(headers) };
 }
 
 /** About how many tokens the text of a request takes: four characters each, pictures not counted. */

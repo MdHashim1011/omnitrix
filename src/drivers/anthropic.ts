@@ -1,6 +1,6 @@
-import { resolveKey } from '../store.js';
+import { redact, resolveKey } from '../store.js';
 import { DriverError, type Account, type DriverRequest, type DriverResult } from '../types.js';
-import { getJson, joinUrl, missingKey, postJson, readRateHeaders } from './http.js';
+import { getJson, joinUrl, missingKey, postJson, readRateHeaders, tokenCount } from './http.js';
 
 function headers(account: Account): Record<string, string> {
   const key = resolveKey(account);
@@ -27,12 +27,12 @@ export async function runAnthropic(req: DriverRequest): Promise<DriverResult> {
   const { json, headers: h } = await postJson(joinUrl(account.baseUrl, 'v1/messages'), headers(account), body, req.timeoutMs, req.signal);
   const blocks: any[] = Array.isArray(json?.content) ? json.content : [];
   const text = blocks.filter((b) => b?.type === 'text').map((b) => b.text).join('');
-  if (!blocks.length) throw new DriverError(`unexpected response: ${JSON.stringify(json).slice(0, 200)}`, 'server');
+  if (!blocks.length) throw new DriverError(`unexpected response: ${redact(JSON.stringify(json).slice(0, 2000)).slice(0, 200)}`, 'server');
   const usage = json?.usage ?? {};
   return {
     text,
-    inputTokens: Number(usage.input_tokens ?? 0) + Number(usage.cache_read_input_tokens ?? 0) + Number(usage.cache_creation_input_tokens ?? 0),
-    outputTokens: Number(usage.output_tokens ?? 0),
+    inputTokens: tokenCount(usage.input_tokens) + tokenCount(usage.cache_read_input_tokens) + tokenCount(usage.cache_creation_input_tokens),
+    outputTokens: tokenCount(usage.output_tokens),
     rate: readRateHeaders(h),
   };
 }

@@ -20,7 +20,7 @@ export async function modelSizes(baseUrl: string): Promise<Record<string, number
     const list = await getJson(`${root}/api/tags`, {}, 5000);
     const out: Record<string, number> = {};
     for (const t of Array.isArray(list?.models) ? (list.models as Tag[]) : []) {
-      if (typeof t.name === 'string' && typeof t.size === 'number' && t.size > 0) out[t.name] = t.size;
+      if (typeof t?.name === 'string' && typeof t.size === 'number' && t.size > 0) out[t.name] = t.size;
     }
     return out;
   } catch {
@@ -122,7 +122,8 @@ export async function localModels(baseUrl: string, ids: string[]): Promise<Model
   } catch {
     // not an Ollama server, or it is not running
   }
-  const byName = new Map(tags.filter((t) => typeof t.name === 'string').map((t) => [t.name!, t]));
+  // one damaged entry must not cost the details of every other model
+  const byName = new Map(tags.filter((t) => typeof t?.name === 'string').map((t) => [t.name!, t]));
   return Promise.all(ids.map(async (id) => {
     const tag = byName.get(id);
     if (!tag) return makeModel(id, {}, { local: true });
