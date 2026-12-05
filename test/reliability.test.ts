@@ -299,6 +299,49 @@ describe('jobs owned by another process', () => {
     expect(saved.verify!.test!.status).toBe('passed');
   });
 
+  it('keeps a long rest when a request that was already running gets a shorter one', async () => {
+    let chats = 0;
+    const p = await mockProvider((call) => {
+      if (!call.path.includes('chat')) return { json: { data: [] } };
+      chats++;
+      // the first refusal asks for two minutes; the second, from a request already under way, for two seconds
+      return chats === 1
+        ? { status: 429, headers: { 'retry-after': '120' }, json: { error: { message: 'rate limit reached' } } }
+        : { status: 429, headers: { 'retry-after': '2' }, json: { error: { message: 'rate limit reached' } }, delayMs: 300 };
+    });
+    closers.push(p.close);
+    writeConfig([account({ id: 'a', baseUrl: p.url, local: true, concurrency: 2 })]);
+    const engine = new Engine();
+    closers.push(() => engine.close());
+    engine.dispatch([{ title: 't1', type: 'bulk', prompt: 'q1' }, { title: 't2', type: 'bulk', prompt: 'q2' }]);
+    const t = Date.now();
+    while (chats < 2 && Date.now() - t < 5000) await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 600));
+    const until = engine.pool().find((a) => a.id === 'a')!.until!;
+    expect(until - Date.now()).toBeGreaterThan(60_000);
+  });
+
+  it('keeps a hold for a payment method when requests that were already running trip the breaker', async () => {
+    let chats = 0;
+    const p = await mockProvider((call) => {
+      if (!call.path.includes('chat')) return { json: { data: [] } };
+      chats++;
+      return chats === 1
+        ? { status: 402, json: { error: { message: 'Insufficient credits. Add a payment method.' } } }
+        : { status: 500, json: { error: { message: 'internal error' } }, delayMs: 300 };
+    });
+    closers.push(p.close);
+    writeConfig([account({ id: 'a', baseUrl: p.url, local: true, concurrency: 4, models: [makeModel('m1'), makeModel('m2')] })]);
+    const engine = new Engine();
+    closers.push(() => engine.close());
+    engine.dispatch(['m1', 'm1', 'm2', 'm2'].map((m, i) => ({ title: `t${i}`, type: 'bulk' as const, prompt: `q${i}`, use: `a/${m}`, strict: true })));
+    const t = Date.now();
+    while (chats < 4 && Date.now() - t < 5000) await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 700));
+    const view = engine.pool().find((a) => a.id === 'a')!;
+    expect(view.until! - Date.now()).toBeGreaterThan(3600_000);
+  });
+
   it('removes a cancel note that arrives after its job finished', async () => {
     const p = await mockProvider(() => ({ json: chatReply('ok') }));
     closers.push(p.close);

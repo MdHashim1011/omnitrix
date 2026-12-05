@@ -1187,6 +1187,16 @@ export class Engine {
     }
   }
 
+  /**
+   * Rests a whole account, but never cuts short a longer rest that is still running: a request that was already
+   * under way can come back with a shorter one, such as a rate limit of two seconds during a day-long payment hold.
+   */
+  private restAccount(accountId: string, h: AccountHealth): void {
+    const prev = this.health[accountId];
+    if (prev && prev.state !== 'ready' && prev.until && h.until && prev.until > h.until && prev.until > Date.now()) return;
+    this.setHealth(accountId, h);
+  }
+
   /** Start every queued job that has a free account. */
   private pump(): void {
     if (this.closed) return;
@@ -1656,24 +1666,24 @@ export class Engine {
         const since = prev?.until ? now - prev.until : -1;
         const again = prev?.reason === 'rate limited' && prev.at && since >= 0 && since < RATE_REPEAT_MS ? prev.until! - prev.at : 0;
         const rest = Math.max(e.retryAfterMs ?? 60_000, MIN_REST_MS, Math.min(MAX_RATE_REST_MS, again * 2));
-        this.setHealth(account.id, { state: 'cooling', until: now + rest, reason: 'rate limited', measured: prev?.measured });
+        this.restAccount(account.id, { state: 'cooling', until: now + rest, reason: 'rate limited', measured: prev?.measured });
         break;
       }
       case 'quota':
       case 'model_quota':
       case 'paid_model':
         // the provider rarely says when quota comes back; check again in an hour unless told otherwise
-        if (e.kind === 'quota' && e.status === 402) this.setHealth(account.id, { state: 'exhausted', until: now + PLAN_REST_MS, reason: `needs a paid plan or a payment method at the provider; after adding one, run "omnitrix test ${account.id}": ${e.message.slice(0, 120)}`, measured: prev?.measured });
-        else this.setHealth(account.id, { state: 'exhausted', until: now + Math.max(e.retryAfterMs ?? 3600_000, MIN_REST_MS), reason: e.message.slice(0, 160), measured: prev?.measured });
+        if (e.kind === 'quota' && e.status === 402) this.restAccount(account.id, { state: 'exhausted', until: now + PLAN_REST_MS, reason: `needs a paid plan or a payment method at the provider; after adding one, run "omnitrix test ${account.id}": ${e.message.slice(0, 120)}`, measured: prev?.measured });
+        else this.restAccount(account.id, { state: 'exhausted', until: now + Math.max(e.retryAfterMs ?? 3600_000, MIN_REST_MS), reason: e.message.slice(0, 160), measured: prev?.measured });
         break;
       case 'auth':
-        this.setHealth(account.id, { state: 'auth_error', reason: e.message.slice(0, 160) });
+        this.restAccount(account.id, { state: 'auth_error', reason: e.message.slice(0, 160) });
         break;
       case 'network':
-        this.setHealth(account.id, { state: 'offline', until: now + (account.local ? 30_000 : 60_000), reason: e.message.slice(0, 160) });
+        this.restAccount(account.id, { state: 'offline', until: now + (account.local ? 30_000 : 60_000), reason: e.message.slice(0, 160) });
         break;
       case 'server':
-        this.setHealth(account.id, { state: 'cooling', until: now + 30_000, reason: 'provider error', measured: prev?.measured });
+        this.restAccount(account.id, { state: 'cooling', until: now + 30_000, reason: 'provider error', measured: prev?.measured });
         break;
       default:
         break;
@@ -1690,7 +1700,7 @@ export class Engine {
     // Server errors and timeouts already pause the one model; only when they span several models is the account at fault.
     const perModel = recent.every((r) => r.errorKind === 'server' || r.errorKind === 'timeout');
     if (perModel && account.models.length > 1 && new Set(recent.map((r) => r.model)).size < 2) return;
-    this.setHealth(account.id, { state: 'offline', until: now + BREAKER_REST_MS, reason: `failed ${BREAKER_FAILS} times in a row; resting for 10 minutes`, measured: this.health[account.id]?.measured });
+    this.restAccount(account.id, { state: 'offline', until: now + BREAKER_REST_MS, reason: `failed ${BREAKER_FAILS} times in a row; resting for 10 minutes`, measured: this.health[account.id]?.measured });
   }
 }
 
