@@ -1494,10 +1494,11 @@ export class Engine {
         const wt = worktree;
         const locks = changed.filter(isLockfile).map((f) => diffLock(f, fileText(wt.path, 'HEAD~1', f, wt.gitDir), fileText(wt.path, 'HEAD', f, wt.gitDir)));
         if (locks.length) job.verify.lockfiles = locks;
-        if (job.task.test?.length) job.verify.test = { command: job.task.test.join(' '), status: 'running' };
       }
       const outFile = path.join(files.outputs(), `${job.id}.md`);
       fs.writeFileSync(outFile, text);
+      // only once the answer is saved: a job that fails here never runs its test, and nobody may wait for it
+      if (worktree && job.verify && job.task.test?.length) job.verify.test = { command: job.task.test.join(' '), status: 'running' };
       job.outputFile = outFile;
       job.outputChars = text.length;
       job.preview = text.slice(0, cfg.settings.resultPreviewChars);

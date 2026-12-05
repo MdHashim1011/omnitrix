@@ -277,6 +277,21 @@ describe('a job whose repository moved on', () => {
     expect(fs.existsSync(path.join(files.jobs(), `${job.id}.rebasing`))).toBe(false);
   }, 40_000);
 
+  it('does not leave a test marked as running when the answer could not be saved', async () => {
+    const r = makeRepo();
+    fakeCodex();
+    writeConfig([account({ id: 'cx', provider: 'codex', driver: 'cli', models: [makeModel('default')], profileDir: path.join(home, 'profiles', 'cx') })]);
+    const engine = new Engine();
+    const [job] = engine.dispatch([{ title: 'add hello', type: 'code', prompt: 'write hello.txt', repo: r.dir, test: needsV2 }]);
+    // a folder where the job's output file goes makes saving the answer fail
+    fs.mkdirSync(path.join(files.outputs(), `${job!.id}.md`), { recursive: true });
+    const started = Date.now();
+    const [done] = await engine.wait([job!.id], 20);
+    expect(done!.status).toBe('failed');
+    expect(done!.verify?.test?.status).not.toBe('running');
+    expect(Date.now() - started).toBeLessThan(15_000);
+  }, 40_000);
+
   it('refuses jobs that cannot be rebased', async () => {
     const r = makeRepo();
     const { engine, job } = await codeJob(r.dir);
