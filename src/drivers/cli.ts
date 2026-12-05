@@ -20,7 +20,8 @@ export interface CliTool {
   profileEnv: string;
   /** args for a run; edit=true when the task may change files */
   args(opts: { model?: string; edit: boolean; cwd: string; outFile: string; effort?: Effort; off?: string[]; advisor?: string }): string[];
-  parse(stdout: string, outFile: string): { text: string; inputTokens: number; outputTokens: number; costUsd?: number; error?: string };
+  /** `failure` is a failure the tool reported even though it also wrote an answer; it explains a bad exit */
+  parse(stdout: string, outFile: string): { text: string; inputTokens: number; outputTokens: number; costUsd?: number; error?: string; failure?: string };
   loginArgs: string[];
   /** extra env for a run */
   env?(account: Account): Record<string, string | undefined>;
@@ -30,13 +31,33 @@ export interface CliTool {
   reportsStart?: boolean;
 }
 
-const SAFE_ARG = /^[\w.:@\/=,+\-]+$/;
+// a model name may not start with "-", where a tool would read it as an option
+const SAFE_ARG = /^[\w.:@\/=,+][\w.:@\/=,+\-]*$/;
+
+/** Text from a tool's JSON, where anything may stand in place of text; an object there would throw when joined. */
+function textOf(value: unknown, fallback: string): string {
+  return typeof value === 'string' ? value : fallback;
+}
+
+/**
+ * The file Codex wrote its answer to, or undefined when it is not a plain file. A pipe there would block
+ * omnitrix for good, and a link would hand another file to Claude as the answer.
+ */
+function readAnswerFile(file: string): string | undefined {
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0) | (fs.constants.O_NOFOLLOW ?? 0));
+  try {
+    return fs.fstatSync(fd).isFile() ? fs.readFileSync(fd, 'utf8') : undefined;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 /** A Claude model alias or id for --advisor; it may not start with "-", where it would read as an option */
 export const ADVISOR_NAME = /^[A-Za-z0-9][\w.:-]{0,79}$/;
 
 function lines(stdout: string): any[] {
   const out: any[] = [];
-  for (const line of stdout.split(/\r?\n/)) {
+  // a bare carriage return ends a progress line too, and an event may follow it
+  for (const line of stdout.split(/\r\n|\r|\n/)) {
     const t = line.trim();
     if (!t.startsWith('{')) continue;
     try {
@@ -113,17 +134,17 @@ export const CLI_TOOLS: Record<string, CliTool> = {
           // reasoning_output_tokens is the part of output_tokens spent thinking, not an addition to it
           outputTokens += Number(e.usage.output_tokens ?? 0);
         }
-        if (e.type === 'turn.failed') error = e.error?.message ?? 'turn failed';
-        if (e.type === 'error') error = e.message ?? 'error';
+        if (e.type === 'turn.failed') error = textOf(e.error?.message, 'turn failed');
+        if (e.type === 'error') error = textOf(e.message, 'error');
         if (e.type === 'item.completed' && e.item?.type === 'agent_message' && typeof e.item.text === 'string') lastMessage = e.item.text;
       }
       let text = lastMessage;
       try {
-        text = fs.readFileSync(outFile, 'utf8') || lastMessage;
+        text = readAnswerFile(outFile) || lastMessage;
       } catch {
         /* -o file missing: use the streamed message */
       }
-      return { text, inputTokens, outputTokens, error: text ? undefined : error };
+      return { text, inputTokens, outputTokens, error: text ? undefined : error, failure: error };
     },
     loginArgs: ['login'],
     initProfile(dir) {
@@ -157,7 +178,7 @@ export const CLI_TOOLS: Record<string, CliTool> = {
         inputTokens: Number(u.input_tokens ?? 0) + Number(u.cache_read_input_tokens ?? 0) + Number(u.cache_creation_input_tokens ?? 0),
         outputTokens: Number(u.output_tokens ?? 0),
         costUsd: typeof j.total_cost_usd === 'number' ? j.total_cost_usd : undefined,
-        error: j.is_error ? text || j.subtype || 'claude returned an error' : undefined,
+        error: j.is_error ? text || textOf(j.subtype, '') || 'claude returned an error' : undefined,
       };
     },
     loginArgs: ['auth', 'login'],
@@ -245,14 +266,19 @@ export function parseOpenCode(stdout: string): { text: string; inputTokens: numb
   let error: string | undefined;
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
   for (const e of events) {
-    if (e.type === 'text' && typeof e.part?.text === 'string' && e.part.text.trim()) texts.push(e.part.text.trim());
+    // blank lines around a part go, but not the indentation of its first line, which code needs
+    if (e.type === 'text' && typeof e.part?.text === 'string' && e.part.text.trim()) texts.push(e.part.text.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd());
     if (e.type === 'step_finish') {
       const k = e.part?.tokens ?? {};
       inputTokens += n(k.input) + n(k.cache?.read) + n(k.cache?.write);
       outputTokens += n(k.output) + n(k.reasoning);
       cost += n(e.part?.cost);
     }
-    if (e.type === 'error') error = String(e.error?.data?.message ?? e.error?.message ?? e.error?.name ?? 'error');
+    if (e.type === 'error') {
+      // the HTTP status says whether to wait (429) or sign in again (401), which the message alone may not
+      const status = e.error?.data?.statusCode;
+      error = textOf(e.error?.data?.message ?? e.error?.message ?? e.error?.name, 'error') + (Number.isInteger(status) ? ` (HTTP ${status})` : '');
+    }
   }
   return { text: texts.join('\n\n'), inputTokens, outputTokens, ...(cost ? { costUsd: cost } : {}), ...(error ? { error } : {}) };
 }
@@ -280,11 +306,14 @@ function parseGeminiStyle(stdout: string) {
   if (models && typeof models === 'object') {
     for (const m of Object.values<any>(models)) {
       inputTokens += Number(m?.tokens?.prompt ?? m?.tokens?.input ?? 0);
-      outputTokens += Number(m?.tokens?.candidates ?? m?.tokens?.output ?? 0);
+      // Gemini counts thinking apart from the answer, and charges it as output
+      outputTokens += Number(m?.tokens?.candidates ?? m?.tokens?.output ?? 0) + Number(m?.tokens?.thoughts ?? 0);
     }
   }
   const text = typeof j.response === 'string' ? j.response : typeof j.result === 'string' ? j.result : '';
-  const error = j.error ? (typeof j.error === 'string' ? j.error : j.error.message ?? 'error') : j.status && j.status !== 'success' && !text ? String(j.status) : undefined;
+  // Antigravity writes its status in capitals
+  const failed = j.status && String(textOf(j.status, 'failed')).toLowerCase() !== 'success' && !text;
+  const error = j.error ? (typeof j.error === 'string' ? j.error : textOf(j.error.message, 'error')) : failed ? textOf(j.status, 'failed') : undefined;
   return { text, inputTokens, outputTokens, error };
 }
 
@@ -314,9 +343,11 @@ export function resolveCommand(command: string): Resolved | undefined {
 
 function findCommand(command: string): Resolved | undefined {
   if (process.platform !== 'win32') {
-    const r = spawnSync('sh', ['-c', `command -v ${command}`], { encoding: 'utf8' });
-    const found = r.stdout?.trim();
-    return found ? { file: found, prefix: [], shell: false } : undefined;
+    // A shell's `command -v` also searched the current folder (an empty PATH entry or ".") and relative entries,
+    // so a cloned repository could plant the program; the name went into the shell's command text as well.
+    if (!command || command.includes('/') || command.includes('\0')) return undefined;
+    const file = pathMatches([command])[0];
+    return file ? { file, prefix: [], shell: false } : undefined;
   }
   // The same search as where.exe, without starting it (it took most of a second on some computers and blocked the
   // server meanwhile), and only in full-path PATH folders: the current folder and relative entries such as
@@ -347,7 +378,8 @@ function findCommand(command: string): Resolved | undefined {
 
 /** Text without the escape sequences that terminals use for colours, cursor moves and titles. */
 export function stripTerminalCodes(text: string): string {
-  return text.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(\u0007|\u001b\\)|\u001b[@-Z\\-_]/g, '');
+  // colour codes may separate their numbers with colons (ESC[38:5:196m) as well as semicolons
+  return text.replace(/\u001b\[[0-9;:?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(\u0007|\u001b\\)|\u001b[@-Z\\-_]/g, '');
 }
 
 export interface Launch {
@@ -380,15 +412,28 @@ export function launch(resolved: Resolved, args: string[]): Launch {
 }
 
 export function profileEnv(tool: CliTool, dir: string): Record<string, string> {
-  if (tool.profileEnv === 'HOME') return { HOME: dir, USERPROFILE: dir };
+  if (tool.profileEnv === 'HOME') {
+    // XDG folders set by the parent would lead the tool back to the user's own logins and settings (OpenCode
+    // keeps its credentials under XDG_DATA_HOME); these are the places it would use under this home anyway
+    return {
+      HOME: dir,
+      USERPROFILE: dir,
+      XDG_CONFIG_HOME: path.join(dir, '.config'),
+      XDG_DATA_HOME: path.join(dir, '.local', 'share'),
+      XDG_STATE_HOME: path.join(dir, '.local', 'state'),
+      XDG_CACHE_HOME: path.join(dir, '.cache'),
+    };
+  }
   return { [tool.profileEnv]: dir };
 }
 
 // Names that hold a secret: an agent CLI runs what a prompt tells it to, so it must never see them.
-const SECRET_NAME = /(KEY|TOKEN|SECRET|PASSW|CREDENTIAL|_AUTH|AUTH_|COOKIE|SESSION_ID)/i;
+// MYSQL_PWD and similar; PWD and OLDPWD are folders
+const SECRET_NAME = /(KEY|TOKEN|SECRET|PASSW|CREDENTIAL|_AUTH|AUTH_|COOKIE|SESSION_ID|_PWD$)/i;
 // A value that sets a password field, as a connection string (Password=pw; or ,password=pw), an address
 // (?access_token=x), a Java option (-Dx.keyStorePassword=pw) or JSON ("password": "pw") does.
-const SECRET_FIELD = /(?:^|[;?&,\s"'{])[\w.-]*?(?:password|passwd|pwd|secret|token|api_?key|access_?key|account_?key)["']?\s*[=:]/i;
+// Headers set in a variable (ANTHROPIC_CUSTOM_HEADERS, OTEL_EXPORTER_OTLP_HEADERS) carry "Authorization: Bearer ...".
+const SECRET_FIELD = /(?:^|[;?&,\s"'{])[\w.-]*?(?:password|passwd|pwd|secret|token|api_?key|access_?key|account_?key|authorization)["']?\s*[=:]/i;
 // Settings that would point a CLI at the parent's provider or session instead of the account's own login.
 // Qwen Code reads QWEN_HOME (and QWEN_RUNTIME_DIR, which follows it) before the home folder its profile sets.
 const PARENT_SETTING = /^(.*_BASE_URL|CLAUDECODE|CLAUDE_CODE_.*|GOOGLE_GENAI_USE_VERTEXAI|GOOGLE_CLOUD_PROJECT|GOOGLE_CLOUD_LOCATION|CODEX_HOME|GEMINI_CLI_.*|QWEN_HOME|QWEN_RUNTIME_DIR)$/i;
@@ -425,7 +470,8 @@ export function childEnv(parent: Record<string, string | undefined>, toolEnv: Re
     // a database address or proxy setting can carry a password inside it, such as postgres://user:pw@host,
     // a connection string with Password=pw; or an address with ?password=pw
     // git's own location variables would point the worker's git at another repository
-    if (v === undefined || SECRET_NAME.test(k) || PARENT_SETTING.test(k) || GIT_LOCATION.test(k) || keyNames.has(k.toUpperCase()) || /:\/\/[^/\s:@]*:[^/\s@]+@/.test(v) || (SECRET_FIELD.test(v) && k.toUpperCase() !== 'PATH')) continue;
+    // an address with any user part counts, since a token alone can stand there (https://token@host)
+    if (v === undefined || SECRET_NAME.test(k) || PARENT_SETTING.test(k) || GIT_LOCATION.test(k) || keyNames.has(k.toUpperCase()) || /:\/\/[^/\s@]+@/.test(v) || (SECRET_FIELD.test(v) && k.toUpperCase() !== 'PATH')) continue;
     env[k] = v;
   }
   for (const [k, v] of Object.entries(toolEnv)) if (v !== undefined) env[k] = v;
@@ -444,15 +490,21 @@ export function killTree(pid: number | undefined): void {
 
 export function classifyCliError(text: string): ErrorKind {
   const t = text.toLowerCase();
+  // "too many tokens per minute" is a limit that passes in a minute, not a prompt that is too long
+  if (/(rate limit|rate-limit|too many requests|too many tokens)/.test(t) && /(per min(ute)?\b|\btpm\b|\brpm\b)/.test(t)) return 'rate_limit';
   // a prompt that is too long is the task's problem, wherever it ran
   if (/(context length|context window|too many tokens|prompt is too long|maximum.{0,20}tokens)/.test(t)) return 'bad_request';
   // a 429 that says the quota or credit is gone is a used-up plan, however the status reads
   if (/(insufficient_quota|exceeded your current quota|check your plan and billing|out of credits)/.test(t)) return 'quota';
-  // "rate limit exceeded" is a short wait, not a used-up plan, so it is checked before the other quota words
-  if (/(rate limit|rate-limit|too many requests|\b429\b)/.test(t)) return 'rate_limit';
+  // so is an allowance per day, which does not pass in a minute
+  if (/(per[ _]?day|perday|daily)/.test(t) && /(quota|exceeded|limit reached)/.test(t)) return 'quota';
+  // "rate limit exceeded" is a short wait, not a used-up plan, so it is checked before the other quota words.
+  // A status number never sits between colons or right after a file name, which is where a stack trace puts a
+  // line number (main.js:429:7); compact JSON such as "code":429 still counts.
+  if (/(rate limit|rate-limit|too many requests|(?<!\w:)\b429\b(?!:\d))/.test(t)) return 'rate_limit';
   // "insufficient permissions" is a login problem, not a used-up plan. A bare "permission denied" or a file
   // called login.ts is not: an agent that could not write a file must not take the account out of the pool.
-  if (/(not logged in|log ?in again|run \S*login|please (log ?in|sign in)|unauthori[sz]ed|\b401\b|\b403\b|authenticat|(invalid|incorrect|missing|no) api key|api key (is )?(invalid|missing|not valid)|insufficient permissions)/.test(t)) return 'auth';
+  if (/(not logged in|log ?in again|run \S*login|please (log ?in|sign in)|unauthori[sz]ed|(?<!\w:)\b40[13]\b(?!:\d)|authenticat|(invalid|incorrect|missing|no) api key|api key (is )?(invalid|missing|not valid)|insufficient permissions)/.test(t)) return 'auth';
   if (/(usage limit|quota|exceeded|out of credits|insufficient|limit reached|hit your limit)/.test(t)) return 'quota';
   return 'unknown';
 }
@@ -551,17 +603,24 @@ export function leanFeatures(listed: Set<string>): string[] {
 }
 
 const featureCache = new Map<string, Promise<Set<string>>>();
+// when a list could not be read; a failure that passes must not cost the savings until omnitrix restarts
+const featureFailedAt = new Map<string, number>();
+const FEATURE_RETRY_MS = 10 * 60_000;
 
 /** Forget the feature lists read so far, such as after Codex was updated. */
 export function forgetCodexFeatures(): void {
   featureCache.clear();
+  featureFailedAt.clear();
 }
 
-/** What `codex features list` reports, read once per program; an empty set when it cannot be read. */
+/** What `codex features list` reports, read once per program (again after a failure); an empty set when it cannot be read. */
 function codexFeatures(resolved: Resolved, env: Record<string, string>): Promise<Set<string>> {
   const key = [resolved.file, ...resolved.prefix].join('|');
   let found = featureCache.get(key);
+  const failedAt = featureFailedAt.get(key);
+  if (found && failedAt !== undefined && Date.now() - failedAt >= FEATURE_RETRY_MS) found = undefined;
   if (!found) {
+    featureFailedAt.delete(key);
     found = new Promise<Set<string>>((done) => {
       const start = launch(resolved, ['features', 'list']);
       if (start.error) return done(new Set());
@@ -592,6 +651,9 @@ function codexFeatures(resolved: Resolved, env: Record<string, string>): Promise
       });
     });
     featureCache.set(key, found);
+    void found.then((list) => {
+      if (!list.size) featureFailedAt.set(key, Date.now());
+    });
   }
   return found;
 }
@@ -604,8 +666,13 @@ function codexFeatures(resolved: Resolved, env: Record<string, string>): Promise
 export function cliStartLimitMs(tool: CliTool): number | undefined {
   if (!tool.reportsStart) return undefined;
   const sec = Number(process.env.OMNITRIX_CLI_START_SEC);
-  return Number.isFinite(sec) && sec > 0 ? sec * 1000 : 120_000;
+  return Number.isFinite(sec) && sec > 0 ? Math.min(sec * 1000, MAX_TIMER) : 120_000;
 }
+
+// Node runs a timer set beyond this (about 24.8 days) after 1 ms instead
+const MAX_TIMER = 2_147_483_647;
+// how long output may still arrive after a tool has exited
+const EXIT_GRACE_MS = 3000;
 
 export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: CliTool; env: Record<string, string> }): Promise<DriverResult> {
   const { account } = req;
@@ -655,10 +722,12 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
     let stdout = '';
     let stderr = '';
     let finished = false;
+    let silentStart: NodeJS.Timeout | undefined;
     const finish = (fn: () => void) => {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
+      clearTimeout(silentStart);
       req.signal?.removeEventListener('abort', onAbort);
       fs.rm(outFile, { force: true }, () => {});
       if (tempCwd) fs.rm(tempCwd, { recursive: true, force: true }, () => {});
@@ -667,18 +736,28 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
     const timer = setTimeout(() => {
       killTree(child.pid);
       finish(() => reject(new DriverError(`${tool.command} did not finish in ${Math.round(req.timeoutMs / 1000)}s`, 'timeout')));
-    }, req.timeoutMs);
+    }, Math.min(req.timeoutMs, MAX_TIMER));
     const onAbort = () => {
       killTree(child.pid);
       finish(() => reject(new DriverError('cancelled', 'cancelled')));
     };
     req.signal?.addEventListener('abort', onAbort, { once: true });
     const startLimit = cliStartLimitMs(tool);
-    const silentStart = startLimit === undefined ? undefined : setTimeout(() => {
+    silentStart = startLimit === undefined ? undefined : setTimeout(() => {
       killTree(child.pid);
       finish(() => reject(new DriverError(`${tool.command} printed nothing in ${Math.round(startLimit / 1000)} s after it started, so it was stopped`, 'timeout')));
     }, startLimit);
     child.on('close', () => clearTimeout(silentStart));
+    // 'close' waits for every copy of the output pipes, and a helper the tool started can keep one open long after
+    // the tool itself has exited; a short wait for the last output, then the helpers go and the pipes are closed
+    child.on('exit', () => {
+      const grace = setTimeout(() => {
+        killTree(child.pid);
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }, EXIT_GRACE_MS);
+      child.on('close', () => clearTimeout(grace));
+    });
 
     // decoded as one stream, so a character split across two chunks stays whole
     child.stdout.setEncoding('utf8');
@@ -711,7 +790,11 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
           resolve({ text: parsed.text || '(no summary from the agent; see the diff)', inputTokens: parsed.inputTokens, outputTokens: parsed.outputTokens, costUsd: parsed.costUsd });
           return;
         }
-        const detail = redact(stripTerminalCodes((parsed.error ?? '') + '\n' + stderr.slice(-1500) + (parsed.text ? '' : '\n' + stdout.slice(-500)))).trim();
+        // A tool's own failure message counts even after an answer (Codex reports a used-up plan after its last
+        // message). Plain output that was read as the answer is the tool's message here, so it counts too.
+        const said = [parsed.error, parsed.failure].find((s): s is string => typeof s === 'string' && s !== '') ?? '';
+        const plain = !parsed.text || parsed.text === stdout.trim();
+        const detail = redact(stripTerminalCodes(said + '\n' + stderr.slice(-1500) + (plain ? '\n' + stdout.slice(-500) : ''))).trim();
         reject(new DriverError(`${tool.command} exited with code ${code}: ${detail || 'no output'}`, classifyCliError(detail)));
       });
     });

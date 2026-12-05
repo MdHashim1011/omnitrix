@@ -202,7 +202,7 @@ describe("reading OpenCode's JSON events", () => {
 
   it('reports an error event', () => {
     const out = JSON.stringify({ type: 'error', error: { name: 'APIError', data: { message: 'rate limit reached', statusCode: 429 } } });
-    expect(parseOpenCode(out)).toMatchObject({ text: '', error: 'rate limit reached' });
+    expect(parseOpenCode(out)).toMatchObject({ text: '', error: 'rate limit reached (HTTP 429)' });
     expect(parseOpenCode(JSON.stringify({ type: 'error', error: { name: 'ProviderAuthError' } })).error).toBe('ProviderAuthError');
   });
 

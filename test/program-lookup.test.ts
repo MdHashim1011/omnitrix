@@ -210,6 +210,40 @@ describe.runIf(win)('programs planted in a repository on Windows', () => {
   });
 });
 
+describe.skipIf(win)('agent programs on macOS and Linux', () => {
+  /** An executable script named `name` in `dir`. */
+  function tool(dir: string, name: string): string {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    return file;
+  }
+
+  it('finds an agent program only in full-path PATH folders, never in the current folder', () => {
+    const repo = temp('omnitrix-planted-repo-');
+    fs.mkdirSync(path.join(repo, 'bin'));
+    tool(repo, 'omnitrix-posix-tool');
+    tool(path.join(repo, 'bin'), 'omnitrix-posix-tool');
+    process.chdir(repo);
+    // an empty entry and "." mean the current folder to a shell, and "bin" a folder inside it
+    process.env.PATH = ['', '.', 'bin', saved.PATH].join(path.delimiter);
+    expect(resolveCommand('omnitrix-posix-tool')).toBeUndefined();
+    // the current folder named by its full path is skipped as well
+    process.env.PATH = [repo, saved.PATH].join(path.delimiter);
+    expect(resolveCommand('omnitrix-posix-tool')).toBeUndefined();
+
+    const global = temp('omnitrix-global-');
+    const real = tool(global, 'omnitrix-posix-tool');
+    process.env.PATH = ['.', global, saved.PATH].join(path.delimiter);
+    expect(resolveCommand('omnitrix-posix-tool')).toEqual({ file: real, prefix: [], shell: false });
+  });
+
+  it('never hands the program name to a shell', () => {
+    const marker = path.join(temp('omnitrix-marker-'), 'ran');
+    expect(resolveCommand(`omnitrix-none; touch ${marker}`)).toBeUndefined();
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+});
+
 describe('git lookup', () => {
   const exe = win ? 'git.exe' : 'git';
   function fakeGit(dir: string): string {
@@ -317,6 +351,8 @@ describe('keys in variables with neutral names', () => {
 describe('Qwen Code profile', () => {
   it('drops QWEN_HOME and QWEN_RUNTIME_DIR, which Qwen Code reads before the home folder', () => {
     const env = childEnv({ QWEN_HOME: '/me/.qwen', QWEN_RUNTIME_DIR: '/me/.qwen', PLAIN: 'kept' }, profileEnv(CLI_TOOLS.qwen!, '/profiles/qwen'));
-    expect(env).toEqual({ PLAIN: 'kept', HOME: '/profiles/qwen', USERPROFILE: '/profiles/qwen' });
+    expect(env).toMatchObject({ PLAIN: 'kept', HOME: '/profiles/qwen', USERPROFILE: '/profiles/qwen' });
+    expect(env.QWEN_HOME).toBeUndefined();
+    expect(env.QWEN_RUNTIME_DIR).toBeUndefined();
   });
 });
