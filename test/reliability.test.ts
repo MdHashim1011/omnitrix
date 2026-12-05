@@ -265,6 +265,25 @@ describe('jobs owned by another process', () => {
     expect(readJson<Job | null>(file, null)!.check).toEqual({ status: 'pass', jobId: 'jcheck00001', by: 'b/m' });
   });
 
+  it('settles the check of an interrupted checker without holding the checker lock', () => {
+    writeConfig([account({ id: 'a' })]);
+    // retry takes a job's lock and then its checker's, so the checker's lock is never held while the job's is taken
+    const job = writeJob({ pid: liveForeignPid(), status: 'done', accountId: 'a', model: 'm', check: { status: 'pending', jobId: 'jcheckorphan' } });
+    const check = writeJob({ id: 'jcheckorphan', pid: 2_000_000_000, status: 'running', checkOf: job.id });
+    const checkLock = path.join(files.jobs(), `${check.id}.json.lock`);
+    const real = fs.openSync;
+    const held: boolean[] = [];
+    vi.spyOn(fs, 'openSync').mockImplementation(((p: fs.PathLike, ...rest: unknown[]) => {
+      if (String(p) === path.join(files.jobs(), `${job.id}.json.lock`)) held.push(fs.existsSync(checkLock));
+      return (real as (p: fs.PathLike, ...r: unknown[]) => number)(p, ...rest);
+    }) as typeof fs.openSync);
+    new Engine();
+    vi.restoreAllMocks();
+    expect(readJson<Job | null>(path.join(files.jobs(), `${job.id}.json`), null)!.check).toMatchObject({ status: 'unavailable', jobId: check.id });
+    expect(held.length).toBeGreaterThan(0);
+    expect(held).not.toContain(true);
+  });
+
   it('keeps an answer when the usage log cannot be written', async () => {
     const p = await mockProvider(() => ({ json: chatReply('the answer') }));
     closers.push(p.close);

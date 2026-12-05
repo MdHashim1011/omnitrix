@@ -272,6 +272,7 @@ export class Engine {
    */
   private endOrphan(job: Job, status: 'failed' | 'cancelled', error: string): Job {
     let latest = job;
+    let changed = false;
     try {
       this.withJobLock(job.id, () => {
         const disk = readJson<Job | null>(path.join(files.jobs(), `${job.id}.json`), null);
@@ -281,11 +282,15 @@ export class Engine {
         latest.error = error;
         // a crashed job keeps its age for `omnitrix clean`; a cancel is news
         if (status === 'cancelled') latest.updatedAt = Date.now();
-        this.saveJob(latest);
+        this.saveJob(latest, false);
+        changed = true;
       });
     } catch (err) {
       process.stderr.write(`omnitrix: could not end job ${job.id}: ${err instanceof Error ? err.message : err}\n`);
     }
+    // A checker's end is saved on the job it checks, under that job's lock. retry() takes a job's lock and then
+    // its checker's, so this one is let go first.
+    if (changed) this.afterEnd(latest);
     return latest;
   }
 
@@ -1023,7 +1028,7 @@ export class Engine {
   // a failed one. The in-memory state stays correct, and tick() saves it again until it sticks.
   // Only a finished job can be rated, so only its save reads the copy on disk first, under the lock that
   // verdict() holds, to keep a rating another process gave since this copy was read.
-  private saveJob(job: Job): void {
+  private saveJob(job: Job, settle = true): void {
     const file = path.join(files.jobs(), `${job.id}.json`);
     try {
       if (job.status === 'done') {
@@ -1039,8 +1044,12 @@ export class Engine {
       if (!this.unsaved.has(job.id)) process.stderr.write(`omnitrix: could not save job ${job.id}, will retry: ${err instanceof Error ? err.message : err}\n`);
       this.unsaved.add(job.id);
     }
-    // Every way a job ends passes through here, so checks start and settle here too. Only the owner starts
-    // a check; a pending check on someone else's job is settled by resolveCheck instead.
+    if (settle) this.afterEnd(job);
+  }
+
+  // Every way a job ends passes through saveJob, so checks start and settle here too. Only the owner starts
+  // a check; a pending check on someone else's job is settled by resolveCheck instead.
+  private afterEnd(job: Job): void {
     if (!ended(job)) return;
     try {
       if (job.checkOf) this.settleCheck(job);
