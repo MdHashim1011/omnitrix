@@ -43,6 +43,28 @@ async function cheapAndStrong(strongAnswer = 'draft B, due Friday', cheapAnswer 
   return { cheap, strong };
 }
 
+describe('what a checker is sent', () => {
+  it('hides a private key in a long result even when the cut falls inside it', async () => {
+    const body = 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7'.repeat(20);
+    const answer = `${'x'.repeat(19_500)}\n-----BEGIN PRIVATE KEY-----\n${body}\n-----END PRIVATE KEY-----\n`;
+    const worker = await mockProvider((c) => ({ json: isCheck(c) ? chatReply('PASS\nfine') : chatReply(answer) }));
+    // the check prompt is long, so the checker reports reading all of it
+    const checker = await mockProvider((c) => ({ json: isCheck(c) ? chatReply('PASS\nfine', { prompt_tokens: 8000, completion_tokens: 5 }) : chatReply('other') }));
+    cleanups.push(worker.close, checker.close);
+    writeConfig([
+      account({ id: 'w', baseUrl: worker.url, local: true, priority: 0, models: [makeModel('m1', { skills: skills(8) })] }),
+      account({ id: 'c', baseUrl: checker.url, local: true, priority: 1, models: [makeModel('m2', { skills: skills(8) })] }),
+    ]);
+    const engine = new Engine();
+    const [job] = engine.dispatch([task({ escalate: undefined, use: 'w' })]);
+    const [done] = await engine.wait([job!.id], 15);
+    expect(done!.check).toMatchObject({ status: 'pass' });
+    const sent = checker.calls.filter(isCheck).map(asked).join('\n');
+    expect(sent).toContain("Check whether a worker's result");
+    expect(sent).not.toContain('MIIEvQIBADANBgkqhkiG9w0BAQEF');
+  });
+});
+
 describe('cheap first, then a stronger model', () => {
   it('ranks the first attempt as the cheap route does', () => {
     const paid = account({ id: 'paid', models: [{ ...makeModel('big', { skills: skills(9) }), inputPrice: 3, outputPrice: 15 }] });
