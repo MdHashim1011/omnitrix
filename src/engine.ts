@@ -253,18 +253,40 @@ export class Engine {
     const cutoff = Date.now() - 3 * 24 * 3600_000;
     for (const name of names) {
       if (!name.endsWith('.json')) continue;
-      const job = readJson<Job | null>(path.join(files.jobs(), name), null);
+      let job = readJson<Job | null>(path.join(files.jobs(), name), null);
       if (!job) continue;
       // However old, a job whose owner is gone must end, or `omnitrix clean` never removes it or its worktree.
       // updatedAt is left alone so an old crashed job still counts as old for `clean`.
       if ((job.status === 'queued' || job.status === 'running') && !ownerAlive(job.owner, job.pid)) {
-        job.status = 'failed';
-        job.error = 'interrupted: the omnitrix server stopped before this job finished';
-        this.saveJob(job);
+        job = this.endOrphan(job, 'failed', 'interrupted: the omnitrix server stopped before this job finished');
       }
       if (job.updatedAt < cutoff) continue;
       this.jobs.set(job.id, job);
     }
+  }
+
+  /**
+   * Ends a job whose owner is gone and returns its latest record. The record is read again under the job's lock,
+   * because the owner may have saved it finished just before it stopped, or another process may have ended it,
+   * since this copy was read; neither is overwritten.
+   */
+  private endOrphan(job: Job, status: 'failed' | 'cancelled', error: string): Job {
+    let latest = job;
+    try {
+      this.withJobLock(job.id, () => {
+        const disk = readJson<Job | null>(path.join(files.jobs(), `${job.id}.json`), null);
+        if (disk && disk.id === job.id) latest = disk;
+        if ((latest.status !== 'queued' && latest.status !== 'running') || ownerAlive(latest.owner, latest.pid)) return;
+        latest.status = status;
+        latest.error = error;
+        // a crashed job keeps its age for `omnitrix clean`; a cancel is news
+        if (status === 'cancelled') latest.updatedAt = Date.now();
+        this.saveJob(latest);
+      });
+    } catch (err) {
+      process.stderr.write(`omnitrix: could not end job ${job.id}: ${err instanceof Error ? err.message : err}\n`);
+    }
+    return latest;
   }
 
   config(): Config {
@@ -828,10 +850,7 @@ export class Engine {
           return false;
         }
       } else {
-        job.status = 'cancelled';
-        job.error = 'cancelled';
-        job.updatedAt = Date.now();
-        this.saveJob(job);
+        if (this.endOrphan(job, 'cancelled', 'cancelled').status !== 'cancelled') return false;
         this.notify();
       }
       return true;

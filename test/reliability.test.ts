@@ -161,6 +161,27 @@ describe('jobs owned by another process', () => {
     expect(saved.updatedAt).toBe(old);
   });
 
+  it('keeps a cancel that another process saved after the job was read as interrupted', () => {
+    writeConfig([account({ id: 'a' })]);
+    const job = writeJob({ pid: 2_000_000_000, status: 'queued' });
+    const file = path.join(files.jobs(), `${job.id}.json`);
+    const real = fs.readFileSync;
+    let first = true;
+    // another process cancels the job right after this one read it, as a crash leaves it
+    vi.spyOn(fs, 'readFileSync').mockImplementation(((p: fs.PathOrFileDescriptor, o?: unknown) => {
+      const out = (real as (p: fs.PathOrFileDescriptor, o?: unknown) => string | Buffer)(p, o);
+      if (first && String(p) === file) {
+        first = false;
+        writeJson(file, { ...job, status: 'cancelled', error: 'cancelled' });
+      }
+      return out;
+    }) as typeof fs.readFileSync);
+    new Engine();
+    vi.restoreAllMocks();
+    const saved = readJson<Job | null>(file, null)!;
+    expect(saved.status).toBe('cancelled');
+  });
+
   it('does not route a job again that a job failing at its start already started', async () => {
     const p = await mockProvider(() => ({ json: chatReply('ok'), delayMs: 800 }));
     closers.push(p.close);
@@ -175,6 +196,36 @@ describe('jobs owned by another process', () => {
     expect(b!.status).toBe('failed');
     expect(g!.status).toBe('done');
     expect(g!.attempts).toHaveLength(1);
+  });
+
+  it('does not mark a job that finished meanwhile as interrupted or cancelled', () => {
+    writeConfig([account({ id: 'a' })]);
+    const job = writeJob({ pid: 2_000_000_000, status: 'running' });
+    const file = path.join(files.jobs(), `${job.id}.json`);
+    const real = fs.readFileSync;
+    let reads = 0;
+    // the owner saves its finished job and exits right after another process read the record
+    vi.spyOn(fs, 'readFileSync').mockImplementation(((p: fs.PathOrFileDescriptor, o?: unknown) => {
+      const out = (real as (p: fs.PathOrFileDescriptor, o?: unknown) => string | Buffer)(p, o);
+      if (String(p) === file && reads++ === 0) writeJson(file, { ...job, status: 'done', preview: 'the answer' });
+      return out;
+    }) as typeof fs.readFileSync);
+    const engine = new Engine();
+    expect(readJson<Job | null>(file, null)!.status).toBe('done');
+    // and the same when this process cancels it
+    writeJson(file, { ...job, status: 'running' });
+    reads = 0;
+    expect(engine.cancel(job.id)).toBe(false);
+    vi.restoreAllMocks();
+    expect(readJson<Job | null>(file, null)!).toMatchObject({ status: 'done', preview: 'the answer' });
+  });
+
+  it('never saves a copy kept under another file name over the job it names', () => {
+    writeConfig([account({ id: 'a' })]);
+    const job = writeJob({ pid: 2_000_000_000, status: 'done', preview: 'the answer' });
+    writeJson(path.join(files.jobs(), 'backup.json'), { ...job, status: 'running' });
+    new Engine();
+    expect(readJson<Job | null>(path.join(files.jobs(), `${job.id}.json`), null)!).toMatchObject({ status: 'done', preview: 'the answer' });
   });
 
   it('keeps an answer when the usage log cannot be written', async () => {
