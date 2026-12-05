@@ -1918,7 +1918,10 @@ export function buildPrompt(task: TaskSpec, account: Account, cwd: string | unde
         budget -= body.length;
         if (numbered) body = numberLines(body);
         // a file with its own code fences, such as a README, must not close this block early
-        const fence = '`'.repeat(Math.max(3, ...[...body.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+        // a loop, since spreading one argument per run of backticks overflows the stack on a large file
+        let longest = 2;
+        for (const m of body.matchAll(/`+/g)) longest = Math.max(longest, m[0].length);
+        const fence = '`'.repeat(longest + 1);
         parts.push(`### ${f}`, fence, body, fence);
         if (budget <= 0) break;
       }

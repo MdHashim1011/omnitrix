@@ -353,6 +353,13 @@ describe('file contents in a worker prompt', () => {
     expect(p).not.toMatch(/line number/i);
   });
 
+  it('fences a file with a great many backticks without running out of stack', () => {
+    const d = dir();
+    fs.writeFileSync(path.join(d, 'ticks.js'), '`x'.repeat(190_000));
+    const p = buildPrompt({ title: 't', type: 'writing', prompt: 'p', files: [path.join(d, 'ticks.js')] }, account({ id: 'a' }), undefined);
+    expect(p).toContain('### ' + path.join(d, 'ticks.js') + '\n```\n`x`x');
+  });
+
   it('keeps a file that holds its own code fences inside one block', () => {
     const d = dir();
     fs.writeFileSync(path.join(d, 'README.md'), 'Run:\n```\nnpm test\n```\nDone.\n');
