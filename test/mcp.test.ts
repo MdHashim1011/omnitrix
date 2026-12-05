@@ -276,6 +276,22 @@ describe('MCP second-model check', () => {
   }, 30_000);
 });
 
+describe('tool annotations', () => {
+  it('does not call pool_status read-only, since it saves the Claude usage it is given', async () => {
+    tempHome();
+    writeConfig([account({ id: 'a' })]);
+    const server = buildServer(new Engine());
+    const [one, two] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test', version: '1.0.0' });
+    await Promise.all([server.connect(one), client.connect(two)]);
+    const { tools } = await client.listTools();
+    const pool = tools.find((t) => t.name === 'pool_status')!;
+    expect(pool.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
+    expect(tools.find((t) => t.name === 'list_jobs')!.annotations?.readOnlyHint).toBe(true);
+    await client.close();
+  });
+});
+
 // From the owner: in the Claude app the dashboard did not open in Claude's browser pane, because the request to
 // open it was only in the text of the dispatch answer, and Claude Code shows Claude only the structured part.
 describe('what Claude is asked to do next', () => {

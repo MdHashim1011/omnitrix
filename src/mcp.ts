@@ -355,7 +355,8 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
           .describe("your own Claude plan usage, copied from a tool of the Claude app that reads it (such as get_usage), where the status line does not run. omnitrix saves it so that you, the user and the dashboard see it. Only pass figures that tool just gave you"),
       }),
       outputSchema: poolOut,
-      annotations: { readOnlyHint: true },
+      // it saves the Claude usage it is given, so it is not read-only; saving the same figures twice changes nothing
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
     async ({ claude_usage }) => {
       if (claude_usage) {
