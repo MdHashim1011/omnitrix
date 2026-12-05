@@ -46,13 +46,18 @@ function realish(p: string): string {
   }
 }
 
+/** True when a path from path.relative leaves its folder. A name that only starts with two dots, such as "..cache", stays inside. */
+export function leaves(rel: string): boolean {
+  return rel.split(/[\\/]/)[0] === '..' || path.isAbsolute(rel);
+}
+
 /** True when `child` is `parent` or inside it, after following links as far as each path exists. */
 export function inside(child: string, parent: string): boolean {
   try {
     const c = realish(child);
     const p = realish(parent);
     const rel = path.relative(p, c);
-    return rel === '' || (!!rel && !rel.startsWith('..') && !path.isAbsolute(rel));
+    return !leaves(rel);
   } catch {
     return false;
   }

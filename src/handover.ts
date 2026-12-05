@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { CLI_TOOLS, launch, profileEnv, providerTool, resolveCommand, childEnv, stripTerminalCodes } from './drivers/cli.js';
-import { files, inside, redact } from './store.js';
+import { files, inside, leaves, redact } from './store.js';
 import type { Account, Job } from './types.js';
 
 export interface SessionBrief {
@@ -250,7 +250,7 @@ export function openJobs(jobs: Job[], project: string, now = Date.now()): Job[] 
 export function writeBrief(s: SessionBrief, cwd: string, git: GitState | undefined, jobs: Job[], now = new Date()): string {
   const rel = (f: string) => {
     const r = path.relative(cwd, f);
-    return r && !r.startsWith('..') && !path.isAbsolute(r) ? r.split(path.sep).join('/') : f;
+    return r && !leaves(r) ? r.split(path.sep).join('/') : f;
   };
   const said = (text: string, max: number) => quote(clip(redact(text), max));
   const out: string[] = [

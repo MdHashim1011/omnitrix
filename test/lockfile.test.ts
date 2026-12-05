@@ -217,6 +217,10 @@ describe('checking a lockfile against a git revision', () => {
   it('refuses a named file outside the repository', () => {
     const { dir } = repo();
     expect(() => checkLockfiles(dir, 'HEAD', ['../package-lock.json'])).toThrow(/outside/);
+    // a folder whose name only starts with two dots is inside
+    fs.mkdirSync(path.join(dir, '..cache'));
+    fs.writeFileSync(path.join(dir, '..cache', 'package-lock.json'), npm3({ a: '1.0.0' }));
+    expect(checkLockfiles(dir, 'HEAD', ['..cache/package-lock.json'])[0]).toMatchObject({ file: '..cache/package-lock.json', added: ['a@1.0.0'] });
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });

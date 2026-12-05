@@ -341,6 +341,18 @@ describe('the secrets file, after review', () => {
     expect(() => (engine as any).pump()).not.toThrow();
   });
 
+  it('counts a folder whose name starts with two dots as inside its parent', async () => {
+    const { inside } = await import('../src/store.js');
+    const parent = path.join(home, 'project');
+    expect(inside(path.join(parent, '..cache', 'x'), parent)).toBe(true);
+    expect(inside(path.join(parent, '..', 'other'), parent)).toBe(false);
+    expect(inside(path.join(parent, '..'), parent)).toBe(false);
+    // path.relative answers with an absolute path for another Windows drive
+    const { leaves } = await import('../src/store.js');
+    expect(leaves(path.resolve('/elsewhere'))).toBe(true);
+    expect(leaves('..cache')).toBe(false);
+  });
+
   it('hides Basic authorization', async () => {
     const { redact } = await import('../src/store.js');
     expect(redact('Authorization: Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==')).not.toContain('QWxhZGRpbjpvcGVuIHNlc2FtZQ');

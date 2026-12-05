@@ -343,7 +343,7 @@ describe('writeBrief', () => {
       firstRequest: 'Fix the parser.\nKeep the public API.',
       latestRequests: ['Run the focused tests.', 'Check the diff.'],
       lastReply: 'The parser is updated.',
-      filesTouched: [path.join(cwd, 'src', 'parser.ts')],
+      filesTouched: [path.join(cwd, 'src', 'parser.ts'), path.join(cwd, '..cache', 'notes.md')],
       plan: [
         { content: 'Update the parser', status: 'completed' },
         { content: 'Run the tests', status: 'in_progress' },
@@ -376,6 +376,8 @@ describe('writeBrief', () => {
     expect(output).toContain('- [ ] Run the tests (in progress)');
     expect(output).toContain('> The parser is updated.');
     expect(output).toContain('- src/parser.ts');
+    // a folder whose name only starts with two dots is still inside the project
+    expect(output).toContain('- ..cache/notes.md');
     expect(output).toContain('Branch: handover-test');
     expect(output).toContain('- abc1234 Initial parser');
     expect(output).toContain('Uncommitted changes (1 file changed):');
