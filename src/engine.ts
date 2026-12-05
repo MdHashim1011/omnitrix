@@ -1365,7 +1365,8 @@ export class Engine {
     // a model that failed in this job is avoided for the rest of it; that is a fault of now, not of the task
     const mine = (a: string) => a === forced || a.startsWith(`${forced}/`);
     const asked = failed ? { ...job.task, avoid: job.task.avoid?.filter((a) => !mine(a)) } : job.task;
-    if (!route(asked, { ...ctx, health: {}, usage: {}, blocked: {} }).candidates.length) return false;
+    // a target that already ran in this job was a real one, even when its model has been dropped since as retired
+    if (!failed && !route(asked, { ...ctx, health: {}, usage: {}, blocked: {} }).candidates.length) return false;
     const reason = rejected.find((r) => r.accountId === forced)?.reason ?? (failed ? `${failed.errorKind ?? 'failed'}: ${(failed.error ?? '').slice(0, 120)}` : 'not available');
     job.movedFrom = { use, reason: reason.slice(0, 200), attempts: job.attempts.length };
     const { use: _left, ...task } = job.task;

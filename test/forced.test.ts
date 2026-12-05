@@ -69,6 +69,15 @@ describe('a task that forces an account that cannot serve', () => {
     expect(done!.task.avoid).toContain('gemini/gemini-flash');
   });
 
+  it('moves when the forced model is retired during the job and dropped from the account', async () => {
+    await pool({ status: 429, json: { error: { message: 'Quota exceeded, limit: 0, model: gemini-flash' } } });
+    const engine = new Engine();
+    const [job] = engine.dispatch([{ ...task, use: 'gemini/gemini-flash' }]);
+    const [done] = await engine.wait([job!.id], 10);
+    expect(done!.attempts.map((a) => `${a.accountId}:${a.errorKind ?? 'ok'}`)).toEqual(['gemini:model_gone', 'groq:ok']);
+    expect(done).toMatchObject({ status: 'done', accountId: 'groq' });
+  });
+
   it('moves when the forced account answers with nonsense', async () => {
     await pool({ json: { something: 'odd' } });
     const engine = new Engine();
