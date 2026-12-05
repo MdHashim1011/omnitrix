@@ -234,7 +234,10 @@ export function outputPage(out: string, offset: number, length: number): string 
 }
 
 export function appTime(v: string | undefined, now = Date.now()): number | null {
-  const t = v ? Date.parse(v) : NaN;
+  // Date.parse rolls a day the month lacks into the next month (30 February becomes 2 March), so check it
+  const day = /^(\d{4})-(\d{2})-(\d{2})/.exec(v ?? '');
+  if (!day || Number(day[3]) > new Date(Date.UTC(Number(day[1]), Number(day[2]), 0)).getUTCDate()) return null;
+  const t = Date.parse(v!);
   return Number.isFinite(t) && t > now && t <= now + 8 * 24 * 3600_000 ? t : null;
 }
 

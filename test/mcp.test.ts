@@ -397,6 +397,14 @@ describe("Claude's usage passed on from the Claude app", () => {
     expect(appTime(new Date(now + 9 * 24 * 3600_000).toISOString(), now)).toBeNull();
     expect(appTime('not a date', now)).toBeNull();
     expect(appTime(undefined, now)).toBeNull();
+    // a day the month does not have is refused, rather than rolled over into the next month
+    const feb = Date.parse('2026-02-27T00:00:00Z');
+    expect(appTime('2026-02-30T10:00:00Z', feb)).toBeNull();
+    expect(appTime('2026-03-02T10:00:00Z', feb)).toBe(Date.parse('2026-03-02T10:00:00Z'));
+    expect(appTime('2028-02-29T10:00:00Z', Date.parse('2028-02-27T00:00:00Z'))).toBe(Date.parse('2028-02-29T10:00:00Z'));
+    expect(appTime('2026-04-31T10:00:00Z', Date.parse('2026-04-28T00:00:00Z'))).toBeNull();
+    // only the ISO form the tool asks for, since other forms roll over the same way
+    expect(appTime('Mar 2 2026 10:00 UTC', feb)).toBeNull();
     // From a review: a window read just before it reset must not come back as nearly used up
     const late: any = await client.callTool({ name: 'pool_status', arguments: { claude_usage: [{ window: '5 hours', used_percent: 99, resets_at: new Date(now - 1000).toISOString() }, { window: '7 days', used_percent: 20 }] } });
     expect(late.structuredContent.lead.windows).toEqual([{ name: '7 days', used_percent: 20, resets_at: null }]);
