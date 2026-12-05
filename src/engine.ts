@@ -1164,6 +1164,9 @@ export class Engine {
     // one moment for the whole pass, so the router and the wait for a rest agree on which rests are over
     const ctx = queued.length ? { ...this.routeContext(cfg), now: Date.now() } : undefined;
     for (const job of queued) {
+      // a start that fails before its first await pumps again from inside this loop, and that pass may have
+      // started or ended a job still in this list
+      if (job.status !== 'queued') continue;
       // A retired, overloaded or silent model is that model's problem, not the account's: the account may be
       // tried again with another model, and the failing model is paused so it is not picked twice.
       const tried = new Set(job.attempts.filter((a) => !MODEL_FAULTS.has(a.errorKind ?? 'unknown') && !REST_FAULTS.has(a.errorKind ?? 'unknown')).map((a) => a.accountId));

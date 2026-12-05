@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Engine } from '../src/engine.js';
+import { makeModel } from '../src/models.js';
 import { files, readJson, writeJson } from '../src/store.js';
 import type { Job } from '../src/types.js';
 import { account, chatReply, mockProvider, tempHome, writeConfig } from './helpers.js';
@@ -158,6 +159,22 @@ describe('jobs owned by another process', () => {
     expect(saved.status).toBe('failed');
     expect(saved.error).toMatch(/interrupted/);
     expect(saved.updatedAt).toBe(old);
+  });
+
+  it('does not route a job again that a job failing at its start already started', async () => {
+    const p = await mockProvider(() => ({ json: chatReply('ok'), delayMs: 800 }));
+    closers.push(p.close);
+    writeConfig([account({ id: 'a', baseUrl: p.url, local: true })]);
+    const engine = new Engine();
+    // the first job fails before its first await, and the start of the second happens inside that failure
+    const [broken, good] = engine.dispatch([
+      { title: 'no repo', type: 'review', prompt: 'p', repo: path.join(process.env.OMNITRIX_HOME!, 'not-a-repo') },
+      { title: 'fine', type: 'writing', prompt: 'q' },
+    ]);
+    const [b, g] = await engine.wait([broken!.id, good!.id], 10);
+    expect(b!.status).toBe('failed');
+    expect(g!.status).toBe('done');
+    expect(g!.attempts).toHaveLength(1);
   });
 
   it('removes a cancel note that arrives after its job finished', async () => {
