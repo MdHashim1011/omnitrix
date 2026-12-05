@@ -1736,11 +1736,36 @@ function protectedDirs(): string[] {
 // Files that hold passwords or tokens wherever they are.
 const CREDENTIAL_FILE = /^(\.netrc|_netrc|\.git-credentials|\.npmrc|\.pypirc|\.pgpass|\.env(\..*)?|id_(rsa|dsa|ecdsa|ed25519)|credentials(\.json)?)$/i;
 
-/** A file a task may attach: inside the repository when there is one, never a credential file, never in a protected folder. */
+/**
+ * A file a task may attach: inside the repository when there is one, never a credential file, never in a protected
+ * folder. The rules hold for the name given and for the file it leads to, since a link in the repository can point
+ * anywhere; and only a regular file, since reading a pipe or a device can block the whole server.
+ */
 function attachable(full: string, repo: string | undefined): boolean {
-  if (repo && !inside(full, repo)) return false;
-  if (CREDENTIAL_FILE.test(path.basename(full))) return false;
-  return !protectedDirs().some((d) => inside(full, d));
+  if (!allowedAt(full, repo, protectedDirs())) return false;
+  let real: string;
+  try {
+    real = fs.realpathSync.native(full);
+    if (!fs.statSync(real).isFile()) return false;
+  } catch {
+    // missing or unreadable: the read fails too and the prompt says so
+    return true;
+  }
+  return allowedAt(real, repo === undefined ? undefined : realOf(repo), protectedDirs().map(realOf));
+}
+
+function allowedAt(file: string, repo: string | undefined, dirs: string[]): boolean {
+  if (repo && !inside(file, repo)) return false;
+  if (CREDENTIAL_FILE.test(path.basename(file))) return false;
+  return !dirs.some((d) => inside(file, d));
+}
+
+function realOf(dir: string): string {
+  try {
+    return fs.realpathSync.native(dir);
+  } catch {
+    return dir;
+  }
 }
 
 /**

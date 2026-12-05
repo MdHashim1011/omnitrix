@@ -184,6 +184,48 @@ describe('files attached to a task without a repository', () => {
   });
 });
 
+describe('files attached through a link', () => {
+  it('refuses a file that a linked folder in the repository leads outside it', () => {
+    const r = repo();
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-out-'));
+    fs.writeFileSync(path.join(outside, 'secret.txt'), 'SECRET-OUTSIDE');
+    // a junction needs no special rights on Windows; elsewhere it is an ordinary folder link
+    fs.symlinkSync(outside, path.join(r, 'link'), 'junction');
+    fs.writeFileSync(path.join(r, 'own.txt'), 'OWN-INSIDE');
+    const p = buildPrompt({ title: 't', type: 'review', prompt: 'p', repo: r, files: ['link/secret.txt', 'own.txt'] }, account({ id: 'a' }), r);
+    expect(p).not.toContain('SECRET-OUTSIDE');
+    expect(p).toMatch(/### link\/secret\.txt\n\(not allowed/);
+    expect(p).toContain('OWN-INSIDE');
+  });
+
+  // Windows reads ".." by name before following links, so only Linux and macOS reach another folder this way
+  it.skipIf(process.platform === 'win32')('refuses a path that goes up from a linked folder to outside the repository', () => {
+    const r = repo();
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-out-'));
+    fs.mkdirSync(path.join(outside, 'sub'));
+    fs.writeFileSync(path.join(outside, 'notes.txt'), 'SECRET-OUTSIDE');
+    fs.symlinkSync(path.join(outside, 'sub'), path.join(r, 'link'));
+    const p = buildPrompt({ title: 't', type: 'review', prompt: 'p', repo: r, files: [`${r}/link/../notes.txt`] }, account({ id: 'a' }), r);
+    expect(p).not.toContain('SECRET-OUTSIDE');
+  });
+
+  // a file link needs special rights on Windows, so the Linux and macOS jobs prove this one
+  it.skipIf(process.platform === 'win32')('refuses a credential file behind a link with an ordinary name', () => {
+    const r = repo();
+    fs.writeFileSync(path.join(r, '.env'), 'DB_PASSWORD=fixture-password');
+    fs.symlinkSync('.env', path.join(r, 'settings.txt'));
+    const p = buildPrompt({ title: 't', type: 'review', prompt: 'p', repo: r, files: ['settings.txt'] }, account({ id: 'a' }), r);
+    expect(p).not.toContain('fixture-password');
+  });
+
+  it.skipIf(process.platform === 'win32')('refuses a named pipe, which would block the read', () => {
+    const r = repo();
+    expect(spawnSync('mkfifo', [path.join(r, 'pipe')]).status).toBe(0);
+    const p = buildPrompt({ title: 't', type: 'review', prompt: 'p', repo: r, files: ['pipe'] }, account({ id: 'a' }), r);
+    expect(p).toMatch(/### pipe\n\(not allowed/);
+  });
+});
+
 describe('agent CLI errors, as reviewed', () => {
   it('reads a too-long prompt as a bad request and a permissions error as a login problem', () => {
     expect(classifyCliError('maximum context length exceeded')).toBe('bad_request');
