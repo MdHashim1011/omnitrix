@@ -267,7 +267,18 @@ export function startDashboard(port: number): { url: string; server: http.Server
       res.writeHead(403).end('forbidden');
       return;
     }
+    // older browsers send no such label, but name the calling page in Origin; only this server's own page may call
+    const origin = req.headers.origin;
+    if (origin !== undefined && origin !== `http://127.0.0.1:${port}` && origin !== `http://localhost:${port}`) {
+      res.writeHead(403).end('forbidden');
+      return;
+    }
     if (req.url === '/api/events') {
+      // a HEAD request gets no stream and never ends, so it would stay counted as an open page
+      if (req.method !== 'GET') {
+        res.writeHead(405, { allow: 'GET' }).end();
+        return;
+      }
       if (viewers.size >= MAX_VIEWERS) {
         res.writeHead(503, { 'retry-after': '10' }).end('too many open pages');
         return;
@@ -695,7 +706,7 @@ function leadHtml(l){
 }
 var JOB={done:['Done','s-ok'],running:['Running','s-busy'],queued:['Waiting','s-idle'],failed:['Failed','s-bad'],cancelled:['Cancelled','s-idle']};
 function jobHtml(j,open){
-  var st=JOB[j.status]||[j.status,'s-idle'];
+  var st=JOB[j.status]||[esc(j.status),'s-idle'];
   // the ledger's total covers failed attempts too; older jobs fall back to the answering attempt
   var sp=j.spent, own=sp&&sp.tokens?sp.tokens:(j.usage?j.usage.inputTokens+j.usage.outputTokens:0);
   var tokens=own?'<span title="All attempts of this job, failed ones included'+(sp&&sp.check?', and the second model&#39;s check':'')+'">'+fmt(own+(sp?sp.check:0))+' tokens'+(sp&&sp.check?' (check: '+fmt(sp.check)+')':'')+'</span>':'';

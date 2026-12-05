@@ -138,6 +138,8 @@ describe('dashboard', () => {
     const page = await get(port, `127.0.0.1:${port}`, '/');
     expect(page.headers['content-security-policy']).toContain("frame-ancestors 'none'");
     expect(page.headers['x-frame-options']).toBe('DENY');
+    // a job status the page does not know is shown as text, never as markup
+    expect(page.body).toContain("var st=JOB[j.status]||[esc(j.status),'s-idle'];");
 
     for (const bad of ['evil.example.com', `evil.example.com:${port}`, '192.168.1.5', '[::1]']) {
       const r = await get(port, bad, '/api/status');
@@ -152,6 +154,51 @@ describe('dashboard', () => {
     expect((await get(port, '127.0.0.1', '/api/status', { 'Sec-Fetch-Site': 'same-site' })).status).toBe(403);
     expect((await get(port, '127.0.0.1', '/api/status', { 'Sec-Fetch-Site': 'same-origin' })).status).toBe(200);
     expect((await get(port, '127.0.0.1', '/', { 'Sec-Fetch-Site': 'none' })).status).toBe(200);
+    // browsers that send no Sec-Fetch-Site (Safari before 16.4) still name the page that made the call
+    expect((await get(port, '127.0.0.1', '/api/claim-open', { Origin: 'https://evil.example.com' })).status).toBe(403);
+    expect((await get(port, '127.0.0.1', '/api/status', { Origin: 'null' })).status).toBe(403);
+    expect((await get(port, '127.0.0.1', '/api/status', { Origin: `http://127.0.0.1:${port}` })).status).toBe(200);
+    expect((await get(port, '127.0.0.1', '/api/status', { Origin: `http://localhost:${port}` })).status).toBe(200);
+
+    // a HEAD request cannot receive the stream, so it is not counted as an open page
+    const viewers = async () => JSON.parse((await get(port, '127.0.0.1', '/api/ping')).body).viewers as number;
+    const before = await viewers();
+    const head = await new Promise<number>((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, path: '/api/events', method: 'HEAD', agent: new http.Agent({ keepAlive: true }) }, (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    expect(head).toBe(405);
+    expect(await viewers()).toBe(before);
+  });
+});
+
+describe('dashboard launcher', () => {
+  it('starts the browser opener by its full path, and cmd without AutoRun', async () => {
+    const launch = await import('../src/dashboard-launch.js');
+    const calls: [string, string[]][] = [];
+    launch.openBrowser('http://127.0.0.1:1', (cmd, args) => calls.push([cmd, args]));
+    if (process.platform === 'win32') expect(calls).toHaveLength(1);
+    for (const [cmd, args] of calls) {
+      expect(path.isAbsolute(cmd), cmd).toBe(true);
+      if (process.platform === 'win32') expect(args.slice(0, 2)).toEqual(['/d', '/c']);
+    }
+  });
+
+  it('ignores a dashboard record that is not an object and a ping with a strange viewer count', async () => {
+    const launch = await import('../src/dashboard-launch.js');
+    const { dashboardFile } = await import('../src/dashboard.js');
+    fs.mkdirSync(path.dirname(dashboardFile(1)), { recursive: true });
+    fs.writeFileSync(dashboardFile(1), 'null');
+    await expect(launch.stopDashboard(1)).resolves.toBe(false);
+    const server = http.createServer((_q, s) => s.end(JSON.stringify({ omnitrix: true, version: '1', pid: 5, viewers: { toString: null } })));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    cleanups.push(() => new Promise<void>((r) => server.close(() => r())));
+    const p = await launch.ping((server.address() as net.AddressInfo).port);
+    expect(p).toEqual({ version: '1', pid: 5, viewers: 0 });
   });
 });
 

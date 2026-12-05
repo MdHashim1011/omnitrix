@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { dashboardFile } from './dashboard.js';
 import { homeDir, processAlive } from './store.js';
-import { cmdProgram } from './programs.js';
+import { cmdProgram, pathMatches } from './programs.js';
 import { VERSION } from './version.js';
 
 export const DEFAULT_PORT = 4590;
@@ -29,7 +29,7 @@ async function ask<T>(port: number, what: string, timeoutMs = 1500): Promise<T |
 /** Whatever answers on this port as an omnitrix dashboard, if anything does. */
 export async function ping(port: number): Promise<Ping | undefined> {
   const p = await ask<Ping & { omnitrix?: boolean }>(port, '/api/ping');
-  return p?.omnitrix && typeof p.version === 'string' && Number.isInteger(p.pid) ? { version: p.version, pid: p.pid, viewers: Number(p.viewers) || 0 } : undefined;
+  return p?.omnitrix && typeof p.version === 'string' && Number.isInteger(p.pid) ? { version: p.version, pid: p.pid, viewers: typeof p.viewers === 'number' && p.viewers > 0 ? p.viewers : 0 } : undefined;
 }
 
 /**
@@ -49,16 +49,23 @@ export function paneHint(url: string): string {
   return `To see it beside Claude, ask Claude to show the dashboard, or open Claude's browser pane and go to ${url}. A command cannot open that pane, so omnitrix does not open your web browser from the Claude app's terminal.`;
 }
 
+const startProgram = (cmd: string, args: string[]) => {
+  spawnSync(cmd, args, { stdio: 'ignore', windowsHide: true });
+};
+
 /** Opens a page in the default browser. */
-export function openBrowser(url: string): void {
-  // cmd.exe by its full path: a bare "cmd" would be looked up in the current folder first on Windows
-  const [cmd, args] = process.platform === 'win32' ? [cmdProgram(), ['/c', 'start', '', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
-  spawnSync(cmd as string, args as string[], { stdio: 'ignore', windowsHide: true });
+export function openBrowser(url: string, run = startProgram): void {
+  // Every opener by its full path, so the folder omnitrix runs in cannot supply one. cmd's /d skips the
+  // AutoRun commands a user may have set, which run before "start" and can end the shell.
+  if (process.platform === 'win32') return run(cmdProgram(), ['/d', '/c', 'start', '', url]);
+  const opener = pathMatches([process.platform === 'darwin' ? 'open' : 'xdg-open'])[0];
+  if (opener) run(opener, [url]);
 }
 
 function recorded(port: number): { pid?: number; port?: number; background?: boolean } {
   try {
-    return JSON.parse(fs.readFileSync(dashboardFile(port), 'utf8'));
+    const rec: unknown = JSON.parse(fs.readFileSync(dashboardFile(port), 'utf8'));
+    return rec && typeof rec === 'object' ? rec : {};
   } catch {
     return {};
   }
