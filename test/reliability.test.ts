@@ -289,12 +289,11 @@ describe('jobs owned by another process', () => {
     closers.push(p.close);
     writeConfig([account({ id: 'a', baseUrl: p.url, local: true })]);
     const engine = new Engine();
-    // a folder where the log file should be makes every append fail
-    fs.rmSync(files.ledger(), { force: true });
-    fs.mkdirSync(files.ledger());
+    // a full disk makes every append to the log fail
+    failLedgerAppends();
     const [job] = engine.dispatch([{ title: 't', type: 'writing', prompt: 'q' }]);
     const [done] = await engine.wait([job!.id], 10);
-    fs.rmSync(files.ledger(), { recursive: true, force: true });
+    vi.restoreAllMocks();
     expect(done!.status).toBe('done');
     expect(engine.readOutput(job!.id)).toBe('the answer');
   });
@@ -304,13 +303,20 @@ describe('jobs owned by another process', () => {
     closers.push(p.close);
     writeConfig([account({ id: 'a', baseUrl: p.url, local: true })]);
     const engine = new Engine();
-    fs.rmSync(files.ledger(), { force: true });
-    fs.mkdirSync(files.ledger());
+    failLedgerAppends();
     const [job] = engine.dispatch([{ title: 't', type: 'writing', prompt: 'q' }]);
     const [done] = await engine.wait([job!.id], 5);
-    fs.rmSync(files.ledger(), { recursive: true, force: true });
+    vi.restoreAllMocks();
     expect(done!.status).toBe('failed');
   });
+
+  function failLedgerAppends(): void {
+    const real = fs.appendFileSync;
+    vi.spyOn(fs, 'appendFileSync').mockImplementation(((p: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+      if (String(p) === files.ledger()) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+      return (real as (p: fs.PathOrFileDescriptor, ...r: unknown[]) => void)(p, ...rest);
+    }) as typeof fs.appendFileSync);
+  }
 
   it('takes a finished test from disk over a copy that still says it is running', () => {
     writeConfig([account({ id: 'a' })]);
