@@ -98,8 +98,23 @@ export function finishWorktree(dir: string, message: string, gitDir?: string, st
     for (const name of ['MERGE_HEAD', 'MERGE_MSG', 'MERGE_MODE', 'AUTO_MERGE', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer']) {
       fs.rmSync(path.join(gitDir, name), { recursive: true, force: true });
     }
-    git(dir, [...safe, 'update-ref', `refs/heads/${start.branch}`, start.base]);
+    // --no-deref: a job branch the worker made symbolic would otherwise move the branch it points to
+    git(dir, [...safe, 'update-ref', '--no-deref', `refs/heads/${start.branch}`, start.base]);
     git(dir, [...safe, 'symbolic-ref', 'HEAD', `refs/heads/${start.branch}`]);
+    // the index is the worker's too: assume-unchanged or skip-worktree marks would leave edits out of the
+    // commit. A skip-worktree file absent from the folder is how sparse checkout leaves it out, so it keeps
+    // its mark; clearing that would commit it as deleted.
+    const entries = git(dir, [...safe, 'ls-files', '-v', '-z']).split('\0');
+    // git applies only one of these flags per call: a lower-case tag is assume-unchanged, S or s skip-worktree
+    const marks: [string, string[]][] = [
+      ['--no-assume-unchanged', entries.filter((e) => /^[a-z] /.test(e)).map((e) => e.slice(2))],
+      ['--no-skip-worktree', entries.filter((e) => /^[Ss] /.test(e)).map((e) => e.slice(2)).filter((f) => fs.existsSync(path.join(dir, f)))],
+    ];
+    for (const [flag, files] of marks) {
+      if (!files.length) continue;
+      const r = gitSync([...safe, 'update-index', flag, '-z', '--stdin'], { cwd: dir, encoding: 'utf8', windowsHide: true, input: files.join('\0') + '\0' });
+      if (r.status !== 0) throw new Error(`git update-index ${flag} failed: ${(r.stderr || '').trim()}`);
+    }
   }
   git(dir, [...safe, 'add', '-A']);
   // the files removed by stripAgentConfig must not show up as deletions
@@ -112,7 +127,7 @@ export function finishWorktree(dir: string, message: string, gitDir?: string, st
   const hasIdentity = gitSync([...safe, 'config', 'user.email'], { cwd: dir, encoding: 'utf8', windowsHide: true }).stdout.trim() !== '';
   const identity = hasIdentity ? [] : ['-c', 'user.name=omnitrix', '-c', 'user.email=omnitrix@localhost'];
   git(dir, [...safe, ...identity, 'commit', '-q', '--no-verify', '-m', message]);
-  const stat = git(dir, [...safe, 'diff', '--stat', '--ignore-submodules=none', 'HEAD~1', 'HEAD']);
+  const stat = git(dir, [...safe, 'diff', '--stat', '--ignore-submodules=none', 'HEAD~1', 'HEAD', '--']);
   return { diffStat: stat, changed: true };
 }
 
@@ -121,7 +136,7 @@ export function changedFiles(dir: string, gitDir?: string): string[] {
   // without rename detection a moved file shows both its old and its new path, so a move cannot hide a
   // change to a file the task did not name; -z keeps unusual names exactly as they are
   // a submodule set to be ignored still counts: its pointer is a change like any other
-  const out = gitSync([...workerGit(dir, gitDir), 'diff', '--name-only', '--no-renames', '--ignore-submodules=none', '-z', 'HEAD~1', 'HEAD'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT });
+  const out = gitSync([...workerGit(dir, gitDir), 'diff', '--name-only', '--no-renames', '--ignore-submodules=none', '-z', 'HEAD~1', 'HEAD', '--'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT });
   // an empty list would read as "changed nothing outside the task", so a list that cannot be made is an error
   if (out.status !== 0 || out.error) throw new Error(`the changed files could not be listed: ${(out.error?.message ?? out.stderr ?? '').trim().slice(0, 300)}`);
   return out.stdout.split('\0').filter(Boolean);
@@ -182,7 +197,8 @@ export function pruneWorktree(dir: string): boolean {
 
 function tryGit(cwd: string, args: string[]): { ok: boolean; out: string } {
   const r = gitSync(['-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
-  return { ok: r.status === 0, out: (r.stdout ?? '').trim() };
+  // only the end: the first name of a NUL-separated list may start with a space
+  return { ok: r.status === 0, out: (r.stdout ?? '').trimEnd() };
 }
 
 /**
@@ -196,7 +212,7 @@ export function behind(repo: string, branch: string): { commits: number; files: 
   if (!count.ok) return undefined;
   const commits = Number(count.out) || 0;
   if (!commits) return { commits: 0, files: [] };
-  const diff = tryGit(repo, ['diff', '--name-only', '--no-renames', '-z', base.out, 'HEAD']);
+  const diff = tryGit(repo, ['diff', '--name-only', '--no-renames', '-z', base.out, 'HEAD', '--']);
   return { commits, files: diff.ok ? diff.out.split('\0').filter(Boolean) : [] };
 }
 
@@ -262,7 +278,8 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
   const tmp = path.join(files.worktrees(), `${jobId}.rebase-${Date.now().toString(36)}`);
   // The checkout and the rebase write the worker's files, so its .gitattributes and .lfsconfig apply: Git LFS
   // must not download from an address the worker chose, and no submodule it names is fetched.
-  const noFetch = ['-c', 'filter.lfs.process=', '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.required=false', '-c', 'submodule.recurse=false'];
+  // rebase.updateRefs would also move any other branch that points at the job's commit
+  const noFetch = ['-c', 'filter.lfs.process=', '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.required=false', '-c', 'submodule.recurse=false', '-c', 'rebase.updateRefs=false'];
   const env = { ...process.env, GIT_LFS_SKIP_SMUDGE: '1' };
   const run = (cwd: string, args: string[]) => gitSync([...noFetch, ...args], { cwd, encoding: 'utf8', windowsHide: true, env });
   const add = run(root, [...workerGit(root, undefined), 'worktree', 'add', '--detach', tmp, tip]);
@@ -305,6 +322,6 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
   let where = tmp;
   if (gitSync(['worktree', 'move', tmp, oldPath], { cwd: root, windowsHide: true }).status === 0) where = oldPath;
   const gitDir = tryGit(where, ['rev-parse', '--absolute-git-dir']).out || path.join(root, '.git', 'worktrees', path.basename(where));
-  const diffStat = tryGit(where, ['diff', '--no-ext-diff', '--no-textconv', '--stat', 'HEAD~1', 'HEAD']).out;
+  const diffStat = tryGit(where, ['diff', '--no-ext-diff', '--no-textconv', '--stat', 'HEAD~1', 'HEAD', '--']).out;
   return { status: 'rebased', path: where, gitDir, root, onto, diffStat };
 }
