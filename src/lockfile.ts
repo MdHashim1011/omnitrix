@@ -212,14 +212,23 @@ export function checkLockfiles(repo: string, rev = 'HEAD', named?: string[]): Lo
       return rel.replace(/\\/g, '/');
     });
   } else {
-    const changed = git(root, ['diff', '--name-only', '--no-renames', '-z', rev, '--']).out.split('\0');
-    const untracked = git(root, ['ls-files', '--others', '--exclude-standard', '-z']).out.split('\0');
+    // an empty answer from a failed command would read as "no lockfile changed"
+    const listed = (args: string[]) => {
+      const r = git(root, args);
+      if (!r.ok) throw new Error(`git could not list the changed files in ${root}`);
+      return r.out.split('\0');
+    };
+    const changed = listed(['diff', '--name-only', '--no-renames', '-z', rev, '--']);
+    const untracked = listed(['ls-files', '--others', '--exclude-standard', '-z']);
     targets = [...new Set([...changed, ...untracked].filter((f) => f && isLockfile(f)))].sort();
   }
   return targets.map((f) => {
     const before = git(root, ['cat-file', 'blob', `${rev}:${f}`]);
     const file = path.join(root, f);
-    const after = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : undefined;
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    // a link can point outside the repository and a folder cannot be read; neither is a real lockfile
+    if (stat && !stat.isFile()) return { file: f, supported: true, unreadable: true, added: [], changed: [], removed: [] };
+    const after = stat ? fs.readFileSync(file, 'utf8') : undefined;
     return diffLock(f, before.ok ? before.out : undefined, after);
   });
 }

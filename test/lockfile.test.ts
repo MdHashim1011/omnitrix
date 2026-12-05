@@ -174,6 +174,46 @@ describe('checking a lockfile against a git revision', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  it('fails when git cannot list the changed files, rather than report that nothing changed', () => {
+    const { dir } = repo();
+    fs.writeFileSync(path.join(dir, 'package-lock.json'), npm3({ a: '2.0.0' }));
+    fs.writeFileSync(path.join(dir, '.git', 'index'), 'not an index');
+    expect(() => checkLockfiles(dir, 'HEAD')).toThrow(/git/);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('reports a lockfile that is a folder or a link as unreadable and still checks the others', () => {
+    const { dir } = repo();
+    fs.rmSync(path.join(dir, 'package-lock.json'));
+    fs.mkdirSync(path.join(dir, 'package-lock.json'));
+    fs.writeFileSync(path.join(dir, 'web', 'Cargo.lock'), '[[package]]\nname = "serde"\nversion = "2.0.0"\n');
+    const results = checkLockfiles(dir, 'HEAD', ['package-lock.json', 'web/Cargo.lock']);
+    expect(results[0]).toMatchObject({ file: 'package-lock.json', unreadable: true });
+    expect(results[1]!.changed).toEqual([{ name: 'serde', from: '1.0.0', to: '2.0.0' }]);
+    // a link may point outside the repository, so its target is never read
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-lockout-'));
+    fs.writeFileSync(path.join(outside, 'Cargo.lock'), '[[package]]\nname = "secret"\nversion = "9.9.9"\n');
+    fs.rmSync(path.join(dir, 'web', 'Cargo.lock'));
+    let linked = true;
+    try {
+      fs.symlinkSync(path.join(outside, 'Cargo.lock'), path.join(dir, 'web', 'Cargo.lock'), 'file');
+    } catch {
+      linked = false; // Windows without the right to make links
+    }
+    if (linked) {
+      const r = checkLockfiles(dir, 'HEAD', ['web/Cargo.lock'])[0]!;
+      expect(r).toMatchObject({ unreadable: true });
+      expect(JSON.stringify(r)).not.toContain('secret');
+    }
+    // a folder link, which Windows allows without special rights
+    fs.rmSync(path.join(dir, 'package-lock.json'), { recursive: true });
+    fs.symlinkSync(outside, path.join(dir, 'package-lock.json'), 'junction');
+    expect(checkLockfiles(dir, 'HEAD', ['package-lock.json'])[0]).toMatchObject({ unreadable: true });
+    fs.rmSync(path.join(dir, 'package-lock.json'));
+    fs.rmSync(outside, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
   it('refuses a named file outside the repository', () => {
     const { dir } = repo();
     expect(() => checkLockfiles(dir, 'HEAD', ['../package-lock.json'])).toThrow(/outside/);
