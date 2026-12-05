@@ -409,11 +409,16 @@ export class Engine {
   }
 
   /** Write a request to the ledger, marked with the person and team when it used a team account. */
+  // A usage log that cannot be written must not cost the answer it records, nor leave an attempt without an end.
   private record(account: Account, rec: UsageRecord, cfg: Config): void {
-    const state = account.team ? this.team(cfg) : undefined;
-    const full = state?.team ? { ...rec, user: state.membership.user, team: state.team.name } : rec;
-    recordUsage(full);
-    if (state?.team?.auditDir) shareRecord(state.team.auditDir, state.membership.user, full);
+    try {
+      const state = account.team ? this.team(cfg) : undefined;
+      const full = state?.team ? { ...rec, user: state.membership.user, team: state.team.name } : rec;
+      recordUsage(full);
+      if (state?.team?.auditDir) shareRecord(state.team.auditDir, state.membership.user, full);
+    } catch (err) {
+      process.stderr.write(`omnitrix: could not record usage: ${err instanceof Error ? err.message : err}\n`);
+    }
     // the person's own records count from the local ledger, so the shared folder need not be read again now
     this.usageCache = undefined;
   }

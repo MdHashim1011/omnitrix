@@ -177,6 +177,34 @@ describe('jobs owned by another process', () => {
     expect(g!.attempts).toHaveLength(1);
   });
 
+  it('keeps an answer when the usage log cannot be written', async () => {
+    const p = await mockProvider(() => ({ json: chatReply('the answer') }));
+    closers.push(p.close);
+    writeConfig([account({ id: 'a', baseUrl: p.url, local: true })]);
+    const engine = new Engine();
+    // a folder where the log file should be makes every append fail
+    fs.rmSync(files.ledger(), { force: true });
+    fs.mkdirSync(files.ledger());
+    const [job] = engine.dispatch([{ title: 't', type: 'writing', prompt: 'q' }]);
+    const [done] = await engine.wait([job!.id], 10);
+    fs.rmSync(files.ledger(), { recursive: true, force: true });
+    expect(done!.status).toBe('done');
+    expect(engine.readOutput(job!.id)).toBe('the answer');
+  });
+
+  it('ends a failed attempt when the usage log cannot be written', async () => {
+    const p = await mockProvider(() => ({ status: 500, json: { error: { message: 'server broke' } } }));
+    closers.push(p.close);
+    writeConfig([account({ id: 'a', baseUrl: p.url, local: true })]);
+    const engine = new Engine();
+    fs.rmSync(files.ledger(), { force: true });
+    fs.mkdirSync(files.ledger());
+    const [job] = engine.dispatch([{ title: 't', type: 'writing', prompt: 'q' }]);
+    const [done] = await engine.wait([job!.id], 5);
+    fs.rmSync(files.ledger(), { recursive: true, force: true });
+    expect(done!.status).toBe('failed');
+  });
+
   it('removes a cancel note that arrives after its job finished', async () => {
     const p = await mockProvider(() => ({ json: chatReply('ok') }));
     closers.push(p.close);
