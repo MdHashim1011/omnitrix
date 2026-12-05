@@ -359,6 +359,19 @@ describe('jobs owned by another process', () => {
     expect(view.until! - Date.now()).toBeGreaterThan(3600_000);
   });
 
+  it('gives every job of one dispatch its own id, even when the random part repeats', async () => {
+    writeConfig([account({ id: 'a', baseUrl: 'http://127.0.0.1:9', local: true })]);
+    const engine = new Engine();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    // all in one millisecond, as a fast machine does
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    const jobs = engine.dispatch([{ title: 't1', type: 'writing', prompt: 'q' }, { title: 't2', type: 'writing', prompt: 'q' }, { title: 't3', type: 'writing', prompt: 'q' }]);
+    vi.restoreAllMocks();
+    expect(new Set(jobs.map((j) => j.id)).size).toBe(3);
+    expect(jobs.map((j) => readJson<Job | null>(path.join(files.jobs(), `${j.id}.json`), null)!.task.title).sort()).toEqual(['t1', 't2', 't3']);
+    await engine.close();
+  });
+
   it('removes a cancel note that arrives after its job finished', async () => {
     const p = await mockProvider(() => ({ json: chatReply('ok') }));
     closers.push(p.close);

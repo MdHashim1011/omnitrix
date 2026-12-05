@@ -130,7 +130,7 @@ function otherModelPrompt(task: TaskSpec): string {
 }
 
 function newId(prefix: string): string {
-  return `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  return `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 }
 
 export interface PoolAccountView {
@@ -641,7 +641,7 @@ export class Engine {
     }
     const now = Date.now();
     const created = tasks.map((t) => this.followUp(t)).flatMap((t) => this.copiesOf(t)).map((task) => {
-      const job: Job = { id: newId('j'), task, status: 'queued', createdAt: now, updatedAt: now, attempts: [], pid: process.pid, owner: OWNER, ...links };
+      const job: Job = { id: this.freeId(), task, status: 'queued', createdAt: now, updatedAt: now, attempts: [], pid: process.pid, owner: OWNER, ...links };
       this.jobs.set(job.id, job);
       this.saveJob(job);
       return job;
@@ -653,6 +653,13 @@ export class Engine {
       // the jobs are saved and queued, so the caller must get their ids; quotas are read again at the next dispatch
     }
     return created;
+  }
+
+  /** A job id that no job of this process or on disk has. Jobs dispatched together share their millisecond. */
+  private freeId(): string {
+    let id = newId('j');
+    for (let n = 0; this.jobs.has(id) || fs.existsSync(path.join(files.jobs(), `${id}.json`)); n++) id = `${newId('j')}${n.toString(36)}`;
+    return id;
   }
 
   getJob(id: string): Job | undefined {
