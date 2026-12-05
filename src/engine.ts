@@ -1148,7 +1148,13 @@ export class Engine {
       this.pumpLater = true;
       return;
     }
-    const cfg = this.config();
+    let cfg: Config;
+    try {
+      cfg = this.config();
+    } catch {
+      // a damaged config file leaves the queue as it is; tick() looks again every second
+      return;
+    }
     // only start our own jobs; another live process is responsible for its queue
     const queued = [...this.jobs.values()].filter((j) => j.status === 'queued' && isMine(j)).sort((a, b) => a.createdAt - b.createdAt);
     // an account found full once in this pass stays full for the rest of it; no need to ask again per job

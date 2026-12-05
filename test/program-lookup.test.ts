@@ -309,7 +309,7 @@ describe('keys in variables with neutral names', () => {
     writeConfig([account({ id: 'brief', apiKey: 'env:ACME_BRIEFLY' })]);
     expect(childEnv({ ACME_BRIEFLY: 'value-123456' }, {})).toEqual({});
     fs.writeFileSync(files.config(), '{ not json');
-    expect(loadConfig().accounts).toHaveLength(0);
+    expect(() => loadConfig()).toThrow(/not valid JSON/);
     expect(childEnv({ ACME_BRIEFLY: 'value-123456' }, {})).toEqual({});
   });
 });

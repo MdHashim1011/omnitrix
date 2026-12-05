@@ -245,8 +245,27 @@ export function readJson<T>(file: string, fallback: T): T {
   }
 }
 
+/**
+ * A missing file is an empty configuration. A file that exists but cannot be read or parsed is an error,
+ * because the next save would write the empty one over it and lose every account.
+ */
+function readConfig(): Config | null {
+  let text: string;
+  try {
+    text = fs.readFileSync(files.config(), 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw new Error(`the config file ${files.config()} cannot be read (${(err as NodeJS.ErrnoException).code ?? 'error'}); it was left as it is`);
+  }
+  try {
+    return JSON.parse(text) as Config | null;
+  } catch {
+    throw new Error(`the config file ${files.config()} is not valid JSON; fix it or move it away, then add the accounts again`);
+  }
+}
+
 export function loadConfig(): Config {
-  const cfg = readJson<Config | null>(files.config(), null);
+  const cfg = readConfig();
   if (!cfg) return { version: 1, accounts: [], settings: { ...defaultSettings } };
   cfg.settings = { ...defaultSettings, ...cfg.settings };
   cfg.accounts ??= [];

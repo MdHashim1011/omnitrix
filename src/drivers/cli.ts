@@ -401,7 +401,13 @@ const keyNamesSeen = new Set<string>();
  * --key-env can look harmless (ACME_LOGIN), so the name patterns above would let it through.
  */
 export function keyVariables(): Set<string> {
-  const cfg = loadConfig();
+  let cfg: ReturnType<typeof loadConfig>;
+  try {
+    cfg = loadConfig();
+  } catch {
+    // a damaged config must not stop the workers; the names seen before are still dropped
+    return new Set(keyNamesSeen);
+  }
   // a team account whose id a personal account also uses is left out of the config, but its variable may still be set
   const team = cfg.settings.team ? loadTeam(cfg.settings.team).accounts : [];
   for (const a of [...cfg.accounts, ...team]) if (a.apiKey?.startsWith('env:')) keyNamesSeen.add(a.apiKey.slice(4).toUpperCase());

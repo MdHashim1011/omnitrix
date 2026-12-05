@@ -323,6 +323,24 @@ describe('the secrets file, after review', () => {
     expect(resolveKey({ id: '__proto__', apiKey: 'secret' } as any)).toBe('key-pppppppppppppppp');
   });
 
+  it('leaves a config file that cannot be read as it is, rather than saving an empty one over it', async () => {
+    const { loadConfig, updateConfig } = await import('../src/store.js');
+    expect(loadConfig().accounts).toEqual([]);
+    writeConfig([account({ id: 'a' })]);
+    const damaged = fs.readFileSync(files.config(), 'utf8').slice(0, -5);
+    fs.writeFileSync(files.config(), damaged);
+    expect(() => loadConfig()).toThrow(/config/);
+    expect(() => updateConfig(() => undefined)).toThrow(/not valid JSON/);
+    expect(fs.readFileSync(files.config(), 'utf8')).toBe(damaged);
+    fs.rmSync(files.config());
+    fs.mkdirSync(files.config());
+    expect(() => loadConfig()).toThrow(/cannot be read/);
+    // the server's once-a-second pass must survive it and look again later
+    const engine = new Engine();
+    cleanups.push(() => engine.close());
+    expect(() => (engine as any).pump()).not.toThrow();
+  });
+
   it('hides Basic authorization', async () => {
     const { redact } = await import('../src/store.js');
     expect(redact('Authorization: Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==')).not.toContain('QWxhZGRpbjpvcGVuIHNlc2FtZQ');
