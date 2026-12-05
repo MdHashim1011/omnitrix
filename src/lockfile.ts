@@ -27,14 +27,21 @@ function put(e: Entries, name: string, version: string | undefined): void {
   set.add(version);
 }
 
+/** Line-based formats would read both sides of a merge conflict as packages, so a conflict marker is an error. */
+function noConflict(text: string): string {
+  if (/^(?:<{7}|={7}|>{7})(?: |$)/m.test(text)) throw new Error('the lockfile holds merge conflict markers');
+  return text;
+}
+
 function npm(text: string): Entries {
-  const data = JSON.parse(text) as { packages?: Record<string, { version?: string; name?: string }>; dependencies?: Record<string, unknown> };
+  const data = JSON.parse(text) as { packages?: Record<string, { version?: string; name?: string; link?: boolean; resolved?: string }>; dependencies?: Record<string, unknown> };
   const e: Entries = new Map();
   if (data.packages) {
     for (const [key, pkg] of Object.entries(data.packages)) {
       const at = key.lastIndexOf('node_modules/');
       if (at < 0) continue; // the project itself, or a workspace folder
-      put(e, pkg.name ?? key.slice(at + 'node_modules/'.length), pkg.version);
+      // a linked package has no version; where it points is what changes
+      put(e, pkg.name ?? key.slice(at + 'node_modules/'.length), pkg.link ? `link:${pkg.resolved}` : pkg.version);
     }
     return e;
   }
@@ -59,7 +66,7 @@ function tomlPackages(text: string): Entries {
     if (inPackage) put(e, name, version);
     name = version = '';
   };
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of noConflict(text).split(/\r?\n/)) {
     if (line.startsWith('[')) {
       flush();
       inPackage = line.trim() === '[[package]]';
@@ -78,7 +85,7 @@ function tomlPackages(text: string): Entries {
 
 function goSum(text: string): Entries {
   const e: Entries = new Map();
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of noConflict(text).split(/\r?\n/)) {
     const [mod, ver] = line.trim().split(/\s+/);
     if (mod && ver) put(e, mod, ver.replace(/\/go\.mod$/, ''));
   }
@@ -93,10 +100,11 @@ function composer(text: string): Entries {
 }
 
 function pipfile(text: string): Entries {
-  const data = JSON.parse(text) as Record<string, Record<string, { version?: string }> | undefined>;
+  const data = JSON.parse(text) as Record<string, Record<string, { version?: string; ref?: string }> | undefined>;
   const e: Entries = new Map();
   for (const group of ['default', 'develop']) {
-    for (const [name, p] of Object.entries(data[group] ?? {})) put(e, name, p.version?.replace(/^==/, ''));
+    // a package taken from git has a commit instead of a version
+    for (const [name, p] of Object.entries(data[group] ?? {})) put(e, name, p.version?.replace(/^==/, '') ?? (p.ref && `git:${p.ref}`));
   }
   return e;
 }

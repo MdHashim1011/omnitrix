@@ -75,6 +75,24 @@ describe('reading the packages in a lockfile', () => {
 
   it('throws on a lockfile that is not valid, such as one with merge conflict markers', () => {
     expect(() => lockEntries('package-lock.json', '<<<<<<< HEAD\n{}')).toThrow();
+    // line-based formats would otherwise read both sides of the conflict as packages
+    const cargo = '[[package]]\nname = "serde"\n<<<<<<< HEAD\nversion = "1.0.0"\n=======\nversion = "2.0.0"\n>>>>>>> other\n';
+    for (const f of ['Cargo.lock', 'poetry.lock', 'uv.lock']) expect(() => lockEntries(f, cargo), f).toThrow(/conflict/);
+    expect(() => lockEntries('go.sum', 'a v1 h1:x=\n<<<<<<< HEAD\nb v1 h1:y=\n=======\nb v2 h1:z=\n>>>>>>> other\n')).toThrow(/conflict/);
+    // a line that merely starts with the same characters is not a marker
+    expect(lockEntries('go.sum', 'a v1 h1:x=\n')!.size).toBe(1);
+    expect(lockEntries('Cargo.lock', '[[package]]\nname = "a"\nversion = "1"\nnote = "x ======= y"\n')!.size).toBe(1);
+  });
+
+  it('counts linked npm packages and Pipfile packages pinned to a git commit', () => {
+    const npm = lockEntries('package-lock.json', JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/local': { resolved: 'packages/local', link: true } } }))!;
+    expect([...npm.get('local')!]).toEqual(['link:packages/local']);
+    const pip = lockEntries('Pipfile.lock', JSON.stringify({ default: { lib: { git: 'https://example.com/lib.git', ref: 'abc123' } } }))!;
+    expect([...pip.get('lib')!]).toEqual(['git:abc123']);
+    // so moving a link or a commit shows as a change
+    const before = JSON.stringify({ default: { lib: { git: 'https://example.com/lib.git', ref: 'abc123' } } });
+    const after = JSON.stringify({ default: { lib: { git: 'https://example.com/lib.git', ref: 'def456' } } });
+    expect(diffLock('Pipfile.lock', before, after).changed).toEqual([{ name: 'lib', from: 'git:abc123', to: 'git:def456' }]);
   });
 });
 
