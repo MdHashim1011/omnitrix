@@ -437,3 +437,123 @@ describe('a job that waits for a resting account', () => {
     await p.close();
   });
 });
+
+// Found by the Part 26 review of the MCP server.
+describe('answers of the MCP server in unusual cases', () => {
+  async function connect(engine: Engine, hooks: Parameters<typeof buildServer>[1] = {}) {
+    const server = buildServer(engine, hooks);
+    const [one, two] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test', version: '1.0.0' });
+    await Promise.all([server.connect(one), client.connect(two)]);
+    await client.listTools();
+    return client;
+  }
+  function saveJob(id: string, over: Record<string, unknown>, output?: string) {
+    fs.mkdirSync(files.jobs(), { recursive: true });
+    writeJson(path.join(files.jobs(), `${id}.json`), {
+      id, status: 'done', createdAt: Date.now(), updatedAt: Date.now(), attempts: [], accountId: 'worker', model: 'test-model', preview: 'short',
+      task: { title: 't', type: 'writing', prompt: 'p' }, outputFile: path.join(files.outputs(), `${id}.md`), ...over,
+    });
+    if (output !== undefined) {
+      fs.mkdirSync(files.outputs(), { recursive: true });
+      fs.writeFileSync(path.join(files.outputs(), `${id}.md`), output);
+    }
+  }
+
+  it('still answers get_results when a valid structured answer is nested too deeply to measure', async () => {
+    tempHome();
+    writeConfig([account({ id: 'worker' })]);
+    const deep = '{"a":' + '['.repeat(12000) + '0' + ']'.repeat(12000) + '}';
+    saveJob('jdeepjson1', { task: { title: 't', type: 'review', prompt: 'p', outputSchema: { type: 'object' } }, structured: { status: 'valid' }, outputChars: deep.length }, deep);
+    const client = await connect(new Engine());
+    for (const full of [false, true]) {
+      const res: any = await client.callTool({ name: 'get_results', arguments: { job_ids: ['jdeepjson1'], wait_seconds: 0, full } });
+      expect(res.isError).toBeFalsy();
+      expect(res.structuredContent.jobs[0].structured).toMatchObject({ status: 'valid', note: expect.stringMatching(/read_output/) });
+    }
+    await client.close();
+  });
+
+  it('returns the job ids of a dispatch even when the dashboard request fails afterwards', async () => {
+    tempHome();
+    const p = await mockProvider(() => ({ json: chatReply('ok') }));
+    writeConfig([account({ id: 'worker', baseUrl: p.url, local: true })]);
+    const engine = new Engine();
+    // the real hook reads config.json before it makes a promise, so a damaged file throws at once
+    for (const dashboardNote of [() => Promise.reject(new Error('the config file is not valid JSON')), () => {
+      throw new Error('the config file is not valid JSON');
+    }]) {
+      const client = await connect(engine, { dashboardNote });
+      const sent: any = await client.callTool({ name: 'dispatch', arguments: { tasks: [{ title: 'x', type: 'writing', prompt: 'p' }] } });
+      expect(sent.isError).toBeFalsy();
+      expect(sent.structuredContent.job_ids).toHaveLength(1);
+      await engine.wait(sent.structuredContent.job_ids, 10);
+      const got: any = await client.callTool({ name: 'get_results', arguments: { job_ids: sent.structuredContent.job_ids, wait_seconds: 0 } });
+      expect(got.isError).toBeFalsy();
+      await client.close();
+    }
+    await p.close();
+  });
+
+  it('leaves out a structured value nested deeper than the reply can carry, even where JSON.stringify alone would manage', async () => {
+    tempHome();
+    writeConfig([account({ id: 'worker' })]);
+    const deep = '{"a":' + '['.repeat(1000) + '0' + ']'.repeat(1000) + '}';
+    expect(() => JSON.stringify(JSON.parse(deep))).not.toThrow();
+    saveJob('jdeepjson2', { task: { title: 't', type: 'review', prompt: 'p', outputSchema: { type: 'object' } }, structured: { status: 'valid' }, outputChars: deep.length }, deep);
+    const client = await connect(new Engine());
+    const res: any = await client.callTool({ name: 'get_results', arguments: { job_ids: ['jdeepjson2'], wait_seconds: 0, full: true } });
+    expect(res.structuredContent.jobs[0].structured).toEqual({ status: 'valid', note: expect.stringMatching(/nested too deeply/) });
+    await client.close();
+  });
+
+  it('says when the full output asked for is no longer saved, rather than passing the preview off as complete', async () => {
+    tempHome();
+    writeConfig([account({ id: 'worker' })]);
+    saveJob('jnooutput1', { outputChars: 1000 });
+    const client = await connect(new Engine());
+    const res: any = await client.callTool({ name: 'get_results', arguments: { job_ids: ['jnooutput1'], wait_seconds: 0, full: true } });
+    expect(res.structuredContent.jobs[0].result).toBe('short');
+    expect(res.structuredContent.jobs[0].truncated).toMatch(/1000 chars.*no longer saved/);
+    await client.close();
+  });
+
+  it('gives the failed requests of an account in the structured answer too', async () => {
+    tempHome();
+    writeConfig([account({ id: 'worker' })]);
+    const now = Date.now();
+    fs.writeFileSync(files.ledger(), [1, 2, 3].map((i) => JSON.stringify({ ts: now - i * 1000, accountId: 'worker', model: 'm', inputTokens: 0, outputTokens: 0, ok: false, latencyMs: 5 })).join('\n') + '\n');
+    const client = await connect(new Engine());
+    const res: any = await client.callTool({ name: 'pool_status', arguments: {} });
+    expect(res.isError).toBeFalsy();
+    expect(res.content[0].text).toMatch(/0 answered, 3 failed/);
+    expect(res.structuredContent.accounts[0]).toMatchObject({ requestsToday: 0, failedToday: 3 });
+    await client.close();
+  });
+
+  it('does not say other accounts were tried for a moved job that was cancelled first', async () => {
+    tempHome();
+    writeConfig([account({ id: 'worker' })]);
+    saveJob('jmovedcan1', { status: 'cancelled', accountId: undefined, model: undefined, movedFrom: { use: 'gone', reason: 'it is resting', attempts: 0 } });
+    const client = await connect(new Engine());
+    const res: any = await client.callTool({ name: 'get_results', arguments: { job_ids: ['jmovedcan1'], wait_seconds: 0 } });
+    expect(res.structuredContent.jobs[0].moved).toMatch(/gone could not take it \(it is resting\).*cancelled/);
+    expect(res.structuredContent.jobs[0].moved).not.toMatch(/tried other accounts/);
+    await client.close();
+  });
+
+  it('never starts the end of a test output with half a character', async () => {
+    tempHome();
+    writeConfig([account({ id: 'worker' })]);
+    saveJob('jsurrogat1', {
+      task: { title: 'edit', type: 'code', prompt: 'p', repo: '/r' },
+      verify: { files: [], test: { command: 'npm test', status: 'failed', exitCode: 1, output: '\u{1F600}' + 'a'.repeat(1499), durationMs: 1000 } },
+    });
+    const client = await connect(new Engine());
+    const res: any = await client.callTool({ name: 'get_results', arguments: { job_ids: ['jsurrogat1'], wait_seconds: 0 } });
+    const out: string = res.structuredContent.jobs[0].verify.test.output;
+    expect(out.charCodeAt(0)).not.toBe(0xde00);
+    expect(out).toBe('a'.repeat(1499));
+    await client.close();
+  });
+});

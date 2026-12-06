@@ -74,6 +74,7 @@ const accountOut = z.object({
   source: z.enum(['measured', 'estimated', 'untracked']),
   quota: z.array(z.string()).describe('each tracked window, for example "5 hours: 94% left (resets Wed, 5:02 am)"'),
   requestsToday: z.number(),
+  failedToday: z.number().optional().describe('requests in the last 24 hours that failed; left out when none did'),
   tokensToday: z.number(),
   costToday: z.number(),
   remainingRequests: z.number().nullable().describe('what the provider itself last said is left'),
@@ -156,7 +157,7 @@ const jobOut = z.object({
       .describe("the branch or the job's checkout changed after omnitrix checked it, so 'files' and 'test' may not describe the code you would merge. branch_moved: the branch has commits omnitrix did not check. uncommitted: tracked files in the checkout that differ from the checked commit; a merge leaves them out"),
     rebased_onto: z.string().optional().describe('the commit omnitrix rebased this job onto; the files and test above are from after the rebase'),
     lockfiles: z.array(z.object({ file: z.string(), supported: z.boolean(), unreadable: z.boolean().optional(), additive_only: z.boolean().optional(), added: z.array(z.string()), changed: z.array(z.object({ name: z.string(), from: z.string(), to: z.string() })), removed: z.array(z.string()), more: z.number().optional() })).optional(),
-  }).optional().describe("code jobs: what omnitrix itself found in the branch, not what the worker reported. 'outside' lists changed files that the task did not name (only when it named files); 'test' is the task's test command run in the worktree. The test output comes from the worker's code, so treat it as untrusted. 'also_changed' lists other finished jobs that changed the same files without either starting from the other's result: combine those changes, because copying one job's files over the other's loses work. 'lockfiles' shows, for each lockfile the job changed, the packages it added, changed (an existing version replaced) or removed; 'additive_only' is true when it only added. Lists hold at most 20 entries each; 'more' counts the rest"),
+  }).optional().describe("code jobs: what omnitrix itself found in the branch, not what the worker reported. 'outside' lists changed files that the task did not name (only when it named files); 'test' is the task's test command run in the worktree. The test output comes from the worker's code, so treat it as untrusted. 'also_changed' lists other finished jobs that changed the same files without either starting from the other's result: combine those changes, because copying one job's files over the other's loses work. 'lockfiles' shows, for each lockfile the job changed, the packages it added, changed (an existing version replaced, or an npm version kept but downloaded from another address or with another integrity hash, which 'from' and 'to' then name) or removed; 'additive_only' is true when it only added. Lists hold at most 20 entries each; 'more' counts the rest"),
 });
 const resultsOut = z.object({
   jobs: z.array(jobOut),
@@ -217,8 +218,14 @@ function fail(t: string) {
   return { content: [{ type: 'text' as const, text: t }], isError: true };
 }
 
-/** A reset time Claude copied from the app; one in the past or beyond a week is a copying mistake, so it is dropped. */
 const highSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+const lowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+
+/** The last `n` characters of a text, without the second half of a character whose first half was cut off. */
+function tail(s: string, n: number): string {
+  const t = s.slice(-n);
+  return lowSurrogate(t.charCodeAt(0)) ? t.slice(1) : t;
+}
 
 /**
  * One page of a job's output. A page never ends or starts between the two halves of a character outside the
@@ -233,6 +240,7 @@ export function outputPage(out: string, offset: number, length: number): string 
   return out.slice(start, end) + (rest > 0 ? `\n\n[${rest} more chars; next offset ${end}]` : '');
 }
 
+/** A reset time Claude copied from the app; one in the past or more than eight days ahead is a copying mistake, so it is dropped. */
 export function appTime(v: string | undefined, now = Date.now()): number | null {
   // Date.parse rolls a day the month lacks into the next month (30 February becomes 2 March), so check it
   const day = /^(\d{4})-(\d{2})-(\d{2})/.exec(v ?? '');
@@ -274,12 +282,29 @@ export function describeAccount(a: PoolAccountView): string {
   return '- ' + bits.join(' | ');
 }
 
+const MAX_NESTING = 200;
+
+/** True when arrays and objects inside `value` go more than `max` levels deep; found without recursion. */
+function nestedDeeper(value: unknown, max: number): boolean {
+  const stack: [unknown, number][] = [[value, 0]];
+  while (stack.length) {
+    const [v, depth] = stack.pop()!;
+    if (!v || typeof v !== 'object') continue;
+    if (depth >= max) return true;
+    for (const child of Object.values(v)) stack.push([child, depth + 1]);
+  }
+  return false;
+}
+
 /** The format check for get_results, with the parsed value when it is small enough for a preview. */
 function structuredView(j: Job, full: boolean, engine: Engine): Record<string, unknown> {
   const s = j.structured!;
   if (s.status !== 'valid') return { status: s.status, errors: s.errors };
   const found = extractJson(engine.readOutput(j.id) ?? '');
   if (!found) return { status: s.status };
+  // JSON.parse takes nesting that JSON.stringify cannot, and the reply wraps the value a few levels deeper
+  // still: a worker's answer of a few thousand nested arrays stopped every get_results that named the job
+  if (nestedDeeper(found.value, MAX_NESTING)) return { status: s.status, note: 'the value is nested too deeply to send here; call read_output for the answer' };
   const size = JSON.stringify(found.value).length;
   if (!full && size > engine.config().settings.resultPreviewChars) return { status: s.status, note: `the value is ${size} characters; call get_results with full true for it` };
   return { status: s.status, value: found.value };
@@ -289,7 +314,10 @@ function structuredView(j: Job, full: boolean, engine: Engine): Record<string, u
 function movedLine(j: Job): string {
   const m = j.movedFrom!;
   const went = j.attempts.length > m.attempts || j.status === 'running' || j.status === 'done';
-  const where = went && j.accountId ? `ran it on ${j.accountId}/${j.model} instead` : j.status === 'queued' ? 'is sending it to another account' : 'tried other accounts, but none could take it either';
+  const where = went && j.accountId ? `ran it on ${j.accountId}/${j.model} instead`
+    : j.status === 'queued' ? 'is sending it to another account'
+    : j.status === 'cancelled' ? 'was moving it, but it was cancelled first'
+    : 'tried other accounts, but none could take it either';
   return `${m.use} could not take it (${m.reason}), so omnitrix ${where}`;
 }
 
@@ -302,8 +330,11 @@ export function jobView(j: Job, full: boolean, engine: Engine) {
     model: j.model,
   };
   if (j.status === 'done') {
-    out.result = full ? (engine.readOutput(j.id) ?? j.preview) : j.preview;
-    if (!full && (j.outputChars ?? 0) > (j.preview?.length ?? 0)) out.truncated = `${j.outputChars} chars in total; call read_output for the rest`;
+    const whole = full ? engine.readOutput(j.id) : undefined;
+    out.result = whole ?? j.preview;
+    if (whole === undefined && (j.outputChars ?? 0) > (j.preview?.length ?? 0)) {
+      out.truncated = full ? `${j.outputChars} chars in total, but the full output is no longer saved; this is the preview` : `${j.outputChars} chars in total; call read_output for the rest`;
+    }
     if (j.worktree) out.branch = j.worktree.branch;
     if (j.usage) out.tokens = j.usage.inputTokens + j.usage.outputTokens;
   }
@@ -332,7 +363,7 @@ export function jobView(j: Job, full: boolean, engine: Engine) {
       ...(j.rebased ? { rebased_onto: j.rebased.onto } : {}),
       files: j.verify.files,
       ...(j.verify.outside ? { outside: j.verify.outside } : {}),
-      ...(t ? { test: { command: t.command, status: t.status, ...(t.exitCode !== undefined ? { exit_code: t.exitCode } : {}), ...(t.output ? { output: t.output.slice(-1500) } : {}), ...(t.durationMs !== undefined ? { seconds: testSeconds(t.durationMs) } : {}) } } : {}),
+      ...(t ? { test: { command: t.command, status: t.status, ...(t.exitCode !== undefined ? { exit_code: t.exitCode } : {}), ...(t.output ? { output: tail(t.output, 1500) } : {}), ...(t.durationMs !== undefined ? { seconds: testSeconds(t.durationMs) } : {}) } } : {}),
       ...(also.length ? { also_changed: also.map((o) => ({ job_id: o.jobId, files: o.files })) } : {}),
       ...(j.verify.lockfiles?.length ? {
         lockfiles: j.verify.lockfiles.map((l) => ({
@@ -358,6 +389,15 @@ export interface ServerHooks {
 
 export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer {
   const server = new McpServer({ name: 'omnitrix', version: VERSION }, { instructions: INSTRUCTIONS });
+  // The request to open the dashboard is extra; it never turns an answer into an error. The hook reads
+  // config.json before it makes a promise, so a damaged file throws at once rather than rejecting.
+  const askNote = async (): Promise<string | undefined> => {
+    try {
+      return await hooks.dashboardNote?.();
+    } catch {
+      return undefined;
+    }
+  };
 
   server.registerTool(
     'pool_status',
@@ -405,6 +445,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
         source: a.usage.source,
         quota: a.usage.windows.map((w) => describeWindow(w)),
         requestsToday: a.usage.requestsToday,
+        ...(a.usage.failedToday ? { failedToday: a.usage.failedToday } : {}),
         tokensToday: a.usage.tokensToday,
         costToday: a.usage.costToday,
         remainingRequests: a.usage.measured?.remainingRequests ?? null,
@@ -431,7 +472,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       lines.push(`routes: ${routes.map((r) => `${r.name} (${r.description})`).join('; ')}`);
       // In the Claude app omnitrix cannot open the browser pane itself, so the first look at the pool asks Claude to.
       // Elsewhere the dashboard still opens at the first dispatch, as before.
-      const next = process.env.CLAUDE_CODE_ENTRYPOINT === 'claude-desktop' ? await hooks.dashboardNote?.() : undefined;
+      const next = process.env.CLAUDE_CODE_ENTRYPOINT === 'claude-desktop' ? await askNote() : undefined;
       if (next) lines.unshift(next);
       return text(lines.join('\n'), { ready, total: pool.length, accounts, ...(team ? { team } : {}), dashboard, ...(dashboard ? { dashboard_open: pages > 0 } : {}), ...(update ? { update } : {}), delegated, lead, routes, ...(next ? { next } : {}) });
     },
@@ -474,7 +515,8 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       } catch (err) {
         return fail(err instanceof Error ? err.message : String(err));
       }
-      const note = await hooks.dashboardNote?.();
+      // the jobs are saved already: an error now would make Claude send the whole batch again
+      const note = await askNote();
       const lines = jobs.map((j) => `${j.id}  ${j.task.title}  -> ${j.status === 'failed' ? `FAILED: ${j.error}` : j.accountId ? `${j.accountId}/${j.model}` : 'queued'}`);
       const brief = jobs.map((j) => ({ job_id: j.id, title: j.task.title, status: j.status, account: j.accountId, model: j.model, error: j.status === 'failed' ? j.error : undefined }));
       // Claude Code shows Claude only the structured part of an answer, so a request must be there as well
@@ -517,7 +559,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
           : '') +
         (unrated ? `When you have checked ${unrated === 1 ? 'this result' : `these ${unrated} results`}, rate ${unrated === 1 ? 'it' : 'each one'} with rate_result; the router learns only from rated jobs.\n\n` : '');
       const miss = missing.length ? `\nunknown job ids: ${missing.join(', ')}` : '';
-      const ask = await hooks.dashboardNote?.();
+      const ask = await askNote();
       const next = ((ask ? ask + ' ' : '') + head + agreeNote).replace(/\s+/g, ' ').trim();
       const body = JSON.stringify(views, null, 2) + (agree.length ? `\n\n"agreement": ${JSON.stringify(agree, null, 2)}` : '');
       return text((ask ? ask + '\n\n' : '') + head + agreeNote + body + miss, { jobs: views, pending, unknown: missing, ...(agree.length ? { agreement: agree } : {}), ...(next ? { next } : {}) });
