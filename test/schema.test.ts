@@ -39,6 +39,25 @@ describe('checking the answer against the schema', () => {
     expect(readStructured('I could not find a name.', person)).toEqual({ status: 'not_json', errors: ['the answer contains no JSON value'] });
   });
 
+  it('refuses a number too large for JSON, which would reach the client as null', () => {
+    // JSON.parse reads 1e400 as Infinity; a schema that does not type the field let it through
+    const r = readStructured('{"a": {"b": [1, 1e400]}}', { type: 'object' });
+    expect(r.status).toBe('invalid');
+    expect(r.errors).toEqual(['a.b.1: the number is too large to represent']);
+    expect(readStructured('-1e400', {}).errors).toEqual(['(top level): the number is too large to represent']);
+    // the first such number is named, and the schema's own complaints still reach a retry
+    expect(readStructured('{"a": 1e400, "b": 1e400}', {}).errors).toEqual(['a: the number is too large to represent']);
+    const both = readStructured('{"name": "Ada", "age": 1e400, "extra": 1}', person);
+    expect(both.errors![0]).toBe('age: the number is too large to represent');
+    expect(both.errors).toEqual(expect.arrayContaining([expect.stringMatching(/extra/)]));
+    for (const fine of ['-0', '1e-400', '1.7976931348623157e308', '"1e400"']) expect(readStructured(fine, {}), fine).toEqual({ status: 'valid' });
+    // a deep answer is walked without recursion
+    let deep = '1e400';
+    for (let i = 0; i < 20_000; i++) deep = `[${deep}]`;
+    expect(readStructured(deep, {}).status).toBe('invalid');
+    expect(readStructured('{"a": 1e300, "b": [-2.5]}', { type: 'object' })).toEqual({ status: 'valid' });
+  });
+
   it('refuses schemas it cannot use, before anything runs', () => {
     expect(schemaProblem(person)).toBeUndefined();
     expect(schemaProblem({ type: 'banana' })).toMatch(/banana/);
