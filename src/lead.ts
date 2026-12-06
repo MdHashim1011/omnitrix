@@ -35,8 +35,14 @@ const NEARLY_OUT = 90;
 
 const NAMES = [['five_hour', '5 hours'], ['seven_day', '7 days']] as const;
 
+/** The last moment a JavaScript date can hold; a later one prints as "Invalid Date". */
+const MAX_DATE = 8.64e15;
+
 function time(v: unknown): number | null {
-  if (typeof v === 'number' && Number.isFinite(v) && v > 0) return v < 1e12 ? v * 1000 : v;
+  if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+    const ms = v < 1e12 ? v * 1000 : v;
+    return ms <= MAX_DATE ? ms : null;
+  }
   if (typeof v === 'string' && /^\d+(\.\d+)?$/.test(v.trim())) return time(Number(v));
   if (typeof v === 'string') {
     const t = Date.parse(v);
@@ -66,7 +72,8 @@ interface Saved {
 
 function load(): Saved | undefined {
   const s = readJson<Partial<Saved> | undefined>(files.lead(), undefined);
-  if (!s || typeof s.seenAt !== 'number' || !Array.isArray(s.windows)) return undefined;
+  // a hand-written 1e400 is read as Infinity, which reaches the client as null, and no reading predates 1970
+  if (!s || typeof s.seenAt !== 'number' || !(s.seenAt > 0 && s.seenAt <= MAX_DATE) || !Array.isArray(s.windows)) return undefined;
   // the file can be edited by hand, so it gets the same checks as the status line input
   const windows: LeadWindow[] = [];
   for (const w of s.windows as Partial<LeadWindow>[]) {

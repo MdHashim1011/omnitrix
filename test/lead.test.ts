@@ -89,6 +89,21 @@ describe('saving and loading the lead quota', () => {
     fs.writeFileSync(files.lead(), JSON.stringify({ seenAt: NOW, windows: [{ name: '5 hours', usedPercent: 'x' }, { name: 'other', usedPercent: 5 }] }));
     expect(loadLeadQuota(NOW)).toBeUndefined();
   });
+
+  it('refuses times that no date can hold', () => {
+    fs.mkdirSync(path.dirname(files.lead()), { recursive: true });
+    // 1e400 is read as Infinity, and 1e20 ms is past the last date JavaScript can show ("Invalid Date")
+    fs.writeFileSync(files.lead(), `{"seenAt": 1e400, "windows": [{"name": "5 hours", "usedPercent": 10, "resetsAt": ${NOW + 3600_000}}]}`);
+    expect(loadLeadQuota(NOW)).toBeUndefined();
+    for (const seenAt of [-1e300, 0, 1e300]) {
+      fs.writeFileSync(files.lead(), JSON.stringify({ seenAt, windows: [{ name: '5 hours', usedPercent: 10, resetsAt: null }] }));
+      expect(loadLeadQuota(NOW), String(seenAt)).toBeUndefined();
+    }
+    fs.writeFileSync(files.lead(), JSON.stringify({ seenAt: NOW, windows: [{ name: '5 hours', usedPercent: 10, resetsAt: 1e20 }] }));
+    expect(loadLeadQuota(NOW)!.windows[0]!.resetsAt).toBeNull();
+    expect(describeLead(loadLeadQuota(NOW), NOW)).not.toMatch(/Invalid/);
+    expect(readLeadInput({ rate_limits: { five_hour: { used_percentage: 1, resets_at: '99999999999999999999' } } })[0]!.resetsAt).toBeNull();
+  });
 });
 
 describe('the status line saves the lead quota', () => {
