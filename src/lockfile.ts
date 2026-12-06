@@ -20,8 +20,9 @@ export function isLockfile(file: string): boolean {
 /** Package name to the set of versions the lockfile holds for it. */
 type Entries = Map<string, Set<string>>;
 
-function put(e: Entries, name: string, version: string | undefined): void {
-  if (!name || !version) return;
+// a lockfile from a worker is untrusted, so a name or version that is not text is left out
+function put(e: Entries, name: unknown, version: unknown): void {
+  if (typeof name !== 'string' || !name || typeof version !== 'string' || !version) return;
   let set = e.get(name);
   if (!set) e.set(name, (set = new Set()));
   set.add(version);
@@ -33,22 +34,60 @@ function noConflict(text: string): string {
   return text;
 }
 
+/**
+ * Where each name@version of an npm lockfile is downloaded from, and the hash of its contents. A lockfile
+ * that keeps a version but points it at another address installs other code, so that counts as a change.
+ */
+interface Source {
+  resolved: Set<string>;
+  integrity: Set<string>;
+}
+const SOURCES = new WeakMap<Entries, Map<string, Source>>();
+
+function putSource(e: Entries, name: string, version: unknown, resolved: unknown, integrity: unknown): void {
+  if (typeof version !== 'string') return;
+  let all = SOURCES.get(e);
+  if (!all) SOURCES.set(e, (all = new Map()));
+  const key = `${name}@${version}`;
+  let s = all.get(key);
+  if (!s) all.set(key, (s = { resolved: new Set(), integrity: new Set() }));
+  if (typeof resolved === 'string') s.resolved.add(resolved);
+  if (typeof integrity === 'string') s.integrity.add(integrity);
+}
+
+/** JSON whose top level is an object; any other value is not a lockfile, rather than one without packages. */
+function object(text: string): Record<string, unknown> {
+  const data: unknown = JSON.parse(text);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('the lockfile does not hold an object');
+  return data as Record<string, unknown>;
+}
+
+// the last "node_modules/" that is a whole folder name; a scope such as "@team-node_modules" only ends in it
+const INSTALLED = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)$/;
+
 function npm(text: string): Entries {
-  const data = JSON.parse(text) as { packages?: Record<string, { version?: string; name?: string; link?: boolean; resolved?: string }>; dependencies?: Record<string, unknown> };
+  const data = object(text) as { packages?: Record<string, { version?: string; name?: string; link?: boolean; resolved?: string; integrity?: string }>; dependencies?: Record<string, unknown> };
   const e: Entries = new Map();
-  if (data.packages) {
+  if (data.packages !== undefined) {
+    if (!data.packages || typeof data.packages !== 'object' || Array.isArray(data.packages)) throw new Error('"packages" is not an object');
     for (const [key, pkg] of Object.entries(data.packages)) {
-      const at = key.lastIndexOf('node_modules/');
-      if (at < 0) continue; // the project itself, or a workspace folder
+      const at = INSTALLED.exec(key);
+      if (!at) continue; // the project itself, or a workspace folder
+      // Packages are known by the folder they are installed in. A different "name" there is an alias, written
+      // as npm writes one, so a lockfile cannot pass another package off under a name that stays.
+      const name = at[1]!;
+      const version = typeof pkg.version === 'string' && typeof pkg.name === 'string' && pkg.name !== name ? `npm:${pkg.name}@${pkg.version}` : pkg.version;
       // a linked package has no version; where it points is what changes
-      put(e, pkg.name ?? key.slice(at + 'node_modules/'.length), pkg.link ? `link:${pkg.resolved}` : pkg.version);
+      put(e, name, pkg.link ? `link:${pkg.resolved}` : version);
+      if (!pkg.link) putSource(e, name, version, pkg.resolved, pkg.integrity);
     }
     return e;
   }
   const walk = (deps: Record<string, unknown> | undefined) => {
     for (const [name, raw] of Object.entries(deps ?? {})) {
-      const pkg = raw as { version?: string; dependencies?: Record<string, unknown> };
+      const pkg = raw as { version?: string; resolved?: string; integrity?: string; dependencies?: Record<string, unknown> };
       put(e, name, pkg.version);
+      putSource(e, name, pkg.version, pkg.resolved, pkg.integrity);
       walk(pkg.dependencies);
     }
   };
@@ -69,14 +108,16 @@ function tomlPackages(text: string): Entries {
   for (const line of noConflict(text).split(/\r?\n/)) {
     if (line.startsWith('[')) {
       flush();
-      inPackage = line.trim() === '[[package]]';
+      // TOML allows a comment after a table header
+      inPackage = line.replace(/#.*$/, '').trim() === '[[package]]';
       continue;
     }
     if (!inPackage) continue;
-    const m = /^(name|version)\s*=\s*"([^"]*)"/.exec(line);
+    // a basic "string" or a literal 'string'
+    const m = /^(name|version)\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(line);
     if (m) {
-      if (m[1] === 'name') name = m[2]!;
-      else version = m[2]!;
+      if (m[1] === 'name') name = m[2] ?? m[3]!;
+      else version = m[2] ?? m[3]!;
     }
   }
   flush();
@@ -93,18 +134,22 @@ function goSum(text: string): Entries {
 }
 
 function composer(text: string): Entries {
-  const data = JSON.parse(text) as { packages?: { name?: string; version?: string }[]; 'packages-dev'?: { name?: string; version?: string }[] };
+  const data = object(text) as { packages?: { name?: string; version?: string }[]; 'packages-dev'?: { name?: string; version?: string }[] };
   const e: Entries = new Map();
   for (const p of [...(data.packages ?? []), ...(data['packages-dev'] ?? [])]) put(e, p.name ?? '', p.version);
   return e;
 }
 
 function pipfile(text: string): Entries {
-  const data = JSON.parse(text) as Record<string, Record<string, { version?: string; ref?: string }> | undefined>;
+  const data = object(text) as Record<string, Record<string, { version?: string; ref?: string; path?: string; file?: string }> | undefined>;
   const e: Entries = new Map();
   for (const group of ['default', 'develop']) {
-    // a package taken from git has a commit instead of a version
-    for (const [name, p] of Object.entries(data[group] ?? {})) put(e, name, p.version?.replace(/^==/, '') ?? (p.ref && `git:${p.ref}`));
+    // a package taken from git has a commit instead of a version, and one from a folder or file only its place
+    // the first field that holds text: an empty version or ref does not hide the folder after it
+    const text = (v: unknown) => (typeof v === 'string' ? v : '');
+    for (const [name, p] of Object.entries(data[group] ?? {})) {
+      put(e, name, text(p.version).replace(/^==/, '') || (text(p.ref) && `git:${p.ref}`) || (text(p.path) && `path:${p.path}`) || (text(p.file) && `file:${p.file}`));
+    }
   }
   return e;
 }
@@ -120,9 +165,15 @@ const READERS: Record<string, (text: string) => Entries> = {
   'Pipfile.lock': pipfile,
 };
 
+/** The reader for a lockfile's name; only the table's own entries, so a file named "constructor" has none. */
+function readerOf(file: string): ((text: string) => Entries) | undefined {
+  const name = path.posix.basename(file.replace(/\\/g, '/'));
+  return Object.hasOwn(READERS, name) ? READERS[name] : undefined;
+}
+
 /** The packages in a lockfile, or undefined for a format omnitrix cannot read. Throws when the text is not valid. */
 export function lockEntries(file: string, text: string): Entries | undefined {
-  return READERS[path.posix.basename(file.replace(/\\/g, '/'))]?.(text);
+  return readerOf(file)?.(text);
 }
 
 export interface LockChange {
@@ -152,7 +203,7 @@ const sorted = (s: Set<string>) => [...s].sort();
 /** Compares two versions of a lockfile. A missing side (undefined) counts as an empty lockfile. */
 export function diffLock(file: string, before: string | undefined, after: string | undefined): LockDiff {
   const base: LockDiff = { file, supported: true, added: [], changed: [], removed: [] };
-  const read = READERS[path.posix.basename(file.replace(/\\/g, '/'))];
+  const read = readerOf(file);
   if (!read) return { ...base, supported: false };
   let b: Entries;
   let a: Entries;
@@ -162,9 +213,27 @@ export function diffLock(file: string, before: string | undefined, after: string
   } catch {
     return { ...base, unreadable: true };
   }
+  const fromB = SOURCES.get(b);
+  const fromA = SOURCES.get(a);
+  // only a value on both sides counts: npm leaves the address or the hash out under some settings
+  const differs = (x: Set<string> | undefined, y: Set<string> | undefined) => !!x?.size && !!y?.size && JSON.stringify(sorted(x)) !== JSON.stringify(sorted(y));
+  // The values come from the worker's file: each is shown escaped, on one line and cut, and a long list is counted.
+  const shown = (s: Set<string>) => {
+    const all = sorted(s).map((v) => {
+      const one = JSON.stringify(v).slice(1, -1);
+      return one.length > 200 ? `${one.slice(0, 200)}...` : one;
+    });
+    return all.slice(0, 3).join(', ') + (all.length > 3 ? ` and ${all.length - 3} more` : '');
+  };
   for (const name of [...new Set([...b.keys(), ...a.keys()])].sort()) {
     const was = b.get(name);
     const now = a.get(name);
+    for (const v of was && now ? sorted(was).filter((v) => now.has(v)) : []) {
+      const x = fromB?.get(`${name}@${v}`);
+      const y = fromA?.get(`${name}@${v}`);
+      if (differs(x?.resolved, y?.resolved)) base.changed.push({ name, from: `${v} from ${shown(x!.resolved)}`, to: `${v} from ${shown(y!.resolved)}` });
+      else if (differs(x?.integrity, y?.integrity)) base.changed.push({ name, from: `${v} with integrity ${shown(x!.integrity)}`, to: `${v} with integrity ${shown(y!.integrity)}` });
+    }
     if (!was) base.added.push(...sorted(now!).map((v) => `${name}@${v}`));
     else if (!now) base.removed.push(...sorted(was).map((v) => `${name}@${v}`));
     else if ([...was].some((v) => !now.has(v))) base.changed.push({ name, from: sorted(was).join(', '), to: sorted(now).join(', ') });
@@ -242,7 +311,7 @@ export function checkLockfiles(repo: string, rev = 'HEAD', named?: string[]): Lo
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT' && (err as NodeJS.ErrnoException).code !== 'ENOTDIR') throw err;
     }
     // a link, here or in a parent folder, can lead outside the repository, and a folder cannot be read
-    if (stat && (!stat.isFile() || !inside(file, root))) return { file: f, supported: !!READERS[path.posix.basename(f)], unreadable: true, added: [], changed: [], removed: [] };
+    if (stat && (!stat.isFile() || !inside(file, root))) return { file: f, supported: !!readerOf(f), unreadable: true, added: [], changed: [], removed: [] };
     const after = stat ? fs.readFileSync(file, 'utf8') : undefined;
     return diffLock(f, before.ok ? before.out : undefined, after);
   });

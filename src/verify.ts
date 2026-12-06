@@ -48,7 +48,12 @@ function testEnv(home: string, extra: Record<string, string>): Record<string, st
     HOME: home,
     USERPROFILE: home,
     APPDATA: path.join(home, 'AppData', 'Roaming'),
+    // XDG folders the user set would lead the test back to their own logins (OpenCode keeps its keys under
+    // XDG_DATA_HOME); these are the places programs would use under this home anyway
     XDG_CONFIG_HOME: path.join(home, '.config'),
+    XDG_DATA_HOME: path.join(home, '.local', 'share'),
+    XDG_STATE_HOME: path.join(home, '.local', 'state'),
+    XDG_CACHE_HOME: path.join(home, '.cache'),
     // Windows looks for programs in the current folder first, which is the worker's folder here
     ...(process.platform === 'win32' ? { NoDefaultCurrentDirectoryInExePath: '1' } : {}),
   });
@@ -86,7 +91,8 @@ export function runTest(command: string[], cwd: string, timeoutMs: number, signa
       // possibly partial line is dropped
       // terminal colour and cursor codes mean nothing to Claude and only take up its context
       let text = redact(stripTerminalCodes(r.output ?? ''));
-      if (text.length > MAX_OUTPUT) text = text.slice(-MAX_OUTPUT).replace(/^[^\n]*\n/, '');
+      // unless it is the only line: one long assertion message would otherwise leave no output at all
+      if (text.length > MAX_OUTPUT) text = text.slice(-MAX_OUTPUT).replace(/^[^\n]*\n(?=[\s\S]*\S)/, '');
       resolve({ ...r, output: text, durationMs: Date.now() - t0 });
     };
     let stopped: string | undefined;

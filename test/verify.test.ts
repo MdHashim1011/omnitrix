@@ -286,3 +286,25 @@ describe('a test that leaves a program running', () => {
     expect(Date.now() - started).toBeLessThan(20_000);
   }, 60_000);
 });
+
+// Found by the Part 26 review of verify.ts.
+describe('the test run, in edge cases', () => {
+  it('keeps the end of one long last line instead of returning nothing', async () => {
+    const r = await runTest(node("console.error('AssertionError: ' + 'x'.repeat(4100))"), os.tmpdir(), 10_000);
+    expect(r.output!.length).toBeGreaterThan(3000);
+    expect(r.output).toMatch(/x{3000}/);
+  });
+
+  it("does not hand the test the user's own XDG data, state and cache folders", async () => {
+    const names = ['XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME'] as const;
+    const old = names.map((n) => process.env[n]);
+    names.forEach((n, i) => (process.env[n] = path.join(os.tmpdir(), `users-own-${i}`)));
+    try {
+      const r = await runTest(node("console.log([process.env.XDG_DATA_HOME, process.env.XDG_STATE_HOME, process.env.XDG_CACHE_HOME].join('|'))"), os.tmpdir(), 10_000);
+      expect(r.output).not.toMatch(/users-own-/);
+      expect(r.output!.split('|').every((p) => p.includes('omnitrix-test-home-'))).toBe(true);
+    } finally {
+      names.forEach((n, i) => (old[i] === undefined ? delete process.env[n] : (process.env[n] = old[i])));
+    }
+  });
+});
