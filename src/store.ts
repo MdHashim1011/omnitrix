@@ -35,14 +35,27 @@ export const files = {
 /** What job ids look like (see newId in engine.ts). Anything else could name a file outside the jobs folder. */
 export const JOB_ID = /^j[0-9a-z]{4,40}$/;
 
-/** A path with links followed as far as it exists; the missing rest is added back unchanged. */
-function realish(p: string): string {
-  const full = path.resolve(p);
+/**
+ * A path with links followed as far as it exists; the missing rest is added back unchanged. The path is not
+ * tidied first: in "link/../x" the system leaves through the link's target, not back to the link's folder.
+ * A link whose target is missing still leads to that target, which is where a file made through it would go.
+ */
+function realish(p: string, links = 0): string {
+  if (links > 40) throw new Error('too many links');
+  // a relative path, "D:x" on Windows included, is resolved as before; callers pass full paths
+  const full = path.isAbsolute(p) ? p : path.resolve(p);
   try {
     return fs.realpathSync.native(full);
   } catch {
+    let target: string | undefined;
+    try {
+      target = fs.readlinkSync(full);
+    } catch {
+      // not a link
+    }
+    if (target !== undefined) return realish(path.isAbsolute(target) ? target : `${path.dirname(full)}${path.sep}${target}`, links + 1);
     const up = path.dirname(full);
-    return up === full ? full : path.join(realish(up), path.basename(full));
+    return up === full ? full : path.join(realish(up, links), path.basename(full));
   }
 }
 
@@ -65,7 +78,8 @@ export function inside(child: string, parent: string): boolean {
 }
 
 export function processAlive(pid: number | undefined): boolean {
-  if (!pid || !Number.isFinite(pid)) return false;
+  // signal 0 to a negative number checks a whole process group, or every process the user may signal (-1)
+  if (!pid || !Number.isFinite(pid) || pid < 0) return false;
   if (pid === process.pid) return true;
   try {
     process.kill(pid, 0); // signal 0 only checks that the process exists
@@ -288,8 +302,13 @@ export function loadConfig(): Config {
     const own = new Set(cfg.accounts.map((a) => a.id));
     cfg.accounts.push(...loadTeam(cfg.settings.team).accounts.filter((a) => !own.has(a.id)));
   }
-  // a hand-edited account without a valid job limit runs one job at a time, rather than without any limit
-  for (const a of cfg.accounts) if (!Number.isInteger(a.concurrency) || a.concurrency < 1) a.concurrency = 1;
+  for (const a of cfg.accounts) {
+    // a hand-edited account without a valid job limit runs one job at a time, rather than without any limit
+    if (!Number.isInteger(a.concurrency) || a.concurrency < 1) a.concurrency = 1;
+    // a key setting is text such as "env:NAME" or "secret"; a number here stopped every worker from starting
+    if (a.apiKey !== undefined && typeof a.apiKey !== 'string') delete a.apiKey;
+    if (!Array.isArray(a.models)) a.models = [];
+  }
   return cfg;
 }
 
@@ -351,6 +370,10 @@ function readSecrets(): Secrets {
   } catch {
     throw new Error(`the secrets file ${files.secrets()} is not valid JSON; fix it or move it away, then add the keys again`);
   }
+  // a string would become one key per character, and the next save would write those over it
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error(`the secrets file ${files.secrets()} does not hold saved keys; fix it or move it away, then add the keys again`);
+  }
   return Object.assign(Object.create(null) as Secrets, parsed);
 }
 
@@ -398,8 +421,16 @@ function known(key: string | undefined): string | undefined {
   return key;
 }
 
+/**
+ * Account and model rests by id, in an object without a prototype, so an id such as "__proto__" is an
+ * ordinary entry. The file only holds rests that end anyway, so a damaged entry is dropped: one null entry
+ * used to stop every later update.
+ */
 export function loadHealth(): Record<string, AccountHealth> {
-  return readJson<Record<string, AccountHealth>>(files.health(), {});
+  const raw = readJson<unknown>(files.health(), {});
+  const health = Object.create(null) as Record<string, AccountHealth>;
+  for (const [id, h] of Object.entries(raw ?? {})) if (h && typeof h === 'object' && !Array.isArray(h)) health[id] = h as AccountHealth;
+  return health;
 }
 
 /** Stamps each entry with the time it was written, so readers can tell which process saw the account last. */
