@@ -259,6 +259,19 @@ describe('readSession', () => {
     expect(writeBrief(s, cwd, undefined, [], new Date(NOW))).not.toContain('QQQQQQQQ');
   });
 
+  it('masks a key in a plan step or a job title before cutting them to length', () => {
+    // the key starts close enough to the cut that only 9 of its characters stay, too few for the pattern
+    const key = 'sk-proj-ABCDEFGHIJKLMNOPQRSTUVWX';
+    const s: SessionBrief = { sessionId: SESSION_ID, latestRequests: [], filesTouched: [], requests: 1, firstRequest: 'Go on.', plan: [{ content: `${'p'.repeat(290)} ${key}`, status: 'pending' }] };
+    const titled = { id: 'jabcd1', status: 'running', task: { title: `${'t'.repeat(190)} ${key}`, type: 'code', prompt: 'x', repo: cwd }, attempts: [], createdAt: NOW, updatedAt: NOW } as unknown as Job;
+    const out = writeBrief(s, cwd, undefined, [titled], new Date(NOW));
+    expect(out).not.toContain('sk-proj-A');
+    expect(out).toContain('sk-***');
+    // a color code inside the key hid it from the mask; once removed, too little of the key was left before the cut
+    const colored ={ ...s, plan: [{ content: `${'p'.repeat(281)} sk-proj-ABCD\u001b[0mEFGHIJKLMNOPQRSTUVWX`, status: 'pending' }] };
+    expect(writeBrief(colored, cwd, undefined, [], new Date(NOW))).not.toContain('sk-proj-ABCD');
+  });
+
   it("leaves out entries Claude Code writes on the user's side: compaction summaries, shell output and task notices", async () => {
     const file = session(`${SESSION_ID}.jsonl`, [
       user('The goal'),

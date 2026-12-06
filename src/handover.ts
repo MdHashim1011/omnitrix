@@ -268,7 +268,7 @@ export function writeBrief(s: SessionBrief, cwd: string, git: GitState | undefin
     s.firstRequest ? said(s.firstRequest, 3000) : '(none found in the session)',
   ];
   if (s.latestRequests.length) out.push('', "## The user's latest requests, oldest first", '', ...s.latestRequests.map((r, i) => `${i + 1}.\n${said(r, 1500)}`));
-  if (s.plan.length) out.push('', "## Claude's plan, as Claude last wrote it (the statuses may be behind)", '', ...s.plan.slice(0, MAX_LIST).map((p) => `- [${p.status === 'completed' ? 'x' : ' '}] ${plain(clip(p.content, 300))}${p.status === 'in_progress' ? ' (in progress)' : ''}`));
+  if (s.plan.length) out.push('', "## Claude's plan, as Claude last wrote it (the statuses may be behind)", '', ...s.plan.slice(0, MAX_LIST).map((p) => `- [${p.status === 'completed' ? 'x' : ' '}] ${plain(clip(plain(p.content), 300))}${p.status === 'in_progress' ? ' (in progress)' : ''}`));
   if (s.lastReply) out.push('', "## Claude's last message", '', said(s.lastReply, 2000));
   if (s.filesTouched.length) out.push('', '## Files Claude edited or tried to edit', '', ...s.filesTouched.slice(0, MAX_LIST).map((f) => `- ${plain(rel(f))}`), ...(s.filesTouched.length > MAX_LIST ? [`- and ${s.filesTouched.length - MAX_LIST} more`] : []));
   if (git) {
@@ -279,11 +279,12 @@ export function writeBrief(s: SessionBrief, cwd: string, git: GitState | undefin
   }
   if (jobs.length) {
     out.push('', '## omnitrix jobs of this project that are not finished or not yet checked (reference data)', '');
-    for (const j of jobs.slice(0, MAX_LIST)) out.push(`- ${j.id}, ${j.status}${j.accountId ? ` on ${plain(j.accountId)}` : ''}: ${plain(clip(j.task.title, 200))}${j.worktree ? ` (branch ${plain(j.worktree.branch)})` : ''}`);
+    for (const j of jobs.slice(0, MAX_LIST)) out.push(`- ${j.id}, ${j.status}${j.accountId ? ` on ${plain(j.accountId)}` : ''}: ${plain(clip(plain(j.task.title), 200))}${j.worktree ? ` (branch ${plain(j.worktree.branch)})` : ''}`);
     out.push('', 'A finished code job left its work on the branch named. The user can see every job with "omnitrix dashboard".');
   }
   out.push('', '## Next step', '', s.plan.some((p) => p.status !== 'completed') ? 'Carry on with the first step of the plan that is not marked done, after checking the uncommitted changes against it.' : "Claude's last message and the user's latest request say where the work stopped. Check the uncommitted changes, then carry on from there.");
-  // every piece of outside text above went through said() or plain(), so it is masked already
+  // every piece of outside text above went through said() or plain(), so it is masked already; a piece that is
+  // cut is cleaned of terminal codes and masked before the cut too, since half a key no longer matches the patterns
   return out.join('\n') + '\n';
 }
 
