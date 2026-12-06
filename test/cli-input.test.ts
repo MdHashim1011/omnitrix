@@ -1,0 +1,76 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { tempHome } from './helpers.js';
+
+const cli = path.resolve(__dirname, '..', 'dist', 'cli.js');
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  while (cleanups.length) cleanups.pop()!();
+});
+
+function setup() {
+  const home = tempHome();
+  const claude = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-claude-'));
+  // an empty PATH folder, so setup-claude finds no Claude Code to register with
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-nobin-'));
+  cleanups.push(() => {
+    for (const d of [claude, bin]) fs.rmSync(d, { recursive: true, force: true });
+  });
+  const env = { ...process.env, OMNITRIX_HOME: home, CLAUDE_CONFIG_DIR: claude, PATH: bin };
+  const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], { env, encoding: 'utf8', timeout: 20_000 });
+  const config = () => JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8'));
+  return { run, config, claude };
+}
+
+describe('numbers given on the command line', () => {
+  it('refuses a count that is not a plain whole number, instead of reading its first digits', () => {
+    const { run, config } = setup();
+    expect(run('add', 'ollama', '--model', 'llama3').status).toBe(0);
+    for (const bad of ['1e3', '5abc', '1.5', '0x10', '-2', '']) {
+      const r = run('set', 'ollama', '--rpd', bad);
+      expect(r.status, bad).not.toBe(0);
+      expect(r.stderr).toMatch(/not a whole number/);
+    }
+    expect(config().accounts[0].limits.requestsPerDay).toBeUndefined();
+    expect(run('set', 'ollama', '--rpd', ' 1000 ').status).toBe(0);
+    expect(config().accounts[0].limits.requestsPerDay).toBe(1000);
+  }, 60_000);
+
+  it('refuses a price that is not a number of zero or more, instead of saving null or a negative cost', () => {
+    const { run, config } = setup();
+    expect(run('add', 'ollama', '--model', 'llama3').status).toBe(0);
+    for (const bad of ['abc', '-1', 'Infinity', '1e400', '']) {
+      const r = run('model', 'ollama', 'llama3', '--input-price', bad);
+      expect(r.status, bad).not.toBe(0);
+      expect(r.stderr).toMatch(/not a price/);
+    }
+    expect(config().accounts[0].models[0].inputPrice).toBeUndefined();
+    expect(run('model', 'ollama', 'llama3', '--input-price', '0.15', '--output-price', '0').status).toBe(0);
+    expect(config().accounts[0].models[0]).toMatchObject({ inputPrice: 0.15, outputPrice: 0 });
+  }, 60_000);
+});
+
+describe('setup-claude and a status line of your own', () => {
+  const settings = (claude: string) => JSON.parse(fs.readFileSync(path.join(claude, 'settings.json'), 'utf8'));
+
+  it('leaves a status line script whose name only contains "statusline"', () => {
+    const { run, claude } = setup();
+    // the name Claude Code itself gives the script it writes for a custom status line
+    const own = { type: 'command', command: 'bash ~/.claude/statusline-command.sh' };
+    fs.writeFileSync(path.join(claude, 'settings.json'), JSON.stringify({ statusLine: own }));
+    const r = run('setup-claude', '--no-skill', '--no-hook');
+    expect(r.status).toBe(0);
+    expect(r.stdout).toMatch(/already have a status line/);
+    expect(settings(claude).statusLine).toEqual(own);
+  }, 30_000);
+
+  it('still replaces its own status line, also one started by path from another folder name', () => {
+    const { run, claude } = setup();
+    fs.writeFileSync(path.join(claude, 'settings.json'), JSON.stringify({ statusLine: { type: 'command', command: '"C:\\node\\node.exe" "D:\\tools\\swarm\\dist\\cli.js" statusline' } }));
+    expect(run('setup-claude', '--no-skill', '--no-hook').status).toBe(0);
+    expect(settings(claude).statusLine.command).toBe(`"${process.execPath}" "${cli}" statusline`);
+  }, 30_000);
+});

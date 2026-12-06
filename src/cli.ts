@@ -102,9 +102,17 @@ function ownAccount(cfg: Config, id: string): Account {
   return acc;
 }
 
+// parseInt reads only the first digits, so "1e3" became a limit of 1 and "5abc" one of 5 without a word
 function int(v: string): number {
-  const n = Number.parseInt(v, 10);
-  if (!Number.isFinite(n) || n < 0) throw new Error(`not a number: ${v}`);
+  const n = /^\s*\d+\s*$/.test(v) ? Number(v) : NaN;
+  if (!Number.isSafeInteger(n)) throw new Error(`not a whole number of zero or more: ${v}`);
+  return n;
+}
+
+// parseFloat("abc") is NaN, which config.json saves as null, and a negative price lowered the team's spending
+function price(v: string): number {
+  const n = v.trim() ? Number(v) : NaN;
+  if (!Number.isFinite(n) || n < 0) throw new Error(`not a price in US dollars of zero or more: ${v}`);
   return n;
 }
 
@@ -484,8 +492,8 @@ program
   .option('--long-context <n>', '', int)
   .option('--vision <n>', '', int)
   .option('--speed <n>', '', int)
-  .option('--input-price <usd>', 'USD per million input tokens', parseFloat)
-  .option('--output-price <usd>', 'USD per million output tokens', parseFloat)
+  .option('--input-price <usd>', 'USD per million input tokens', price)
+  .option('--output-price <usd>', 'USD per million output tokens', price)
   .option('--add', 'add this model to the account')
   .option('--remove', 'remove this model from the account')
   .action((id: string, modelId: string, o: Record<string, any>) => {
@@ -1202,8 +1210,10 @@ program
       const command = `"${node}" "${script}" statusline`;
       console.log(`2. statusLine in ${settingsFile}: ${command}`);
       if (!o.dryRun) {
-        // never replace a status line someone set up themselves
-        if (settings.statusLine && !String(settings.statusLine.command ?? '').includes('omnitrix') && !String(settings.statusLine.command ?? '').includes('statusline')) {
+        // never replace a status line someone set up themselves: Claude Code names its own script for one
+        // statusline-command.sh, so only a command naming omnitrix, or a cli.js run with "statusline", is ours
+        const current = String(settings.statusLine?.command ?? '');
+        if (settings.statusLine && !current.includes('omnitrix') && !/cli\.js"?\s+statusline\s*$/.test(current)) {
           console.log(`   you already have a status line (${settings.statusLine.command}); left it alone. Use --no-statusline to skip this step.`);
         } else {
           // Claude Code stops redrawing while it waits on tools, so refresh on a timer as well
