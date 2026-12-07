@@ -123,6 +123,10 @@ export function score(t: BenchTask, job: Job, output: string | undefined): Pick<
     // an exit code of 0 counts only with the reporter's own counts, so code that ends the process early does not pass
     const out = test.output ?? '';
     if (!/^# pass [1-9]/m.test(out) || !/^# fail 0\s*$/m.test(out)) return { status: 'fail', reason: 'the test passed without reporting its assertions' };
+    // a test file that exits early is reported as one passing test named after the file, with none of its own
+    // with either separator, since the reporter on Windows may write the path with backslashes
+    const file = t.test.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\//g, '[\\\\/]');
+    if (new RegExp(`^ok \\d+ - .*${file}\\s*$`, 'm').test(out)) return { status: 'fail', reason: 'the test file ended before its tests ran' };
     return { status: 'pass' };
   }
   const text = output ?? '';
@@ -130,7 +134,7 @@ export function score(t: BenchTask, job: Job, output: string | undefined): Pick<
     if (readStructured(text, REVIEW_SCHEMA).status !== 'valid') return { status: 'fail', reason: 'no JSON with a function name, line and problem' };
     const value = extractJson(text)!.value as { function: string };
     // "findUsersByName()" or "users.findUsersByName" still names the function
-    const named = value.function.replace(/\(.*\)$/, '').split('.').pop()!.trim();
+    const named = value.function.trim().replace(/\(.*\)$/, '').split('.').pop()!.trim();
     return named === t.bug ? { status: 'pass' } : { status: 'fail', reason: `named ${named.slice(0, 60)}, not ${t.bug}` };
   }
   const problem = t.check(text);

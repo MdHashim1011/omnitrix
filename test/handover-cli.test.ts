@@ -139,6 +139,15 @@ describe('omnitrix handover', () => {
     expect(runs()).toEqual([]);
   });
 
+  it('passes over an account that may train on prompts or whose provider is banned when it picks one itself', () => {
+    realSession();
+    writeConfig([codex({ trainsOnData: true }), weakGemini()]);
+    expect(handover([]).status).toBe(0);
+    writeConfig([codex(), weakGemini()], { bannedProviders: ['codex'] });
+    expect(handover([]).status).toBe(0);
+    expect(runs().map((x) => x.tool)).toEqual(['gemini', 'gemini']);
+  });
+
   it('moves on to the next account when the first one has no CLI installed', () => {
     realSession();
     writeConfig([codex(), weakGemini()]);

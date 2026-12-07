@@ -161,6 +161,13 @@ describe('scoring a benchmark result', () => {
     expect(score(t, job({ verify: { files: ['src/chunk.js'], test: { ...passed, output: '' } } }), '')).toEqual({ status: 'fail', reason: 'the test passed without reporting its assertions' });
     expect(score(t, job({ verify: { files: ['src/chunk.js'], test: { ...passed, output: '# pass 1\n# fail 2\n' } } }), '').status).toBe('fail');
     expect(score(t, job({ verify: { files: ['src/chunk.js'], test: { ...passed, output: '# tests 0\n# pass 0\n# fail 0\n' } } }), '').status).toBe('fail');
+    // node --test counts a test file whose process exits with 0 before its tests as one passing test, named after the file
+    const early = `# Subtest: ${t.test}\nok 1 - ${t.test}\n  ---\n  duration_ms: 40\n  ...\n1..1\n# tests 1\n# pass 1\n# fail 0\n`;
+    expect(score(t, job({ verify: { files: ['src/chunk.js'], test: { ...passed, output: early } } }), '')).toEqual({ status: 'fail', reason: 'the test file ended before its tests ran' });
+    // on Windows the reporter may write the path with backslashes
+    const windows = early.replaceAll(t.test, t.test.replaceAll('/', '\\'));
+    expect(score(t, job({ verify: { files: ['src/chunk.js'], test: { ...passed, output: windows } } }), '').status).toBe('fail');
+    expect(score(t, job({ verify: { files: ['src/chunk.js'], test: { ...passed, output: `# Subtest: splits\nok 1 - splits\n${tap}` } } }), '')).toEqual({ status: 'pass' });
     // the test could not run: not the worker's fault
     expect(score(t, job({ verify: { files: ['src/chunk.js'], test: { command: 'node', status: 'error' } } }), '')).toEqual({ status: 'error', reason: 'test error' });
     expect(score(t, job({ verify: { files: ['src/chunk.js'], test: { command: 'node', status: 'interrupted' } } }), '')).toEqual({ status: 'error', reason: 'test interrupted' });
