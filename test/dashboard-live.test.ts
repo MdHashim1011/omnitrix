@@ -218,6 +218,40 @@ describe('after review', () => {
     expect((await ping(newer.port))?.version).toBe('99.0.0');
   }, 30_000);
 
+  it('an older omnitrix that is asked to show the dashboard keeps a newer one running', async () => {
+    // a Claude window still running the older version stopped the newer dashboard on every request, and started it again
+    writeConfig([]);
+    const newer = await impostor('99.0.0');
+    writeJson(path.join(home, `dashboard-${newer.port}.json`), { pid: newer.child.pid, port: newer.port, version: '99.0.0' });
+    cleanups.push(() => stopDashboard(newer.port));
+    const r = await ensureDashboard({ port: newer.port, cli, open: false });
+    expect(r.started).toBe(false);
+    expect((await ping(newer.port))?.pid).toBe(newer.child.pid);
+  }, 30_000);
+
+  it('names a newer dashboard of another data folder as such, not as another program', async () => {
+    writeConfig([]);
+    const newer = await impostor('99.0.0');
+    cleanups.push(() => newer.child.kill());
+    await expect(ensureDashboard({ port: newer.port, cli, open: false })).rejects.toThrow(/another omnitrix data folder/);
+    expect((await ping(newer.port))?.pid).toBe(newer.child.pid);
+  }, 30_000);
+
+  it('gives up on a port that takes connections but never answers within seconds, not minutes', async () => {
+    // a stopped dashboard (Ctrl+Z) or another program that accepts and stays silent
+    const port = await freePort();
+    const held: net.Socket[] = [];
+    const silent = net.createServer((s) => held.push(s));
+    await new Promise<void>((r) => silent.listen(port, '127.0.0.1', r));
+    cleanups.push(() => {
+      for (const s of held) s.destroy();
+      silent.close();
+    });
+    const start = Date.now();
+    await expect(ensureDashboard({ port, cli, open: false })).rejects.toThrow(/did not start/);
+    expect(Date.now() - start).toBeLessThan(20_000);
+  }, 60_000);
+
   it('brings back a dashboard whose process ended without being stopped, such as when Claude Code closed', async () => {
     // seen in real use: restarting Claude Code closed the dashboard it had started, and nothing restarted it
     writeConfig([]);

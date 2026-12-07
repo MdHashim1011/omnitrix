@@ -189,23 +189,31 @@ export async function ensureDashboard(opts: EnsureOptions = {}): Promise<{ url: 
   const url = `http://127.0.0.1:${port}`;
   let running = await ping(port);
   // After an upgrade the old version gives way. Exactly the process that answered is stopped, so a new
-  // server started meanwhile by another `omnitrix init` is never stopped by mistake.
-  if (running && running.version !== VERSION) {
+  // server started meanwhile by another `omnitrix init` is never stopped by mistake. Only an older version
+  // gives way: an older omnitrix still installed elsewhere must not stop a newer dashboard.
+  if (running && olderVersion(running.version, VERSION)) {
     // only a dashboard this data folder started gives way; one from another folder belongs to someone else's setup
     if (recorded(port).pid !== running.pid) throw new Error(`port ${port} is used by an omnitrix dashboard (${running.version}) of another omnitrix data folder; stop it from there, or choose another port with --port`);
     await stopProcess(port, running.pid);
     running = await ping(port);
-    if (running && running.version !== VERSION) throw new Error(`an older omnitrix dashboard on port ${port} could not be stopped; stop it, then try again`);
+    if (running && olderVersion(running.version, VERSION)) throw new Error(`an older omnitrix dashboard on port ${port} could not be stopped; stop it, then try again`);
   }
-  // this version answering without our record is some other program, or a dashboard of another omnitrix home
-  if (running && !(await ours(port))) throw new Error(`port ${port} is used by another program; choose another with --port`);
+  // a dashboard of this version answering without our record is some other program, or a dashboard of another
+  // omnitrix home; a newer one is a dashboard of another omnitrix home
+  if (running && !(await ours(port))) {
+    if (running.version !== VERSION) throw new Error(`port ${port} is used by an omnitrix dashboard (${running.version}) of another omnitrix data folder; stop it from there, or choose another port with --port`);
+    throw new Error(`port ${port} is used by another program; choose another with --port`);
+  }
   let started = false;
   if (!running) {
     const cli = opts.cli ?? process.argv[1]!;
     const args = [cli, 'dashboard', '--serve', '--port', String(port)];
     const child = spawn(process.execPath, process.platform === 'win32' ? ['-e', LAUNCHER, ...args] : args, { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, OMNITRIX_DASHBOARD_BACKGROUND: '1' } });
     child.unref();
-    for (let i = 0; i < 80 && !running; i++) {
+    // a deadline rather than a count of tries: a port that takes connections and never answers makes each try
+    // wait for its own timeout, and 80 of those took minutes
+    const deadline = Date.now() + 8000;
+    while (!running && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 100));
       running = await ours(port);
     }
