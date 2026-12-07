@@ -3,6 +3,12 @@
 
 /** The longest name, counted in characters as people see them, so that one emoji counts as one. */
 export const LABEL_MAX = 48;
+// Code points behind those characters: one emoji or accented letter is one character as people see it, but
+// thousands of joined emoji or accent marks are one too, so the count of characters alone cannot bound a name.
+// The longest emoji, such as a family with a skin tone for each person, take 11 code points.
+const CODE_POINTS_MAX = 16 * LABEL_MAX;
+// a whole flag of a region, such as Scotland's, or else one tag character on its own
+const REGION_FLAG_OR_TAG = /\u{1F3F4}[\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]{2,6}\u{E007F}|[\u{E0020}-\u{E007F}]/gu;
 
 // Kept although they are invisible format characters: the joiners that build emoji such as a family or
 // a flag of a region, and that some scripts need, and the tag characters of those regional flags.
@@ -24,6 +30,9 @@ export function cleanName(text: string): string {
   return text
     .normalize('NFC')
     .replace(UNSAFE, (ch) => (KEEP.test(ch) ? ch : ' '))
+    // tag characters belong only to the whole flag of a region: the black flag, a short region code in tag
+    // letters and digits, and the cancel tag; anywhere else they hide text that a person cannot see
+    .replace(REGION_FLAG_OR_TAG, (m) => (m.length > 2 ? m : ' '))
     .replace(/\s+/gu, ' ')
     .trim();
 }
@@ -38,5 +47,7 @@ export function checkLabel(text: unknown): { label: string } | { error: string }
   if (!clean.replace(INVISIBLE, '')) return { error: 'a name needs at least one visible character' };
   const length = graphemes(clean).length;
   if (length > LABEL_MAX) return { error: `a name can have at most ${LABEL_MAX} characters; this one has ${length}` };
+  const points = [...clean].length;
+  if (points > CODE_POINTS_MAX) return { error: `a name can be built from at most ${CODE_POINTS_MAX} marks, letters and emoji parts; this one has ${points}` };
   return { label: clean };
 }
