@@ -57,6 +57,24 @@ describe('omnitrix init: detect', () => {
     expect(found.map((f) => f.provider)).toEqual(['ollama']);
     expect(server.calls[0]!.path).toMatch(/\/models$/);
   });
+
+  it('does not take a web page that answers every address for a model server', async () => {
+    // a development server with a single-page fallback answers /models with 200 and its index page
+    const page = await mockProvider(() => ({ status: 200, json: '<!doctype html><html></html>' }));
+    const list = await mockProvider(() => ({ json: { object: 'list' } }));
+    closers.push(page.close, list.close);
+    const spec = (id: string, url: string) => ({ id, name: id, driver: 'openai' as const, baseUrl: url, local: true });
+    const found = await detect(config(), { env: {}, has: () => false, providers: [spec('vllm', page.url), spec('llamacpp', list.url)] });
+    expect(found).toEqual([]);
+  });
+
+  it('still finds a model server that has no models yet', async () => {
+    // Ollama answers with "data": null before the first model is pulled
+    const empty = await mockProvider(() => ({ json: { object: 'list', data: null } }));
+    closers.push(empty.close);
+    const found = await detect(config(), { env: {}, has: () => false, providers: [{ id: 'ollama', name: 'ollama', driver: 'openai' as const, baseUrl: empty.url, local: true }] });
+    expect(found.map((f) => f.provider)).toEqual(['ollama']);
+  });
 });
 
 describe('omnitrix init command', () => {

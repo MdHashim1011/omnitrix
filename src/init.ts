@@ -29,20 +29,39 @@ const NOT_AUTOMATIC: Record<string, string> = {
   cloudflare: 'its address needs your account id: run "omnitrix add cloudflare --base-url https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1"',
 };
 
-/** A local server counts when its OpenAI-style model list answers within a moment. */
-export async function reachable(baseUrl: string): Promise<boolean> {
+async function askModels(baseUrl: string): Promise<Response | undefined> {
   try {
-    const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/models`, { signal: AbortSignal.timeout(1500), redirect: 'error' });
-    return res.ok;
+    return await fetch(`${baseUrl.replace(/\/+$/, '')}/models`, { signal: AbortSignal.timeout(1500), redirect: 'error' });
+  } catch {
+    return undefined;
+  }
+}
+
+/** A local server that an account names is up when its OpenAI-style model list answers within a moment. */
+export async function reachable(baseUrl: string): Promise<boolean> {
+  return !!(await askModels(baseUrl))?.ok;
+}
+
+/**
+ * Whether a model server answers at an address nobody has named yet. A web page or another server can answer
+ * any address, so the answer must list models under "data", which Ollama sends as null until the first model
+ * is pulled.
+ */
+export async function servesModels(baseUrl: string): Promise<boolean> {
+  const res = await askModels(baseUrl);
+  if (!res?.ok) return false;
+  try {
+    const body = (await res.json()) as unknown;
+    return !!body && typeof body === 'object' && 'data' in body && (Array.isArray(body.data) || body.data === null);
   } catch {
     return false;
   }
 }
 
-export const realDeps: DetectDeps = { env: process.env, has: (command) => !!resolveCommand(command), reachable, providers: PROVIDERS };
+export const realDeps: DetectDeps = { env: process.env, has: (command) => !!resolveCommand(command), reachable: servesModels, providers: PROVIDERS };
 
 export async function detect(cfg: Config, deps: DetectDeps = realDeps): Promise<Found[]> {
-  const check = deps.reachable ?? reachable;
+  const check = deps.reachable ?? servesModels;
   const local = await Promise.all(deps.providers.map((p) => (p.local && p.baseUrl ? check(p.baseUrl) : Promise.resolve(false))));
   const found: Found[] = [];
   deps.providers.forEach((spec, i) => {
