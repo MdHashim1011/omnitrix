@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { serveDashboard } from './dashboard.js';
 import { DEFAULT_PORT, dashboardOpening, ensureDashboard, paneHint, stopDashboard } from './dashboard-launch.js';
 import { discoverModels, runDriver, upgradeCodexModels } from './drivers/index.js';
-import { ADVISOR_NAME, CLI_TOOLS, loginCli, providerTool, resolveCommand } from './drivers/cli.js';
+import { ADVISOR_NAME, CLI_TOOLS, launch, loginCli, providerTool, resolveCommand } from './drivers/cli.js';
 import { Engine } from './engine.js';
 import { verifySummary } from './verify.js';
 import { describeAccount } from './mcp.js';
@@ -59,7 +59,7 @@ import { detect } from './init.js';
 import { describeSetup, readSetup, recordSetup } from './setup-time.js';
 import { benchFile, benchSpec, benchTable, benchTasks, laneProblem, runBench } from './bench.js';
 import type { BenchTask } from './bench-tasks.js';
-import { budgetFor, estimateCost, fingerprint, loadTeam, officialHost, parseTeam, periodStart, personSpend, readShared, reviewCode, shareRecord, teamAccounts, unpricedModels, type TeamFile } from './team.js';
+import { budgetFor, estimateCost, fingerprint, loadTeam, officialHost, parseTeam, periodStart, personSpend, readShared, reviewCode, shareRecord, teamAccounts, unpricedModels, validUser, type TeamFile } from './team.js';
 import { buildReport, formatReport } from './report.js';
 import { driftHint } from './drift.js';
 import { VERSION } from './version.js';
@@ -428,8 +428,10 @@ program
       return found;
     });
     deleteSecret(id);
-    if (o.purge && acc.profileDir) fs.rmSync(acc.profileDir, { recursive: true, force: true });
-    console.log(`removed ${id}${acc.profileDir && !o.purge ? ` (profile kept at ${acc.profileDir})` : ''}`);
+    // only a folder omnitrix made for the account is deleted; a profile set to a folder of the user's own is kept
+    const purge = o.purge && acc.profileDir && inside(acc.profileDir, files.profiles()) && !inside(files.profiles(), acc.profileDir);
+    if (purge) fs.rmSync(acc.profileDir!, { recursive: true, force: true });
+    console.log(`removed ${id}${acc.profileDir && !purge ? ` (profile kept at ${acc.profileDir})` : ''}`);
   });
 
 function checkFreeOnly(provider: string): void {
@@ -931,6 +933,7 @@ team
       die(err instanceof Error ? err.message : String(err));
     }
     const user = o.as ?? defaultUser();
+    if (!validUser(user)) die(`"${user}" cannot be used as your name in the team: it may have at most 80 characters, each an English letter, a digit or one of . _ @ + -. Choose one with --as, such as your work email`);
     const code = reviewCode(text);
     if (o.yes !== undefined && o.yes !== code) {
       // the code ties the join to the exact contents that were reviewed, so a file edited in between is not pinned
@@ -1190,8 +1193,11 @@ program
       if (!claude) {
         console.log('   Claude Code CLI not found on PATH; run the line above yourself after installing it.');
       } else {
-        const r = spawnSync(claude.file, [...claude.prefix, ...mcpArgs], { stdio: 'inherit', shell: claude.shell });
-        if (r.status !== 0) console.log('   that did not work; if omnitrix is already registered, remove it with "claude mcp remove omnitrix" and retry.');
+        // a .cmd program goes through cmd.exe with every argument quoted, so a path with a space or & stays one argument
+        const start = launch(claude, mcpArgs);
+        const r = start.error ? undefined : spawnSync(start.file, start.args, { stdio: 'inherit', env: { ...process.env, ...start.env }, windowsVerbatimArguments: start.verbatim });
+        if (start.error) console.log(`   could not start Claude Code safely (${start.error}); run the line above yourself.`);
+        else if (r!.status !== 0) console.log('   that did not work; if omnitrix is already registered, remove it with "claude mcp remove omnitrix" and retry.');
       }
     }
     const settingsFile = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'settings.json');
@@ -1204,7 +1210,8 @@ program
         die(`${settingsFile} is not valid JSON; fix it first`);
       }
       // keep a copy so the user can always get their old settings back
-      fs.copyFileSync(settingsFile, `${settingsFile}.bak-omnitrix`);
+      // only the first time: a later run would otherwise replace it with settings omnitrix has already changed
+      if (!fs.existsSync(`${settingsFile}.bak-omnitrix`)) fs.copyFileSync(settingsFile, `${settingsFile}.bak-omnitrix`);
     }
     if (o.statusline) {
       const command = `"${node}" "${script}" statusline`;

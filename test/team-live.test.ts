@@ -167,7 +167,7 @@ describe('team commands', () => {
     expect(review.stdout).toMatch(/acme-openai\s+openai\s+api\.openai\.com\s+key from ACME_OPENAI_KEY_UNSET \(not set on this computer\)/);
     expect(review.stdout).toMatch(/Nothing was changed/);
     expect(fs.existsSync(path.join(home, 'config.json'))).toBe(false);
-    const code = /review code: ([0-9a-f]{8})/.exec(review.stdout)![1]!;
+    const code = /review code: ([0-9a-f]{16})$/m.exec(review.stdout)![1]!;
     const join = run('team', 'join', file, '--as', 'dev@acme.com', '--yes', code);
     expect(join.stdout).toMatch(/joined Acme as dev@acme\.com/);
     const status = run('team');

@@ -189,17 +189,30 @@ describe('team join review code', () => {
   it('joins only with the review code of the exact contents that were shown', () => {
     const file = teamFile();
     const review = run('team', 'join', file, '--as', 'dev@acme.com');
-    const code = /review code: ([0-9a-f]{8})/.exec(review.stdout)![1]!;
+    // 16 hexadecimal characters: 8 left a colleague able to make another file with the same code by trying
+    const code = /review code: ([0-9a-f]{16})$/m.exec(review.stdout)![1]!;
     expect(run('team', 'join', file, '--as', 'dev@acme.com', '--yes').status).not.toBe(0);
     expect(run('team', 'join', file, '--as', 'dev@acme.com', '--yes', '00000000').stderr).toMatch(/review code/);
+    expect(run('team', 'join', file, '--as', 'dev@acme.com', '--yes', code.slice(0, 8)).status).not.toBe(0);
     // the file changes between the review and the join
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('"Acme"', '"Acme Corp"'));
     const stale = run('team', 'join', file, '--as', 'dev@acme.com', '--yes', code);
     expect(stale.status).not.toBe(0);
     expect(stale.stderr).toMatch(/changed since/);
     expect(fs.existsSync(path.join(home, 'config.json'))).toBe(false);
-    const fresh = /review code: ([0-9a-f]{8})/.exec(run('team', 'join', file, '--as', 'dev@acme.com').stdout)![1]!;
+    const fresh = /review code: ([0-9a-f]{16})$/m.exec(run('team', 'join', file, '--as', 'dev@acme.com').stdout)![1]!;
     expect(run('team', 'join', file, '--as', 'dev@acme.com', '--yes', fresh).stdout).toMatch(/joined Acme Corp/);
+  }, 60_000);
+
+  it('refuses a team name that the shared folder would not accept, before anything is joined', () => {
+    // records of a name such as "Jane Doe" were dropped by every reader, so that spending vanished from the limits
+    const file = teamFile();
+    for (const name of ['Jane Doe', "o'neil@acme.com", 'x'.repeat(81)]) {
+      const r = run('team', 'join', file, '--as', name);
+      expect(r.status, name).not.toBe(0);
+      expect(r.stderr).toMatch(/cannot be used as your name in the team/);
+    }
+    expect(fs.existsSync(path.join(home, 'config.json'))).toBe(false);
   }, 60_000);
 
   it('warns about personal key variables, other servers and models without a price', () => {

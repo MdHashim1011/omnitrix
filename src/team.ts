@@ -182,7 +182,12 @@ export function fingerprint(text: string): string {
 
 /** The short form of the fingerprint that `team join` shows and asks for. */
 export function reviewCode(text: string): string {
-  return fingerprint(text).slice(0, 8);
+  return fingerprint(text).slice(0, 16);
+}
+
+/** Whether a name can be someone's name in the team: the shared folder accepts no records under any other. */
+export function validUser(user: string): boolean {
+  return USER.test(user);
 }
 
 /** Models listed for an account that the file gives no price for; their requests count as costing nothing. */

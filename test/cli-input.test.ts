@@ -22,7 +22,7 @@ function setup() {
   const env = { ...process.env, OMNITRIX_HOME: home, CLAUDE_CONFIG_DIR: claude, PATH: bin };
   const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], { env, encoding: 'utf8', timeout: 20_000 });
   const config = () => JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8'));
-  return { run, config, claude };
+  return { run, config, claude, bin, home };
 }
 
 describe('numbers given on the command line', () => {
@@ -73,4 +73,51 @@ describe('setup-claude and a status line of your own', () => {
     expect(run('setup-claude', '--no-skill', '--no-hook').status).toBe(0);
     expect(settings(claude).statusLine.command).toBe(`"${process.execPath}" "${cli}" statusline`);
   }, 30_000);
+
+  it('keeps the first backup of the settings when it runs again', () => {
+    const { run, claude } = setup();
+    const file = path.join(claude, 'settings.json');
+    fs.writeFileSync(file, JSON.stringify({ theme: 'mine' }));
+    expect(run('setup-claude', '--no-skill', '--no-hook').status).toBe(0);
+    expect(run('setup-claude', '--no-skill', '--no-hook').status).toBe(0);
+    expect(JSON.parse(fs.readFileSync(`${file}.bak-omnitrix`, 'utf8'))).toEqual({ theme: 'mine' });
+  }, 60_000);
+
+  it.runIf(process.platform === 'win32')('hands a .cmd Claude Code each path whole, even one with a space and an ampersand', () => {
+    const { run, bin } = setup();
+    const out = path.join(bin, 'args.txt');
+    fs.writeFileSync(path.join(bin, 'claude.cmd'), `@echo off\r\necho %*> "${out}"\r\n`);
+    expect(run('setup-claude', '--no-skill', '--no-hook', '--no-statusline').status).toBe(0);
+    const line = fs.readFileSync(out, 'utf8');
+    expect(line).toContain(`"${cli}" "mcp"`);
+    expect(line).toContain(`"${process.execPath}"`);
+  }, 30_000);
+});
+
+describe('remove --purge', () => {
+  it('deletes a profile folder only inside the profiles folder of omnitrix', () => {
+    const { run, home } = setup();
+    expect(run('add', 'ollama', '--model', 'llama3').status).toBe(0);
+    expect(run('add', 'ollama', '--id', 'second', '--model', 'llama3').status).toBe(0);
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-mine-'));
+    cleanups.push(() => fs.rmSync(outside, { recursive: true, force: true }));
+    const own = path.join(home, 'profiles', 'second');
+    fs.mkdirSync(own, { recursive: true });
+    const file = path.join(home, 'config.json');
+    const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+    cfg.accounts[0].profileDir = outside;
+    cfg.accounts[1].profileDir = own;
+    fs.writeFileSync(file, JSON.stringify(cfg));
+    expect(run('remove', cfg.accounts[0].id, '--purge').status).toBe(0);
+    expect(fs.existsSync(outside)).toBe(true);
+    // the profiles folder itself, also written another way, holds every account's login
+    expect(run('add', 'ollama', '--id', 'third', '--model', 'llama3').status).toBe(0);
+    const again = JSON.parse(fs.readFileSync(file, 'utf8'));
+    again.accounts.find((a: { id: string }) => a.id === 'third').profileDir = path.join(home, process.platform === 'win32' ? 'PROFILES' : 'profiles', '.');
+    fs.writeFileSync(file, JSON.stringify(again));
+    expect(run('remove', 'third', '--purge').status).toBe(0);
+    expect(fs.existsSync(own)).toBe(true);
+    expect(run('remove', 'second', '--purge').status).toBe(0);
+    expect(fs.existsSync(own)).toBe(false);
+  }, 60_000);
 });
