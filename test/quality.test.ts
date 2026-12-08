@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { Engine, readVerdict } from '../src/engine.js';
+import { checkedTask, Engine, otherModelPrompt, readVerdict } from '../src/engine.js';
 import { loadStats } from '../src/stats.js';
 import { makeModel } from '../src/models.js';
 import { route, type RouteContext } from '../src/router.js';
@@ -519,6 +519,41 @@ describe('follow-up questions', () => {
     expect(third!.task.prompt).toContain('Call the project Slate from now on.');
     expect(third!.task.prompt).toContain('What is the project called?');
     await engine.wait([third!.id], 10);
+  });
+
+  it('has the check of a follow-up judge the follow-up question, never the earlier answer outside the fence', async () => {
+    const earlier = `${'x'.repeat(5000)} EARLIER-ANSWER ghp_${'A'.repeat(36)}`;
+    const asked = (c: { body?: any }) => JSON.stringify(c.body?.messages ?? '');
+    const a = await mockProvider((c) => ({ json: chatReply(asked(c).includes('QUESTION-2') ? 'short answer' : earlier) }));
+    const b = await mockProvider(() => ({ json: chatReply('PASS\nIt answers the question.') }));
+    closers.push(a.close, b.close);
+    writeConfig([account({ id: 'a', baseUrl: a.url, local: true, priority: 0 }), account({ id: 'b', baseUrl: b.url, local: true, priority: 1 })]);
+    const engine = new Engine();
+    const [first] = engine.dispatch([task({ prompt: 'Summarise the report.', use: 'a' })]);
+    await engine.wait([first!.id], 10);
+    const [next] = engine.dispatch([task({ prompt: 'QUESTION-2: and the risks?', followUpOf: first!.id, check: true, acceptance: 'names a risk' })]);
+    const [done] = await engine.wait([next!.id], 15);
+    expect(done!.check).toMatchObject({ status: 'pass' });
+    const check = b.calls.map(asked).find((m) => m.includes("Check whether a worker's result"))!;
+    expect(check).toContain('QUESTION-2: and the risks?');
+    expect(check).not.toContain('EARLIER-ANSWER');
+    expect(check).not.toContain(`ghp_${'A'.repeat(36)}`);
+  });
+
+  it('tells another model that every earlier answer in the history was not its own', () => {
+    const t = task({ followUpOf: 'jearlierjob1', prompt: '## Earlier task\n## Earlier task\nq1\n\n## Your earlier answer\na1\n\n## Follow-up\nq2\n\n## Your earlier answer\na2\n\n## Follow-up\nq3' });
+    expect(otherModelPrompt(t)).not.toContain('## Your earlier answer');
+    expect(otherModelPrompt(task({ prompt: '## Your earlier answer' }))).toBe('## Your earlier answer');
+  });
+
+  it('gives the checker of a follow-up of a follow-up only the latest question', () => {
+    const t = task({ followUpOf: 'jearlierjob1', prompt: '## Earlier task\nq1\n\n## Your earlier answer\nWORKER-TEXT\n\n## Follow-up\nq2\n\n## Your earlier answer\nWORKER-TEXT\n\n## Follow-up\nq3' });
+    expect(checkedTask(t)).toBe('(This continues an earlier task and answer, which are left out.)\nq3');
+    expect(checkedTask(task({ prompt: 'plain\n## Follow-up\nkept' }))).toBe('plain\n## Follow-up\nkept');
+    // a retried follow-up loses followUpOf but keeps the history in its prompt, with the reason after the question
+    const retried = task({ prompt: '## Earlier task\nq1\n\n## The earlier answer\nWORKER-TEXT\n\n## Follow-up\nq2\n\n## An earlier attempt was rejected\nwhy' });
+    expect(checkedTask(retried)).toBe('(This continues an earlier task and answer, which are left out.)\nq2\n\n## An earlier attempt was rejected\nwhy');
+    expect(otherModelPrompt(task({ prompt: '## Earlier task\nq1\n\n## Your earlier answer\na1\n\n## Follow-up\nq2' }))).not.toContain('## Your earlier answer');
   });
 
   it('refuses a follow-up of a job that has not finished or that changed code', () => {

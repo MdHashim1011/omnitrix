@@ -2,13 +2,13 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Engine } from '../src/engine.js';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { buildServer, jobView } from '../src/mcp.js';
 import { makeModel } from '../src/models.js';
 import { route, type RouteContext } from '../src/router.js';
-import { defaultSettings, setSecret } from '../src/store.js';
+import { defaultSettings, files, setSecret } from '../src/store.js';
 import type { Account, TaskSpec } from '../src/types.js';
 import { account, chatReply, mockProvider, tempHome, writeConfig, type MockCall } from './helpers.js';
 
@@ -108,6 +108,53 @@ describe('cheap first, then a stronger model', () => {
     expect(rated.isError).toBe(true);
     expect(rated.content[0].text).toBe(`job ${first!.id} was already sent to a stronger model as ${second.id}; rate that job instead`);
     expect(engine.listJobs(100)).toHaveLength(jobs);
+  }, 30_000);
+
+  it('escalates a failed check that another process settled first', async () => {
+    await cheapAndStrong();
+    const engine = new Engine();
+    const [first] = engine.dispatch([task()]);
+    const file = path.join(files.jobs(), `${first!.id}.json`);
+    const real = fs.readFileSync;
+    let settled = false;
+    // get_results in another Claude window reads the finished check before this process does, and saves the FAIL
+    vi.spyOn(fs, 'readFileSync').mockImplementation(((p: fs.PathOrFileDescriptor, o?: unknown) => {
+      if (!settled && String(p) === file) {
+        const j = JSON.parse(real(file, 'utf8'));
+        let c: any;
+        try {
+          c = j.check?.jobId && JSON.parse(real(path.join(files.jobs(), `${j.check.jobId}.json`), 'utf8'));
+        } catch {
+          c = undefined;
+        }
+        if (j.check?.status === 'pending' && c?.status === 'done') {
+          settled = true;
+          j.check = { status: 'fail', note: 'It never names the deadline.', jobId: c.id, by: `${c.accountId}/${c.model}` };
+          fs.writeFileSync(file, JSON.stringify(j));
+        }
+      }
+      return real(p as never, o as never);
+    }) as typeof fs.readFileSync);
+    cleanups.push(() => vi.restoreAllMocks());
+    const [done] = await engine.wait([first!.id], 20);
+    expect(settled).toBe(true);
+    expect(done!.check).toMatchObject({ status: 'fail' });
+    expect(done!.escalatedTo).toBeDefined();
+    expect(engine.getJob(done!.escalatedTo!)).toMatchObject({ status: 'done', accountId: 'strong' });
+  }, 30_000);
+
+  it('does not escalate a job that Claude has rated', async () => {
+    await cheapAndStrong('draft B, due Friday', 'draft A, due Friday');
+    const engine = new Engine();
+    const [first] = engine.dispatch([task()]);
+    const [done] = await engine.wait([first!.id], 20);
+    expect(done!.check).toMatchObject({ status: 'pass' });
+    // Claude rated it; then a check FAIL turns up for it, as one saved by another process would
+    engine.verdict(first!.id, true);
+    engine.getJob(first!.id)!.check = { ...done!.check!, status: 'fail' };
+    // any later save of the finished check job, such as a rating of the check itself, settles the check again
+    engine.verdict(done!.check!.jobId!, true);
+    expect(engine.getJob(first!.id)!.escalatedTo).toBeUndefined();
   }, 30_000);
 
   it('does not escalate a result that passes its check', async () => {

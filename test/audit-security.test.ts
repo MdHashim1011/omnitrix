@@ -110,6 +110,42 @@ describe('files attached to a task', () => {
     expect(loose).not.toContain('sk-very-secret');
     expect(loose.match(/\(not allowed/g)).toHaveLength(2);
   });
+
+  it('lists for an agent only the files it could have been sent', () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-files-'));
+    const checkout = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-checkout-'));
+    fs.mkdirSync(home, { recursive: true });
+    fs.writeFileSync(files.secrets(), '{}');
+    const codex = account({ id: 'cx', provider: 'codex', driver: 'cli' });
+    const key = path.join(os.homedir(), '.ssh', 'id_rsa');
+    const prompt = buildPrompt({ title: 't', type: 'code', prompt: 'p', repo, files: ['src/a.ts', path.join(repo, 'b.ts'), files.secrets(), key, '../outside.txt', '.env'] }, codex, checkout);
+    expect(prompt).toContain('- src/a.ts');
+    expect(prompt).toContain('- b.ts');
+    expect(prompt).not.toContain(files.secrets());
+    expect(prompt).not.toContain(key);
+    expect(prompt.match(/\(not allowed/g)).toHaveLength(4);
+    // a repository that holds omnitrix's own folder: a relative name into it is refused too
+    const parent = path.dirname(home);
+    const inner = buildPrompt({ title: 't', type: 'code', prompt: 'p', repo: parent, files: [path.relative(parent, files.secrets())] }, codex, checkout);
+    expect(inner).not.toContain('secrets.json');
+    expect(inner).toContain('(not allowed');
+  });
+
+  it('names the files left out once the size limit is reached', () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-files-'));
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'x'.repeat(400_000));
+    fs.writeFileSync(path.join(repo, 'b.txt'), 'y');
+    const prompt = buildPrompt({ title: 't', type: 'writing', prompt: 'p', repo, files: ['a.txt', 'b.txt'] }, account({ id: 'a' }), repo);
+    expect(prompt).toContain('### b.txt\n(left out: the attached files reached the size limit)');
+  });
+
+  it("never attaches an agent's sign-in file", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-files-'));
+    fs.writeFileSync(path.join(dir, '.credentials.json'), '{"refresh":"r-0123456789abcdef"}');
+    const prompt = buildPrompt({ title: 't', type: 'review', prompt: 'p', files: [path.join(dir, '.credentials.json')] }, account({ id: 'a' }), undefined);
+    expect(prompt).not.toContain('r-0123456789abcdef');
+    expect(prompt).toContain('(not allowed');
+  });
 });
 
 describe('environment of agent CLIs', () => {

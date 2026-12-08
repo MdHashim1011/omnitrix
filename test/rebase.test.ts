@@ -78,6 +78,10 @@ describe('a job whose repository moved on', () => {
     expect(engine.behind(job)).toEqual({ commits: 2, files: ['hello.txt'] });
     expect(behindNote({ commits: 2, files: ['hello.txt'] }, job.id)).toMatch(new RegExp(`2 newer commits since this job started, and hello\\.txt changed there too: run omnitrix rebase ${job.id}`));
     expect(behindNote({ commits: 1, files: [] }, job.id)).toMatch(/1 newer commit since this job started; none of this job's files changed there/);
+    // a rebase is refused while the job's test or check still runs, so it is advised only for after them
+    expect(behindNote({ commits: 2, files: ['hello.txt'] }, job.id, true)).toMatch(new RegExp(`once its test and check have finished, run omnitrix rebase ${job.id} before reviewing`));
+    engine.getJob(job.id)!.verify!.test = { command: 'npm test', status: 'running' };
+    expect(String((jobView(engine.getJob(job.id)!, false, engine).verify as Record<string, unknown>).summary)).toContain('once its test and check have finished, run omnitrix rebase');
   }, 40_000);
 
   it('shows on the dashboard when a job is out of date, reading git at most once in a while', async () => {
@@ -328,6 +332,78 @@ describe('a job whose repository moved on', () => {
     expect(done!.status).toBe('failed');
     expect(done!.verify?.test?.status).not.toBe('running');
     expect(Date.now() - started).toBeLessThan(15_000);
+  }, 40_000);
+
+  it('waits for the test and the check of the process that ran the job, while it lives', async () => {
+    const r = makeRepo();
+    const { job } = await codeJob(r.dir);
+    r.commit('README.md', 'v2');
+    const file = path.join(files.jobs(), `${job.id}.json`);
+    const disk = JSON.parse(fs.readFileSync(file, 'utf8'));
+    // the MCP server that ran the job is still testing it; omnitrix rebase runs in another process
+    const owner = `${process.pid}.otherproc`;
+    fs.mkdirSync(files.owners(), { recursive: true });
+    fs.writeFileSync(path.join(files.owners(), owner), '');
+    const testing = { ...disk, owner, verify: { ...disk.verify, test: { command: 'npm test', status: 'running' } } };
+    fs.writeFileSync(file, JSON.stringify(testing));
+    const cli = new Engine();
+    expect(await cli.rebase(job.id)).toMatchObject({ status: 'not_possible', reason: expect.stringMatching(/its test is still running/) });
+    expect(fs.existsSync(job.worktree!.path)).toBe(true);
+    const checkFile = path.join(files.jobs(), 'jcheckjob01.json');
+    fs.writeFileSync(checkFile, JSON.stringify({ id: 'jcheckjob01', status: 'running', owner, checkOf: job.id, task: { title: 'Check', type: 'review', prompt: 'p' }, attempts: [], createdAt: Date.now(), updatedAt: Date.now() }));
+    fs.writeFileSync(file, JSON.stringify({ ...disk, owner, check: { status: 'pending', jobId: 'jcheckjob01' } }));
+    expect(await cli.rebase(job.id)).toMatchObject({ status: 'not_possible', reason: expect.stringMatching(/its check is still running/) });
+    // a test and a check whose processes are gone hold nothing up: they are marked interrupted and the rebase goes ahead
+    fs.writeFileSync(checkFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(checkFile, 'utf8')), owner: '999998.gone' }));
+    fs.writeFileSync(file, JSON.stringify({ ...testing, owner: '999999.gone', check: { status: 'pending', jobId: 'jcheckjob01' } }));
+    expect(await cli.rebase(job.id)).toMatchObject({ status: 'rebased' });
+  }, 40_000);
+
+  it('stops a running test when another process cancels the job', async () => {
+    const r = makeRepo();
+    fakeCodex();
+    writeConfig([account({ id: 'cx', provider: 'codex', driver: 'cli', models: [makeModel('default')], profileDir: path.join(home, 'profiles', 'cx') })]);
+    const engine = new Engine();
+    const [job] = engine.dispatch([{ title: 'add hello', type: 'code', prompt: 'write hello.txt', repo: r.dir, test: [process.execPath, '-e', 'setTimeout(()=>{},60000)'] }]);
+    await expect.poll(() => engine.getJob(job!.id)?.verify?.test?.status, { timeout: 30_000, interval: 200 }).toBe('running');
+    // to another process, such as cancel_job in a second Claude window, the job belongs to this one
+    const file = path.join(files.jobs(), `${job!.id}.json`);
+    const owner = `${process.pid}.otherproc`;
+    fs.mkdirSync(files.owners(), { recursive: true });
+    fs.writeFileSync(path.join(files.owners(), owner), '');
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), owner }));
+    const other = new Engine();
+    const started = Date.now();
+    expect(other.cancel(job!.id)).toBe(true);
+    const [done] = await engine.wait([job!.id], 30);
+    expect(done!.verify?.test?.status).not.toBe('running');
+    expect(Date.now() - started).toBeLessThan(15_000);
+  }, 60_000);
+
+  it('stops both the test and the check of a finished job with one cancel', async () => {
+    const r = makeRepo();
+    const { job } = await codeJob(r.dir);
+    const owner = `${process.pid}.otherproc`;
+    fs.mkdirSync(files.owners(), { recursive: true });
+    fs.writeFileSync(path.join(files.owners(), owner), '');
+    fs.writeFileSync(path.join(files.jobs(), 'jcheckjob02.json'), JSON.stringify({ id: 'jcheckjob02', status: 'running', owner, checkOf: job.id, task: { title: 'Check', type: 'review', prompt: 'p' }, attempts: [], createdAt: Date.now(), updatedAt: Date.now() }));
+    const file = path.join(files.jobs(), `${job.id}.json`);
+    const disk = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, JSON.stringify({ ...disk, owner, check: { status: 'pending', jobId: 'jcheckjob02' }, verify: { ...disk.verify, test: { command: 'npm test', status: 'running' } } }));
+    expect(new Engine().cancel(job.id)).toBe(true);
+    expect(fs.existsSync(path.join(files.jobs(), 'jcheckjob02.cancel'))).toBe(true);
+    expect(fs.existsSync(path.join(files.jobs(), `${job.id}.cancel`))).toBe(true);
+  }, 40_000);
+
+  it('marks the test of a job whose process is gone as interrupted when it is cancelled', async () => {
+    const r = makeRepo();
+    const { job } = await codeJob(r.dir);
+    const file = path.join(files.jobs(), `${job.id}.json`);
+    const disk = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, JSON.stringify({ ...disk, owner: '999999.gone', verify: { ...disk.verify, test: { command: 'npm test', status: 'running' } } }));
+    const other = new Engine();
+    expect(other.cancel(job.id)).toBe(true);
+    expect(other.getJob(job.id)!.verify?.test?.status).toBe('interrupted');
   }, 40_000);
 
   it('refuses jobs that cannot be rebased', async () => {

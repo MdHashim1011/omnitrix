@@ -57,7 +57,7 @@ export const taskSchema = z.object({
   route: z.string().min(1).max(40).optional().describe('a named route from pool_status "routes": fast, deep (strongest models), cheap (free and plan-included first), local (this computer only), claude (the Claude subscription of the user, only when the user asks for it), or one the user defined. It changes how this task is ranked; quota, privacy and past results still apply'),
   escalate: z.boolean().optional().describe('try free and low-cost models first; when check finds that the result fails its acceptance line, or the test of a code task fails, omnitrix runs the task once more on the strongest models and tells that worker why. Needs check, or test for a code task; cannot be combined with use, route, copies or follow_up_of. get_results on the first job waits for the second and returns both'),
   output_schema: z.record(z.string(), z.unknown()).optional().describe('a JSON Schema for the answer, for tasks other than code. The worker is asked for only that JSON, and get_results says in "structured" whether the answer matched it, lists what is wrong if not, and gives the parsed value. Local $ref only'),
-  follow_up_of: JOB_ID_ARG.optional().describe('the id of a finished job, other than a code job, to continue: the same model gets that task and its own answer before this prompt, so a follow-up question needs no repetition. Without a privacy level it keeps the earlier task\'s; with one, the stricter of the two applies. If that model is unavailable, the job fails; send a new task instead'),
+  follow_up_of: JOB_ID_ARG.optional().describe('the id of a finished job, other than a code job, to continue: the same model gets that task and its own answer before this prompt, so a follow-up question needs no repetition. Without a privacy level it keeps the earlier task\'s; with one, the stricter of the two applies. If that model cannot serve now (it rests, is out of quota or signed out, or failed in this job), the job moves once to another model the task allows; if the task itself rules that model out, for example through a stricter privacy level, the job fails. With strict true it waits or fails instead'),
   copies: z.number().int().min(2).max(5).optional().describe('not for code tasks: send the task to this many different models, preferring different accounts, and get one job per copy (titles end in [1/3] and so on) to compare. Fewer copies are made when fewer models qualify. Each copy uses its own quota. With an output_schema whose answer lists findings with a file, function or line, get_results lines up by place the findings the copies share under "agreement" when it is given all of the copies\' job ids together'),
   test: z.array(z.string().min(1).max(500).refine((a) => !a.includes('\0'), 'no null characters')).min(1).max(30).optional().describe('code tasks only: a test command as the program and its arguments, such as ["npm", "install-test"] or ["pytest", "-q"]. The worktree is a fresh copy without installed packages, so for Node.js use ["npm", "install-test"], which installs them first. The program must be a plain program name found on PATH or an existing absolute path, so not "./node_modules/.bin/vitest" or a shell line; for a .cmd program on Windows, arguments may not contain " or %. omnitrix runs it in the job\'s worktree after the worker finishes and reports the result in "verify". It runs the worker\'s code on this computer without a sandbox, with no keys in its environment and its own home folder, so give one only for repositories whose tests the user would run'),
 });
@@ -180,11 +180,12 @@ const resultsOut = z.object({
 
 /** What Claude must do about files that other jobs changed too. Lockfiles are regenerated, not combined by hand. */
 /** What get_results says when the repository has commits the job did not start from. */
-export function behindNote(b: { commits: number; files: string[] }, jobId: string): string {
+export function behindNote(b: { commits: number; files: string[] }, jobId: string, busy = false): string {
   const n = `${b.commits} newer commit${b.commits === 1 ? '' : 's'} since this job started`;
   if (!b.files.length) return `the repository has ${n}; none of this job's files changed there`;
   const shown = b.files.slice(0, 5).join(', ') + (b.files.length > 5 ? ` and ${b.files.length - 5} more` : '');
-  return `the repository has ${n}, and ${shown} changed there too: run omnitrix rebase ${jobId} before reviewing, so you review and test the code you would merge`;
+  // omnitrix rebase refuses while the job's test or check still runs
+  return `the repository has ${n}, and ${shown} changed there too: ${busy ? 'once its test and check have finished, ' : ''}run omnitrix rebase ${jobId} before reviewing, so you review and test the code you would merge`;
 }
 
 /** What get_results says when the branch or the checkout changed after omnitrix checked the job. */
@@ -352,7 +353,7 @@ export function jobView(j: Job, full: boolean, engine: Engine) {
     const also = engine.overlaps(j);
     const clash = clashNote(also);
     const moved = engine.behind(j);
-    const late = moved?.commits ? behindNote(moved, j.id) : '';
+    const late = moved?.commits ? behindNote(moved, j.id, t?.status === 'running' || j.check?.status === 'pending') : '';
     const since = engine.changedSinceCheck(j);
     const after = since && j.worktree ? sinceCheckNote(since, j.worktree.branch, !!j.verify.test) : '';
     const cap = (a: unknown[]) => a.length > 20;
@@ -613,7 +614,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     'cancel_job',
     {
       title: 'Cancel a job',
-      description: 'Stop a queued or running job.',
+      description: 'Stop a queued or running job, or the test or check still running for a job that has finished; get_results then reports the job as finished.',
       inputSchema: z.object({ job_id: JOB_ID_ARG }),
     },
     async ({ job_id }) => (engine.cancel(job_id) ? text(`cancelling ${job_id}`) : fail(`job ${job_id} is not running`)),

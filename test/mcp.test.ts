@@ -305,6 +305,22 @@ describe('tool annotations', () => {
     expect(tools.find((t) => t.name === 'list_jobs')!.annotations?.readOnlyHint).toBe(true);
     await client.close();
   });
+
+  it('says what happens to a follow-up whose model cannot take it: it moves, unless strict', async () => {
+    tempHome();
+    writeConfig([account({ id: 'a' })]);
+    const server = buildServer(new Engine());
+    const [one, two] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test', version: '1.0.0' });
+    await Promise.all([server.connect(one), client.connect(two)]);
+    const { tools } = await client.listTools();
+    const text = JSON.stringify(tools.find((t) => t.name === 'dispatch')!.inputSchema);
+    expect(text).not.toContain('If that model is unavailable, the job fails');
+    expect(text).toContain('If that model cannot serve now (it rests, is out of quota or signed out, or failed in this job), the job moves once to another model the task allows; if the task itself rules that model out, for example through a stricter privacy level, the job fails. With strict true it waits or fails instead');
+    const cancel = tools.find((t) => t.name === 'cancel_job')!.description;
+    expect(cancel).toBe("Stop a queued or running job, or the test or check still running for a job that has finished; get_results then reports the job as finished.");
+    await client.close();
+  });
 });
 
 // From the owner: in the Claude app the dashboard did not open in Claude's browser pane, because the request to
