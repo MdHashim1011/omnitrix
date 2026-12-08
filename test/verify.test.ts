@@ -271,7 +271,7 @@ describe('a test that leaves a program running', () => {
     const pidFile = path.join(dir, 'pid');
     // the test starts a program of its own that keeps the output pipe, and exits before it
     const script = path.join(dir, 'left.js');
-    fs.writeFileSync(script, `const { spawn } = require('child_process'); const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] }); require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); c.unref();`);
+    fs.writeFileSync(script, `const { spawn } = require('child_process'); const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] }); require('fs').writeFileSync(process.argv[2], String(c.pid)); c.unref();`);
     cleanups.push(() => {
       try {
         process.kill(Number(fs.readFileSync(pidFile, 'utf8')));
@@ -280,10 +280,13 @@ describe('a test that leaves a program running', () => {
       }
     });
     const started = Date.now();
-    const r = await runTest([process.execPath, script], dir, 2000);
+    // the path goes in as an argument, not as text pasted into the program
+    const r = await runTest([process.execPath, script, pidFile], dir, 2000);
     expect(r.status).toBe('error');
     expect(r.output).toContain('stopped after 2 s');
     expect(Date.now() - started).toBeLessThan(20_000);
+    // the program got its path, so the cleanup can stop what it left running
+    expect(Number(fs.readFileSync(pidFile, 'utf8'))).toBeGreaterThan(0);
   }, 60_000);
 });
 

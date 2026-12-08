@@ -17,6 +17,15 @@ describe('benchmark scoring', () => {
     expect(draft('draft-readme').check(answer('v2.0'))).toBe('the Node.js version is not stated');
   });
 
+  it('checks a draft with Windows line endings, and quickly when the fence never closes', () => {
+    const answer = '## Installation\r\n\r\nRequires Node.js 20 or later.\r\n\r\n```sh\r\nnpm install -g example-tool\r\n```\r\n';
+    expect(draft('draft-readme').check(answer)).toBeUndefined();
+    // a model's answer is untrusted: many line endings after an open fence must not make the check take long
+    const started = Date.now();
+    expect(draft('draft-readme').check('## Installation\r\nNode.js 20\r\n```sh\r\n' + '\r\n'.repeat(40))).toBe('no fenced code block with the install command');
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
   it('reads a function name in backticks or followed by the word function', () => {
     expect(score(review, job, '{"function": "`findUsersByName`", "line": 12, "problem": "SQL injection"}').status).toBe('pass');
     expect(score(review, job, '{"function": "findUsersByName function", "line": 12, "problem": "SQL injection"}').status).toBe('pass');

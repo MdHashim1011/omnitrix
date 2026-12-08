@@ -79,6 +79,8 @@ describe('a job keeps moving while any account can take it', () => {
     expect(Date.now() - started).toBeLessThan(3000);
   });
 
+  // 37 attempts in a row, each writing job and usage files: about a second on an idle machine, but more than 20 s
+  // was measured with ten test runs at once, so the time limits leave room for a busy CI machine
   it('gets past more empty keys than a job has tries, but not past any number', async () => {
     const empty = await provider([outOfCredit]);
     const good = await provider([{ json: chatReply('hi') }]);
@@ -86,7 +88,7 @@ describe('a job keeps moving while any account can take it', () => {
     writeConfig([...emptyKeys(13), account({ id: 'good', baseUrl: good.url, local: true, models: [makeModel('small-model-1b')] })]);
     const first = new Engine();
     const [job] = first.dispatch([task]);
-    const [done] = await first.wait([job!.id], 20);
+    const [done] = await first.wait([job!.id], 45);
     expect(done).toMatchObject({ status: 'done', accountId: 'good' });
     expect(done!.attempts.filter((a) => a.errorKind === 'quota')).toHaveLength(13);
 
@@ -94,10 +96,13 @@ describe('a job keeps moving while any account can take it', () => {
     writeConfig(emptyKeys(30));
     const engine = new Engine();
     const [lost] = engine.dispatch([task]);
-    const [failed] = await engine.wait([lost!.id], 20);
+    const [failed] = await engine.wait([lost!.id], 45);
     expect(failed!.status).toBe('failed');
     expect(failed!.attempts).toHaveLength(24);
-  }, 30_000);
+    // every key failed for lack of credit, so the job never waited for an account to come back from a short rest
+    expect(failed!.attempts.every((a) => a.errorKind === 'quota')).toBe(true);
+    expect(failed!.waitingUntil).toBeUndefined();
+  }, 100_000);
 
   it('waits through a model rest that the rest of its account hid', async () => {
     const p = await provider([{ json: chatReply('hi') }]);
