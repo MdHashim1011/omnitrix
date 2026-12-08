@@ -2,7 +2,7 @@
 // and the tokens they processed. It is counted, not estimated, so no price is put on it: a Claude
 // subscription is not billed per token, and a figure in dollars would be a guess presented as a fact.
 import type { UsageRecord } from './types.js';
-import { formatTokens } from './usage.js';
+import { amount, formatTokens } from './usage.js';
 
 /** One line on the work other accounts did instead of Claude, such as "last 7 days: other accounts answered 29 jobs ...". */
 export function describeDelegated(d: { days: number; jobs: number; accepted: number; rejected: number; tokens: number }): string {
@@ -40,4 +40,44 @@ export function delegated(records: UsageRecord[], verdicts: Map<string, 'accepte
     else if (v === 'rejected') rejected++;
   }
   return { jobs: jobs.size, accepted, rejected, tokens };
+}
+
+/** The delegated work of one local calendar day, from its midnight. */
+export interface DayWork {
+  start: number;
+  jobs: number;
+  tokens: number;
+}
+
+/**
+ * The same work day by day, for the dashboard: today and the days before it, oldest first. A job counts once,
+ * on the day of its first answer; its tokens count on the days they were used. Days start at local midnight,
+ * so a day with a clock change is 23 or 25 hours long.
+ */
+export function daily(records: UsageRecord[], now = Date.now(), days = 7): DayWork[] {
+  const starts: number[] = [];
+  for (let back = days - 1; back >= 0; back--) {
+    const d = new Date(now);
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - back);
+    starts.push(d.getTime());
+  }
+  const out = starts.map((start) => ({ start, jobs: 0, tokens: 0 }));
+  const dayOf = (ts: number) => {
+    if (ts > now) return -1;
+    let i = starts.length - 1;
+    while (i >= 0 && ts < starts[i]!) i--;
+    return i;
+  };
+  const first = new Map<string, number>();
+  for (const r of records) {
+    if (!r.ok || !r.jobId) continue;
+    const i = dayOf(r.ts);
+    if (i < 0) continue;
+    out[i]!.tokens += amount(r.inputTokens) + amount(r.outputTokens);
+    const seen = first.get(r.jobId);
+    if (seen === undefined || r.ts < seen) first.set(r.jobId, r.ts);
+  }
+  for (const ts of first.values()) out[dayOf(ts)]!.jobs++;
+  return out;
 }

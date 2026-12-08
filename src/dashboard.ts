@@ -211,7 +211,9 @@ export function startDashboard(port: number): { url: string; server: http.Server
     const order = loadCardOrder();
     return { version: VERSION, installed: installedVersion(), order, accounts: inCardOrder(engine.pool(), order) };
   };
-  const snapshot = (): string => JSON.stringify({ ...state(), jobs: recentJobs(engine, 30, behindOf, sinceOf), delegated: engine.delegated(7), overhead: overheadOf(), lead: leadOut(loadLeadQuota()) });
+  // what the page shows, the same in the live stream and in /api/status
+  const live = () => ({ ...state(), jobs: recentJobs(engine, 30, behindOf, sinceOf), delegated: engine.delegated(7), daily: engine.dailyWork(), overhead: overheadOf(), lead: leadOut(loadLeadQuota()) });
+  const snapshot = (): string => JSON.stringify(live());
   // Quota reads and local server probes run in the background and are throttled; the page never waits for them.
   const slowChecks = () => {
     if (Date.now() - slowAt < SLOW_MS) return;
@@ -317,7 +319,7 @@ export function startDashboard(port: number): { url: string; server: http.Server
     if (req.url === '/api/status') {
       polledAt = Date.now();
       slowChecks();
-      json(res, { ...state(), now: Date.now(), jobs: recentJobs(engine, 30, behindOf, sinceOf), delegated: engine.delegated(7), overhead: overheadOf(), lead: leadOut(loadLeadQuota()) });
+      json(res, { ...live(), now: Date.now() });
       return;
     }
     // The page's two actions: removing finished jobs from its list, and keeping the order the owner dragged the
@@ -491,6 +493,9 @@ h2 small{font-size:13px;font-weight:400;color:var(--ink-3)}
 .kpi-sub{margin-top:12px;padding-top:10px;border-top:1px solid var(--line);font-size:12.5px;line-height:1.45;color:var(--ink-3)}
 .kpi-sub span{display:block}.kpi-sub span+span{margin-top:3px;color:var(--ink-2)}
 .kpi-sub b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.days{display:flex;gap:4px;margin-top:10px}.day{flex:1;min-width:0;text-align:center}
+.days .bar{height:36px;margin:0 0 3px;border-radius:3px;display:flex;align-items:flex-end}.days .bar i{width:100%;border-radius:3px;transition:none}
+.day small{display:block;font-size:11px;line-height:1.3;color:var(--ink-3)}.day.today small{color:var(--ink);font-weight:600}
 .ver{font-size:13px;color:var(--ink-3)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:14px;margin-bottom:32px;position:relative}
 .grip{flex:none;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;margin:-6px -4px -6px -10px;padding:0;border:0;border-radius:8px;background:none;color:var(--ink-3);cursor:grab;touch-action:none}
@@ -585,7 +590,7 @@ footer{font-size:12.5px;letter-spacing:.005em;color:var(--ink-3);margin-top:28px
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .kpi-sub span{text-wrap:balance}
 @media (max-width:900px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:720px){.wrap{padding:6px 16px 40px}header{margin:0 -16px 16px;padding:12px 16px}html{scroll-padding-top:112px}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi b{font-size:22px}.job{grid-template-columns:auto minmax(0,1fr)}.job .r{grid-column:2;text-align:left;white-space:normal}.job details{grid-column:1/3}.job .vf{grid-column:2/3}}
+@media (max-width:720px){.wrap{padding:6px 16px 40px}header{margin:0 -16px 16px;padding:12px 16px}html{scroll-padding-top:112px}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi b{font-size:22px}.job{grid-template-columns:auto minmax(0,1fr)}.job .r{grid-column:2;text-align:left;white-space:normal}.job details{grid-column:1/3}.job .vf{grid-column:2/3}.kpi:has(.days){grid-column:1/-1}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 @media (max-height:500px){header{position:static}html{scroll-padding-top:0}}
 @media (prefers-reduced-transparency:reduce),(prefers-contrast:more){header{background:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none;border-bottom:1px solid var(--line)}}
@@ -616,6 +621,18 @@ var about=function(c,est){var m=money(c);return est&&m.indexOf('under')!==0?'abo
 var clock=function(t){return new Date(t).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'})};
 var span=function(ms){var m=Math.max(0,Math.round(ms/60000));return m<1?'under a minute':m<60?m+' min':m<1440?Math.floor(m/60)+' h'+(m%60?' '+(m%60)+' min':''):Math.floor(m/1440)+' d '+Math.floor(m%1440/60)+' h'};
 var ago=function(t){var s=Math.round((Date.now()-t)/1000);return s<60?s+' s ago':s<3600?Math.round(s/60)+' min ago':s<172800?Math.round(s/3600)+' h ago':Math.round(s/86400)+' days ago'};
+// One bar per day for the jobs other accounts finished, the busiest day full height; screen readers get the table instead
+function dayChart(days){
+  if(!days||!days.length)return '';
+  var max=Math.max.apply(null,days.map(function(x){return x.jobs}));
+  if(!max)return '';
+  var day=function(x,o){return new Date(x.start).toLocaleDateString('en-US',o)};
+  return '<div class="days" aria-hidden="true">'+days.map(function(x,i){
+      var h=x.jobs?Math.max(4,Math.round(100*x.jobs/max)):0;
+      return '<span class="day'+(i===days.length-1?' today':'')+'" title="'+esc(day(x,{weekday:'long',month:'short',day:'numeric'})+': '+x.jobs+' job'+(x.jobs===1?'':'s'))+'"><span class="bar"><i style="height:'+h+'%"></i></span><small>'+esc(day(x,{weekday:'short'}))+'</small></span>'}).join('')+'</div>'
+    +'<table class="sr"><caption>Jobs done by other accounts, by day</caption><tr><th scope="col">Day</th><th scope="col">Jobs</th><th scope="col">Tokens</th></tr>'
+    +days.map(function(x){return '<tr><th scope="row">'+esc(day(x,{weekday:'long',month:'short',day:'numeric'}))+'</th><td>'+x.jobs+'</td><td>'+esc(fmt(x.tokens))+'</td></tr>'}).join('')+'</table>';
+}
 function icon(name){
   var p={terminal:'<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 9l3 3-3 3M12 15h5"/>',
     cloud:'<path d="M7 18a4.5 4.5 0 0 1-.5-9 6 6 0 0 1 11.5 1.5A3.75 3.75 0 0 1 17.5 18z"/>',
@@ -784,12 +801,12 @@ function draw(d){
     +[['Requests, last 24 h',String(sum('requestsToday'))]]
     .map(function(k){return '<div class="kpi"><span>'+k[0]+'</span><b>'+esc(k[1])+'</b></div>'}).join('')
     // the work other accounts did instead of Claude, counted from the usage log
-    +(function(g,o){g=g||{jobs:0,tokens:0,accepted:0};return '<div class="kpi"><span>Done by other accounts, 7 days</span><b>'+g.jobs+' job'+(g.jobs===1?'':'s')+'</b><small>'+esc(fmt(g.tokens))+' tokens'+(g.accepted?', '+g.accepted+' accepted':'')+'</small>'
+    +(function(g,o,w){g=g||{jobs:0,tokens:0,accepted:0};return '<div class="kpi"><span>Done by other accounts, 7 days</span><b>'+g.jobs+' job'+(g.jobs===1?'':'s')+'</b><small>'+esc(fmt(g.tokens))+' tokens'+(g.accepted?', '+g.accepted+' accepted':'')+'</small>'+dayChart(w)
       // Claude's own part, from Claude Code's session files (omnitrix overhead); absent until measured
       +(o&&o.calls?'<div class="kpi-sub" title="Output tokens of Claude&#39;s replies that called omnitrix, and an estimate of the omnitrix results it read, over the same 7 days. Claude&#39;s plan limit also counts all its other work, so it is much higher"><span>Claude, omnitrix calls only</span><span><b>'+esc(fmt(o.outputTokens))+'</b> written &middot; about <b>'+esc(fmt(o.resultTokens))+'</b> read</span></div>':'')
       // all of Claude's work in the same days, which is what its plan limit counts
       +(o&&o.requests?'<div class="kpi-sub" title="Every request Claude Code sent Claude in the same 7 days, with or without omnitrix. Each step of a session reads the whole conversation again, which is most of what it reads"><span>Claude, all work</span><span><b>'+esc(fmt(o.allOutputTokens))+'</b> written &middot; <b>'+esc(fmt(o.allInputTokens))+'</b> read</span><span>'+esc(o.requests.toLocaleString('en-US'))+' requests, '+esc(o.omnitrixRequests?Math.max(1,Math.round(100*o.omnitrixRequests/o.requests))+'%':'none')+' with omnitrix</span></div>':'')
-      +'</div>'})(d.delegated,d.overhead)
+      +'</div>'})(d.delegated,d.overhead,d.daily)
     +'<div class="kpi"><span>Known cost, last 24 h</span><b>'+esc(about(sum('costToday'),acc.some(function(a){return a.usage.costEstimated})))+'</b></div>';
   // written only when it changed, as the cards are, so a screen reader reading it keeps its place
   if(kpisHtml!==drawnKpis){document.getElementById('kpis').innerHTML=kpisHtml;drawnKpis=kpisHtml}

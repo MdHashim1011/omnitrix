@@ -22,7 +22,7 @@ import { compactLedger, headroom, LedgerTail, recordUsage, summarize, typicalLat
 import { diffLock, isLockfile } from './lockfile.js';
 import { outsideFiles, runTest } from './verify.js';
 import { answerFormat, readStructured, schemaProblem } from './schema.js';
-import { delegated, type Delegated } from './value.js';
+import { daily, delegated, type DayWork, type Delegated } from './value.js';
 import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, fileText, fileVersion, finishWorktree, isGitRepo, rebaseBranch, removeScratch, type RebaseOutcome } from './worktree.js';
 
 const MAX_ATTEMPTS = 3;
@@ -518,6 +518,11 @@ export class Engine {
   }
 
   private delegatedCache?: { days: number; at: number; value: Delegated & { days: number } };
+
+  /** The same work day by day for the last 7 days, for the dashboard only: Claude reads the totals. */
+  dailyWork(): DayWork[] {
+    return daily([...this.records().values()].flat());
+  }
 
   pool(): PoolAccountView[] {
     const cfg = this.config();

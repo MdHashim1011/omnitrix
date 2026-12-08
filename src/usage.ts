@@ -18,7 +18,7 @@ function usable(value: unknown): value is UsageRecord {
 }
 
 // A missing or broken count must read as zero: NaN would make every token window read as never full.
-function amount(n: number | undefined): number {
+export function amount(n: number | undefined): number {
   return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : 0;
 }
 

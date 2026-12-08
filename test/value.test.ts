@@ -4,7 +4,7 @@ import { Engine } from '../src/engine.js';
 import { files, writeJson } from '../src/store.js';
 import type { UsageRecord } from '../src/types.js';
 import { recordUsage } from '../src/usage.js';
-import { delegated } from '../src/value.js';
+import { daily, delegated } from '../src/value.js';
 import { account, tempHome, writeConfig } from './helpers.js';
 
 const DAY = 24 * 3600_000;
@@ -34,6 +34,49 @@ describe('work done by other accounts', () => {
     recordUsage(rec({ jobId: 'jvalue1' }));
     writeJson(path.join(files.jobs(), 'jvalue1.json'), { id: 'jvalue1', status: 'done', verdict: 'accepted', createdAt: now, updatedAt: now, attempts: [], task: { title: 't', type: 'review', prompt: 'p' } });
     expect(new Engine().delegated(7)).toEqual({ days: 7, jobs: 1, accepted: 1, rejected: 0, tokens: 1500 });
+  });
+});
+
+describe('work done by other accounts, day by day', () => {
+  // noon on a fixed day, so the test does not depend on the hour it runs
+  const noon = new Date(2026, 11, 8, 12).getTime();
+  const at = (daysBack: number, hour: number) => new Date(2026, 11, 8 - daysBack, hour).getTime();
+
+  it('gives today and the six days before, oldest first, each from local midnight', () => {
+    const days = daily([], noon);
+    expect(days).toHaveLength(7);
+    expect(days.map((d) => d.start)).toEqual([6, 5, 4, 3, 2, 1, 0].map((n) => at(n, 0)));
+    expect(days.every((d) => d.jobs === 0 && d.tokens === 0)).toBe(true);
+  });
+
+  it('counts a job once, on the day of its first answer, and its tokens on the day they were used', () => {
+    const records = [
+      // a later answer listed first, as when the job moved to another account
+      rec({ jobId: 'j1', ts: at(0, 1), inputTokens: 100, outputTokens: 0 }),
+      rec({ jobId: 'j1', ts: at(1, 23) }),
+      rec({ jobId: 'j2', ts: at(0, 9) }),
+      // a failed request and a request without a job are not delegated work
+      rec({ jobId: 'j3', ts: at(0, 9), ok: false }),
+      rec({ ts: at(0, 9) }),
+      // a damaged line without token counts adds nothing
+      rec({ jobId: 'j2', ts: at(0, 10), inputTokens: undefined as unknown as number, outputTokens: Number.NaN }),
+      // before the first day, and later than now
+      rec({ jobId: 'j4', ts: at(7, 23) }),
+      rec({ jobId: 'j5', ts: noon + 60_000 }),
+    ];
+    const days = daily(records, noon);
+    expect(days[5]).toMatchObject({ jobs: 1, tokens: 1500 });
+    expect(days[6]).toMatchObject({ jobs: 1, tokens: 1600 });
+    expect(days.slice(0, 5).every((d) => d.jobs === 0 && d.tokens === 0)).toBe(true);
+  });
+
+  it('is sent to the dashboard, not to Claude', async () => {
+    tempHome();
+    writeConfig([account({ id: 'a' })]);
+    recordUsage(rec({ jobId: 'jvalue2', ts: Date.now() - 60_000 }));
+    const engine = new Engine();
+    expect(engine.dailyWork().at(-1)).toMatchObject({ jobs: 1, tokens: 1500 });
+    expect(engine.delegated(7)).not.toHaveProperty('daily');
   });
 });
 
