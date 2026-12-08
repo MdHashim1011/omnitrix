@@ -21,8 +21,11 @@ const RULES: Rule[] = [
   { kind: 'size', match: /\b(7b|8b|9b|12b|14b|mini|small|lite|haiku|luna)\b/, set: MEDIUM },
   { kind: 'tier', match: /\b(flash|turbo|instant|fast)\b/, set: { coding: 7, reasoning: 6, writing: 7, longContext: 7, speed: 9 } },
   { kind: 'size', match: /\b(32b|70b|72b|large|medium)\b/, set: LARGE },
-  { kind: 'tier', match: /\b(pro|max|plus|ultra|opus|sonnet|sol|terra|astra|k2|k3|v4|glm-5|grok-4|m2|m3|qwen3)/, set: { coding: 8, reasoning: 8, writing: 8, longContext: 8, speed: 6 } },
+  { kind: 'tier', match: /\b(pro|max|plus|ultra|opus|sonnet|sol|terra|astra|k2|k3|v4|glm-5|grok-4|m2|m3|qwen3)\b/, set: { coding: 8, reasoning: 8, writing: 8, longContext: 8, speed: 6 } },
   { kind: 'tier', match: /(opus|fable|astra|v4-pro|grok-4\.6|glm-5\.3|kimi-k3|qwen3\.8-max)/, set: { coding: 9, reasoning: 9, writing: 9, longContext: 9, speed: 5 } },
+  // a parameter count in the name says more than the family word: qwen3-0.6b is no flagship
+  { kind: 'size', match: /\b(0\.\d+b|1b|1\.\d+b|2b|3b|4b)\b/, set: SMALL },
+  { kind: 'size', match: /\b(7b|8b|9b|12b|14b)\b/, set: MEDIUM },
   // specialties
   { kind: 'special', match: /(coder|codestral|devstral|code|codex|grok-build)/, set: { coding: 9 } },
   { kind: 'special', match: /(reason|think|r1|o3|o4|qwq)/, set: { reasoning: 9, speed: 4 } },

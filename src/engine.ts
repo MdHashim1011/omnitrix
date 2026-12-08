@@ -295,7 +295,12 @@ export class Engine {
   }
 
   config(): Config {
-    return loadConfig();
+    const cfg = loadConfig();
+    // A hand-copied account block can repeat an id. Jobs start through findAccount, which takes the first, so
+    // routing, usage and the pool must see that one only: a later copy could differ in privacy or limits.
+    // The engine never saves this config, so the user's file keeps both.
+    const seen = new Set<string>();
+    return { ...cfg, accounts: cfg.accounts.filter((a) => !seen.has(a.id) && !!seen.add(a.id)) };
   }
 
   /** Usage records of the last 32 days, grouped by account once so each summary only scans its own. */
@@ -554,7 +559,20 @@ export class Engine {
 
   /** What route_preview shows: the task as dispatch would route it, a follow-up on its earlier model. */
   previewTask(task: TaskSpec): { candidates: Candidate[]; rejected: Rejected[] } {
-    return this.preview(this.followUp(task));
+    const t = this.followUp(task);
+    const asked = this.preview(t);
+    if (asked.candidates.length || !t.use || t.strict) return asked;
+    // dispatch moves a task whose forced target cannot serve now to the best other account (moveForced), so
+    // the preview shows that account rather than "nobody can take it"
+    const ctx = this.routeContext(this.config());
+    if (!route(t, { ...ctx, health: {}, usage: {}, blocked: {} }).candidates.length) return asked;
+    const { use, ...rest } = t;
+    const moved = route({ ...rest, avoid: [...(rest.avoid ?? []), use] }, ctx);
+    const why = `${use} cannot take it now, so dispatch moves it here`;
+    // the forced target is already explained by its real reason, not by the avoid list of the second pass
+    const [forced] = splitUse(use);
+    const others = moved.rejected.filter((r) => r.accountId !== forced);
+    return { candidates: moved.candidates.map((c) => ({ ...c, why: [why, ...c.why] })), rejected: [...asked.rejected, ...others] };
   }
 
   preview(task: TaskSpec): { candidates: Candidate[]; rejected: Rejected[] } {

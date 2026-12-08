@@ -163,7 +163,7 @@ export function effectivePrivacy(task: TaskSpec): Privacy {
 }
 
 /** Rank every account+model that can do this task. Best first. */
-export function route(task: TaskSpec, ctx: RouteContext): { candidates: Candidate[]; rejected: Rejected[] } {
+export function route(task: TaskSpec, ctx: RouteContext, fastest?: number): { candidates: Candidate[]; rejected: Rejected[] } {
   const now = ctx.now ?? Date.now();
   const { settings } = ctx.config;
   const privacy = effectivePrivacy(task);
@@ -176,13 +176,21 @@ export function route(task: TaskSpec, ctx: RouteContext): { candidates: Candidat
   const mode = via?.mode ?? settings.mode;
   const fast = !!(task.fast || via?.fast);
 
+  // The quickest typical time among the models this task may use, which a model's own typical time is
+  // compared with. A model it may not use, such as one that may train on a private prompt, is no yardstick.
+  if (fast && fastest === undefined) {
+    fastest = Math.min(...route(task, ctx, Infinity).candidates.map((c) => ctx.latency?.[`${c.accountId}/${c.model}`] ?? Infinity));
+  }
   const candidates: Candidate[] = [];
-  // the quickest typical time seen, which a model's own typical time is compared with
-  const fastest = fast ? Math.min(...Object.values(ctx.latency ?? {})) : Infinity;
   const rejected: Rejected[] = [];
+  // the engine starts a candidate through findAccount, which takes the first account with that id, so a
+  // later one must not be judged on its own settings: its privacy could differ from the one that would run
+  const seen = new Set<string>();
 
   for (const account of ctx.config.accounts) {
     const reject = (reason: string, model?: string, until?: number) => rejected.push({ accountId: account.id, model, reason, ...(until ? { until } : {}) });
+    if (seen.has(account.id)) { reject('another account has the same id, and only the first is used'); continue; }
+    seen.add(account.id);
     if (forcedAccount && account.id !== forcedAccount) continue;
     if (task.avoid?.includes(account.id)) { reject('avoided for this task'); continue; }
     // only a team account is held to the team's budgets, even when the developer has an account with the same id
@@ -296,8 +304,8 @@ export function route(task: TaskSpec, ctx: RouteContext): { candidates: Candidat
       // the quickest measured model, since a guess should not beat a measurement.
       if (fast) {
         const typical = ctx.latency?.[`${account.id}/${model.id}`];
-        const known = typical !== undefined && Number.isFinite(fastest);
-        score *= known ? 0.5 + 0.5 * Math.min(1, fastest / typical) : 0.5 + 0.05 * Math.min(9, model.skills.speed);
+        const known = typical !== undefined && fastest !== undefined && Number.isFinite(fastest);
+        score *= known ? 0.5 + 0.5 * Math.min(1, fastest! / typical) : 0.5 + 0.05 * Math.min(9, model.skills.speed);
         why.push(known ? `typical ${(typical / 1000).toFixed(typical < 10_000 ? 1 : 0).replace(/\.0$/, '')} s` : 'speed not measured yet');
       }
 
@@ -305,11 +313,13 @@ export function route(task: TaskSpec, ctx: RouteContext): { candidates: Candidat
       if (busy) { score *= 0.5; why.push('busy, will queue'); }
 
       const pinIndex = pins.findIndex((p) => p === account.id || p === `${account.id}/${model.id}`);
-      if (pinIndex >= 0) { score += 10 - pinIndex; why.push('pinned'); }
+      // a pin far down a long list still lifts its account above every unpinned one
+      const pinBonus = pinIndex >= 0 ? Math.max(1, 10 - pinIndex) : 0;
+      if (pinIndex >= 0) { score += pinBonus; why.push('pinned'); }
 
       // tiny tie-breaker so the order is stable
       score -= tieBreak(account.priority);
-      let ranked = pinIndex >= 0 ? rank + 10 - pinIndex : rank;
+      let ranked = rank + pinBonus;
       // named with "use" or the claude route, it is what the task asked for; otherwise it goes after every other account
       // a route of the user's own may take the name "claude"; naming it still asks for this account
       const lastResort = subscriptionClaude(account) && !forcedAccount && !via?.claude && routeName !== 'claude';
