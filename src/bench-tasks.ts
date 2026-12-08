@@ -546,7 +546,8 @@ export async function retry(fn, times) {
       // a fence of backticks or tildes, with the command on a line of its own, optionally after a shell prompt
       const block = /(`{3}|~{3})[a-z]*\r?\n(?:[^\n]*\r?\n)*?[ \t]*(?:\$ )?npm install -g example-tool[ \t]*\r?\n(?:[^\n]*\r?\n)*?[ \t]*\1/;
       if (!block.test(t)) return 'no fenced code block with the install command';
-      if (!/node(?:\.js)?\D{0,20}\b20\b/i.test(t)) return 'the Node.js version is not stated';
+      // "Node.js 20" or "Node.js v20", but not 120 or v2.0
+      if (!/node(?:\.js)?\D{0,20}?(?<![\d.])v?20\b/i.test(t)) return 'the Node.js version is not stated';
       if (words(t) > 80) return `${words(t)} words`;
       return undefined;
     },

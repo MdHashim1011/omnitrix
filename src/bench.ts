@@ -132,9 +132,11 @@ export function score(t: BenchTask, job: Job, output: string | undefined): Pick<
   const text = output ?? '';
   if (t.kind === 'review') {
     if (readStructured(text, REVIEW_SCHEMA).status !== 'valid') return { status: 'fail', reason: 'no JSON with a function name, line and problem' };
-    const value = extractJson(text)!.value as { function: string };
-    // "findUsersByName()" or "users.findUsersByName" still names the function
-    const named = value.function.trim().replace(/\(.*\)$/, '').split('.').pop()!.trim();
+    const value = extractJson(text)!.value as { function: string; line: number; problem: string };
+    const lines = (BENCH_FILES[t.file] ?? '').split('\n').length;
+    if (value.line < 1 || value.line > lines || !value.problem.trim()) return { status: 'fail', reason: 'no line of the file, or no description of the problem' };
+    // "findUsersByName()", "users.findUsersByName", "`findUsersByName`" or "findUsersByName function" still names it
+    const named = value.function.replace(/[`'"]/g, '').trim().replace(/\s+function$/i, '').replace(/\(.*\)$/, '').split('.').pop()!.trim();
     return named === t.bug ? { status: 'pass' } : { status: 'fail', reason: `named ${named.slice(0, 60)}, not ${t.bug}` };
   }
   const problem = t.check(text);
