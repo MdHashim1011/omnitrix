@@ -23,8 +23,21 @@ function decay(cell: Cell, now: number): Cell {
   return { ok: cell.ok * f, bad: cell.bad * f, at: now };
 }
 
+const count = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+
+/** A hand-edited or damaged cell counts as no data: one NaN would make the router's ranking arbitrary for good. */
 export function loadStats(): Stats {
-  return readJson<Stats>(files.stats(), {});
+  const raw = readJson<unknown>(files.stats(), {});
+  const out: Stats = Object.create(null) as Stats;
+  if (typeof raw !== 'object' || raw === null) return out;
+  // a time far ahead makes decay() multiply by Infinity, and 0 times Infinity is NaN
+  const ahead = Date.now() + 5 * 60_000;
+  for (const [k, c] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof c !== 'object' || c === null) continue;
+    const { ok, bad, at } = c as Partial<Cell>;
+    if (count(ok) && count(bad) && count(at) && at <= ahead) out[k] = { ok, bad, at };
+  }
+  return out;
 }
 
 /** Count a verdict. With `changed`, the job's earlier opposite verdict is taken back first. */

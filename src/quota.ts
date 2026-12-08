@@ -71,11 +71,16 @@ export function loadQuotas(): Record<string, AccountQuota> {
   const raw = readJson<unknown>(files.quota(), {});
   const out: Record<string, AccountQuota> = {};
   if (!isRecord(raw)) return out;
+  // A time well ahead was saved while the clock ran fast. Kept, it would count as the newest reading or
+  // failure until the real time caught up, and no process would read the quota again before then.
+  const ahead = Date.now() + 5 * 60_000;
   for (const [id, q] of Object.entries(raw)) {
     if (!isRecord(q) || typeof q.at !== 'number' || !Array.isArray(q.windows) || !q.windows.every(validWindow)) continue;
     if (q.plan !== undefined && typeof q.plan !== 'string') continue;
     if (q.failedAt !== undefined && typeof q.failedAt !== 'number') continue;
-    out[id] = q as unknown as AccountQuota;
+    if (q.at > ahead) continue;
+    const quota = q as unknown as AccountQuota;
+    out[id] = quota.failedAt !== undefined && quota.failedAt > ahead ? { at: quota.at, plan: quota.plan, windows: quota.windows } : quota;
   }
   return out;
 }

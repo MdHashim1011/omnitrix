@@ -9,6 +9,19 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 
+// A hand-edited or damaged line can hold any JSON. A record without a time or an account would throw in
+// every later read of a LedgerTail, which keeps what it parsed, and so stop routing in that process.
+function usable(value: unknown): value is UsageRecord {
+  if (typeof value !== 'object' || value === null) return false;
+  const r = value as Partial<UsageRecord>;
+  return typeof r.ts === 'number' && Number.isFinite(r.ts) && typeof r.accountId === 'string';
+}
+
+// A missing or broken count must read as zero: NaN would make every token window read as never full.
+function amount(n: number | undefined): number {
+  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 export function recordUsage(rec: UsageRecord): void {
   ensureHome();
   fs.appendFileSync(files.ledger(), JSON.stringify(rec) + '\n');
@@ -37,8 +50,8 @@ export function readLedger(sinceMs = 0): UsageRecord[] {
   for (const line of raw.split('\n')) {
     if (!line) continue;
     try {
-      const rec = JSON.parse(line) as UsageRecord;
-      if (rec.ts >= sinceMs) out.push(rec);
+      const rec: unknown = JSON.parse(line);
+      if (usable(rec) && rec.ts >= sinceMs) out.push(rec);
     } catch {
       // a half-written line from a crash; skip it
     }
@@ -100,7 +113,8 @@ export class LedgerTail {
         for (const line of buf.subarray(0, end).toString('utf8').split('\n')) {
           if (!line) continue;
           try {
-            this.records.push(JSON.parse(line) as UsageRecord);
+            const rec: unknown = JSON.parse(line);
+            if (usable(rec)) this.records.push(rec);
           } catch {
             // a line left half-written by a crash
           }
@@ -169,16 +183,34 @@ export function compactLedger(maxBytes = 5_000_000): void {
     return;
   }
   const cutoff = Date.now() - 35 * DAY;
-  const keep = fs.readFileSync(mine, 'utf8').split('\n').filter((line) => {
+  // The engine compacts as it starts, so a file that cannot be read or written now must not stop the
+  // server. The .compacting file stays, readers still count it, and the next compaction takes it over.
+  try {
+    const keep = fs.readFileSync(mine, 'utf8').split('\n').filter((line) => {
+      try {
+        const rec: unknown = JSON.parse(line);
+        return usable(rec) && rec.ts >= cutoff;
+      } catch {
+        return false;
+      }
+    });
+    // The leading newline ends any half-written line a crashed writer left, so it cannot swallow ours.
+    if (keep.length) fs.appendFileSync(live, '\n' + keep.join('\n') + '\n');
+  } catch {
+    // tried again at the next compaction
+    return;
+  }
+  try {
+    fs.rmSync(mine, { force: true });
+  } catch {
+    // Its lines are in the ledger now. Left whole, the next compaction would append them again and every
+    // reader would count them twice, so empty it; the next compaction removes the empty file.
     try {
-      return line && (JSON.parse(line) as UsageRecord).ts >= cutoff;
+      fs.writeFileSync(mine, '');
     } catch {
-      return false;
+      // the next compaction appends these lines once more, which errs towards caution
     }
-  });
-  // The leading newline ends any half-written line a crashed writer left, so it cannot swallow ours.
-  if (keep.length) fs.appendFileSync(live, '\n' + keep.join('\n') + '\n');
-  fs.rmSync(mine, { force: true });
+  }
 }
 
 export interface WindowUse {
@@ -260,11 +292,14 @@ export function summarize(account: Account, records: UsageRecord[], health: Acco
   let failed = 0;
   for (const r of records) {
     if (r.accountId !== account.id) continue;
+    // A record dated well ahead was written while the clock ran fast. Counted, it would fill every window
+    // until the real time caught up with it; a few minutes allow for drift between processes.
+    if (r.ts > now + 5 * MIN) continue;
     if (!r.ok && r.ts >= now - DAY) failed++;
     if (r.ok && r.ts >= now - DAY && !r.inputTokens && !r.outputTokens) untokened++;
     // failed calls that never reached the model do not count against a quota
     if (!(r.ok || r.errorKind === 'rate_limit' || r.errorKind === 'quota' || r.errorKind === 'model_quota')) continue;
-    const t = r.inputTokens + r.outputTokens;
+    const t = amount(r.inputTokens) + amount(r.outputTokens);
     if (r.ts >= now - MIN) minute++;
     if (r.ts >= now - HOUR) {
       hour++;
@@ -275,7 +310,7 @@ export function summarize(account: Account, records: UsageRecord[], health: Acco
     if (r.ts >= now - DAY) {
       day++;
       dayTokens += t;
-      dayCost += r.costUsd ?? 0;
+      dayCost += amount(r.costUsd);
       if (r.costEstimated && r.costUsd) dayCostEstimated = true;
     }
     if (r.ts >= monthFrom) monthTokens += t;
