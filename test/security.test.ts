@@ -10,7 +10,7 @@ import { runCli } from '../src/drivers/cli.js';
 import { Engine } from '../src/engine.js';
 import { makeModel } from '../src/models.js';
 import { files, setSecret } from '../src/store.js';
-import { createWorktree, pruneWorktree } from '../src/worktree.js';
+import { createWorktree, finishWorktree, pruneWorktree } from '../src/worktree.js';
 import { account, tempHome, writeConfig } from './helpers.js';
 
 const cleanups: (() => unknown)[] = [];
@@ -86,6 +86,12 @@ describe('worktrees', () => {
       expect(fs.existsSync(path.join(wt.path, name)), `${name} in worktree`).toBe(false);
       expect(fs.existsSync(path.join(repo, name)), `${name} in original repo`).toBe(true);
     }
+
+    // the worker's commit holds its own change, not the removal of the agent settings
+    fs.writeFileSync(path.join(wt.path, 'hello.txt'), 'hi');
+    expect(finishWorktree(wt.path, 'job').changed).toBe(true);
+    const inCommit = spawnSync('git', ['show', '--name-status', '--format=', 'HEAD'], { cwd: wt.path, encoding: 'utf8' }).stdout.trim();
+    expect(inCommit).toBe('A\thello.txt');
   });
 });
 

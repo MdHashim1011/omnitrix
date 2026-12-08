@@ -117,10 +117,9 @@ export function finishWorktree(dir: string, message: string, gitDir?: string, st
     }
   }
   git(dir, [...safe, 'add', '-A']);
-  // the files removed by stripAgentConfig must not show up as deletions
-  for (const name of AGENT_CONFIG) {
-    gitSync([...safe, 'reset', '-q', 'HEAD', '--', name], { cwd: dir, windowsHide: true });
-  }
+  // the files removed by stripAgentConfig must not show up as deletions; one call for all of them, since each
+  // git process costs a fifth of a second on Windows, and names that do not exist are no error
+  gitSync([...safe, 'reset', '-q', 'HEAD', '--', ...AGENT_CONFIG], { cwd: dir, windowsHide: true });
   const staged = gitSync([...safe, 'diff', '--cached', '--quiet', '--ignore-submodules=none'], { cwd: dir, windowsHide: true });
   if (staged.status === 0) return { diffStat: 'no changes', changed: false };
   // use the repo owner's git identity; only fall back when none is set
