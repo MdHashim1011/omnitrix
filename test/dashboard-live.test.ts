@@ -321,6 +321,29 @@ describe('after review', () => {
     expect(JSON.parse(fs.readFileSync(file, 'utf8')).background).toBe(false);
   }, 30_000);
 
+  it('a background dashboard ends itself when its record or data folder is gone', async () => {
+    // seen in a full test run on a slow machine: a dashboard came up after its test had given up and cleaned
+    // up, and it ran for over an hour with nothing left that could find it to stop it
+    const { processAlive } = await import('../src/store.js');
+    writeConfig([]);
+    const port = await freePort();
+    cleanups.push(() => stopDashboard(port));
+    await ensureDashboard({ port, cli, open: false });
+    const pid = (await ping(port))!.pid;
+    cleanups.push(() => {
+      if (processAlive(pid)) process.kill(pid);
+    });
+    fs.rmSync(path.join(home, `dashboard-${port}.json`));
+    await expect.poll(() => processAlive(pid), { timeout: 15_000, interval: 250 }).toBe(false);
+    // one started for a data folder that no longer exists does not start at all
+    const late = await freePort();
+    const gone = path.join(home, 'gone');
+    const { spawnSync } = await import('node:child_process');
+    const r = spawnSync(process.execPath, [cli, 'dashboard', '--serve', '--port', String(late)], { env: { ...process.env, OMNITRIX_HOME: gone, OMNITRIX_DASHBOARD_BACKGROUND: '1' }, timeout: 15_000 });
+    expect(r.status).toBe(0);
+    expect(fs.existsSync(gone)).toBe(false);
+  }, 40_000);
+
   it.skipIf(process.platform !== 'win32')('starts the dashboard outside the process tree of whatever started it', async () => {
     // a program that closes its helpers closes their whole process tree on Windows, detached children included
     writeConfig([]);

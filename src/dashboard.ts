@@ -414,6 +414,22 @@ export function serveDashboard(port: number): void {
   // set only by ensureDashboard; a dashboard run by hand in a terminal is not brought back after it ends
   const background = process.env.OMNITRIX_DASHBOARD_BACKGROUND === '1';
   delete process.env.OMNITRIX_DASHBOARD_BACKGROUND;
+  // A background dashboard is found and stopped through its record in the data folder. One that starts after
+  // its folder was deleted, or whose record is removed later, could never be stopped, so it ends itself.
+  if (background && !fs.existsSync(homeDir())) process.exit(0);
+  let isRecorded = false;
+  if (background) {
+    let misses = 0;
+    setInterval(() => {
+      if (!isRecorded) return;
+      try {
+        if (JSON.parse(fs.readFileSync(dashboardFile(port), 'utf8')).pid === process.pid) return void (misses = 0);
+      } catch {
+        // gone, or caught halfway through a rewrite; two misses in a row mean it is gone
+      }
+      if (++misses >= 2) process.exit(0);
+    }, 2000).unref();
+  }
   const d = startDashboard(port);
   d.server.on('error', (err: NodeJS.ErrnoException) => {
     process.stderr.write(err.code === 'EADDRINUSE' ? `port ${port} is already in use\n` : `dashboard: ${err.message}\n`);
@@ -423,6 +439,7 @@ export function serveDashboard(port: number): void {
     try {
       ensureHome();
       writeJson(dashboardFile(port), { pid: process.pid, port, version: VERSION, startedAt: Date.now(), background });
+      isRecorded = true;
     } catch {
       // the dashboard works without it; `omnitrix dashboard --stop` then cannot find it
     }
