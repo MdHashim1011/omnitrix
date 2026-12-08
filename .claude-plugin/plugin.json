@@ -1,6 +1,6 @@
 {
   "name": "omnitrix",
-  "version": "0.8.39",
+  "version": "0.8.40",
   "description": "Delegate tasks from Claude Code to the AI accounts you already pay for: ChatGPT through Codex, Gemini, DeepSeek, Groq, local models and any OpenAI- or Anthropic-compatible API. Claude plans and reviews; omnitrix routes each task and tracks each account's quota.",
   "author": {
     "name": "Mohamed Hashim"
@@ -22,7 +22,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "omnitrix@0.8.39",
+        "omnitrix@0.8.40",
         "mcp"
       ]
     }
