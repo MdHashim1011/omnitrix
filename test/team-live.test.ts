@@ -198,6 +198,33 @@ describe('team commands', () => {
     expect(byPerson.stdout).toMatch(/dev@acme\.com\s+3 requests\s+3\.3k tokens\s+\$0\.75/);
     expect(run('usage', '--by', 'account').stdout).toMatch(/acme-openai\s+2 requests\s+2\.2k tokens\s+\$0\.75/);
   });
+
+  it('reports usage by day, oldest first, on local dates, and skips damaged counts', () => {
+    fs.mkdirSync(home, { recursive: true });
+    const noon = new Date();
+    noon.setHours(12, 0, 0, 0);
+    const twoDaysAgo = new Date(noon);
+    twoDaysAgo.setDate(noon.getDate() - 2);
+    const label = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${d.toLocaleDateString('en-US', { weekday: 'short' })}`;
+    const rec = (ts: number, over: Record<string, unknown> = {}) => JSON.stringify({ ts, accountId: 'a', model: 'm', inputTokens: 1000, outputTokens: 100, ok: true, latencyMs: 1, costUsd: 0.5, ...over });
+    // a hand-edited line with text where numbers belong counts as a request, without tokens or cost
+    const damaged = rec(noon.getTime() - 60_000, { inputTokens: '900', outputTokens: null, costUsd: '1', ok: false });
+    // --days 7 means today and the six dates before it, whole days: the evening of the seventh date back is left out
+    const outside = new Date(noon);
+    outside.setDate(noon.getDate() - 7);
+    outside.setHours(23, 59, 0, 0);
+    fs.writeFileSync(path.join(home, 'usage.jsonl'), [rec(outside.getTime()), rec(noon.getTime() - 120_000), damaged, rec(twoDaysAgo.getTime(), { costUsd: 0.25 })].join('\n') + '\n');
+    const r = run('usage', '--by', 'day', '--days', '7');
+    expect(r.status).toBe(0);
+    const lines = r.stdout.split('\n');
+    const today = lines.findIndex((l) => l.startsWith(label(noon)));
+    const earlier = lines.findIndex((l) => l.startsWith(label(twoDaysAgo)));
+    expect(earlier).toBeGreaterThanOrEqual(0);
+    expect(r.stdout).not.toContain(label(outside));
+    expect(today).toBe(earlier + 1);
+    expect(lines[today]).toMatch(/2 requests\s+1\.1k tokens\s+\$0\.50\s+1 failed/);
+    expect(lines[earlier]).toMatch(/1 requests\s+1\.1k tokens\s+\$0\.25/);
+  });
 });
 
 describe('pool_status with a team', () => {

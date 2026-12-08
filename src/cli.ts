@@ -26,7 +26,7 @@ import { deleteSecret, dropModel, ensureHome, files, findAccount, homeDir, insid
 import { branchExists, branchMerged, deleteBranch, pruneWorktree } from './worktree.js';
 import { EFFORTS, DriverError, TASK_TYPES, type Account, type Config, type Job, type Limits, type RouteDef, type TaskType, type UsageRecord } from './types.js';
 import { refreshQuotas } from './quota.js';
-import { formatTokens, readLedger, recordUsage, typicalLatency } from './usage.js';
+import { amount, formatTokens, readLedger, recordUsage, typicalLatency } from './usage.js';
 import { describeDelegated } from './value.js';
 import { checkLockfiles, describeLock } from './lockfile.js';
 import { ownerAlive } from './owner.js';
@@ -1014,12 +1014,19 @@ team
 
 program
   .command('usage')
-  .description('requests, tokens and cost, grouped by person, account or model')
-  .addOption(new Option('--by <what>', 'how to group').choices(['person', 'account', 'model']).default('account'))
+  .description('requests, tokens and cost, grouped by person, account, model or day')
+  .addOption(new Option('--by <what>', 'how to group; by day, --days counts whole local days, today included, oldest first').choices(['person', 'account', 'model', 'day']).default('account'))
   .option('--days <n>', 'how far back', int, 30)
   .option('--team', "everyone's usage from the team's shared folder instead of this computer's")
   .action((o) => {
-    const since = Date.now() - o.days * 24 * 3600_000;
+    let since = Date.now() - o.days * 24 * 3600_000;
+    // by day, whole local days: today and the days before it, so the first row is not part of a day
+    if (o.by === 'day') {
+      const start = new Date();
+      start.setHours(0, 0, 0, 0);
+      start.setDate(start.getDate() - (o.days - 1));
+      since = start.getTime();
+    }
     let records: UsageRecord[];
     if (o.team) {
       const cfg = loadConfig();
@@ -1029,21 +1036,26 @@ program
     } else {
       records = readLedger(since);
     }
+    const day = (ts: number) => {
+      const d = new Date(ts);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${d.toLocaleDateString('en-US', { weekday: 'short' })}`;
+    };
     const groups = new Map<string, { n: number; failed: number; tokens: number; cost: number }>();
     for (const r of records) {
-      const key = o.by === 'person' ? r.user ?? '(you, outside a team)' : o.by === 'model' ? `${r.accountId}/${r.model}` : r.accountId;
+      const key = o.by === 'person' ? r.user ?? '(you, outside a team)' : o.by === 'model' ? `${r.accountId}/${r.model}` : o.by === 'day' ? day(r.ts) : r.accountId;
       const g = groups.get(key) ?? { n: 0, failed: 0, tokens: 0, cost: 0 };
       g.n++;
       if (!r.ok) g.failed++;
-      g.tokens += r.inputTokens + r.outputTokens;
-      g.cost += r.costUsd ?? 0;
+      // a hand-edited or damaged line adds nothing rather than turning the total into NaN or text
+      g.tokens += amount(r.inputTokens) + amount(r.outputTokens);
+      g.cost += amount(r.costUsd);
       groups.set(key, g);
     }
     if (!groups.size) {
       console.log(`no requests in the last ${o.days} days`);
       return;
     }
-    const rows = [...groups.entries()].sort((a, b) => b[1].cost - a[1].cost || b[1].n - a[1].n);
+    const rows = [...groups.entries()].sort((a, b) => (o.by === 'day' ? a[0].localeCompare(b[0]) : b[1].cost - a[1].cost || b[1].n - a[1].n));
     const width = Math.max(...rows.map(([k]) => k.length)) + 2;
     for (const [key, g] of rows) {
       // shared records come from colleagues' machines; never print control characters from them

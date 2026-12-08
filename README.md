@@ -447,7 +447,7 @@ omnitrix dashboard              open the live dashboard on 127.0.0.1:4590, which
 omnitrix setup-claude           register with Claude Code, add the reminder hook and install the delegation skill (--scope user|project|local, --no-statusline, --no-hook, --no-skill, --dry-run)
 omnitrix mcp-config             print the MCP server entry for other apps, such as Cursor or VS Code
 omnitrix team                   join, review or leave a team file, and show your spending (join --as, --yes; leave; status)
-omnitrix usage                  requests, tokens and cost for the last 30 days (--by person|account|model, --days, --team)
+omnitrix usage                  requests, tokens and cost for the last 30 days (--by person|account|model|day, --days, --team)
 omnitrix report                 what the workers did: jobs, how many Claude accepted, median time and tokens per model and task type (--days, --json)
 omnitrix rebase <job>           replay a finished code job onto the current HEAD and check it again (--json)
 omnitrix lockcheck [files]      show which packages a regenerated lockfile added, changed or removed (--base, --repo, --json)
