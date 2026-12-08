@@ -64,6 +64,9 @@ import { buildReport, formatReport } from './report.js';
 import { driftHint } from './drift.js';
 import { VERSION } from './version.js';
 
+// "omnitrix add" alone stops with an error, so a new user is sent to init, which finds and lists what it can connect
+const NO_ACCOUNTS = 'no accounts yet. Run "omnitrix init" to find the AI tools, API keys and local models on this computer, or "omnitrix providers" to see every provider you can connect.';
+
 const program = new Command();
 program.name('omnitrix').description('One Claude brain, every AI account you have.').version(VERSION);
 // Commands that rank or show models use Codex scores worked out by this version, as the MCP server does at start.
@@ -326,7 +329,7 @@ program
     await refreshQuotas(loadConfig().accounts, 60_000, 5_000);
     const pool = new Engine().pool();
     if (o.json) return console.log(JSON.stringify(pool, null, 2));
-    if (!pool.length) return console.log('no accounts yet. Start with: omnitrix providers');
+    if (!pool.length) return console.log(NO_ACCOUNTS);
     const ready = pool.filter((a) => a.state === 'ready' || a.state === 'busy').length;
     console.log(`${ready}/${pool.length} accounts available   (data: ${homeDir()})\n`);
     for (const a of pool) console.log(describeAccount(a));
@@ -1390,7 +1393,7 @@ program
     ensureHome();
     ok(fs.existsSync(homeDir()), `data folder ${homeDir()}`);
     const cfg = loadConfig();
-    ok(cfg.accounts.length > 0, `${cfg.accounts.length} accounts`);
+    ok(cfg.accounts.length > 0, cfg.accounts.length ? `${cfg.accounts.length} account${cfg.accounts.length === 1 ? '' : 's'}` : `0 accounts: ${NO_ACCOUNTS.replace('no accounts yet. Run', 'run')}`);
     const health = loadHealth();
     const ledger = readLedger(Date.now() - 32 * 24 * 3600_000);
     const answered = new Set(ledger.filter((r) => r.ok).map((r) => r.accountId));

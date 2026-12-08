@@ -1404,7 +1404,7 @@ export class Engine {
         const reasons = lastingReasons(job.task, ctx!, rejected).slice(0, 8).map((r) => `${r.accountId}${r.model ? '/' + r.model : ''}: ${r.reason}`);
         job.error = lastError
           ? `all attempts failed. last error: ${lastError}`
-          : `no account can take this task.${reasons.length ? ' ' + reasons.join('; ') : ' Add an account with "omnitrix add".'}`;
+          : `no account can take this task.${reasons.length ? ' ' + reasons.join('; ') : ' Connect one with "omnitrix init", which finds the AI tools, API keys and local models on this computer, or with "omnitrix add <provider>".'}`;
         job.updatedAt = Date.now();
         this.saveJob(job);
         this.notify();
