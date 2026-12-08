@@ -47,11 +47,15 @@ export interface DayWork {
   start: number;
   jobs: number;
   tokens: number;
+  /** known cost in US dollars: reported by the provider, or estimated from the prices set in omnitrix */
+  cost: number;
+  /** part of the cost is estimated */
+  costEstimated?: boolean;
 }
 
 /**
  * The same work day by day, for the dashboard: today and the days before it, oldest first. A job counts once,
- * on the day of its first answer; its tokens count on the days they were used. Days start at local midnight,
+ * on the day of its first answer; its tokens and known cost count on the days they were used. Days start at local midnight,
  * so a day with a clock change is 23 or 25 hours long.
  */
 export function daily(records: UsageRecord[], now = Date.now(), days = 7): DayWork[] {
@@ -62,7 +66,7 @@ export function daily(records: UsageRecord[], now = Date.now(), days = 7): DayWo
     d.setDate(d.getDate() - back);
     starts.push(d.getTime());
   }
-  const out = starts.map((start) => ({ start, jobs: 0, tokens: 0 }));
+  const out: DayWork[] = starts.map((start) => ({ start, jobs: 0, tokens: 0, cost: 0 }));
   const dayOf = (ts: number) => {
     if (ts > now) return -1;
     let i = starts.length - 1;
@@ -75,6 +79,9 @@ export function daily(records: UsageRecord[], now = Date.now(), days = 7): DayWo
     const i = dayOf(r.ts);
     if (i < 0) continue;
     out[i]!.tokens += amount(r.inputTokens) + amount(r.outputTokens);
+    const cost = amount(r.costUsd);
+    out[i]!.cost += cost;
+    if (cost && r.costEstimated) out[i]!.costEstimated = true;
     const seen = first.get(r.jobId);
     if (seen === undefined || r.ts < seen) first.set(r.jobId, r.ts);
   }

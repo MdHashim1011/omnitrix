@@ -49,24 +49,27 @@ describe('work done by other accounts, day by day', () => {
     expect(days.every((d) => d.jobs === 0 && d.tokens === 0)).toBe(true);
   });
 
-  it('counts a job once, on the day of its first answer, and its tokens on the day they were used', () => {
+  it('counts a job once, on the day of its first answer, and its tokens and known cost on the day they were used', () => {
     const records = [
       // a later answer listed first, as when the job moved to another account
-      rec({ jobId: 'j1', ts: at(0, 1), inputTokens: 100, outputTokens: 0 }),
-      rec({ jobId: 'j1', ts: at(1, 23) }),
-      rec({ jobId: 'j2', ts: at(0, 9) }),
+      rec({ jobId: 'j1', ts: at(0, 1), inputTokens: 100, outputTokens: 0, costUsd: 0.25, costEstimated: true }),
+      rec({ jobId: 'j1', ts: at(1, 23), costUsd: 0.02 }),
+      // an estimate of nothing does not mark the day's cost as estimated
+      rec({ jobId: 'j1', ts: at(1, 22), inputTokens: 0, outputTokens: 0, costUsd: 0, costEstimated: true }),
+      rec({ jobId: 'j2', ts: at(0, 9), costUsd: 0.125 }),
       // a failed request and a request without a job are not delegated work
-      rec({ jobId: 'j3', ts: at(0, 9), ok: false }),
+      rec({ jobId: 'j3', ts: at(0, 9), ok: false, costUsd: 5 }),
       rec({ ts: at(0, 9) }),
       // a damaged line without token counts adds nothing
-      rec({ jobId: 'j2', ts: at(0, 10), inputTokens: undefined as unknown as number, outputTokens: Number.NaN }),
+      rec({ jobId: 'j2', ts: at(0, 10), inputTokens: undefined as unknown as number, outputTokens: Number.NaN, costUsd: Number.NaN, costEstimated: true }),
       // before the first day, and later than now
       rec({ jobId: 'j4', ts: at(7, 23) }),
       rec({ jobId: 'j5', ts: noon + 60_000 }),
     ];
     const days = daily(records, noon);
-    expect(days[5]).toMatchObject({ jobs: 1, tokens: 1500 });
-    expect(days[6]).toMatchObject({ jobs: 1, tokens: 1600 });
+    expect(days[5]).toMatchObject({ jobs: 1, tokens: 1500, cost: 0.02 });
+    expect(days[5]!.costEstimated).toBeUndefined();
+    expect(days[6]).toMatchObject({ jobs: 1, tokens: 1600, cost: 0.375, costEstimated: true });
     expect(days.slice(0, 5).every((d) => d.jobs === 0 && d.tokens === 0)).toBe(true);
   });
 

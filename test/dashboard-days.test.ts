@@ -17,29 +17,33 @@ function cut(name: string): string {
   throw new Error(`function ${name} does not end`);
 }
 const line = (re: RegExp) => PAGE.match(re)![0];
-const vars = ['esc', 'fmt'].map((n) => line(new RegExp(`var ${n}=function[^\\n]*`)));
+const vars = ['esc', 'fmt', 'money', 'about'].map((n) => line(new RegExp(`var ${n}=function[^\\n]*`)));
 const page = new Function(`${vars.join('\n')}\n${cut('dayChart')}\nreturn { dayChart };`)() as { dayChart: (days: unknown) => string };
 
 const day = (n: number, jobs: number, tokens: number) => ({ start: new Date(2026, 11, 2 + n).getTime(), jobs, tokens });
-const week = [day(0, 0, 0), day(1, 2, 1500), day(2, 0, 0), day(3, 4, 120_000), day(4, 1, 900), day(5, 0, 0), day(6, 3, 2_500_000)];
+const week: Record<string, unknown>[] = [day(0, 0, 0), day(1, 2, 1500), day(2, 0, 0), day(3, 4, 120_000), day(4, 1, 900), day(5, 0, 0), day(6, 3, 2_500_000)];
+// known cost: estimated on Tuesday, reported and tiny on Saturday, none on the other days
+Object.assign(week[6]!, { cost: 0.5, costEstimated: true });
+Object.assign(week[3]!, { cost: 0.004 });
 
 describe('the last seven days on the dashboard', () => {
   it('draws one bar per day, the busiest full height, with the weekday under it', () => {
     const html = page.dayChart(week);
     expect(html.match(/<span class="day/g)).toHaveLength(7);
-    expect(html).toContain('<span class="day" title="Saturday, Dec 5: 4 jobs"><span class="bar"><i style="height:100%"></i></span><small>Sat</small>');
+    expect(html).toContain('<span class="day" title="Saturday, Dec 5: 4 jobs, under $0.01"><span class="bar"><i style="height:100%"></i></span><small>Sat</small>');
     expect(html).toContain('<span class="day" title="Thursday, Dec 3: 2 jobs"><span class="bar"><i style="height:50%"></i></span><small>Thu</small>');
     // a day without jobs has no bar, and today is marked
     expect(html).toContain('<span class="day" title="Wednesday, Dec 2: 0 jobs"><span class="bar"><i style="height:0%"></i></span><small>Wed</small>');
-    expect(html).toContain('<span class="day today" title="Tuesday, Dec 8: 3 jobs"');
+    expect(html).toContain('<span class="day today" title="Tuesday, Dec 8: 3 jobs, about $0.50"');
   });
 
   it('gives screen readers the same figures as a table, and hides the bars from them', () => {
     const html = page.dayChart(week);
     expect(html).toContain('<div class="days" aria-hidden="true">');
-    expect(html).toContain('<th scope="col">Day</th><th scope="col">Jobs</th><th scope="col">Tokens</th>');
+    expect(html).toContain('<th scope="col">Day</th><th scope="col">Jobs</th><th scope="col">Tokens</th><th scope="col">Known cost</th>');
+    expect(html).toContain('<tr><th scope="row">Thursday, Dec 3</th><td>2</td><td>1.5k</td><td>$0.00</td></tr>');
     expect(html).toContain('<table class="sr"><caption>Jobs done by other accounts, by day</caption>');
-    expect(html).toContain('<tr><th scope="row">Tuesday, Dec 8</th><td>3</td><td>2.5M</td></tr>');
+    expect(html).toContain('<tr><th scope="row">Tuesday, Dec 8</th><td>3</td><td>2.5M</td><td>about $0.50</td></tr>');
   });
 
   it('draws nothing for a week without jobs or without figures', () => {

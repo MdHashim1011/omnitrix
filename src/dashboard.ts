@@ -629,9 +629,9 @@ function dayChart(days){
   var day=function(x,o){return new Date(x.start).toLocaleDateString('en-US',o)};
   return '<div class="days" aria-hidden="true">'+days.map(function(x,i){
       var h=x.jobs?Math.max(4,Math.round(100*x.jobs/max)):0;
-      return '<span class="day'+(i===days.length-1?' today':'')+'" title="'+esc(day(x,{weekday:'long',month:'short',day:'numeric'})+': '+x.jobs+' job'+(x.jobs===1?'':'s'))+'"><span class="bar"><i style="height:'+h+'%"></i></span><small>'+esc(day(x,{weekday:'short'}))+'</small></span>'}).join('')+'</div>'
-    +'<table class="sr"><caption>Jobs done by other accounts, by day</caption><tr><th scope="col">Day</th><th scope="col">Jobs</th><th scope="col">Tokens</th></tr>'
-    +days.map(function(x){return '<tr><th scope="row">'+esc(day(x,{weekday:'long',month:'short',day:'numeric'}))+'</th><td>'+x.jobs+'</td><td>'+esc(fmt(x.tokens))+'</td></tr>'}).join('')+'</table>';
+      return '<span class="day'+(i===days.length-1?' today':'')+'" title="'+esc(day(x,{weekday:'long',month:'short',day:'numeric'})+': '+x.jobs+' job'+(x.jobs===1?'':'s')+(x.cost?', '+about(x.cost,x.costEstimated):''))+'"><span class="bar"><i style="height:'+h+'%"></i></span><small>'+esc(day(x,{weekday:'short'}))+'</small></span>'}).join('')+'</div>'
+    +'<table class="sr"><caption>Jobs done by other accounts, by day</caption><tr><th scope="col">Day</th><th scope="col">Jobs</th><th scope="col">Tokens</th><th scope="col">Known cost</th></tr>'
+    +days.map(function(x){return '<tr><th scope="row">'+esc(day(x,{weekday:'long',month:'short',day:'numeric'}))+'</th><td>'+x.jobs+'</td><td>'+esc(fmt(x.tokens))+'</td><td>'+esc(about(x.cost,x.costEstimated))+'</td></tr>'}).join('')+'</table>';
 }
 function icon(name){
   var p={terminal:'<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 9l3 3-3 3M12 15h5"/>',
