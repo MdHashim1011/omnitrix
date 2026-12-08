@@ -216,8 +216,21 @@ export function startDashboard(port: number): { url: string; server: http.Server
   const slowChecks = () => {
     if (Date.now() - slowAt < SLOW_MS) return;
     slowAt = Date.now();
-    void refreshQuotas(engine.config().accounts);
+    try {
+      void refreshQuotas(engine.config().accounts);
+    } catch {
+      return; // a damaged config.json; the next round reads it again
+    }
     engine.checkLocal().catch(() => {});
+  };
+  // A throw here would end the whole dashboard (it runs in the background, so nobody sees why), for example
+  // while config.json is half-written. The page gets a bare 500: the error names the user's folders.
+  const guarded = (res: http.ServerResponse, work: () => void) => {
+    try {
+      work();
+    } catch {
+      res.writeHead(500).end('unavailable');
+    }
   };
   const send = (res: http.ServerResponse, text: string) => {
     try {
@@ -249,11 +262,13 @@ export function startDashboard(port: number): { url: string; server: http.Server
   lookTimer.unref();
   aliveTimer.unref();
 
+  // the body is made first, so a value that cannot be written leaves the headers unsent for guarded()'s 500
   const json = (res: http.ServerResponse, value: unknown) => {
-    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }).end(JSON.stringify(value));
+    const body = JSON.stringify(value);
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }).end(body);
   };
 
-  const server = http.createServer((req, res) => {
+  const server = http.createServer((req, res) => guarded(res, () => {
     // only answer requests made to this machine by name (blocks DNS-rebinding tricks)
     const host = (req.headers.host ?? '').split(':')[0];
     if (host !== '127.0.0.1' && host !== 'localhost') {
@@ -320,7 +335,7 @@ export function startDashboard(port: number): { url: string; server: http.Server
         body += chunk;
         if (body.length > 16_384) req.destroy();
       });
-      req.on('end', () => {
+      req.on('end', () => guarded(res, () => {
         let ask: { ids?: unknown; failed?: unknown; order?: unknown; id?: unknown; label?: unknown } | null;
         try {
           ask = JSON.parse(body);
@@ -353,7 +368,7 @@ export function startDashboard(port: number): { url: string; server: http.Server
         latest = '';
         look();
         json(res, answer);
-      });
+      }));
       return;
     }
     if (req.url === '/api/ping') {
@@ -376,7 +391,7 @@ export function startDashboard(port: number): { url: string; server: http.Server
       return;
     }
     res.writeHead(404).end('not found');
-  });
+  }));
   // a client that never finishes sending its request is cut off; the live stream itself has no time limit
   server.headersTimeout = 5000;
   server.requestTimeout = 10_000;
@@ -494,7 +509,7 @@ body.sorting,body.sorting *{cursor:grabbing!important;-webkit-user-select:none;u
 .card.editing .title,.card.editing .title>div{flex:1;min-width:0}
 .card.editing .more{display:none}
 .name.editing{flex-wrap:wrap;gap:8px;margin:-4px 0 4px}
-.name-in{font:inherit;font-size:16px;font-weight:600;flex:1 1 100%;width:100%;min-width:0;height:32px;padding:3px 8px;border:1px solid var(--line-strong);border-radius:8px;background:var(--bg);color:var(--ink)}
+.name-in{font:inherit;font-size:16px;font-weight:600;flex:1 1 100%;width:100%;min-width:0;height:32px;padding:3px 8px;border:1px solid var(--ink-3);border-radius:8px;background:var(--bg);color:var(--ink)}
 .name-in:focus-visible{outline-offset:0;border-color:var(--focus)}
 .nbtn{flex:none;height:32px;padding:0 12px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;font-size:13px;font-weight:500;cursor:pointer}
 .nbtn:hover{background:var(--tile)}
@@ -517,7 +532,7 @@ body.sorting,body.sorting *{cursor:grabbing!important;-webkit-user-select:none;u
 .menu [role="menuitem"][aria-disabled="true"]:hover,.menu [role="menuitem"][aria-disabled="true"]:focus{background:none}
 .menu [role="menuitem"][aria-disabled="true"] svg{color:var(--ink-3)}
 @media (prefers-color-scheme:dark){.menu{box-shadow:0 12px 32px rgba(0,0,0,.5),0 2px 6px rgba(0,0,0,.3)}}
-@media (pointer:coarse){.more{width:44px;height:44px}.side{margin:-10px -14px -6px 0}.menu [role="menuitem"]{min-height:44px}}
+@media (pointer:coarse){.more{width:44px;height:44px}.grip{width:44px;height:44px}.side{margin:-10px -14px -6px 0}.menu [role="menuitem"]{min-height:44px}}
 .menu small{display:block;font-size:12.5px;color:var(--ink-3);margin-top:2px}
 .sub{font-size:13px;line-height:1.45;color:var(--ink-3);margin-top:3px;overflow-wrap:break-word}
 .sub .who{color:var(--ink-2)}.sub code{font:12px var(--mono);color:var(--ink-3)}
@@ -562,7 +577,7 @@ summary:active{color:var(--ink)}
 .hide{background:none;border:1px solid var(--line-strong);color:var(--ink-2);border-radius:6px;font:inherit;font-size:12.5px;padding:3px 10px;min-height:28px;cursor:pointer}
 .hide:hover,.hide:focus-visible{color:var(--ink);border-color:var(--ink-3)}
 .job .hide{margin-top:6px}
-#hide-msg:empty{display:none}
+#hide-msg:empty{padding:0;background:none}
 .empty{background:var(--surface);border:1px dashed var(--line-strong);border-radius:var(--r);padding:22px;color:var(--ink-2)}
 .empty h3{margin:0 0 6px;font-size:16px;color:var(--ink)}
 .empty ol{margin:10px 0 0;padding-left:20px;line-height:2}
@@ -570,7 +585,7 @@ footer{font-size:12.5px;letter-spacing:.005em;color:var(--ink-3);margin-top:28px
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .kpi-sub span{text-wrap:balance}
 @media (max-width:900px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:720px){.wrap{padding:6px 16px 40px}header{margin:0 -16px 16px;padding:12px 16px}html{scroll-padding-top:112px}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi b{font-size:22px}.job{grid-template-columns:auto minmax(0,1fr)}.job .r{grid-column:2;text-align:left}.job details{grid-column:1/3}.job .vf{grid-column:2/3}}
+@media (max-width:720px){.wrap{padding:6px 16px 40px}header{margin:0 -16px 16px;padding:12px 16px}html{scroll-padding-top:112px}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi b{font-size:22px}.job{grid-template-columns:auto minmax(0,1fr)}.job .r{grid-column:2;text-align:left;white-space:normal}.job details{grid-column:1/3}.job .vf{grid-column:2/3}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 @media (max-height:500px){header{position:static}html{scroll-padding-top:0}}
 @media (prefers-reduced-transparency:reduce),(prefers-contrast:more){header{background:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none;border-bottom:1px solid var(--line)}}
@@ -588,7 +603,7 @@ footer{font-size:12.5px;letter-spacing:.005em;color:var(--ink-3);margin-top:28px
 <main>
   <section class="kpis" id="kpis" aria-label="Summary for the last 24 hours"></section>
   <section aria-labelledby="acc-h"><h2 id="acc-h">Accounts <small id="acc-sub"></small></h2><p id="order-msg" class="note warn"></p><div class="grid" id="accounts"></div></section>
-  <section aria-labelledby="job-h"><div class="jobs-h"><h2 id="job-h">Recent jobs <small>newest first</small></h2><button type="button" class="hide" id="clear-failed" hidden>Remove failed jobs</button></div><p id="hide-msg" class="note" role="status"></p><div id="jobs"></div></section>
+  <section aria-labelledby="job-h"><div class="jobs-h"><h2 id="job-h" tabindex="-1">Recent jobs <small>newest first</small></h2><button type="button" class="hide" id="clear-failed" hidden>Remove failed jobs</button></div><p id="hide-msg" class="note" role="status"></p><div id="jobs"></div></section>
 </main>
 <footer>This page shows status and keeps the order you give the accounts; that order does not change which account omnitrix picks. Change accounts and settings with the omnitrix command.</footer>
 </div>
@@ -682,7 +697,7 @@ function cardHtml(a,open,movable){
   var cost=u.costToday?'<span'+(u.costEstimated?' title="Estimated from the prices set in omnitrix"':'')+'><b>'+about(u.costToday,u.costEstimated)+'</b></span>':'';
   var models=a.models||[], shown=models.slice(0,40);
   var modelHtml=models.length?'<details data-key="m-'+esc(a.id)+'"'+(open['m-'+a.id]?' open':'')+'><summary>'+models.length+' model'+(models.length>1?'s':'')+'</summary><ul class="models">'+shown.map(function(m){return '<li>'+esc(m)+'</li>'}).join('')+(models.length>shown.length?'<li>and '+(models.length-shown.length)+' more</li>':'')+'</ul></details>':'';
-  var grip=movable?'<button type="button" class="grip" data-move="'+esc(a.id)+'" aria-label="Move '+esc(a.label)+'. Drag it, or use the arrow keys." title="Drag to move">'+GRIP+'</button>':'';
+  var grip=movable?'<button type="button" class="grip" data-move="'+esc(a.id)+'" aria-label="Move '+esc(a.label)+'. Drag it, or use the arrow keys." title="Drag, or use the arrow keys">'+GRIP+'</button>':'';
   return '<article class="card" data-id="'+esc(a.id)+'"'+(a.team?' data-team=""':'')+' aria-label="'+esc(a.label)+'">'
     +'<div class="head"><div class="title">'+grip+icon(ico)+'<div><div class="name"><h3>'+esc(a.label)+'</h3></div><div class="sub">'+sub+'</div></div></div>'
     +'<div class="side"><span class="state '+st[1]+'"><i aria-hidden="true"></i>'+st[0]+'</span><button type="button" class="more" data-menu="'+esc(a.id)+'" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for '+esc(a.label)+'" title="Actions">'+DOTS+'</button></div></div>'
@@ -745,7 +760,7 @@ function checkHtml(c){
   return '<div class="vf'+(c.status==='fail'||c.status==='unclear'?' warn':'')+'">'+text+'</div>';
 }
 var last=0, wasStale=null, lastRaw='', drawnMinute=-1, started=Date.now(), connected=false, savedAt=0, down=false;
-var localOrder=null, localUntil=0, saving=false, wanted=null, sorting=null, held=null, heldLive=false, heldTimer=0, settleUntil=0, drawnCards='';
+var localOrder=null, localUntil=0, saving=false, wanted=null, sorting=null, held=null, heldLive=false, heldTimer=0, settleUntil=0, drawnCards='', drawnKpis='', drawnJobs='';
 function tick(){
   var el=document.getElementById('fresh'), t=document.getElementById('fresh-text');
   // a stream that dropped counts as lost at once; a quiet one only after it missed its signs of life
@@ -765,7 +780,7 @@ function draw(d){
   var acc=d.accounts, ready=acc.filter(function(a){return a.state==='ready'||a.state==='busy'}).length;
   var sum=function(k){return acc.reduce(function(s,a){return s+(a.usage[k]||0)},0)};
   var attention=acc.filter(function(a){return a.enabled&&a.state!=='ready'&&a.state!=='busy'}).length;
-  document.getElementById('kpis').innerHTML='<div class="kpi"><span>Accounts ready</span><b>'+ready+' of '+acc.length+'</b>'+(attention?'<em>'+attention+' need'+(attention>1?'':'s')+' attention</em>':'')+'</div>'
+  var kpisHtml='<div class="kpi"><span>Accounts ready</span><b>'+ready+' of '+acc.length+'</b>'+(attention?'<em>'+attention+' need'+(attention>1?'':'s')+' attention</em>':'')+'</div>'
     +[['Requests, last 24 h',String(sum('requestsToday'))]]
     .map(function(k){return '<div class="kpi"><span>'+k[0]+'</span><b>'+esc(k[1])+'</b></div>'}).join('')
     // the work other accounts did instead of Claude, counted from the usage log
@@ -776,6 +791,8 @@ function draw(d){
       +(o&&o.requests?'<div class="kpi-sub" title="Every request Claude Code sent Claude in the same 7 days, with or without omnitrix. Each step of a session reads the whole conversation again, which is most of what it reads"><span>Claude, all work</span><span><b>'+esc(fmt(o.allOutputTokens))+'</b> written &middot; <b>'+esc(fmt(o.allInputTokens))+'</b> read</span><span>'+esc(o.requests.toLocaleString('en-US'))+' requests, '+esc(o.omnitrixRequests?Math.max(1,Math.round(100*o.omnitrixRequests/o.requests))+'%':'none')+' with omnitrix</span></div>':'')
       +'</div>'})(d.delegated,d.overhead)
     +'<div class="kpi"><span>Known cost, last 24 h</span><b>'+esc(about(sum('costToday'),acc.some(function(a){return a.usage.costEstimated})))+'</b></div>';
+  // written only when it changed, as the cards are, so a screen reader reading it keeps its place
+  if(kpisHtml!==drawnKpis){document.getElementById('kpis').innerHTML=kpisHtml;drawnKpis=kpisHtml}
   document.getElementById('acc-sub').textContent=acc.length?acc.length+' connected'+(acc.length>1?'. Drag a card by its handle to arrange them.':''):'';
   // The order just given here, until the server confirms it, so a live update in between does not undo it.
   // Shortly after the save the server's order wins in any case, for example when another page changed it since.
@@ -791,10 +808,11 @@ function draw(d){
     document.getElementById('accounts').innerHTML=cardsHtml;drawnCards=cardsHtml;
     if(btnKey){var gs=document.querySelectorAll('.grip,.more');for(var k=0;k<gs.length;k++)if(btnKeyOf(gs[k])===btnKey){if(quiet)gs[k].classList.add('quiet');gs[k].focus({preventScroll:true})}}
   }
-  document.getElementById('jobs').innerHTML=d.jobs.length?'<ul class="jobs">'+d.jobs.map(function(j){return jobHtml(j,open)}).join('')+'</ul>'
+  var jobsHtml=d.jobs.length?'<ul class="jobs">'+d.jobs.map(function(j){return jobHtml(j,open)}).join('')+'</ul>'
     :'<div class="empty"><h3>No jobs yet</h3>Ask Claude to hand out a task, and it shows up here.</div>';
+  if(jobsHtml!==drawnJobs){document.getElementById('jobs').innerHTML=jobsHtml;drawnJobs=jobsHtml}
   document.getElementById('clear-failed').hidden=!d.jobs.some(function(j){return j.status==='failed'||j.status==='cancelled'});
-  if(focusKey){var again=document.querySelector('details[data-key="'+focusKey+'"] summary');if(again)again.focus({preventScroll:true})}
+  if(focusKey){var ds=document.querySelectorAll('details[data-key]');for(var q=0;q<ds.length;q++)if(ds[q].getAttribute('data-key')===focusKey){var again=ds[q].querySelector('summary');if(again)again.focus({preventScroll:true})}}
   tick();
 }
 // Draws a new state, and the same state again once a minute so times such as "5 min ago" stay right.
@@ -846,10 +864,12 @@ async function hide(body){
     if(r.status===403){msg.textContent='omnitrix restarted since this page loaded. Reload the page, then try again.';return}
     if(!r.ok)throw new Error(String(r.status));
     var n=(await r.json()).hidden;msg.textContent=n?'Removed '+n+' job'+(n===1?'':'s')+' from the list.':'Nothing to remove.';fadeLater(msg);
-  }catch(e){msg.textContent='Could not remove: omnitrix did not answer.'}
+  }catch(e){msg.textContent='Could not remove: omnitrix did not answer.'
+  // an answer that removed nothing changes no job and so no list, so the Remove buttons are given back here
+  }finally{drawnJobs='';document.querySelectorAll('button[data-hide]').forEach(function(x){x.disabled=false})}
 }
-document.getElementById('jobs').addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('button[data-hide]');if(b){b.disabled=true;hide({ids:[b.getAttribute('data-hide')]})}});
-document.getElementById('clear-failed').addEventListener('click',function(){hide({failed:true})});
+document.getElementById('jobs').addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('button[data-hide]');if(b){document.getElementById('job-h').focus();b.disabled=true;hide({ids:[b.getAttribute('data-hide')]})}});
+document.getElementById('clear-failed').addEventListener('click',function(){document.getElementById('job-h').focus();hide({failed:true})});
 // Arranging the account cards: drag one by its handle with a mouse, pen or finger, or give its handle focus and
 // use the arrow keys, Home and End. omnitrix keeps the order, so every browser shows it; routing ignores it.
 var grid=document.getElementById('accounts');
@@ -923,13 +943,19 @@ grid.addEventListener('keydown',function(e){
   var to={ArrowUp:i-1,ArrowLeft:i-1,ArrowDown:i+1,ArrowRight:i+1,Home:0,End:list.length-1}[e.key];
   if(to===undefined)return;
   e.preventDefault();
+  shift(card,to,g);
+});
+// moves a card to place "to" and gives "keep" the focus; the card's menu uses it too, since screen readers
+// keep the arrow keys for themselves
+function shift(card,to,keep){
+  var list=cardEls(), i=list.indexOf(card);
   to=Math.max(0,Math.min(list.length-1,to));
   if(to===i){say(nameOf(card)+' is already '+(i===0?'first':'last')+'.');return}
   flip(function(){var ref=list[to];grid.insertBefore(card,to>i?ref.nextSibling:ref)});
-  g.focus({preventScroll:true});
+  if(keep)keep.focus({preventScroll:true});
   card.scrollIntoView({block:'nearest',behavior:reduced()?'auto':'smooth'});
   moved(card);
-});
+}
 grid.addEventListener('pointerdown',function(e){
   var g=e.target.closest&&e.target.closest('.grip');
   // the main button only: a finger, a pen tip or the left mouse button, not a pen's side button or a right click
@@ -1012,7 +1038,15 @@ var ACTIONS=[{key:'rename',label:'Rename',
   icon:'<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13H3v-3z"/><path d="M9 4l3 3"/></svg>',
   // a team account takes its name from the team file
   off:function(card){return card.hasAttribute('data-team')?'Its name is set in the team file.':''},
-  run:function(id){startRename(id)}}];
+  run:function(id){startRename(id)}},
+  {key:'earlier',label:'Move earlier',
+  icon:'<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3"/><path d="M4 7l4-4 4 4"/></svg>',
+  off:function(card){return cardEls().indexOf(card)<=0?'It is already first.':''},
+  run:function(id){var c=cardOf(id);if(c)shift(c,cardEls().indexOf(c)-1,c.querySelector('.more'))}},
+  {key:'later',label:'Move later',
+  icon:'<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v10"/><path d="M4 9l4 4 4-4"/></svg>',
+  off:function(card){var cs=cardEls();return cs.indexOf(card)===cs.length-1?'It is already last.':''},
+  run:function(id){var c=cardOf(id);if(c)shift(c,cardEls().indexOf(c)+1,c.querySelector('.more'))}}];
 var menu=null, menuCount=0;
 function btnKeyOf(b){return b.className.split(' ')[0]+'|'+(b.getAttribute('data-move')||b.getAttribute('data-menu'))}
 function cardOf(id){var cs=cardEls();for(var i=0;i<cs.length;i++)if(cs[i].getAttribute('data-id')===id)return cs[i];return null}

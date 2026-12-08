@@ -99,6 +99,29 @@ describe('the live dashboard', () => {
     await expect.poll(() => live.alive(), { timeout: 8000, interval: 200 }).toBeGreaterThan(0);
   }, 15_000);
 
+  it('keeps running while config.json is damaged, and says no more than that it is unavailable', async () => {
+    writeConfig([]);
+    const port = await serve();
+    const url = `http://127.0.0.1:${port}`;
+    const token = /name="omnitrix-token" content="([0-9a-f]{32})"/.exec(await (await fetch(url)).text())![1]!;
+    // a page is open, so every few seconds the quota reads start, and they read the config
+    const live = listen(port);
+    await expect.poll(() => live.snapshots.length, { timeout: 3000 }).toBe(1);
+    // an editor that saves in place leaves the file half-written for a moment
+    fs.writeFileSync(files.config(), '{');
+    await new Promise((r) => setTimeout(r, 6000));
+    expect((await ping(port))?.version).toBe(VERSION);
+    const status = await fetch(`${url}/api/status`);
+    expect(status.status).toBe(500);
+    expect(await status.text()).toBe('unavailable');
+    // the order route reads the config after the body has arrived, outside the request handler
+    const order = await fetch(`${url}/api/order`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-omnitrix-token': token }, body: JSON.stringify({ order: [] }) });
+    expect(order.status).toBe(500);
+    // the open page gets the state again once the file is whole
+    writeConfig([account({ id: 'ollama', local: true, baseUrl: 'http://127.0.0.1:9/v1' })]);
+    await expect.poll(() => live.snapshots.at(-1)?.accounts.map((a: any) => a.id), { timeout: 4000 }).toEqual(['ollama']);
+  }, 20_000);
+
   it('counts open pages, so a second setup does not open another tab', async () => {
     writeConfig([]);
     const port = await serve();
