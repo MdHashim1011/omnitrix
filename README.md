@@ -323,7 +323,7 @@ omnitrix set groq-free --rpm 30 --rpd 1000
 omnitrix set deepseek --tpd 4000000      # tokens per day
 ```
 
-The available options are `--rpm` (requests per minute), `--r5h` (requests per 5 hours), `--rpd` (requests per day), `--rpw` (requests per week), `--tpd` (tokens per day) and `--tpm` (tokens per month). Minutes, hours, days and weeks are rolling windows, and the month is the calendar month in local time. Only requests that omnitrix sends are counted, and a request counts once it has finished, so parallel jobs can go somewhat past a limit.
+The available options are `--rpm` (requests per minute), `--r5h` (requests per 5 hours), `--rpd` (requests per day), `--rpw` (requests per week), `--tpd` (tokens per day) and `--tpm` (tokens per month). Minutes, hours, days and weeks are rolling windows, and the month is the calendar month in local time. Only requests that omnitrix sends are counted. A request counts from the moment it starts, in every omnitrix process on the computer, so parallel jobs stay within a limit of requests; tokens are counted when a request finishes. When a window is full and no other account can take a job, the job waits for the window if it has room again within 2 minutes, and a job waits this way for at most 5 minutes after it was sent.
 
 ### Your Claude subscription as a worker
 
