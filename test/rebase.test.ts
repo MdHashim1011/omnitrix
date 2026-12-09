@@ -39,13 +39,23 @@ process.stdin.on('data',d=>stdin+=d);process.stdin.on('end',()=>{
   });
 }
 
+// The repository's own commits are the test's setup, not omnitrix's work: git's background maintenance after each
+// one only costs time (a git process is about 0.2 s on Windows).
+const gitIn = (dir: string, ...a: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'maintenance.auto=false', ...a], { cwd: dir, encoding: 'utf8' });
+// Every test starts from the same one-commit repository, made once per file and copied, which is the same
+// repository as made afresh: git keeps no absolute path in it.
+let template = '';
 function makeRepo() {
+  if (!template) {
+    template = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-rebase-template-'));
+    gitIn(template, 'init', '-q');
+    fs.writeFileSync(path.join(template, 'README.md'), 'v1');
+    gitIn(template, 'add', '-A');
+    gitIn(template, 'commit', '-q', '-m', 'init');
+  }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-rebase-'));
-  const g = (...a: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: dir, encoding: 'utf8' });
-  g('init', '-q');
-  fs.writeFileSync(path.join(dir, 'README.md'), 'v1');
-  g('add', '-A');
-  g('commit', '-q', '-m', 'init');
+  fs.cpSync(template, dir, { recursive: true });
+  const g = (...a: string[]) => gitIn(dir, ...a);
   const commit = (file: string, text: string) => {
     fs.writeFileSync(path.join(dir, file), text);
     g('add', '-A');
@@ -195,12 +205,14 @@ describe('a job whose repository moved on', () => {
   it('keeps a verdict that Claude gave while the rebase was running the test', async () => {
     const r = makeRepo();
     // the first run (in the worker's checkout) passes at once; after the rebase it waits for a second
-    const slow = [process.execPath, '-e', "if(require('fs').readFileSync('README.md','utf8').includes('v2'))setTimeout(()=>{},3000)"];
+    // and leaves a marker as it starts, so the verdict below comes while it runs, not before the rebase got there
+    const started = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-started-')), 'started');
+    const slow = [process.execPath, '-e', `const fs=require('fs');if(fs.readFileSync('README.md','utf8').includes('v2')){fs.writeFileSync(${JSON.stringify(started)},'1');setTimeout(()=>{},3000)}`];
     const { engine, job } = await codeJob(r.dir, slow);
     engine.verdict(job.id, true, 'looked fine');
     r.commit('README.md', 'v2');
     const running = new Engine().rebase(job.id);
-    await new Promise((res) => setTimeout(res, 1500));
+    await expect.poll(() => fs.existsSync(started), { timeout: 20_000, interval: 100 }).toBe(true);
     expect(engine.verdict(job.id, false, 'second look: wrong')!.verdict).toBe('rejected');
     expect((await running).status).toBe('rebased');
     const saved = JSON.parse(fs.readFileSync(path.join(files.jobs(), `${job.id}.json`), 'utf8'));
