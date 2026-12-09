@@ -1,5 +1,11 @@
-import { z } from 'zod';
+import { createRequire } from 'node:module';
+import type { z as Zod } from 'zod';
 import type { JobStructured } from './types.js';
+
+// zod takes about a sixth of a second to load, and every omnitrix command (the status line runs one after each
+// Claude reply) loads this file through the engine; only a task with an answer format needs it
+let zod: typeof Zod | undefined;
+const z = (): typeof Zod => (zod ??= (createRequire(import.meta.url)('zod') as { z: typeof Zod }).z);
 
 /** A schema longer than this is more likely a mistake than a format, and it fills the worker's prompt. */
 const MAX_SCHEMA_CHARS = 20_000;
@@ -10,7 +16,7 @@ export function schemaProblem(schema: unknown): string | undefined {
   if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return 'a JSON Schema is an object, such as {"type": "object", "properties": {...}}';
   if (JSON.stringify(schema).length > MAX_SCHEMA_CHARS) return 'the schema is longer than 20,000 characters';
   try {
-    z.fromJSONSchema(schema as Parameters<typeof z.fromJSONSchema>[0]);
+    z().fromJSONSchema(schema as Parameters<typeof Zod.fromJSONSchema>[0]);
   } catch (err) {
     return err instanceof Error ? err.message : String(err);
   }
@@ -78,7 +84,7 @@ export function readStructured(text: string, schema: Record<string, unknown>): J
   const infinite = infinitePath(found.value);
   const errors = infinite === undefined ? [] : [`${infinite}: the number is too large to represent`.slice(0, 300)];
   // the schema's own complaints are listed too, so a retry hears about everything that is wrong
-  const r = z.fromJSONSchema(schema as Parameters<typeof z.fromJSONSchema>[0]).safeParse(found.value);
+  const r = z().fromJSONSchema(schema as Parameters<typeof Zod.fromJSONSchema>[0]).safeParse(found.value);
   if (!r.success) errors.push(...r.error.issues.slice(0, MAX_ERRORS).map((i) => `${i.path.join('.') || '(top level)'}: ${i.message}`.slice(0, 300)));
   return errors.length ? { status: 'invalid', errors: errors.slice(0, MAX_ERRORS) } : { status: 'valid' };
 }

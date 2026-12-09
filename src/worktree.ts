@@ -29,8 +29,9 @@ export function createWorktree(repo: string, jobId: string): { path: string; bra
   git(root, [...workerGit(root, undefined), 'worktree', 'add', '-b', branch, dir, 'HEAD']);
   try {
     // read before any worker runs: afterwards the worker could point .git anywhere
-    const gitDir = git(dir, ['rev-parse', '--absolute-git-dir']);
-    const base = git(dir, ['rev-parse', 'HEAD']);
+    // one git process for both answers, one line each
+    const [gitDir, base, extra] = git(dir, ['rev-parse', '--absolute-git-dir', 'HEAD']).split(/\r?\n/);
+    if (!gitDir || !base || extra !== undefined) throw new Error(`git rev-parse gave an unexpected answer in ${dir}`);
     stripAgentConfig(dir);
     return { path: dir, branch, root, gitDir, base };
   } catch (err) {
@@ -40,12 +41,14 @@ export function createWorktree(repo: string, jobId: string): { path: string; bra
 }
 
 // Options for every git command in a worker's folder. The worker may have edited anything there, so git
-// uses the git folder recorded when the worktree was made, and runs no hooks and no file monitor.
+// uses the git folder recorded when the worktree was made, and runs no hooks and no file monitor. A commit or
+// rebase would also start git's automatic maintenance, one more git process (about 0.2 s on Windows) per job;
+// the user's own next commit runs it instead.
 function workerGit(dir: string, gitDir: string | undefined): string[] {
   const noHooks = path.join(files.worktrees(), '.no-hooks');
   fs.mkdirSync(noHooks, { recursive: true });
   const where = gitDir ? ['--git-dir', gitDir, '--work-tree', dir] : [];
-  return [...where, '-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${noHooks}`];
+  return [...where, '-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${noHooks}`, '-c', 'maintenance.auto=false', '-c', 'gc.auto=0'];
 }
 
 /**
@@ -267,10 +270,9 @@ function dropCheckout(root: string, dir: string): boolean {
  * and nothing changes; on success the branch moves and the new checkout takes the old one's place.
  */
 export function rebaseBranch(repo: string, jobId: string, branch: string, oldPath: string): RebaseOutcome {
-  const root = git(repo, ['rev-parse', '--show-toplevel']);
-  const onto = git(root, ['rev-parse', 'HEAD']);
-  const tip = git(root, ['rev-parse', `refs/heads/${branch}`]);
-  const base = git(root, ['rev-parse', `refs/heads/${branch}~1`]);
+  // one git process for all four answers, one line each, in the order asked
+  const [root, onto, tip, base, extra] = git(repo, ['rev-parse', '--show-toplevel', 'HEAD', `refs/heads/${branch}`, `refs/heads/${branch}~1`]).split(/\r?\n/);
+  if (!root || !onto || !tip || !base || extra !== undefined) throw new Error(`git rev-parse gave an unexpected answer for ${branch}`);
   if (base === onto) return { status: 'up_to_date' };
   // a new name for each run, so two runs never share a checkout and a checkout that could not be moved
   // back (and so became the job's own) is never removed by the next run as if it were left over

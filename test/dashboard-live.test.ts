@@ -161,10 +161,11 @@ describe('starting the dashboard', () => {
     writeConfig([]);
     const port = await freePort();
     cleanups.push(() => stopDashboard(port));
-    await ensureDashboard({ port, cli, open: () => {} });
+    // no tab is opened here; whether one opens after a restart is the next test's subject
+    await ensureDashboard({ port, cli, open: false });
     await stopDashboard(port);
     await expect.poll(async () => (await ping(port)) === undefined, { timeout: 5000 }).toBe(true);
-    await ensureDashboard({ port, cli, open: () => {} });
+    await ensureDashboard({ port, cli, open: false });
     expect((await ping(port))?.version).toBeDefined();
   }, 30_000);
 
@@ -454,7 +455,7 @@ describe("Claude's own limit on the dashboard", () => {
     status = await (await fetch(`http://127.0.0.1:${port}/api/status`)).json();
     expect(status.lead).toMatchObject({ windows: [{ name: '5 hours', used_percent: 72, resets_at: resets }], stale: false });
     const live = listen(port);
-    await new Promise((r) => setTimeout(r, 600));
+    await expect.poll(() => live.snapshots.length, { timeout: 3000 }).toBeGreaterThan(0);
     expect(live.snapshots[0].lead.windows[0].used_percent).toBe(72);
   }, 20_000);
 

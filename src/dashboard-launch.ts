@@ -220,8 +220,8 @@ export async function ensureDashboard(opts: EnsureOptions = {}): Promise<{ url: 
     if (!running) throw new Error(`the dashboard did not start; port ${port} may be used by another program, such as an older dashboard still running in a terminal (choose another with --port)`);
     started = true;
     // Pages that were open before a restart come back on their own within about two seconds; give them
-    // the time, or a tab would open beside them.
-    for (let i = 0; i < RECONNECT_WAIT_MS / 250 && running.viewers === 0; i++) {
+    // the time, or a tab would open beside them. With no tab to open there is nothing to wait for.
+    for (let i = 0; opts.open !== false && i < RECONNECT_WAIT_MS / 250 && running.viewers === 0; i++) {
       await new Promise((r) => setTimeout(r, 250));
       running = (await ping(port)) ?? running;
     }

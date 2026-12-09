@@ -74,3 +74,32 @@ describe('the repository hooks', () => {
     discardWorktree(job.root, job.path, job.branch);
   }, 60_000);
 });
+
+describe("git's automatic maintenance", () => {
+  it('is not started by the commit and the rebase omnitrix makes for a job', () => {
+    // each one is another git process, about 0.2 s on Windows, for every code job
+    const { dir } = repoWithHook();
+    const job = createWorktree(dir, 'jmaint1');
+    const trace = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-trace-')), 'trace.txt');
+    const saved = process.env.GIT_TRACE;
+    process.env.GIT_TRACE = trace;
+    try {
+      fs.writeFileSync(path.join(job.path, 'hello.txt'), 'hi');
+      expect(finishWorktree(job.path, 'job', job.gitDir).changed).toBe(true);
+      fs.writeFileSync(path.join(dir, 'NEW.md'), 'v2');
+      spawnSync('git', ['add', 'NEW.md'], { cwd: dir });
+      spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'v2'], { cwd: dir });
+      expect(rebaseBranch(dir, 'jmaint1', job.branch, job.path).status).toBe('rebased');
+    } finally {
+      if (saved === undefined) delete process.env.GIT_TRACE;
+      else process.env.GIT_TRACE = saved;
+    }
+    const lines = fs.readFileSync(trace, 'utf8').split('\n');
+    // the trace really covers the commits: the test repository's own commit above starts maintenance
+    expect(lines.some((l) => /run_command: git maintenance run --auto/.test(l))).toBe(true);
+    const ours = lines.filter((l) => /built-in: git .*(commit|rebase)/.test(l));
+    expect(ours.length).toBeGreaterThanOrEqual(2);
+    expect(lines.filter((l) => /run_command: git (maintenance run|gc) --auto/.test(l))).toHaveLength(1);
+    discardWorktree(job.root, job.path, job.branch);
+  }, 60_000);
+});

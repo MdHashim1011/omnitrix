@@ -14,7 +14,6 @@ import { discoverModels, runDriver, upgradeCodexModels } from './drivers/index.j
 import { ADVISOR_NAME, CLI_TOOLS, launch, loginCli, providerTool, resolveCommand } from './drivers/cli.js';
 import { Engine } from './engine.js';
 import { verifySummary } from './verify.js';
-import { describeAccount } from './mcp.js';
 import { checkLabel, cleanName } from './label.js';
 import { FREE_ENDING, capped, freeIds, mergeModels, modelsFor, skipped, wanted } from './refresh.js';
 import { basisOf, isChatModel, makeModel, statsKey } from './models.js';
@@ -332,6 +331,8 @@ program
     if (!pool.length) return console.log(NO_ACCOUNTS);
     const ready = pool.filter((a) => a.state === 'ready' || a.state === 'busy').length;
     console.log(`${ready}/${pool.length} accounts available   (data: ${homeDir()})\n`);
+    // the MCP server's module loads its SDK; only this listing needs it
+    const { describeAccount } = await import('./mcp.js');
     for (const a of pool) console.log(describeAccount(a));
   });
 
