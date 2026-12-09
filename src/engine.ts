@@ -15,7 +15,7 @@ import { route, splitUse, subscriptionClaude, routeDef, routeList, effectivePriv
 import { freeSeat, seatsTaken, takeSeat } from './seats.js';
 import { loadStats, recordVerdict } from './stats.js';
 import { recordAccepted } from './setup-time.js';
-import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, networkPath, loadHealth, processAlive, readJson, redact, saveHealth, withLock, writeJson } from './store.js';
+import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, networkPath, loadHealth, processAlive, readJson, redact, saveHealth, updateHealth, withLock, writeJson } from './store.js';
 import { DriverError, type Account, type AccountHealth, type Config, type Effort, type Job, type JobCheck, type JobVerify, type TaskSpec, type TaskType, type UsageRecord } from './types.js';
 import { statsKey } from './models.js';
 import { compactLedger, headroom, LedgerTail, recordUsage, summarize, typicalLatency, type UsageSummary } from './usage.js';
@@ -1297,6 +1297,15 @@ export class Engine {
     this.notify();
   }
 
+  private changeHealth(accountId: string, change: (current: AccountHealth | undefined) => AccountHealth | undefined): void {
+    try {
+      const written = updateHealth(accountId, change);
+      if (written) this.health[accountId] = written;
+    } catch (err) {
+      process.stderr.write(`omnitrix: could not save account health: ${err instanceof Error ? err.message : err}\n`);
+    }
+  }
+
   private setHealth(accountId: string, h: AccountHealth): void {
     const stamped = { ...h, at: Date.now() };
     this.health[accountId] = stamped;
@@ -1611,11 +1620,13 @@ export class Engine {
       const measured = result.rate ? { ...result.rate, at: Date.now(), source: 'response headers' } : this.health[account.id]?.measured;
       // a pause set by another request after this one started is newer news than this success
       // another process may have paused the account meanwhile; its file is the latest word
+      // decided under the lock of the health file, so a pause written between the look and the write survives
       const mine = this.health[account.id];
-      const theirs = loadHealth()[account.id];
-      const prev = (theirs?.at ?? 0) > (mine?.at ?? 0) ? theirs : mine;
-      const newerPause = prev && prev.state !== 'ready' && (prev.at ?? 0) > t0 && (prev.until ?? Infinity) > Date.now();
-      if (!newerPause) this.setHealth(account.id, { state: 'ready', measured });
+      this.changeHealth(account.id, (theirs) => {
+        const prev = (theirs?.at ?? 0) > (mine?.at ?? 0) ? theirs : mine;
+        const newerPause = prev && prev.state !== 'ready' && (prev.at ?? 0) > t0 && (prev.until ?? Infinity) > Date.now();
+        return newerPause ? undefined : { state: 'ready', measured, at: Date.now() };
+      });
 
       // An agent CLI holds its account's key in its environment, and a task or a repository file can ask it to
       // print it; the answer is saved and shown to Claude, so keys are hidden here, where every driver's answer passes.

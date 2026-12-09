@@ -448,14 +448,29 @@ export function loadHealth(): Record<string, AccountHealth> {
 
 /** Stamps each entry with the time it was written, so readers can tell which process saw the account last. */
 export function saveHealth(update: Record<string, AccountHealth>): void {
-  withLock(files.health(), () => {
-    const now = Date.now();
+  withLock(files.health(), () => writeHealth(loadHealth(), update));
+}
+
+/**
+ * Decides an account's new health from the entry on disk, under the lock, so that no other process can write in
+ * between; `change` returns undefined to leave the entry as it is. Returns what was written.
+ */
+export function updateHealth(id: string, change: (current: AccountHealth | undefined) => AccountHealth | undefined): AccountHealth | undefined {
+  return withLock(files.health(), () => {
     const merged = loadHealth();
-    for (const [id, h] of Object.entries(update)) merged[id] = { ...h, at: h.at ?? now };
-    // model pauses (keys "account/model") that have run out carry no information, so they are dropped
-    for (const [id, h] of Object.entries(merged)) if (id.includes('/') && h.state === 'cooling' && (h.until ?? 0) <= now) delete merged[id];
-    writeJson(files.health(), merged);
+    const next = change(merged[id]);
+    if (!next) return undefined;
+    return writeHealth(merged, { [id]: next })[id];
   });
+}
+
+function writeHealth(merged: Record<string, AccountHealth>, update: Record<string, AccountHealth>): Record<string, AccountHealth> {
+  const now = Date.now();
+  for (const [id, h] of Object.entries(update)) merged[id] = { ...h, at: h.at ?? now };
+  // model pauses (keys "account/model") that have run out carry no information, so they are dropped
+  for (const [id, h] of Object.entries(merged)) if (id.includes('/') && h.state === 'cooling' && (h.until ?? 0) <= now) delete merged[id];
+  writeJson(files.health(), merged);
+  return merged;
 }
 
 export function slug(text: string): string {
