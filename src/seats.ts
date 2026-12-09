@@ -79,7 +79,6 @@ function seatHeld(name: string): boolean {
   return job.pid === pid && ownerAlive(job.owner, job.pid) && (job.status === 'queued' || job.status === 'running');
 }
 
-/** Returns the seat to pass to freeSeat, or undefined when the account is full (or the lock is busy). */
 /**
  * The account's seat folder. An ordinary id is its own name; any other id, or one too long for a folder name,
  * gets a hash, because slug() cuts ids at 40 characters and folds other characters, so two accounts would share.
@@ -89,7 +88,12 @@ function seatFolder(accountId: string): string {
   return `${slug(accountId)}-${crypto.createHash('sha256').update(accountId).digest('hex').slice(0, 12)}`;
 }
 
-export function takeSeat(accountId: string, limit: number, jobId: string): string | undefined {
+/**
+ * Returns the seat to pass to freeSeat, or undefined when the account is full (or the lock is busy).
+ * `room`, when given, is asked under the lock whether the account can take one more request with `held` seats
+ * taken now: a request limit counts running requests, and the count that routing saw may be out of date.
+ */
+export function takeSeat(accountId: string, limit: number, jobId: string, room?: (held: number) => boolean): string | undefined {
   const dir = path.join(files.seats(), seatFolder(accountId));
   try {
     fs.mkdirSync(dir, { recursive: true });
@@ -105,6 +109,7 @@ export function takeSeat(accountId: string, limit: number, jobId: string): strin
         else remove(path.join(dir, name));
       }
       if (taken >= limit) return undefined;
+      if (room && !room(taken)) return undefined;
       const seat = path.join(dir, `${process.pid}-${jobId}`);
       fs.writeFileSync(seat, '');
       return seat;

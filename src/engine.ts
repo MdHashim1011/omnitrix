@@ -493,9 +493,17 @@ export class Engine {
   }
 
 /** One account's usage, with its requests still running when it has a limit of requests to count them against. */
+  /**
+   * For an account with a request limit: whether one more request fits with the seats held now, asked when the
+   * seat is taken. Routing counted the seats earlier, and another process may have taken one since.
+   */
+  private requestRoom(a: Account): ((held: number) => boolean) | undefined {
+    if (!limitsRequests(a)) return undefined;
+    return (held) => summarize(a, this.records().get(a.id) ?? [], this.health[a.id], Date.now(), loadQuotas()[a.id], held).windows.every((w) => w.remaining > 0);
+  }
+
   private usageOf(a: Account, records: Map<string, UsageRecord[]>, quotas = loadQuotas()): UsageSummary {
-    const l = a.limits;
-    const running = l.requestsPerMinute || l.requestsPer5h || l.requestsPerDay || l.requestsPerWeek ? seatsTaken(a.id) : 0;
+    const running = limitsRequests(a) ? seatsTaken(a.id) : 0;
     return summarize(a, records.get(a.id) ?? [], this.health[a.id], Date.now(), quotas[a.id], running);
   }
 
@@ -1398,7 +1406,7 @@ export class Engine {
         if (fullNow(acc.id)) return false;
         const better = strict ? stronger(c) : undefined;
         if (better) { waitFor ??= better; return false; }
-        seat = takeSeat(acc.id, acc.concurrency, job.id);
+        seat = takeSeat(acc.id, acc.concurrency, job.id, this.requestRoom(acc));
         if (seat === undefined) full.add(acc.id);
         return seat !== undefined;
       });
@@ -1920,6 +1928,12 @@ function claimFile(file: string): boolean {
 function releaseClaim(file: string): void {
   const held = readJson<{ owner?: string } | null>(file, null);
   if (held?.owner === OWNER) fs.rmSync(file, { force: true });
+}
+
+/** A request limit counts the requests still running, so only then are the seats counted for it. */
+function limitsRequests(a: Account): boolean {
+  const l = a.limits;
+  return !!(l.requestsPerMinute || l.requestsPer5h || l.requestsPerDay || l.requestsPerWeek);
 }
 
 function ended(job: Job): boolean {
