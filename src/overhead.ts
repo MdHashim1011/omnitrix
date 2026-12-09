@@ -28,12 +28,15 @@ export interface Overhead {
   all: ClaudeTotals;
   /** reminders to delegate that the hook gave Claude in the period, when the caller counted them */
   nudges?: number;
-  /** the hook's reminders found in the session files, and those after which Claude called omnitrix within FOLLOW_STEPS steps */
-  reminders?: { seen: number; followed: number };
+  /** the hook's reminders found in the session files, those after which Claude called omnitrix within FOLLOW_STEPS
+   * steps, and those after which it edited a file within as many: there the reading was for the edit */
+  reminders?: { seen: number; followed: number; edited: number };
 }
 
 /** How many of Claude's next steps after a reminder still count as following it. */
 export const FOLLOW_STEPS = 5;
+/** Claude Code's tools that change a file. */
+const EDITING = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 /** Every reminder the hook writes starts with this, so other hooks' context is never counted as one. */
 const REMINDER = 'omnitrix: ';
 
@@ -120,6 +123,7 @@ export async function measureOverhead(dir: string, since: number): Promise<Overh
   // reminders by the id of their line, which a forked session copies unchanged, so each is counted once
   const reminders = new Set<string>();
   const followed = new Set<string>();
+  const edited = new Set<string>();
   for (const file of out.found ? sessionFiles(dir, since, 0, []) : []) {
     out.files++;
     // the reminders of this file still waiting for Claude's next steps, and the replies seen since each
@@ -160,8 +164,10 @@ export async function measureOverhead(dir: string, since: number): Promise<Overh
             if (typeof j.sessionId === 'string') allSessions.add(j.sessionId);
           }
           let ours = false;
+          let edits = false;
           for (const c of content) {
             if (c?.type === 'tool_use' && typeof j.message.id === 'string') (isReading(c.name, c.input) ? read : other).add(j.message.id);
+            if (c?.type === 'tool_use' && EDITING.has(c.name)) edits = true;
             const m = c?.type === 'tool_use' && typeof c.name === 'string' && typeof c.id === 'string' ? TOOL.exec(c.name) : null;
             if (!m) continue;
             ours = true;
@@ -177,6 +183,7 @@ export async function measureOverhead(dir: string, since: number): Promise<Overh
                 if (w.steps.size >= FOLLOW_STEPS) return false;
                 w.steps.add(id);
               }
+              if (edits) edited.add(w.id);
               if (!ours) return true;
               followed.add(w.id);
               return false;
@@ -214,7 +221,7 @@ export async function measureOverhead(dir: string, since: number): Promise<Overh
     }
   }
   for (const n of results.values()) out.resultChars += n;
-  if (reminders.size) out.reminders = { seen: reminders.size, followed: followed.size };
+  if (reminders.size) out.reminders = { seen: reminders.size, followed: followed.size, edited: edited.size };
   return out;
 }
 
@@ -279,7 +286,7 @@ function allWork(o: Overhead, days: number): string[] {
     `${a.readingRequests.toLocaleString('en-US')} request${a.readingRequests === 1 ? '' : 's'} (${percent(a.readingRequests, a.requests)}) only read files or searched the project, and they read ${formatTokens(a.readingInputTokens)} tokens of conversation (${percent(a.readingInputTokens, a.inputTokens)} of all). A run of such steps is the kind of work omnitrix can take in one dispatch.`,
     ...(o.nudges ? [`The omnitrix hook reminded Claude ${plural(o.nudges, 'time')} to hand such reading over.`] : []),
     ...(o.reminders
-      ? [`Claude called omnitrix within ${FOLLOW_STEPS} steps after ${o.reminders.followed} of the ${plural(o.reminders.seen, 'reminder')} found in the session files (${percent(o.reminders.followed, o.reminders.seen)}).`]
+      ? [`Claude called omnitrix within ${FOLLOW_STEPS} steps after ${o.reminders.followed} of the ${plural(o.reminders.seen, 'reminder')} found in the session files (${percent(o.reminders.followed, o.reminders.seen)}), and edited a file within ${FOLLOW_STEPS} steps after ${o.reminders.edited} of them (${percent(o.reminders.edited, o.reminders.seen)}).`]
       : []),
   ];
 }

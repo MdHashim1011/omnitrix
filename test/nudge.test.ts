@@ -154,6 +154,38 @@ it('counts a tool call once when two installed copies of the hook both see it', 
   expect(step({ ...READ, tool_use_id: `toolu_${STEPS}` })?.hookSpecificOutput.additionalContext).toContain('6 reading steps');
 });
 
+it('names the last three files of the run, ready to pass as "files", and says to carry on when editing them', () => {
+  const read = (input: object) => step({ ...READ, ...input });
+  expect(read({ tool_input: { file_path: '/r/a.ts' } })).toBeUndefined();
+  expect(read({ tool_input: { file_path: '/r/b.ts' } })).toBeUndefined();
+  // a search names the folder it searched; a file read again counts once, at its latest read
+  expect(read({ tool_name: 'Grep', tool_input: { pattern: 'x', path: '/r/src' } })).toBeUndefined();
+  expect(read({ tool_input: { file_path: '/r/b.ts' } })).toBeUndefined();
+  expect(read({ tool_input: { file_path: '/r/c.ts' } })).toBeUndefined();
+  // a search with no folder names nothing; of four files, the newest three are named
+  const text = read({ tool_name: 'Glob', tool_input: { pattern: '*.ts' } })?.hookSpecificOutput.additionalContext;
+  expect(text).toContain('6 reading steps');
+  expect(text).toContain('"files": ["/r/src","/r/b.ts","/r/c.ts"]');
+  expect(text).toMatch(/If you are reading these to edit them, carry on\./);
+  expect(text).not.toContain('*.ts');
+});
+
+it('names no file that could break the state file or the reminder', () => {
+  // a path with line breaks would add fake steps to the run if it were written as it is
+  const forged = `/r/x\n${Array.from({ length: STEPS }, (_, i) => `fake-${i}\t/r/fake`).join('\n')}`;
+  expect(step({ ...READ, tool_input: { file_path: forged } })).toBeUndefined();
+  expect(step({ ...READ, tool_input: { file_path: `/r/${'a'.repeat(300)}` } })).toBeUndefined();
+  expect(step({ ...READ, tool_input: { file_path: '/r/tab\there' } })).toBeUndefined();
+  expect(step({ ...READ, tool_input: { file_path: 42 } })).toBeUndefined();
+  // a right-to-left mark would show this name as ending in .txt
+  expect(step({ ...READ, tool_input: { file_path: '/r/bidi‮txt.ts' } })).toBeUndefined();
+  const text = step()?.hookSpecificOutput.additionalContext;
+  expect(text).toContain('6 reading steps');
+  expect(text).not.toMatch(/fake|aaaa|tab|42|bidi/);
+  // with no file to name, it still says what to do
+  expect(text).toContain('dispatch the rest as one long_context task with the paths in "files"');
+});
+
 it('ends a run at any step that does not read, such as a web search', () => {
   quietSteps(STEPS - 1);
   expect(step({ ...READ, tool_name: 'WebSearch' })).toBeUndefined();

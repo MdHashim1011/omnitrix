@@ -97,6 +97,22 @@ export function isReading(tool, input) {
   return (tool === 'Bash' || tool === 'PowerShell') && readsOnly(input?.command);
 }
 
+/** How many files a reminder names, so it stays short. */
+export const NAMED = 3;
+
+/**
+ * The file or folder one reading step looked at, when the tool says so plainly, else ''. A shell command is not
+ * parsed for paths. A path with a control character or of unusual length is left out: it is written to a state
+ * file one line per step, and a line break in it could add steps that never happened. Invisible format
+ * characters (zero-width and direction marks) are left out too, so a named path reads as what it is.
+ * @param {string} tool
+ * @param {any} input the tool's input
+ */
+export function target(tool, input) {
+  const p = tool === 'Read' ? input?.file_path : tool === 'Grep' || tool === 'Glob' ? input?.path : undefined;
+  return typeof p === 'string' && p.length <= 200 && !/[\u0000-\u001f\u007f]/.test(p) && !/[​-‏‪-‮⁦-⁩﻿]/.test(p) ? p : '';
+}
+
 /** Lines of text, where a final newline ends the last line rather than starting another. @param {unknown} s */
 const lines = (s) => (typeof s === 'string' && s ? s.split('\n').length - (s.endsWith('\n') ? 1 : 0) : 0);
 
@@ -123,8 +139,9 @@ const thousands = (n) => `${Math.round(n / 1000)}k`;
 
 /**
  * What to tell Claude after one tool call, or nothing. `steps` is the number of reading steps in a row, this one
- * included; `context` is how many tokens the conversation had at Claude's last step, when known.
- * @param {{ tool: string, lines: number, steps: number, context?: number }} c
+ * included; `context` is how many tokens the conversation had at Claude's last step, when known; `files` are the
+ * newest files the run looked at.
+ * @param {{ tool: string, lines: number, steps: number, context?: number, files?: string[] }} c
  * @returns {{ kind: 'file' | 'output' | 'steps', text: string } | undefined}
  */
 export function advice(c) {
@@ -142,9 +159,13 @@ export function advice(c) {
   }
   if (c.steps >= STEPS && !(c.context !== undefined && c.context < SMALL_CONTEXT)) {
     const size = c.context ? ` (about ${thousands(c.context)} tokens now)` : '';
+    // In the first week of reminders, half of these runs were followed at once by an edit of a file just read,
+    // which needs the reading in Claude's own context. Saying so keeps the reminder right in that case, and naming
+    // the files makes the other case one step: the dispatch is ready to write.
+    const files = c.files?.length ? `with "files": ${JSON.stringify(c.files.slice(-NAMED))}` : 'with the paths in "files"';
     return {
       kind: 'steps',
-      text: `omnitrix: you have taken ${c.steps} reading steps in a row, and each step reads the whole conversation again${size}. When the reading is to understand or summarize rather than to edit, send the rest to omnitrix as one task with the paths in "files".`,
+      text: `omnitrix: you have taken ${c.steps} reading steps in a row, and each step reads the whole conversation again${size}. If you are reading these to edit them, carry on. If not, dispatch the rest as one long_context task ${files} and an acceptance line saying what you need back.`,
     };
   }
   return undefined;
@@ -226,11 +247,26 @@ export function handle(input, o = {}) {
   if (!hasAccounts()) return undefined;
   fs.mkdirSync(dir, { recursive: true });
   let steps = 0;
+  /** @type {string[]} */
+  let files = [];
   if (reading) {
     // appends of one short line do not interleave, so parallel steps all count without a lock
     const id = typeof input.tool_use_id === 'string' && input.tool_use_id ? input.tool_use_id.replace(/\s/g, '') : crypto.randomUUID();
-    fs.appendFileSync(stepsFile, `${id}\n`);
-    steps = new Set(fs.readFileSync(stepsFile, 'utf8').split('\n').filter(Boolean)).size;
+    fs.appendFileSync(stepsFile, `${id}\t${target(tool, input.tool_input)}\n`);
+    const ids = new Set();
+    const named = new Map();
+    for (const line of fs.readFileSync(stepsFile, 'utf8').split('\n')) {
+      const [stepId, file] = line.split('\t');
+      if (!stepId) continue;
+      ids.add(stepId);
+      // a file read again moves to the end, so the newest files are named
+      if (file) {
+        named.delete(file);
+        named.set(file, true);
+      }
+    }
+    steps = ids.size;
+    files = [...named.keys()];
   }
   const lineCount = resultLines(tool, input.tool_response);
   const now = o.now ?? Date.now();
@@ -238,7 +274,7 @@ export function handle(input, o = {}) {
   if (fs.existsSync(windowFile)) return undefined;
   // reading the session file costs a little, so only when a run is long enough to matter
   const context = steps >= STEPS && lineCount <= LONG_FILE ? contextSize(input.transcript_path) : undefined;
-  const say = advice({ tool, lines: lineCount, steps, context });
+  const say = advice({ tool, lines: lineCount, steps, context, files });
   if (!say) return undefined;
   // one line per session in each fixed 10-minute window: only the call that creates the window's file speaks
   try {
