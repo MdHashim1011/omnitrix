@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { account, chatReply, mockProvider, tempHome, writeConfig } from './helpers.js';
 import { files, writeJson } from '../src/store.js';
 import { Engine } from '../src/engine.js';
-import { appTime, buildServer, INSTRUCTIONS, INSTRUCTIONS_LIMIT, outputPage } from '../src/mcp.js';
+import { appTime, buildServer, INSTRUCTIONS, INSTRUCTIONS_LIMIT, readPage } from '../src/mcp.js';
 
 const cli = path.resolve(__dirname, '..', 'dist', 'cli.js');
 
@@ -279,15 +279,14 @@ describe('MCP second-model check', () => {
 describe('pages of a job output', () => {
   it('never splits a character outside the basic plane between two pages', () => {
     const out = 'ab\u{1F600}cd';
-    const first = outputPage(out, 0, 3);
-    expect(first).toBe('ab\n\n[4 more chars; next offset 2]');
-    expect(outputPage(out, 2, 3)).toBe('\u{1F600}c\n\n[1 more chars; next offset 5]');
+    const page = (o: string, offset: number, length: number) => readPage('j', o, offset, length).content.map((c) => c.text);
+    expect(page(out, 0, 3)).toEqual([expect.stringContaining('characters 0 to 2 of 6. Call read_output with offset 2 for the rest.'), 'ab']);
+    expect(page(out, 2, 3)).toEqual([expect.stringContaining('characters 2 to 5 of 6. Call read_output with offset 5'), '\u{1F600}c']);
     // an offset Claude chose that falls inside the character moves back to its start
-    expect(outputPage(out, 3, 100)).toBe('\u{1F600}cd');
-    expect(outputPage(out, 0, 100)).toBe(out);
-    expect(outputPage(out, 50, 10)).toBe('');
+    expect(page(out, 3, 100)).toEqual([expect.stringContaining('characters 2 to 6 of 6. This is the end'), '\u{1F600}cd']);
+    expect(page(out, 0, 100)[1]).toBe(out);
     // output that ends in half a character still reaches its end, so paging cannot go on forever
-    expect(outputPage('ab\uD800', 0, 100)).toBe('ab\uD800');
+    expect(page('ab\uD800', 0, 100)).toEqual([expect.stringContaining('characters 0 to 3 of 3. This is the end'), 'ab\uD800']);
   });
 });
 
