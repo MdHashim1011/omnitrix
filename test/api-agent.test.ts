@@ -149,7 +149,8 @@ describe('code tasks on an API account', () => {
     expect(config.share).toBe('disabled');
     expect(config.autoupdate).toBe(false);
     // a home folder of its own, so the user's own OpenCode setup (MCP servers, keys) is not loaded
-    expect(real(seen.home).startsWith(real(home))).toBe(true);
+    // (the home itself is removed with the job, so its parent folder is the one that can be resolved)
+    expect(real(path.dirname(seen.home)).startsWith(real(home))).toBe(true);
     // the agent reads the files itself, so they are listed rather than pasted in
     expect(seen.stdin).toContain('## Files to look at');
   }, 40_000);

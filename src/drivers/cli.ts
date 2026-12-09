@@ -573,13 +573,43 @@ export async function runApiAgent(req: DriverRequest): Promise<DriverResult> {
     share: 'disabled',
     autoupdate: false,
   };
-  const home = path.join(files.profiles(), '.api-agent');
-  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  // OpenCode keeps each session, prompt and answer included, in its data folder. One home shared by every job
+  // let a later job, perhaps on a provider with weaker data terms, read an earlier one's private prompt, so each
+  // job gets its own, removed when it ends. The cache holds only the provider packages OpenCode downloads.
+  const jobs = path.join(files.profiles(), '.api-agent-jobs');
+  fs.rmSync(path.join(files.profiles(), '.api-agent'), { recursive: true, force: true });
+  sweepAgentHomes(jobs);
+  fs.mkdirSync(jobs, { recursive: true, mode: 0o700 });
+  const home = fs.mkdtempSync(path.join(jobs, 'job-'));
   const tool = CLI_TOOLS.opencode!;
-  return runCli({ ...req, model: id }, true, {
-    tool,
-    env: { ...profileEnv(tool, home), OPENCODE_CONFIG_CONTENT: JSON.stringify(config), OMNITRIX_WORKER_KEY: key ?? 'none' },
-  });
+  try {
+    return await runCli({ ...req, model: id }, true, {
+      tool,
+      env: { ...profileEnv(tool, home), XDG_CACHE_HOME: path.join(files.profiles(), '.api-agent-cache'), OPENCODE_CONFIG_CONTENT: JSON.stringify(config), OMNITRIX_WORKER_KEY: key ?? 'none' },
+    });
+  } finally {
+    // a file still open on Windows is removed by a later sweep
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+  }
+}
+
+/** Removes job homes left behind by a crash or a file that was still open; a home this old has no job running. */
+function sweepAgentHomes(jobs: string): void {
+  let names: string[];
+  try {
+    names = fs.readdirSync(jobs);
+  } catch {
+    return;
+  }
+  const cutoff = Date.now() - 24 * 3600_000;
+  for (const n of names) {
+    const dir = path.join(jobs, n);
+    try {
+      if (fs.lstatSync(dir).mtimeMs < cutoff) fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // gone already, or still in use
+    }
+  }
 }
 
 // Codex features whose tools a worker never needs: browsers, computer use, apps and plugins, image
