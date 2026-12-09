@@ -426,7 +426,7 @@ function trusted(r: unknown, owner: string, now: number): r is UsageRecord {
 
 /**
  * Every well-formed record in the shared folder since `from`. Colleagues can write there, so links,
- * folders, oversized files and records that do not belong to their file are skipped.
+ * folders and records that do not belong to their file are skipped, and of an oversized file only the end is read.
  */
 export function readShared(auditDir: string, from = 0): UsageRecord[] {
   const out: UsageRecord[] = [];
