@@ -2,7 +2,7 @@
 // can do); whatever is left gets a score, and the highest score gets the task.
 import { basisOf, statsKey } from './models.js';
 import { acceptanceFactor } from './stats.js';
-import { headroom, roughSpan, type UsageSummary } from './usage.js';
+import { headroom, opensAt, roughSpan, type UsageSummary } from './usage.js';
 import type { Account, AccountHealth, Config, ModelInfo, Privacy, RouteDef, Settings, Skills, TaskSpec, TaskType } from './types.js';
 
 /** How much each skill matters for each kind of task. Each row adds up to 1. */
@@ -225,8 +225,11 @@ export function route(task: TaskSpec, ctx: RouteContext, fastest?: number): { ca
     if (privacy === 'private' && settings.protectPrivate && account.trainsOnData) { reject('private task: this provider may train on prompts'); continue; }
 
     const usage = ctx.usage[account.id];
-    const room = usage ? headroom(usage) : 0.8;
-    if (room <= 0) { reject('no quota left in the current window'); continue; }
+    // A full window names the time it has room again, so a job waits for it rather than fail when no other account
+    // can take it. Asked about a later time (see lastingReasons), the window has opened by then.
+    const opens = usage ? opensAt(usage) : undefined;
+    const room = opens !== undefined && opens <= now ? 0.01 : usage ? headroom(usage) : 0.8;
+    if (room <= 0) { reject('no quota left in the current window', undefined, opens); continue; }
 
     const models = forcedModel ? account.models.filter((m) => m.id === forcedModel) : account.models;
     if (models.length === 0) { reject(forcedModel ? `model ${forcedModel} not on this account` : 'no models configured'); continue; }

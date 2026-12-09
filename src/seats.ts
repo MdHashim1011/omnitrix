@@ -114,6 +114,15 @@ export function takeSeat(accountId: string, limit: number, jobId: string): strin
   }
 }
 
+/** How many seats on the account are held now, by any omnitrix process: its requests still running. */
+export function seatsTaken(accountId: string): number {
+  try {
+    return fs.readdirSync(path.join(files.seats(), seatFolder(accountId))).filter((n) => n !== '.lock' && seatHeld(n)).length;
+  } catch {
+    return 0;
+  }
+}
+
 export function freeSeat(seat: string | undefined): void {
   if (seat) remove(seat);
 }

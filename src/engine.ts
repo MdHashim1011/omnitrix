@@ -12,7 +12,7 @@ import { reachable } from './init.js';
 import { budgetBlocks, budgetFor, estimateCost, loadTeam, periodStart, personSpend, readShared, shareRecord, type Reserved, type TeamSummary } from './team.js';
 import { loadQuotas, refreshQuotas } from './quota.js';
 import { route, splitUse, subscriptionClaude, routeDef, routeList, effectivePrivacy, fit, contextLimitKey, minuteLimitKey, modelHealthKey, answerRoom, answerTokens, type Candidate, type Rejected, type RouteContext } from './router.js';
-import { freeSeat, takeSeat } from './seats.js';
+import { freeSeat, seatsTaken, takeSeat } from './seats.js';
 import { loadStats, recordVerdict } from './stats.js';
 import { recordAccepted } from './setup-time.js';
 import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, loadHealth, processAlive, readJson, redact, saveHealth, withLock, writeJson } from './store.js';
@@ -492,6 +492,13 @@ export class Engine {
     return this.apiAgentFound;
   }
 
+/** One account's usage, with its requests still running when it has a limit of requests to count them against. */
+  private usageOf(a: Account, records: Map<string, UsageRecord[]>, quotas = loadQuotas()): UsageSummary {
+    const l = a.limits;
+    const running = l.requestsPerMinute || l.requestsPer5h || l.requestsPerDay || l.requestsPerWeek ? seatsTaken(a.id) : 0;
+    return summarize(a, records.get(a.id) ?? [], this.health[a.id], Date.now(), quotas[a.id], running);
+  }
+
   private routeContext(cfg: Config): RouteContext {
     const records = this.records();
     // another process (a CLI "set" or "test", a second server) may have seen the account more recently
@@ -500,7 +507,7 @@ export class Engine {
     }
     const quotas = loadQuotas();
     const usage: Record<string, UsageSummary> = {};
-    for (const a of cfg.accounts) usage[a.id] = summarize(a, records.get(a.id) ?? [], this.health[a.id], Date.now(), quotas[a.id]);
+    for (const a of cfg.accounts) usage[a.id] = this.usageOf(a, records, quotas);
     return {
       config: cfg, health: this.health, usage, running: this.running, stats: loadStats(), blocked: this.teamBlocks(cfg, records),
       latency: typicalLatency([...records.values()].flat()),
@@ -1382,6 +1389,9 @@ export class Engine {
       });
       if (free) {
         void this.start(job, free, cfg, seat);
+        // later jobs in this pass see the request it just started
+        const acc = findAccount(cfg, free.accountId);
+        if (acc) ctx!.usage[acc.id] = this.usageOf(acc, this.records());
         // the job just started holds a reservation, so later jobs in this pass see the budget it may use
         if (findAccount(cfg, free.accountId)?.team) ctx!.blocked = this.teamBlocks(cfg, this.records());
         continue;
