@@ -33,18 +33,25 @@ export function readLedger(sinceMs = 0): UsageRecord[] {
   // which only errs towards caution.
   let raw = '';
   const live = files.ledger();
-  try {
-    const base = path.basename(live);
-    const parts = fs.readdirSync(path.dirname(live)).filter((n) => n === base || n.startsWith(`${base}.compacting.`));
-    for (const n of parts) {
-      try {
-        raw += fs.readFileSync(path.join(path.dirname(live), n), 'utf8') + '\n';
-      } catch {
-        // renamed or deleted between the listing and the read
+  // A part renamed or deleted between the listing and its read means a compaction started or ended meanwhile; its
+  // lines are then in another file, so the whole listing is read again.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    raw = '';
+    let moved = false;
+    try {
+      const base = path.basename(live);
+      const parts = fs.readdirSync(path.dirname(live)).filter((n) => n === base || n.startsWith(`${base}.compacting.`));
+      for (const n of parts) {
+        try {
+          raw += fs.readFileSync(path.join(path.dirname(live), n), 'utf8') + '\n';
+        } catch {
+          moved = true;
+        }
       }
+    } catch {
+      return [];
     }
-  } catch {
-    return [];
+    if (!moved) break;
   }
   const out: UsageRecord[] = [];
   for (const line of raw.split('\n')) {
@@ -73,54 +80,38 @@ export class LedgerTail {
 
   read(sinceMs: number): UsageRecord[] {
     const live = files.ledger();
+    // a compaction always leaves a new file behind it, so the next read here starts that file from its beginning
+    const everything = () => readLedger(sinceMs);
+    // The file is opened first and everything below reads that open file, so a compaction that renames the ledger
+    // meanwhile cannot make the size, the identity and the bytes come from different files. A ledger that is not
+    // there may have just been renamed aside, so the full read, which counts the .compacting file, answers.
+    let fd: number;
     try {
-      const base = path.basename(live);
-      if (fs.readdirSync(path.dirname(live)).some((n) => n.startsWith(`${base}.compacting.`))) {
-        this.offset = 0;
-        this.records = [];
-        return readLedger(sinceMs);
-      }
+      fd = fs.openSync(live, 'r');
     } catch {
-      return [];
+      return everything();
     }
-    let size = 0;
-    let fileId = '';
     try {
-      const st = fs.statSync(live, { bigint: true });
-      size = Number(st.size);
+      // looked for after the open: a compaction that started before it holds lines that the open file lacks
+      try {
+        const base = path.basename(live);
+        if (fs.readdirSync(path.dirname(live)).some((n) => n.startsWith(`${base}.compacting.`))) return everything();
+      } catch {
+        return [];
+      }
+      const st = fs.fstatSync(fd, { bigint: true });
+      const size = Number(st.size);
       // Linux hands a new file the inode number of the one just deleted, so the first bytes count too:
       // a rebuild always starts differently, because it drops the oldest records
-      fileId = `${st.dev}:${st.ino}:${firstBytes(live)}`;
-    } catch {
-      // no ledger yet
-    }
-    if (size < this.offset || fileId !== this.fileId) {
-      this.fileId = fileId;
-      this.offset = 0;
-      this.records = [];
-    }
-    if (size > this.offset) {
-      const buf = Buffer.alloc(size - this.offset);
-      const fd = fs.openSync(live, 'r');
-      try {
-        fs.readSync(fd, buf, 0, buf.length, this.offset);
-      } finally {
-        fs.closeSync(fd);
+      const fileId = `${st.dev}:${st.ino}:${firstBytes(fd)}`;
+      if (size < this.offset || fileId !== this.fileId) {
+        this.fileId = fileId;
+        this.offset = 0;
+        this.records = [];
       }
-      // stop at the last complete line; a line still being written is picked up next time
-      const end = buf.lastIndexOf(10);
-      if (end >= 0) {
-        for (const line of buf.subarray(0, end).toString('utf8').split('\n')) {
-          if (!line) continue;
-          try {
-            const rec: unknown = JSON.parse(line);
-            if (usable(rec)) this.records.push(rec);
-          } catch {
-            // a line left half-written by a crash
-          }
-        }
-        this.offset += end + 1;
-      }
+      if (size > this.offset) this.take(fd, size);
+    } finally {
+      fs.closeSync(fd);
     }
     // records only age out of the window, so trimming once a minute keeps memory bounded
     if (Date.now() - this.prunedAt > 60_000) {
@@ -129,22 +120,30 @@ export class LedgerTail {
     }
     return this.records.filter((r) => r.ts >= sinceMs);
   }
+
+  /** Reads the lines appended to the open ledger since the last call. */
+  private take(fd: number, size: number): void {
+    const buf = Buffer.alloc(size - this.offset);
+    const got = fs.readSync(fd, buf, 0, buf.length, this.offset);
+    // stop at the last complete line; a line still being written is picked up next time
+    const end = buf.subarray(0, got).lastIndexOf(10);
+    if (end < 0) return;
+    for (const line of buf.subarray(0, end).toString('utf8').split('\n')) {
+      if (!line) continue;
+      try {
+        const rec: unknown = JSON.parse(line);
+        if (usable(rec)) this.records.push(rec);
+      } catch {
+        // a line left half-written by a crash
+      }
+    }
+    this.offset += end + 1;
+  }
 }
 
-/**
- * Drop records older than 35 days once the file gets big.
- * Other processes keep appending while this runs. So the ledger is first renamed to a file only this
- * process owns: their new lines start a fresh ledger, and the kept lines are appended to it rather than
- * written over it. Line order changes, which nothing depends on.
- */
-function firstBytes(file: string): string {
+function firstBytes(fd: number): string {
   const buf = Buffer.alloc(256);
-  const fd = fs.openSync(file, 'r');
-  try {
-    return buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, 0)).toString('base64');
-  } finally {
-    fs.closeSync(fd);
-  }
+  return buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, 0)).toString('base64');
 }
 
 // Records are appended in time order, so the first one shows whether anything is old enough to drop.
@@ -163,6 +162,12 @@ function oldestIsOld(live: string): boolean {
   }
 }
 
+/**
+ * Drop records older than 35 days once the file gets big.
+ * Other processes keep appending while this runs. So the ledger is first renamed to a file only this
+ * process owns: their new lines start a fresh ledger, and the kept lines are appended to it rather than
+ * written over it. Line order changes, which nothing depends on.
+ */
 export function compactLedger(maxBytes = 5_000_000): void {
   const live = files.ledger();
   const mine = `${live}.compacting.${process.pid}`;
