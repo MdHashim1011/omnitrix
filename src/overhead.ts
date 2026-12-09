@@ -30,8 +30,26 @@ export interface Overhead {
   nudges?: number;
   /** the hook's reminders found in the session files, those after which Claude called omnitrix within FOLLOW_STEPS
    * steps, and those after which it edited a file within as many: there the reading was for the edit */
-  reminders?: { seen: number; followed: number; edited: number };
+  reminders?: ReminderCounts & { kinds: Partial<Record<ReminderKind, ReminderCounts>> };
 }
+
+export interface ReminderCounts {
+  seen: number;
+  followed: number;
+  edited: number;
+}
+
+/** The hook's three reminders: after a run of reading steps, after a long file, after a long output. */
+export type ReminderKind = 'steps' | 'file' | 'output';
+
+/** Which reminder a line is, from the hook's wording (hooks/nudge.mjs, advice), which tests keep in step. */
+export function reminderKind(text: string): ReminderKind {
+  if (/ reading steps in a row/.test(text)) return 'steps';
+  if (/ lines of (?:that file|files) yourself/.test(text)) return 'file';
+  return 'output';
+}
+
+const KIND_NAMES: Record<ReminderKind, string> = { steps: 'a run of reading steps', file: 'a long file', output: 'a long output' };
 
 /** How many of Claude's next steps after a reminder still count as following it. */
 export const FOLLOW_STEPS = 5;
@@ -121,7 +139,7 @@ export async function measureOverhead(dir: string, since: number): Promise<Overh
   const read = new Set<string>();
   const other = new Set<string>();
   // reminders by the id of their line, which a forked session copies unchanged, so each is counted once
-  const reminders = new Set<string>();
+  const reminders = new Map<string, ReminderKind>();
   const followed = new Set<string>();
   const edited = new Set<string>();
   for (const file of out.found ? sessionFiles(dir, since, 0, []) : []) {
@@ -142,9 +160,9 @@ export async function measureOverhead(dir: string, since: number): Promise<Overh
         const t = Date.parse(j?.timestamp);
         const a = j?.attachment;
         if (j?.type === 'attachment' && a?.type === 'hook_additional_context') {
-          const ours = Array.isArray(a.content) && a.content.some((s: unknown) => typeof s === 'string' && s.startsWith(REMINDER));
+          const ours = Array.isArray(a.content) ? a.content.find((s: unknown): s is string => typeof s === 'string' && s.startsWith(REMINDER)) : undefined;
           if (ours && t >= since && typeof j.uuid === 'string') {
-            reminders.add(j.uuid);
+            reminders.set(j.uuid, reminderKind(ours));
             open.push({ id: j.uuid, steps: new Set() });
           }
           continue;
@@ -221,7 +239,16 @@ export async function measureOverhead(dir: string, since: number): Promise<Overh
     }
   }
   for (const n of results.values()) out.resultChars += n;
-  if (reminders.size) out.reminders = { seen: reminders.size, followed: followed.size, edited: edited.size };
+  if (reminders.size) {
+    const kinds: Partial<Record<ReminderKind, ReminderCounts>> = {};
+    for (const [id, kind] of reminders) {
+      const k = (kinds[kind] ??= { seen: 0, followed: 0, edited: 0 });
+      k.seen++;
+      if (followed.has(id)) k.followed++;
+      if (edited.has(id)) k.edited++;
+    }
+    out.reminders = { seen: reminders.size, followed: followed.size, edited: edited.size, kinds };
+  }
   return out;
 }
 
@@ -287,6 +314,17 @@ function allWork(o: Overhead, days: number): string[] {
     ...(o.nudges ? [`The omnitrix hook reminded Claude ${plural(o.nudges, 'time')} to hand such reading over.`] : []),
     ...(o.reminders
       ? [`Claude called omnitrix within ${FOLLOW_STEPS} steps after ${o.reminders.followed} of the ${plural(o.reminders.seen, 'reminder')} found in the session files (${percent(o.reminders.followed, o.reminders.seen)}), and edited a file within ${FOLLOW_STEPS} steps after ${o.reminders.edited} of them (${percent(o.reminders.edited, o.reminders.seen)}).`]
+      : []),
+    ...(o.reminders && Object.keys(o.reminders.kinds).length
+      ? [
+          `By kind of reminder: ${(['steps', 'file', 'output'] as const)
+            .filter((k) => o.reminders!.kinds[k])
+            .map((k) => {
+              const c = o.reminders!.kinds[k]!;
+              return `${KIND_NAMES[k]}, omnitrix after ${c.followed} of ${c.seen} and an edit after ${c.edited}`;
+            })
+            .join('; ')}.`,
+        ]
       : []),
   ];
 }

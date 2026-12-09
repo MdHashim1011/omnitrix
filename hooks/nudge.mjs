@@ -140,8 +140,8 @@ const thousands = (n) => `${Math.round(n / 1000)}k`;
 /**
  * What to tell Claude after one tool call, or nothing. `steps` is the number of reading steps in a row, this one
  * included; `context` is how many tokens the conversation had at Claude's last step, when known; `files` are the
- * newest files the run looked at.
- * @param {{ tool: string, lines: number, steps: number, context?: number, files?: string[] }} c
+ * newest files the run looked at; `reading` says whether this step only looked at the project.
+ * @param {{ tool: string, lines: number, steps: number, context?: number, files?: string[], reading?: boolean }} c
  * @returns {{ kind: 'file' | 'output' | 'steps', text: string } | undefined}
  */
 export function advice(c) {
@@ -151,7 +151,16 @@ export function advice(c) {
       text: `omnitrix: you read ${c.lines} lines of that file yourself, and they now stay in every later step. When you only need to understand or summarize a file you will not edit, dispatch the reading to omnitrix with its path in "files".`,
     };
   }
-  if (c.tool !== 'Read' && c.lines > LONG_OUTPUT) {
+  // A shell command that only reads, such as cat or sed -n, is reading files, so it gets the file limit and
+  // wording. In the first week five of the six output reminders came after such commands, not after logs.
+  const shellRead = c.reading === true && (c.tool === 'Bash' || c.tool === 'PowerShell');
+  if (shellRead && c.lines > LONG_FILE) {
+    return {
+      kind: 'file',
+      text: `omnitrix: you read ${c.lines} lines of files yourself, and they now stay in every later step. When you only need to understand or summarize files you will not edit, dispatch the reading to omnitrix with their paths in "files".`,
+    };
+  }
+  if (c.tool !== 'Read' && !shellRead && c.lines > LONG_OUTPUT) {
     return {
       kind: 'output',
       text: `omnitrix: that result was ${c.lines} lines, and it now stays in every later step. Long logs, test output and search results can go to omnitrix as a long_context or bulk task, which returns only what matters.`,
@@ -274,7 +283,7 @@ export function handle(input, o = {}) {
   if (fs.existsSync(windowFile)) return undefined;
   // reading the session file costs a little, so only when a run is long enough to matter
   const context = steps >= STEPS && lineCount <= LONG_FILE ? contextSize(input.transcript_path) : undefined;
-  const say = advice({ tool, lines: lineCount, steps, context, files });
+  const say = advice({ tool, lines: lineCount, steps, context, files, reading });
   if (!say) return undefined;
   // one line per session in each fixed 10-minute window: only the call that creates the window's file speaks
   try {

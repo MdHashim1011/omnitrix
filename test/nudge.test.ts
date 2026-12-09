@@ -247,12 +247,28 @@ it('reminds on the first result strictly above the file or shell output limit', 
   expect(step({ ...LONG_READ, session_id: 'long-file' })?.hookSpecificOutput.additionalContext)
     .toContain(`you read ${LONG_FILE + 1} lines`);
 
-  const bash = { session_id: 'shell', tool_name: 'Bash', tool_input: { command: 'cat a' } };
+  const bash = { session_id: 'shell', tool_name: 'Bash', tool_input: { command: 'npm test' } };
   const stdout = Array(LONG_OUTPUT).fill('line').join('\n');
   expect(step({ ...bash, tool_response: { stdout } })).toBeUndefined();
   expect(step({ ...bash, session_id: 'long-shell', tool_response: { stdout: stdout + '\nline' } })
     ?.hookSpecificOutput.additionalContext).toContain(`result was ${LONG_OUTPUT + 1} lines`);
   expect(loggedNudges()).toEqual([{ at: NOW, kind: 'file' }, { at: NOW, kind: 'output' }]);
+});
+
+it('treats a shell command that only reads files like reading a file, and a long search as output', () => {
+  // in the first week, five of six output reminders came after cat or sed -n of source files and notes
+  const lines = (n: number) => ({ stdout: Array(n).fill('line').join('\n') });
+  for (const [tool, command] of [['Bash', 'sed -n 1,600p src/a.ts'], ['PowerShell', 'Get-Content a.ts']] as const) {
+    const shell = { session_id: `read-${tool}`, tool_name: tool, tool_input: { command } };
+    expect(step({ ...shell, tool_response: lines(LONG_FILE) }), tool).toBeUndefined();
+    const text = step({ ...shell, session_id: `long-${tool}`, tool_response: lines(LONG_FILE + 1) })?.hookSpecificOutput.additionalContext;
+    expect(text, tool).toContain(`you read ${LONG_FILE + 1} lines of files yourself`);
+    expect(text, tool).not.toMatch(/logs|test output/);
+  }
+  // a search still counts as output above the shorter limit
+  const grep = { session_id: 'grep', tool_name: 'Grep', tool_response: { numLines: LONG_OUTPUT + 1 } };
+  expect(step(grep)?.hookSpecificOutput.additionalContext).toContain(`result was ${LONG_OUTPUT + 1} lines`);
+  expect(loggedNudges().map((n) => n.kind)).toEqual(['file', 'file', 'output']);
 });
 
 it('uses the newest transcript usage and suppresses reading-run advice for small contexts', () => {
