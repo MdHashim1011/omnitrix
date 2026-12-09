@@ -12,7 +12,7 @@ import { reachable } from './init.js';
 import { budgetBlocks, budgetFor, estimateCost, loadTeam, periodStart, personSpend, readShared, shareRecord, type Reserved, type TeamSummary } from './team.js';
 import { loadQuotas, refreshQuotas } from './quota.js';
 import { route, splitUse, subscriptionClaude, routeDef, routeList, effectivePrivacy, fit, contextLimitKey, minuteLimitKey, modelHealthKey, answerRoom, answerTokens, type Candidate, type Rejected, type RouteContext } from './router.js';
-import { freeSeat, seatsTaken, takeSeat } from './seats.js';
+import { freeSeat, priceSeat, seatCosts, seatsTaken, takeSeat } from './seats.js';
 import { loadStats, recordVerdict } from './stats.js';
 import { recordAccepted } from './setup-time.js';
 import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, networkPath, loadHealth, processAlive, readJson, redact, saveHealth, updateHealth, withLock, writeJson } from './store.js';
@@ -401,8 +401,6 @@ export class Engine {
   }
 
   private sharedCache?: { dir: string; at: number; records: UsageRecord[]; readable: boolean };
-  /** estimated cost of each running request on a team account, counted against budgets until its record exists */
-  private reserved = new Map<string, { accountId: string; usd: number }>();
 
   /** Everyone's team records from the shared folder, read at most once a minute. */
   private sharedRecords(dir: string): UsageRecord[] {
@@ -437,8 +435,12 @@ export class Engine {
       const here = new Set(local.map(key));
       const own = [...local, ...shared.filter((r) => r.user === user && !here.has(key(r)))];
       const everyone = [...shared.filter((r) => r.user !== user), ...own];
+      // requests still running, in this process and in others, with what each may cost
       const reserved: Reserved = {};
-      for (const r of this.reserved.values()) reserved[r.accountId] = (reserved[r.accountId] ?? 0) + r.usd;
+      for (const a of state.team.accounts) {
+        const usd = seatCosts(a.id);
+        if (usd > 0) reserved[a.id] = usd;
+      }
       return budgetBlocks(state.team, user, own, everyone, Date.now(), reserved);
     } catch (err) {
       const reason = `team budgets could not be checked (${err instanceof Error ? err.message : err})`;
@@ -1550,7 +1552,8 @@ export class Engine {
       // what this request may cost at most, from its prompt and its output limit, until its record exists
       const model = account.models.find((m) => m.id === cand.model);
       const out = job.task.size === 'small' ? 4000 : job.task.size === 'large' ? 32000 : 16000;
-      this.reserved.set(job.id, { accountId: account.id, usd: estimateCost(model, Math.ceil(job.task.prompt.length / 4), out) ?? 0 });
+      // kept in the seat, which every omnitrix process reads, so a second process does not spend the same budget
+      priceSeat(seat, estimateCost(model, Math.ceil(job.task.prompt.length / 4), out) ?? 0);
     }
 
     const t0 = Date.now();
@@ -1733,7 +1736,6 @@ export class Engine {
       attempt.endedAt = Date.now();
       this.running[account.id] = Math.max(0, (this.running[account.id] ?? 1) - 1);
       freeSeat(seat);
-      this.reserved.delete(job.id);
       this.controllers.delete(job.id);
       job.updatedAt = Date.now();
       this.saveJob(job);

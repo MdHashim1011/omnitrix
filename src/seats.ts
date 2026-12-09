@@ -128,6 +128,39 @@ export function seatsTaken(accountId: string): number {
   }
 }
 
+/**
+ * Writes what the request on this seat may cost at most. Team budgets count requests still running, in every
+ * omnitrix process, and the seat lasts exactly as long as the request, until its usage record exists.
+ */
+export function priceSeat(seat: string | undefined, usd: number): void {
+  if (!seat) return;
+  try {
+    fs.writeFileSync(seat, String(usd));
+  } catch {
+    // the seat went with its process; nothing is running there to count
+  }
+}
+
+/** The estimated cost of the requests running on the account now, by any omnitrix process. */
+export function seatCosts(accountId: string): number {
+  const dir = path.join(files.seats(), seatFolder(accountId));
+  let total = 0;
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      if (name === '.lock' || !seatHeld(name)) continue;
+      try {
+        const usd = Number(fs.readFileSync(path.join(dir, name), 'utf8'));
+        if (Number.isFinite(usd) && usd > 0) total += usd;
+      } catch {
+        // freed meanwhile
+      }
+    }
+  } catch {
+    // no seats on this account
+  }
+  return total;
+}
+
 export function freeSeat(seat: string | undefined): void {
   if (seat) remove(seat);
 }
