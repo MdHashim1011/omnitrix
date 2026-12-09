@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getProvider } from '../providers.js';
+import { tokenCount } from './http.js';
 import { cmdProgram, GIT_LOCATION, pathMatches, systemProgram } from '../programs.js';
 import { files, loadConfig, redact, resolveKey } from '../store.js';
 import { loadTeam } from '../team.js';
@@ -130,9 +131,9 @@ export const CLI_TOOLS: Record<string, CliTool> = {
       let lastMessage = '';
       for (const e of events) {
         if (e.type === 'turn.completed' && e.usage) {
-          inputTokens += Number(e.usage.input_tokens ?? 0);
+          inputTokens += tokenCount(e.usage.input_tokens);
           // reasoning_output_tokens is the part of output_tokens spent thinking, not an addition to it
-          outputTokens += Number(e.usage.output_tokens ?? 0);
+          outputTokens += tokenCount(e.usage.output_tokens);
         }
         if (e.type === 'turn.failed') error = textOf(e.error?.message, 'turn failed');
         if (e.type === 'error') error = textOf(e.message, 'error');
@@ -175,8 +176,8 @@ export const CLI_TOOLS: Record<string, CliTool> = {
       const text = typeof j.result === 'string' ? j.result : '';
       return {
         text,
-        inputTokens: Number(u.input_tokens ?? 0) + Number(u.cache_read_input_tokens ?? 0) + Number(u.cache_creation_input_tokens ?? 0),
-        outputTokens: Number(u.output_tokens ?? 0),
+        inputTokens: tokenCount(u.input_tokens) + tokenCount(u.cache_read_input_tokens) + tokenCount(u.cache_creation_input_tokens),
+        outputTokens: tokenCount(u.output_tokens),
         costUsd: typeof j.total_cost_usd === 'number' ? j.total_cost_usd : undefined,
         error: j.is_error ? text || textOf(j.subtype, '') || 'claude returned an error' : undefined,
       };
@@ -300,14 +301,14 @@ function answerJson(stdout: string): any {
 function parseGeminiStyle(stdout: string) {
   const j = answerJson(stdout);
   if (!j) return { text: stdout.trim(), inputTokens: 0, outputTokens: 0 };
-  let inputTokens = Number(j.usage?.input_tokens ?? 0);
-  let outputTokens = Number(j.usage?.output_tokens ?? 0);
+  let inputTokens = tokenCount(j.usage?.input_tokens);
+  let outputTokens = tokenCount(j.usage?.output_tokens);
   const models = j.stats?.models;
   if (models && typeof models === 'object') {
     for (const m of Object.values<any>(models)) {
-      inputTokens += Number(m?.tokens?.prompt ?? m?.tokens?.input ?? 0);
+      inputTokens += tokenCount(m?.tokens?.prompt ?? m?.tokens?.input);
       // Gemini counts thinking apart from the answer, and charges it as output
-      outputTokens += Number(m?.tokens?.candidates ?? m?.tokens?.output ?? 0) + Number(m?.tokens?.thoughts ?? 0);
+      outputTokens += tokenCount(m?.tokens?.candidates ?? m?.tokens?.output) + tokenCount(m?.tokens?.thoughts);
     }
   }
   const text = typeof j.response === 'string' ? j.response : typeof j.result === 'string' ? j.result : '';
@@ -407,7 +408,9 @@ export function launch(resolved: Resolved, args: string[]): Launch {
   if (all.some((a) => /["%\r\n]/.test(a))) {
     return { file: '', args: [], verbatim: true, env: {}, error: 'an argument contains a quotation mark, a percent sign or a line break, which cmd.exe could read as part of a command' };
   }
-  const line = ['%OMNITRIX_PROGRAM%', ...all].map((a) => `"${a}"`).join(' ');
+  // backslashes before the closing quotation mark are doubled, or the program would read \" as a quotation mark
+  // inside the argument and join it to the next one ("C:\" "next")
+  const line = ['%OMNITRIX_PROGRAM%', ...all].map((a) => `"${a.replace(/(\\+)$/, '$1$1')}"`).join(' ');
   return { file: cmdProgram(), args: ['/d', '/v:off', '/s', '/c', `"${line}"`], verbatim: true, env: { ...base, OMNITRIX_PROGRAM: resolved.file } };
 }
 
@@ -505,7 +508,9 @@ export function classifyCliError(text: string): ErrorKind {
   // "insufficient permissions" is a login problem, not a used-up plan. A bare "permission denied" or a file
   // called login.ts is not: an agent that could not write a file must not take the account out of the pool.
   if (/(not logged in|log ?in again|run \S*login|please (log ?in|sign in)|unauthori[sz]ed|(?<!\w:)\b40[13]\b(?!:\d)|authenticat|(invalid|incorrect|missing|no) api key|api key (is )?(invalid|missing|not valid)|insufficient permissions)/.test(t)) return 'auth';
-  if (/(usage limit|quota|exceeded|out of credits|insufficient|limit reached|hit your limit)/.test(t)) return 'quota';
+  // "exceeded" and "insufficient" alone are not enough: a crash ("Maximum call stack size exceeded"), low memory or
+  // a retry limit after a 503 would otherwise rest the whole account for an hour
+  if (/(usage limit|quota|exceeded your|out of credits|insufficient (credits?|balance|funds)|limit reached|hit your limit)/.test(t)) return 'quota';
   return 'unknown';
 }
 

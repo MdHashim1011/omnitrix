@@ -1593,7 +1593,9 @@ export class Engine {
       const newerPause = prev && prev.state !== 'ready' && (prev.at ?? 0) > t0 && (prev.until ?? Infinity) > Date.now();
       if (!newerPause) this.setHealth(account.id, { state: 'ready', measured });
 
-      let text = result.text;
+      // An agent CLI holds its account's key in its environment, and a task or a repository file can ask it to
+      // print it; the answer is saved and shown to Claude, so keys are hidden here, where every driver's answer passes.
+      let text = redact(result.text);
       if (worktree) {
         const fin = finishWorktree(worktree.path, `${job.task.title}\n\nomnitrix job ${job.id}`, worktree.gitDir, worktree.base ? { base: worktree.base, branch: worktree.branch } : undefined);
         job.worktree = { path: worktree.path, branch: worktree.branch, diffStat: fin.diffStat, ...(worktree.gitDir ? { gitDir: worktree.gitDir } : {}) };

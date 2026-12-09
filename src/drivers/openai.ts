@@ -1,6 +1,6 @@
 import { redact, resolveKey } from '../store.js';
 import { DriverError, type Account, type DriverRequest, type DriverResult } from '../types.js';
-import { getJson, joinUrl, missingKey, postJson, readRateHeaders, tokenCount } from './http.js';
+import { getJson, joinUrl, missingKey, modelId, postJson, readRateHeaders, tokenCount } from './http.js';
 import { loadedContext, modelMaxContext, ollamaRoom } from './ollama.js';
 
 function authHeaders(account: Account): Record<string, string> {
@@ -64,7 +64,9 @@ export async function runOpenAI(req: DriverRequest): Promise<DriverResult> {
   // OpenRouter ends a completion whose upstream failed part way with "error"; the text so far is cut off
   if (choice?.finish_reason === 'error') throw new DriverError('the provider stopped the answer part way with an error', 'server');
   // a reasoning model can spend the whole allowance on thinking and stop before it writes anything
-  if (!text && choice?.finish_reason === 'length') throw new DriverError('the model used its whole answer allowance before it wrote any answer; a larger task size or a lower effort leaves it more room', 'unknown');
+  // or stop part way through its thinking, which withoutThinking then keeps whole because it was never closed
+  const onlyThinking = /^\s*<(think|thought|thinking)>/i.test(text) && !/<\/(think|thought|thinking)>/i.test(text);
+  if ((!text || onlyThinking) && choice?.finish_reason === 'length') throw new DriverError('the model used its whole answer allowance before it wrote any answer; a larger task size or a lower effort leaves it more room', 'unknown');
 
   const usage = json?.usage ?? {};
   const read = Number(usage.prompt_tokens ?? usage.input_tokens);
@@ -136,5 +138,5 @@ export async function listOpenAIModels(account: Account): Promise<string[]> {
   if (!account.baseUrl) return [];
   const json = await getJson(joinUrl(account.baseUrl, 'models'), authHeaders(account));
   const list: any[] = Array.isArray(json?.data) ? json.data : Array.isArray(json?.models) ? json.models : [];
-  return list.map((m) => String(m.id ?? m.name ?? '')).filter(Boolean);
+  return list.map((m) => String(m.id ?? m.name ?? '')).filter(modelId);
 }

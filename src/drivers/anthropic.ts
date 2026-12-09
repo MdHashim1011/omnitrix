@@ -1,6 +1,6 @@
 import { redact, resolveKey } from '../store.js';
 import { DriverError, type Account, type DriverRequest, type DriverResult } from '../types.js';
-import { getJson, joinUrl, missingKey, postJson, readRateHeaders, tokenCount } from './http.js';
+import { getJson, joinUrl, missingKey, modelId, postJson, readRateHeaders, tokenCount } from './http.js';
 
 function headers(account: Account): Record<string, string> {
   const key = resolveKey(account);
@@ -41,5 +41,5 @@ export async function listAnthropicModels(account: Account): Promise<string[]> {
   if (!account.baseUrl) return [];
   const json = await getJson(joinUrl(account.baseUrl, 'v1/models'), headers(account));
   const list: any[] = Array.isArray(json?.data) ? json.data : [];
-  return list.map((m) => String(m.id ?? '')).filter(Boolean);
+  return list.map((m) => String(m.id ?? '')).filter(modelId);
 }

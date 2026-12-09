@@ -80,6 +80,9 @@ export function classifyStatus(status: number, body: string): ErrorKind {
   if (status >= 500) return 'server';
   // Providers retire models but keep listing them; this is the model's fault, not the task's. The text must
   // name the model itself: "parameter X is not supported with this model" is about the request instead.
+  // A prompt longer than the model's context is the model's limit, not the task's fault: a model with a larger
+  // context can take it. A wrong max_tokens or other parameter stays the request's fault.
+  if (status === 400 && /(context_length_exceeded|maximum context length|prompt is too long|context window)/.test(text)) return 'too_long';
   if ((status === 404 || status === 400) && retiredModel(text)) return 'model_gone';
   if (status >= 400) return 'bad_request';
   return 'unknown';
@@ -278,15 +281,30 @@ export function readRateHeaders(headers: Headers, now = Date.now()) {
  * of error is decided from the whole body.
  */
 export function errorMessage(text: string): string {
+  // the message reaches Claude and the terminal: control characters and direction marks could hide or reorder text
+  const plain = (s: string) => s.replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim();
   try {
     let j = JSON.parse(text);
     if (Array.isArray(j)) j = j[0];
     const m = j?.error?.message ?? (typeof j?.error === 'string' ? j.error : undefined) ?? j?.message ?? j?.detail;
-    if (typeof m === 'string' && m.trim()) return m.replace(/\s+/g, ' ').trim();
+    if (typeof m === 'string' && m.trim()) return plain(m);
   } catch {
     // not JSON
   }
-  return text.replace(/\s+/g, ' ').trim();
+  return plain(text);
+}
+
+/**
+ * The first `n` characters of provider text with keys hidden. Hiding comes first, on a margin longer than any
+ * key: cutting first could leave the start of a key that then no longer matches.
+ */
+function clip(text: string, n: number): string {
+  return redact(text.slice(0, n + 1000)).slice(0, n);
+}
+
+/** A model id as providers write them ("org/model:free", "gpt-4.1"), short and without control characters. */
+export function modelId(id: string): boolean {
+  return /^[\w.:@/+-]{1,128}$/.test(id);
 }
 
 export async function postJson(url: string, headers: Record<string, string>, body: unknown, timeoutMs: number, signal?: AbortSignal) {
@@ -303,15 +321,15 @@ export async function postJson(url: string, headers: Record<string, string>, bod
       const kind = classifyStatus(res.status, text);
       // When an answer names a limit per day beside one per minute, its short wait is for the minute; the day
       // limit may still hold, so the engine's own longer rest applies instead
-      const both = kind === 'model_quota' && MINUTE.test(text.toLowerCase()) && DAY.test(text.toLowerCase());
+      const both = (kind === 'model_quota' || kind === 'quota') && MINUTE.test(text.toLowerCase()) && DAY.test(text.toLowerCase());
       const wait = both ? undefined : retryAfterMs(res.headers) ?? retryDelayInBody(text);
-      throw new DriverError(`HTTP ${res.status}: ${redact(errorMessage(text).slice(0, 400))}`, kind, res.status, wait, undefined, minuteLimit(text));
+      throw new DriverError(`HTTP ${res.status}: ${clip(errorMessage(text), 400)}`, kind, res.status, wait, undefined, minuteLimit(text));
     }
     let json: any;
     try {
       json = JSON.parse(text);
     } catch {
-      throw new DriverError(`provider returned invalid JSON: ${redact(text.slice(0, 200))}`, 'server', res.status);
+      throw new DriverError(`provider returned invalid JSON: ${clip(text, 200)}`, 'server', res.status);
     }
     return { json, headers: res.headers };
   } catch (err) {
@@ -331,7 +349,7 @@ export async function postJson(url: string, headers: Record<string, string>, bod
 export async function getJson(url: string, headers: Record<string, string>, timeoutMs = 15_000) {
   const res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
   const text = await readCapped(res, MAX_LIST);
-  if (!res.ok) throw new DriverError(`HTTP ${res.status}: ${redact(errorMessage(text).slice(0, 300))}`, classifyStatus(res.status, text), res.status);
+  if (!res.ok) throw new DriverError(`HTTP ${res.status}: ${clip(errorMessage(text), 300)}`, classifyStatus(res.status, text), res.status);
   return JSON.parse(text);
 }
 
