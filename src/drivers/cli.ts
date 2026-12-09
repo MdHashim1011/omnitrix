@@ -793,6 +793,10 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
       }, EXIT_GRACE_MS);
       child.on('close', () => clearTimeout(grace));
     });
+    // A helper that let go of the output pipes keeps running after the tool: a shell, a test watcher or an MCP
+    // server. On Linux and macOS it stays in the tool's process group, which goes once the tool is done. On Windows,
+    // Node closes a node-based tool's job object as it exits, which stops every process below it.
+    if (process.platform !== 'win32') child.on('close', () => killTree(child.pid));
 
     // decoded as one stream, so a character split across two chunks stays whole
     child.stdout.setEncoding('utf8');
