@@ -481,7 +481,19 @@ export function childEnv(parent: Record<string, string | undefined>, toolEnv: Re
   return env;
 }
 
-export function killTree(pid: number | undefined): void {
+/**
+ * Stop a tool and the processes below it. On Windows, the number of a process that has exited goes to the next
+ * process that starts, and taskkill cannot find the children of a process that is gone, so a tool that has exited
+ * is left alone: stopping its number could stop another program's whole tree. On Linux and macOS a number is not
+ * given out again while its process group still has members, and the group is what holds the tool's helpers.
+ */
+export function stopTree(child: { pid?: number; exitCode: number | null; signalCode: NodeJS.Signals | string | null } | undefined): void {
+  if (!child) return;
+  if (process.platform === 'win32' && (child.exitCode !== null || child.signalCode !== null)) return;
+  killTree(child.pid);
+}
+
+function killTree(pid: number | undefined): void {
   if (!pid) return;
   try {
     if (process.platform === 'win32') spawnSync(systemProgram('taskkill'), ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' });
@@ -663,13 +675,13 @@ function codexFeatures(resolved: Resolved, env: Record<string, string>): Promise
       let child: ReturnType<typeof spawn>;
       try {
         // from the temp folder: the current one may be a repository, and Windows looks for programs there first
-        // its own process group elsewhere than Windows, so that killTree, which stops the group, can stop it
+        // its own process group elsewhere than Windows, so that stopTree, which stops the group, can stop it
         child = spawn(start.file, start.args, { cwd: os.tmpdir(), env: { ...env, ...start.env } as NodeJS.ProcessEnv, windowsVerbatimArguments: start.verbatim, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'ignore'] });
       } catch {
         return done(new Set());
       }
       const timer = setTimeout(() => {
-        killTree(child.pid);
+        stopTree(child);
         done(new Set());
       }, 15_000);
       child.stdout!.setEncoding('utf8');
@@ -769,17 +781,17 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
       fn();
     };
     const timer = setTimeout(() => {
-      killTree(child.pid);
+      stopTree(child);
       finish(() => reject(new DriverError(`${tool.command} did not finish in ${Math.round(req.timeoutMs / 1000)}s`, 'timeout')));
     }, Math.min(req.timeoutMs, MAX_TIMER));
     const onAbort = () => {
-      killTree(child.pid);
+      stopTree(child);
       finish(() => reject(new DriverError('cancelled', 'cancelled')));
     };
     req.signal?.addEventListener('abort', onAbort, { once: true });
     const startLimit = cliStartLimitMs(tool);
     silentStart = startLimit === undefined ? undefined : setTimeout(() => {
-      killTree(child.pid);
+      stopTree(child);
       finish(() => reject(new DriverError(`${tool.command} printed nothing in ${Math.round(startLimit / 1000)} s after it started, so it was stopped`, 'timeout')));
     }, startLimit);
     child.on('close', () => clearTimeout(silentStart));
@@ -787,7 +799,7 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
     // the tool itself has exited; a short wait for the last output, then the helpers go and the pipes are closed
     child.on('exit', () => {
       const grace = setTimeout(() => {
-        killTree(child.pid);
+        stopTree(child);
         child.stdout.destroy();
         child.stderr.destroy();
       }, EXIT_GRACE_MS);
@@ -796,7 +808,7 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
     // A helper that let go of the output pipes keeps running after the tool: a shell, a test watcher or an MCP
     // server. On Linux and macOS it stays in the tool's process group, which goes once the tool is done. On Windows,
     // Node closes a node-based tool's job object as it exits, which stops every process below it.
-    if (process.platform !== 'win32') child.on('close', () => killTree(child.pid));
+    if (process.platform !== 'win32') child.on('close', () => stopTree(child));
 
     // decoded as one stream, so a character split across two chunks stays whole
     child.stdout.setEncoding('utf8');

@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { childEnv, killTree, launch, resolveCommand, stripTerminalCodes, type Resolved } from './drivers/cli.js';
+import { childEnv, launch, resolveCommand, stopTree, stripTerminalCodes, type Resolved } from './drivers/cli.js';
 import { redact } from './store.js';
 import { describeLock } from './lockfile.js';
 import type { JobVerify, TaskSpec } from './types.js';
@@ -100,7 +100,7 @@ export function runTest(command: string[], cwd: string, timeoutMs: number, signa
     // stopped, and the output would then never close; the result is given a few seconds later regardless.
     const stop = (why: string) => {
       stopped = why;
-      killTree(child?.pid);
+      stopTree(child);
       setTimeout(() => {
         child?.stdout?.destroy();
         child?.stderr?.destroy();

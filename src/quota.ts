@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import { createInterface } from 'node:readline';
-import { childEnv, killTree, launch, resolveCommand } from './drivers/cli.js';
+import { childEnv, launch, resolveCommand, stopTree } from './drivers/cli.js';
 import { files, readJson, withLock, writeJson } from './store.js';
 import type { Account } from './types.js';
 import { VERSION } from './version.js';
@@ -179,7 +179,7 @@ export async function readCodexQuota(profileDir: string, timeoutMs = 20000): Pro
       };
       // A Codex that never answers may also ignore stdin closing, so take down its whole process tree.
       const timer = setTimeout(() => {
-        killTree(child.pid);
+        stopTree(child);
         finish();
       }, timeoutMs);
       const send = (message: object) => {
