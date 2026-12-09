@@ -15,7 +15,7 @@ import { route, splitUse, subscriptionClaude, routeDef, routeList, effectivePriv
 import { freeSeat, seatsTaken, takeSeat } from './seats.js';
 import { loadStats, recordVerdict } from './stats.js';
 import { recordAccepted } from './setup-time.js';
-import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, loadHealth, processAlive, readJson, redact, saveHealth, withLock, writeJson } from './store.js';
+import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, networkPath, loadHealth, processAlive, readJson, redact, saveHealth, withLock, writeJson } from './store.js';
 import { DriverError, type Account, type AccountHealth, type Config, type Effort, type Job, type JobCheck, type JobVerify, type TaskSpec, type TaskType, type UsageRecord } from './types.js';
 import { statsKey } from './models.js';
 import { compactLedger, headroom, LedgerTail, recordUsage, summarize, typicalLatency, type UsageSummary } from './usage.js';
@@ -685,6 +685,7 @@ export class Engine {
       knownRoute(t, settings);
       // without a repo the agent would edit a temp folder that is deleted afterwards
       if (t.type === 'code' && !t.repo) throw new Error(`task "${t.title}": code tasks need "repo", the absolute path of a git repository`);
+      if (t.repo && networkPath(t.repo)) throw new Error(`task "${t.title}": "repo" is a network path; omnitrix works only with folders on this computer`);
       if (t.outputSchema !== undefined) {
         if (t.type === 'code') throw new Error(`task "${t.title}": output_schema is for answers, and a code task answers with a branch`);
         const problem = schemaProblem(t.outputSchema);
@@ -928,7 +929,12 @@ export class Engine {
 
   cancel(id: string): boolean {
     const job = this.getJob(id);
-    if (job && ended(job)) return this.cancelAfterEnd(job);
+    if (job && ended(job)) {
+      // get_results on a cheap attempt waits for the stronger attempt that replaced it, so that one stops too
+      const own = this.cancelAfterEnd(job);
+      const next = job.escalatedTo && job.escalatedTo !== id ? this.cancel(job.escalatedTo) : false;
+      return own || next;
+    }
     if (!job) return false;
     if (!isMine(job)) {
       if (ownerAlive(job.owner, job.pid)) {
@@ -1947,7 +1953,9 @@ function protectedDirs(): string[] {
 }
 
 // Files that hold passwords or tokens wherever they are.
-const CREDENTIAL_FILE = /^(\.netrc|_netrc|\.git-credentials|\.npmrc|\.pypirc|\.pgpass|\.env(\..*)?|id_(rsa|dsa|ecdsa|ed25519)|\.?credentials(\.json)?)$/i;
+// auth.json and oauth_creds.json hold the logins of Codex, OpenCode, Gemini CLI and Qwen Code; shell history holds
+// the commands typed, keys and passwords among them.
+const CREDENTIAL_FILE = /^(\.netrc|_netrc|\.git-credentials|\.npmrc|\.pypirc|\.pgpass|\.env(\..*)?|id_(rsa|dsa|ecdsa|ed25519)|\.?credentials(\.json)?|auth\.json|oauth_creds\.json|\.\w+_history|ConsoleHost_history\.txt)$/i;
 
 /**
  * A file a task may attach: inside the repository when there is one, never a credential file, never in a protected
@@ -1971,7 +1979,26 @@ export function attachedSize(task: TaskSpec): number {
   return total;
 }
 
+/** The start of a file, at most `bytes` long, so that a file of several gigabytes is not loaded whole. */
+function readStart(file: string, bytes: number): string {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(Math.min(bytes, fs.fstatSync(fd).size));
+    let got = 0;
+    while (got < buf.length) {
+      const n = fs.readSync(fd, buf, got, buf.length - got, got);
+      if (n === 0) break;
+      got += n;
+    }
+    return buf.subarray(0, got).toString('utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function attachable(full: string, repo: string | undefined): boolean {
+  // checked before anything is opened: on Windows, even a look at a network path sends the login hash there
+  if (networkPath(full) || (repo !== undefined && networkPath(repo))) return false;
   if (!allowedAt(full, repo, protectedDirs())) return false;
   let real: string;
   try {
@@ -2059,8 +2086,9 @@ export function buildPrompt(task: TaskSpec, account: Account, cwd: string | unde
         }
         let body: string;
         try {
-          // a key pasted into an ordinary file is still a key
-          body = redact(fs.readFileSync(full, 'utf8'));
+          // a key pasted into an ordinary file is still a key; a key cut at the end is still hidden, as the read
+          // goes 1000 characters past what the prompt keeps
+          body = redact(readStart(full, (Math.max(0, budget) + 1000) * 4));
         } catch {
           parts.push(`### ${f}`, '(could not read this file)');
           continue;
