@@ -428,9 +428,15 @@ export class Engine {
     if (!state?.team) return undefined;
     try {
       const { user } = state.membership;
-      const own = [...records.values()].flat();
+      const local = [...records.values()].flat();
       // colleagues' records from the shared folder (up to a minute old) plus this person's own, which are current
-      const everyone = state.team.auditDir ? [...this.sharedRecords(state.team.auditDir).filter((r) => r.user !== user), ...own] : own;
+      const shared = state.team.auditDir ? this.sharedRecords(state.team.auditDir) : [];
+      // The same person on another computer writes to the same shared file. Those records are theirs too; the
+      // ones this computer wrote are already in its own ledger.
+      const key = (r: UsageRecord) => `${r.ts}|${r.accountId}|${r.model}|${r.jobId ?? ''}`;
+      const here = new Set(local.map(key));
+      const own = [...local, ...shared.filter((r) => r.user === user && !here.has(key(r)))];
+      const everyone = [...shared.filter((r) => r.user !== user), ...own];
       const reserved: Reserved = {};
       for (const r of this.reserved.values()) reserved[r.accountId] = (reserved[r.accountId] ?? 0) + r.usd;
       return budgetBlocks(state.team, user, own, everyone, Date.now(), reserved);
@@ -499,6 +505,8 @@ export class Engine {
       config: cfg, health: this.health, usage, running: this.running, stats: loadStats(), blocked: this.teamBlocks(cfg, records),
       latency: typicalLatency([...records.values()].flat()),
       apiAgent: this.apiAgent(cfg),
+      // an agent opens the files itself; any other model gets them copied into its prompt
+      attachedChars: (task, account) => (runsAsAgent(account, task.type === 'code') ? 0 : attachedSize(task)),
       // only read when a local model's size is known, so a computer without local models never runs nvidia-smi
       ...(Object.keys(this.localSizes).length ? { gpuBytes: gpuMemoryBytes(), localSizes: this.localSizes } : {}),
     };
@@ -1936,6 +1944,23 @@ const CREDENTIAL_FILE = /^(\.netrc|_netrc|\.git-credentials|\.npmrc|\.pypirc|\.p
  * folder. The rules hold for the name given and for the file it leads to, since a link in the repository can point
  * anywhere; and only a regular file, since reading a pipe or a device can block the whole server.
  */
+/** About how much the attached files add to a prompt that copies them in, as buildPrompt does, up to its cap. */
+export function attachedSize(task: TaskSpec): number {
+  let total = 0;
+  for (const f of task.files ?? []) {
+    const full = task.repo && !path.isAbsolute(f) ? path.join(task.repo, f) : f;
+    // checked before the file is opened: on Windows, even a look at a network path sends the login hash there
+    if (!attachable(full, task.repo) || imageType(full)) continue;
+    try {
+      total += fs.statSync(full).size;
+    } catch {
+      // a missing file adds only a note
+    }
+    if (total >= MAX_FILE_BYTES) return MAX_FILE_BYTES;
+  }
+  return total;
+}
+
 function attachable(full: string, repo: string | undefined): boolean {
   if (!allowedAt(full, repo, protectedDirs())) return false;
   let real: string;

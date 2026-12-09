@@ -112,6 +112,10 @@ const pause = new Int32Array(new SharedArrayBuffer(4));
 
 // A lock that names no readable process and is older than this was left half-written by a crash.
 const STALE_LOCK_MS = 10_000;
+// A lock is held for milliseconds. One this old whose process still runs was left by a crash, and the system has
+// since given its process id to another program, which will never remove it. A holder paused for a minute or two
+// (a debugger, a slow disk) keeps its lock.
+const LIVE_LOCK_MS = 10 * 60_000;
 // After this long, the change goes ahead without the lock rather than hang the caller.
 const LOCK_WAIT_MS = 5_000;
 
@@ -133,9 +137,10 @@ function abandoned(lock: string): boolean {
     return false; // gone already, or being replaced
   }
   const pid = Number(text.split(' ')[0]);
-  if (Number.isInteger(pid) && pid > 0) return !processAlive(pid);
+  if (Number.isInteger(pid) && pid > 0 && !processAlive(pid)) return true;
+  const limit = Number.isInteger(pid) && pid > 0 ? LIVE_LOCK_MS : STALE_LOCK_MS;
   try {
-    return Date.now() - fs.statSync(lock).mtimeMs > STALE_LOCK_MS;
+    return Date.now() - fs.statSync(lock).mtimeMs > limit;
   } catch {
     return false;
   }

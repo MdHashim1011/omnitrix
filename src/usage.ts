@@ -153,7 +153,8 @@ function oldestIsOld(live: string): boolean {
   const fd = fs.openSync(live, 'r');
   try {
     const n = fs.readSync(fd, buf, 0, buf.length, 0);
-    const first = buf.subarray(0, n).toString('utf8').split('\n')[0];
+    // compaction starts the file with a line break, which ends any half-written line before it
+    const first = buf.subarray(0, n).toString('utf8').split('\n').find((l) => l.trim());
     return (JSON.parse(first ?? '') as UsageRecord).ts < Date.now() - 35 * DAY;
   } catch {
     return true;
@@ -297,8 +298,10 @@ export function summarize(account: Account, records: UsageRecord[], health: Acco
     if (r.ts > now + 5 * MIN) continue;
     if (!r.ok && r.ts >= now - DAY) failed++;
     if (r.ok && r.ts >= now - DAY && !r.inputTokens && !r.outputTokens) untokened++;
-    // failed calls that never reached the model do not count against a quota
-    if (!(r.ok || r.errorKind === 'rate_limit' || r.errorKind === 'quota' || r.errorKind === 'model_quota')) continue;
+    // failed calls that never reached the model do not count against a quota; one the provider billed, such as
+    // an empty answer, does
+    const billed = amount(r.inputTokens) + amount(r.outputTokens) > 0 || amount(r.costUsd) > 0;
+    if (!(r.ok || billed || r.errorKind === 'rate_limit' || r.errorKind === 'quota' || r.errorKind === 'model_quota')) continue;
     const t = amount(r.inputTokens) + amount(r.outputTokens);
     if (r.ts >= now - MIN) minute++;
     if (r.ts >= now - HOUR) {

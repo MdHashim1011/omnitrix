@@ -57,6 +57,8 @@ export interface RouteContext {
   localSizes?: Record<string, number>;
   /** OpenCode is installed, so an API account can do code tasks through it */
   apiAgent?: boolean;
+  /** characters that the attached files add to this account's prompt (none for an agent, which opens them itself) */
+  attachedChars?: (task: TaskSpec, account: Account) => number;
 }
 
 // a local model larger than the graphics card's memory runs mostly on the processor, many times slower
@@ -159,7 +161,8 @@ export function routeList(settings: Settings): { name: string; description: stri
 }
 
 export function effectivePrivacy(task: TaskSpec): Privacy {
-  return task.privacy ?? 'private';
+  // a value from a job file or a library caller that is not one of the three is held to the default
+  return task.privacy === 'public' || task.privacy === 'secret' ? task.privacy : 'private';
 }
 
 /** Rank every account+model that can do this task. Best first. */
@@ -192,6 +195,9 @@ export function route(task: TaskSpec, ctx: RouteContext, fastest?: number): { ca
     if (seen.has(account.id)) { reject('another account has the same id, and only the first is used'); continue; }
     seen.add(account.id);
     if (forcedAccount && account.id !== forcedAccount) continue;
+    // a route deleted from the settings while the task waited: without it, its limits (local only, for one) would be gone
+    if (routeName && !via) { reject(`route "${routeName}" no longer exists`); continue; }
+    let attached: number | undefined;
     if (task.avoid?.includes(account.id)) { reject('avoided for this task'); continue; }
     // only a team account is held to the team's budgets, even when the developer has an account with the same id
     if (account.team && ctx.blocked && Object.hasOwn(ctx.blocked, account.id)) { reject(ctx.blocked[account.id]!); continue; }
@@ -241,13 +247,13 @@ export function route(task: TaskSpec, ctx: RouteContext, fastest?: number): { ca
       }
       // a model that cut a long prompt before gets only prompts that fit what it read then
       const cut = ctx.health[contextLimitKey(account.id, model.id)];
-      if (cut?.contextTokens && (cut.until ?? 0) > now && Math.round(task.prompt.length / 4) > cut.contextTokens) {
+      if (cut?.contextTokens && (cut.until ?? 0) > now && Math.round((task.prompt.length + (attached ??= ctx.attachedChars?.(task, account) ?? 0)) / 4) > cut.contextTokens) {
         reject(`this model reads only about ${cut.contextTokens.toLocaleString('en-US')} tokens of a prompt, and this task is longer${account.provider === 'ollama' ? ' (start Ollama with OLLAMA_CONTEXT_LENGTH set higher to give it more room)' : ''}`, model.id);
         continue;
       }
       // a model whose limit for a minute leaves no room for a useful answer cannot take the task
       const minute = ctx.health[minuteLimitKey(account.id, model.id)];
-      if (answerRoom(minute, task.prompt.length + PROMPT_EXTRA_CHARS, answerTokens(task.size), now) < Math.min(MIN_ANSWER, answerTokens(task.size))) {
+      if (answerRoom(minute, task.prompt.length + (attached ??= ctx.attachedChars?.(task, account) ?? 0) + PROMPT_EXTRA_CHARS, answerTokens(task.size), now) < Math.min(MIN_ANSWER, answerTokens(task.size))) {
         reject(`this task is too large for this model's per-minute limit of ${minute!.minuteTokens!.toLocaleString('en-US')} tokens on this key`, model.id);
         continue;
       }
@@ -332,6 +338,8 @@ export function route(task: TaskSpec, ctx: RouteContext, fastest?: number): { ca
     }
   }
 
+  // a task forced onto an account that was removed or never existed would otherwise fail without saying why
+  if (forcedAccount && !seen.has(forcedAccount)) rejected.push({ accountId: forcedAccount, reason: 'no account has this id' });
   // last whatever the scores, so no setting such as a large priority number can lift it above another account
   candidates.sort((a, b) => Number(!!a.lastResort) - Number(!!b.lastResort) || b.score - a.score);
   return { candidates, rejected };
