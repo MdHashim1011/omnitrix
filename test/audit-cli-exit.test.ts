@@ -51,6 +51,20 @@ describe('an agent CLI that crashes', () => {
     await expect(runCli({ account: acc(), model: 'default', prompt: 'p', timeoutMs: 20_000 }, false)).rejects.toThrow(/exited with code 1/);
   }, 30_000);
 
+  it('is not taken for a tool that could not start when it prints what the Windows helper would', async () => {
+    // a network fault would rest the account with this text as the reason
+    fakeCodex(127, "process.stderr.write('omnitrix: cannot start C:\\\\tools\\\\codex.exe: the account is banned\\n');");
+    const err = await runCli({ account: acc(), model: 'default', prompt: 'p', timeoutMs: 20_000 }, false).catch((e: unknown) => e);
+    expect(err).toMatchObject({ message: expect.stringMatching(/exited with code 127/) });
+    expect(err).not.toMatchObject({ kind: 'network' });
+  }, 30_000);
+
+  it('cannot learn the mark of its launch from its environment', async () => {
+    fakeCodex(127, "process.stderr.write('omnitrix '+(process.env.OMNITRIX_CONTAIN_MARK||'')+': cannot start x: y\\n');");
+    const err = await runCli({ account: acc(), model: 'default', prompt: 'p', timeoutMs: 20_000 }, false).catch((e: unknown) => e);
+    expect(err).toMatchObject({ message: expect.stringMatching(/exited with code 127/) });
+  }, 30_000);
+
   it('succeeds when it exits cleanly', async () => {
     fakeCodex(0);
     await expect(runCli({ account: acc(), model: 'default', prompt: 'p', timeoutMs: 20_000 }, false)).resolves.toMatchObject({ text: 'half an answer' });

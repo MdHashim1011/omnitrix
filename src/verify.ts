@@ -134,7 +134,7 @@ export function runTest(command: string[], cwd: string, timeoutMs: number, signa
       // contain.ts stops it)
       if (process.platform !== 'win32') stopTree(child);
       if (stopped) return finish({ command: shown, status: 'error', output: `${out}\n${stopped}` });
-      const notStarted = couldNotStart(code, out);
+      const notStarted = couldNotStart(code, out, start.mark);
       if (notStarted) return finish({ command: shown, status: 'error', output: `cannot start ${command[0]}: ${notStarted}` });
       finish({ command: shown, status: code === 0 ? 'passed' : 'failed', exitCode: code ?? undefined, output: out });
     });

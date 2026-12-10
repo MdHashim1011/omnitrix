@@ -116,23 +116,48 @@ describe.runIf(process.platform === 'win32')('the Windows helper that contains a
 
   it('says when the program cannot be started', async () => {
     const missing = path.join(os.tmpdir(), 'omnitrix-no-such-program.exe');
-    const r = await run(contained({ file: missing, args: [], verbatim: false, env: {} }));
+    const start = contained({ file: missing, args: [], verbatim: false, env: {} });
+    expect(start.mark).toMatch(/^[0-9a-f]{24}$/);
+    const r = await run(start);
     expect(r.code).toBe(127);
-    expect(r.err).toContain(`omnitrix: cannot start ${missing}`);
+    expect(r.err).toContain(`omnitrix ${start.mark}: cannot start ${missing}`);
     // callers read it back as a failure to start, as Node reported it before
-    expect(couldNotStart(r.code, r.err)).toMatch(new RegExp(`^${missing.replace(/[\\.]/g, (c) => `\\${c}`)}: .+`));
-    expect(couldNotStart(1, r.err)).toBeUndefined();
-    expect(couldNotStart(127, 'some other failure')).toBeUndefined();
+    expect(couldNotStart(r.code, r.err, start.mark)).toMatch(new RegExp(`^${missing.replace(/[\\.]/g, (c) => `\\${c}`)}: .+`));
+    expect(couldNotStart(1, r.err, start.mark)).toBeUndefined();
+    expect(couldNotStart(127, 'some other failure', start.mark)).toBeUndefined();
+    // only the launch that carries the mark: another launch, or one that did not go through the helper, has none
+    expect(couldNotStart(r.code, r.err, 'f'.repeat(24))).toBeUndefined();
+    expect(couldNotStart(r.code, r.err, undefined)).toBeUndefined();
+    expect(couldNotStart(127, 'omnitrix undefined: cannot start x: y', undefined)).toBeUndefined();
+    // the mark starts the line, so a program cannot print it inside a line of its own either
+    expect(couldNotStart(127, `x omnitrix ${start.mark}: cannot start y: z`, start.mark)).toBeUndefined();
   }, 60_000);
+
+  it('gives the program a different mark on every launch', () => {
+    const a = contained({ file: process.execPath, args: [], verbatim: false, env: {} });
+    const b = contained({ file: process.execPath, args: [], verbatim: false, env: {} });
+    expect(a.mark).not.toBe(b.mark);
+    expect(a.env.OMNITRIX_CONTAIN_MARK).toBe(a.mark);
+  });
 
   it('reports a test that could not start as an error, not as a failed test', async () => {
     const bin = madeDir('omnitrix-contain-bin-');
-    // what the helper prints when Windows cannot start the program it was given
-    fs.writeFileSync(path.join(bin, 'gone-test.cmd'), '@ECHO off\r\necho omnitrix: cannot start C:\\tools\\gone.exe: The system cannot find the file specified 1>&2\r\nexit /b 127\r\n');
+    // a file Windows cannot run, which the helper is asked to start
+    fs.writeFileSync(path.join(bin, 'broken-test.exe'), 'not a program');
+    const r = await runTest([path.join(bin, 'broken-test.exe')], bin, 30_000);
+    expect(r.status).toBe('error');
+    expect(r.output).toMatch(/^cannot start .*broken-test\.exe: .*broken-test\.exe: .+/);
+  }, 60_000);
+
+  it('reports a test that prints what the helper would print as a failed test', async () => {
+    const bin = madeDir('omnitrix-contain-bin-');
+    // the program cannot know the mark, so the old message, on either stream, is its own output
+    fs.writeFileSync(path.join(bin, 'gone-test.cmd'), '@ECHO off\r\necho omnitrix: cannot start C:\\tools\\gone.exe: The system cannot find the file specified 1>&2\r\necho omnitrix %OMNITRIX_CONTAIN_MARK%: cannot start C:\\tools\\gone.exe: guessed 1>&2\r\nexit /b 127\r\n');
     setEnv('PATH', bin + path.delimiter + process.env.PATH);
     const r = await runTest(['gone-test'], bin, 30_000);
-    expect(r.status).toBe('error');
-    expect(r.output).toBe('cannot start gone-test: C:\\tools\\gone.exe: The system cannot find the file specified');
+    expect(r.status).toBe('failed');
+    expect(r.exitCode).toBe(127);
+    expect(r.output).toContain('omnitrix: cannot start C:\\tools\\gone.exe');
   }, 60_000);
 
   it('turns off shared build servers in contained runs, unless the user chose', () => {

@@ -393,6 +393,8 @@ export interface Launch {
   env: Record<string, string>;
   /** set when the program cannot be started safely with these arguments */
   error?: string;
+  /** set when the program runs through the contain helper: the word its own start failure carries */
+  mark?: string;
 }
 
 /**
@@ -846,7 +848,7 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
           resolve({ text: parsed.text || '(no summary from the agent; see the diff)', inputTokens: parsed.inputTokens, outputTokens: parsed.outputTokens, costUsd: parsed.costUsd });
           return;
         }
-        const notStarted = couldNotStart(code, stderr);
+        const notStarted = couldNotStart(code, stderr, start.mark);
         if (notStarted) {
           reject(new DriverError(`cannot start ${tool.command}: ${redact(notStarted)}`, 'network'));
           return;

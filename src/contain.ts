@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Launch } from './drivers/cli.js';
@@ -16,8 +16,9 @@ import { files } from './store.js';
  * in the package.
  */
 const SOURCE = `// Runs one program inside a Windows job object that stops everything in it when this helper exits.
-// OMNITRIX_CONTAIN_FILE is the program, OMNITRIX_CONTAIN_LINE its full command line; both are cleared before it
-// starts. Exits with the program's exit code, or 127 when it cannot be started.
+// OMNITRIX_CONTAIN_FILE is the program, OMNITRIX_CONTAIN_LINE its full command line, OMNITRIX_CONTAIN_MARK a word
+// that only omnitrix knows; all are cleared before it starts. Exits with the program's exit code, or 127 with the
+// mark in its message when it cannot be started, so the program cannot pass for the helper.
 using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
@@ -49,8 +50,10 @@ static class Contain {
   static int Main() {
     string app = Environment.GetEnvironmentVariable("OMNITRIX_CONTAIN_FILE");
     string line = Environment.GetEnvironmentVariable("OMNITRIX_CONTAIN_LINE");
+    string mark = Environment.GetEnvironmentVariable("OMNITRIX_CONTAIN_MARK");
     Environment.SetEnvironmentVariable("OMNITRIX_CONTAIN_FILE", null);
     Environment.SetEnvironmentVariable("OMNITRIX_CONTAIN_LINE", null);
+    Environment.SetEnvironmentVariable("OMNITRIX_CONTAIN_MARK", null);
     if (String.IsNullOrEmpty(app) || String.IsNullOrEmpty(line)) {
       Console.Error.WriteLine("omnitrix: the contain helper was started without a program");
       return 127;
@@ -73,7 +76,7 @@ static class Contain {
     ProcessInfo pi;
     // the program shares this helper's hidden console, as it would have shared Node's
     if (!CreateProcess(app, new StringBuilder(line), IntPtr.Zero, IntPtr.Zero, true, 0, IntPtr.Zero, null, ref si, out pi)) {
-      Console.Error.WriteLine("omnitrix: cannot start " + app + ": " + new Win32Exception().Message);
+      Console.Error.WriteLine("omnitrix " + mark + ": cannot start " + app + ": " + new Win32Exception().Message);
       return 127;
     }
     WaitForSingleObject(pi.process, -1);
@@ -130,12 +133,14 @@ export function containProgram(): string | undefined {
 }
 
 /**
- * The reason the helper gives when it could not start the program: exit code 127 and its own message. Without the
- * helper, Node reported that as a failure to start rather than as the program's exit code, and callers keep that.
+ * The reason the helper gives when it could not start the program: exit code 127 and its own message, which holds
+ * the launch's mark. Without the helper, Node reported that as a failure to start rather than as the program's exit
+ * code, and callers keep that. The program never sees the mark, so whatever it prints is read as its own output.
  */
-export function couldNotStart(code: number | null, stderr: string): string | undefined {
-  if (code !== 127) return undefined;
-  return /^omnitrix: cannot start (.*)$/m.exec(stderr)?.[1]?.trim();
+export function couldNotStart(code: number | null, stderr: string, mark: string | undefined): string | undefined {
+  if (code !== 127 || !mark) return undefined;
+  const prefix = `omnitrix ${mark}: cannot start `;
+  return stderr.split(/\r?\n/).find((l) => l.startsWith(prefix))?.slice(prefix.length).trim();
 }
 
 /** On Windows, a launch that runs through the helper, so that what the program leaves running stops with it. */
@@ -143,7 +148,8 @@ export function contained(start: Launch): Launch {
   if (process.platform !== 'win32' || start.error) return start;
   const helper = containProgram();
   if (!helper) return start;
-  return { file: helper, args: [], verbatim: false, env: { ...sharedBuildServersOff(), ...start.env, OMNITRIX_CONTAIN_FILE: start.file, OMNITRIX_CONTAIN_LINE: commandLine(start) } };
+  const mark = randomBytes(12).toString('hex');
+  return { file: helper, args: [], verbatim: false, mark, env: { ...sharedBuildServersOff(), ...start.env, OMNITRIX_CONTAIN_FILE: start.file, OMNITRIX_CONTAIN_LINE: commandLine(start), OMNITRIX_CONTAIN_MARK: mark } };
 }
 
 /**
