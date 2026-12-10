@@ -841,6 +841,21 @@ export class Engine {
    * code it would merge, then checks the result again: changed files, lockfiles and the task's test.
    */
   async rebase(id: string): Promise<{ status: 'rebased'; onto: string; verify: JobVerify } | { status: 'up_to_date' } | { status: 'conflict'; files: string[] } | { status: 'not_possible'; reason: string }> {
+    // only a real job id may become the name of a claim file
+    if (typeof id !== 'string' || !JOB_ID.test(id)) return { status: 'not_possible', reason: `no job "${id}"` };
+    // A second rebase of the same job would remove the checkout the first one is testing in, and the first one
+    // would then save its result over the second's. One runs at a time. The job is read only once the claim is
+    // held: a rebase in another process that ended just before may have moved its checkout.
+    const claim = path.join(files.jobs(), `${id}.rebasing`);
+    if (!claimFile(claim)) return { status: 'not_possible', reason: 'another rebase of this job is running' };
+    try {
+      return await this.rebaseChecked(id);
+    } finally {
+      releaseClaim(claim);
+    }
+  }
+
+  private async rebaseChecked(id: string): ReturnType<Engine['rebase']> {
     // a test or a check left running by a process that is gone is marked interrupted first, so it holds nothing up
     this.resolveVerify(id);
     this.resolveCheck(id);
@@ -858,15 +873,7 @@ export class Engine {
     if (!this.ownCheckout(job)) {
       return { status: 'not_possible', reason: 'its branch or checkout is not the one omnitrix made for it' };
     }
-    // A second rebase of the same job would remove the checkout the first one is testing in, and the first one
-    // would then save its result over the second's. One runs at a time.
-    const claim = path.join(files.jobs(), `${job.id}.rebasing`);
-    if (!claimFile(claim)) return { status: 'not_possible', reason: 'another rebase of this job is running' };
-    try {
-      return await this.rebaseClaimed(job, repo, branch, where);
-    } finally {
-      releaseClaim(claim);
-    }
+    return this.rebaseClaimed(job, repo, branch, where);
   }
 
   private async rebaseClaimed(job: Job, repo: string, branch: string, where: string): ReturnType<Engine['rebase']> {
