@@ -272,6 +272,8 @@ export interface JobVerify {
     /** the end of what the test printed, with keys hidden */
     output?: string;
     durationMs?: number;
+    /** while running: the owner token of the process running it, when that is not the job's owner (a rebase) */
+    runner?: string;
   };
 }
 

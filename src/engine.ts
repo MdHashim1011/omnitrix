@@ -910,13 +910,32 @@ export class Engine {
     const locks = changed.filter(isLockfile).map((f) => diffLock(f, fileText(out.path, 'HEAD~1', f, out.gitDir), fileText(out.path, 'HEAD', f, out.gitDir)));
     if (locks.length) verify.lockfiles = locks;
     if (job.task.test) {
+      const command = job.task.test.join(' ');
+      // A cancel note is written only while a test shows as running, so one found now was meant for an
+      // earlier test and nobody read it; left in place it would stop this one.
+      fs.rmSync(this.cancelNote(job.id), { force: true });
+      // Saved as running first, with this process as its runner: the branch has already moved, so wait and
+      // get_results wait for the new result rather than show the old one, and cancel_job can stop the test.
+      this.saveRebase(job, out, { ...verify, test: { command, status: 'running', runner: OWNER } });
       const limit = Math.min(this.config().settings.jobTimeoutSec, 3600) * 1000;
+      const stop = new AbortController();
+      this.testControllers.set(job.id, stop);
       try {
-        verify.test = await runTest(job.task.test, out.path, limit);
+        verify.test = await runTest(job.task.test, out.path, limit, stop.signal);
       } catch (err) {
-        verify.test = { command: job.task.test.join(' '), status: 'error', output: `the test could not run: ${err instanceof Error ? err.message : err}` };
+        verify.test = { command, status: 'error', output: `the test could not run: ${err instanceof Error ? err.message : err}` };
+      } finally {
+        this.testControllers.delete(job.id);
       }
     }
+    this.saveRebase(job, out, verify);
+    // a cancel that came as the test ended; `omnitrix rebase` exits now and would not read it
+    if (job.task.test) fs.rmSync(this.cancelNote(job.id), { force: true });
+    return { status: 'rebased', onto: out.onto, verify };
+  }
+
+  private saveRebase(job: Job, out: Extract<RebaseOutcome, { status: 'rebased' }>, verify: JobVerify): void {
+    if (!job.worktree) return;
     // The test can take up to an hour, and meanwhile Claude may have rated or retried the job in the MCP
     // server. The rebase therefore changes only its own fields, on the latest copy from disk.
     const disk = readJson<Job | null>(path.join(files.jobs(), `${job.id}.json`), null);
@@ -931,7 +950,6 @@ export class Engine {
     this.jobs.set(job.id, latest);
     this.saveJob(latest);
     this.notify();
-    return { status: 'rebased', onto: out.onto, verify };
   }
 
   /** Newest first. Other processes' jobs come from disk, since our copies are startup snapshots and miss new ones. */
@@ -1028,9 +1046,9 @@ export class Engine {
       test.abort();
       stopped = true;
     } else if (job.verify?.test?.status === 'running') {
-      // the test runs in the process that ran the job, which stops it when it finds the note;
+      // the test runs in the process that ran or rebased the job, which stops it when it finds the note;
       // a test whose process is gone is marked interrupted
-      if (!ownerAlive(job.owner, job.pid)) {
+      if (!testRunnerAlive(job)) {
         this.resolveVerify(job.id);
         stopped = true;
       } else {
@@ -1198,9 +1216,21 @@ export class Engine {
       }
       const note = this.cancelNote(job.id);
       if (!fs.existsSync(note)) continue;
+      // the note is for a rebase's test, which the rebasing process stops (below, in that process)
+      if (ended(job) && !this.testControllers.has(job.id)) {
+        const runner = this.getJob(job.id)?.verify?.test?.runner;
+        if (runner && runner !== OWNER && ownerAlive(runner, undefined)) continue;
+      }
       // A note can arrive just as the job finishes; then there is nothing left to cancel.
       fs.rmSync(note, { force: true });
       if (job.status === 'queued' || job.status === 'running' || this.testControllers.has(job.id)) this.cancel(job.id);
+    }
+    // tests this process runs for jobs another process owns, which is what `omnitrix rebase` does
+    for (const [id, stop] of this.testControllers) {
+      const note = this.cancelNote(id);
+      if (!fs.existsSync(note)) continue;
+      fs.rmSync(note, { force: true });
+      stop.abort();
     }
     for (const id of [...this.notesLeft]) {
       this.endIfOrphaned(id);
@@ -1876,7 +1906,7 @@ export class Engine {
   /** A test whose process died never reports; it is marked interrupted so nobody waits for it. */
   private resolveVerify(id: string): void {
     const j = this.getJob(id);
-    if (j?.verify?.test?.status !== 'running' || isMine(j) || ownerAlive(j.owner, j.pid)) return;
+    if (j?.verify?.test?.status !== 'running' || testRunnerAlive(j)) return;
     j.verify.test = { ...j.verify.test, status: 'interrupted' };
     j.updatedAt = Date.now();
     this.saveJob(j);
@@ -2046,6 +2076,12 @@ function limitsRequests(a: Account): boolean {
 
 function ended(job: Job): boolean {
   return job.status === 'done' || job.status === 'failed' || job.status === 'cancelled';
+}
+
+/** Whether the process running a job's test still runs: the job's owner, or the process that rebased it. */
+function testRunnerAlive(job: Job): boolean {
+  const runner = job.verify?.test?.runner;
+  return runner ? ownerAlive(runner, undefined) : isMine(job) || ownerAlive(job.owner, job.pid);
 }
 
 const IMAGE_TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
