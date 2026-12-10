@@ -4,6 +4,7 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod';
 import { Engine, type PoolAccountView } from './engine.js';
+import type { GitCache } from './worktree.js';
 import { refreshQuotas } from './quota.js';
 import { refreshModelLists } from './refresh.js';
 import { routeList } from './router.js';
@@ -347,7 +348,7 @@ function movedLine(j: Job): string {
   return `${m.use} could not take it (${m.reason}), so omnitrix ${where}`;
 }
 
-export function jobView(j: Job, full: boolean, engine: Engine, known?: Map<string, string>) {
+export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache) {
   const out: Record<string, unknown> = {
     job_id: j.id,
     title: j.task.title,
@@ -375,11 +376,11 @@ export function jobView(j: Job, full: boolean, engine: Engine, known?: Map<strin
   if (j.check) out.check = { status: j.check.status, job_id: j.check.jobId, by: j.check.by, note: j.check.note };
   if (j.verify) {
     const t = j.verify.test;
-    const also = engine.overlaps(j, known);
+    const also = engine.overlaps(j, git);
     const clash = clashNote(also);
-    const moved = engine.behind(j);
+    const moved = engine.behind(j, git);
     const late = moved?.commits ? behindNote(moved, j.id, t?.status === 'running' || j.check?.status === 'pending') : '';
-    const since = engine.changedSinceCheck(j);
+    const since = engine.changedSinceCheck(j, git);
     const after = since && j.worktree ? sinceCheckNote(since, j.worktree.branch, !!j.verify.test) : '';
     const cap = (a: unknown[]) => a.length > 20;
     const changed = few(j.verify.files);
@@ -579,9 +580,9 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       const extra = asked.flatMap((j) => (j.escalatedTo && !job_ids.includes(j.escalatedTo) ? [engine.getJob(j.escalatedTo)] : [])).filter((j): j is Job => !!j);
       const jobs = [...asked, ...extra];
       const missing = job_ids.filter((id) => !jobs.some((j) => j.id === id));
-      // one table of git answers for the whole call: the jobs ask git mostly the same questions about each other
-      const known = new Map<string, string>();
-      const views = jobs.map((j) => jobView(j, !!full, engine, known));
+      // one set of git answers for the whole call: the jobs ask git mostly the same questions about each other
+      const git = engine.gitFacts(jobs);
+      const views = jobs.map((j) => jobView(j, !!full, engine, git));
       const agree = copyAgreements(jobs, (id) => engine.readOutput(id));
       const sharedCount = agree.reduce((n, g) => n + g.shared, 0);
       const agreeNote = agree.length

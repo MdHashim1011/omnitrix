@@ -4,8 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Engine } from '../src/engine.js';
+import { jobView } from '../src/mcp.js';
 import { files, writeJson } from '../src/store.js';
-import { objectIds } from '../src/worktree.js';
+import { objectIds, type GitCache } from '../src/worktree.js';
 import { tempHome } from './helpers.js';
 
 // Every git start counts: on Windows one takes a large part of a second, and get_results compares each code job
@@ -18,14 +19,14 @@ vi.mock('../src/programs.js', async (importOriginal) => {
 
 const git = (cwd: string, ...args: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' });
 
-function repoWithJobs(n: number, shared: string[]): string {
+function repoWithJobs(n: number, shared: string[], prefix = 'jbatch'): string {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-overlap-batch-'));
   git(repo, 'init', '-q', '-b', 'main');
   for (const f of shared) fs.writeFileSync(path.join(repo, f), 'base\n');
   git(repo, 'add', '.');
   git(repo, 'commit', '-q', '-m', 'base');
   for (let i = 0; i < n; i++) {
-    const id = `jbatch${i}`;
+    const id = `${prefix}${i}`;
     git(repo, 'checkout', '-q', '-b', `omnitrix/${id}`, 'main');
     for (const f of shared) fs.writeFileSync(path.join(repo, f), `job ${i}\n`);
     git(repo, 'commit', '-q', '-am', id);
@@ -58,7 +59,7 @@ describe('comparing a code job with the other jobs that changed its files', () =
   it('asks git once for all the jobs of one get_results call, which share most of their questions', () => {
     repoWithJobs(5, ['a.txt', 'b.txt']);
     const engine = new Engine();
-    const known = new Map<string, string>();
+    const known: GitCache = new Map();
     gitCalls = 0;
     const found = ['jbatch0', 'jbatch1', 'jbatch2', 'jbatch3', 'jbatch4'].map((id) => engine.overlaps(engine.getJob(id)!, known));
     expect(found.map((f) => f.length)).toEqual([4, 4, 4, 4, 4]);
@@ -88,4 +89,78 @@ describe('comparing a code job with the other jobs that changed its files', () =
     expect(ids.get('HEAD:missing.js')).toBe('');
     expect(ids.get('HEAD:x\nHEAD:f.js')).toBe('');
   }, 60_000);
+});
+
+describe('the get_results view of many finished code jobs', () => {
+  // the commit omnitrix checked, as a finished job records it
+  const stamp = (repo: string, ids: string[]) => {
+    for (const id of ids) {
+      const file = path.join(files.jobs(), `${id}.json`);
+      const job = JSON.parse(fs.readFileSync(file, 'utf8'));
+      job.verify.commit = git(repo, 'rev-parse', `refs/heads/omnitrix/${id}`).stdout.trim();
+      writeJson(file, job);
+    }
+  };
+
+  const viewsOf = (n: number) => {
+    tempHome();
+    const repo = repoWithJobs(n, ['a.txt', 'b.txt']);
+    const ids = Array.from({ length: n }, (_, i) => `jbatch${i}`);
+    stamp(repo, ids);
+    // the repository moved on after the jobs started, so each job is behind
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'main moved\n');
+    git(repo, 'commit', '-q', '-am', 'main moved');
+    const engine = new Engine();
+    const jobs = ids.map((id) => engine.getJob(id)!);
+    const alone = jobs.map((j) => jobView(j, false, engine).verify);
+    gitCalls = 0;
+    const cache = engine.gitFacts(jobs);
+    const together = jobs.map((j) => jobView(j, false, engine, cache).verify);
+    return { repo, engine, alone, together, calls: gitCalls };
+  };
+
+  it('asks git the same few questions once, however many jobs there are', () => {
+    const two = viewsOf(2);
+    const six = viewsOf(6);
+    expect(two.together).toEqual(two.alone);
+    expect(six.together).toEqual(six.alone);
+    expect((six.together[0] as { behind: unknown }).behind).toEqual({ commits: 1, files: ['a.txt'] });
+    // names for every job, the files they share, the merged branches, then the commits and files since their start
+    expect(two.calls).toBe(5);
+    expect(six.calls).toBe(5);
+  }, 120_000);
+
+  it('still sees a merged branch and a branch moved after the check', () => {
+    const { repo, engine } = viewsOf(3);
+    git(repo, 'merge', '-q', '--no-edit', '-X', 'theirs', 'omnitrix/jbatch0');
+    git(repo, 'checkout', '-q', 'omnitrix/jbatch1');
+    fs.writeFileSync(path.join(repo, 'b.txt'), 'edited after the check\n');
+    git(repo, 'commit', '-q', '-am', 'later');
+    git(repo, 'checkout', '-q', 'main');
+    const jobs = ['jbatch0', 'jbatch1', 'jbatch2'].map((id) => engine.getJob(id)!);
+    const cache = engine.gitFacts(jobs);
+    expect(engine.behind(jobs[0]!, cache)).toBeUndefined();
+    // "main moved", the merged job's commit and the merge itself
+    expect(engine.behind(jobs[2]!, cache)?.commits).toBe(3);
+    expect(engine.behind(jobs[2]!, cache)).toEqual(engine.behind(jobs[2]!));
+    expect(engine.changedSinceCheck(jobs[1]!, cache)?.branchMoved).toBe(true);
+    expect(engine.changedSinceCheck(jobs[2]!, cache)?.branchMoved).toBe(false);
+    // and the same without the shared answers
+    expect(engine.behind(jobs[0]!)).toBeUndefined();
+    expect(engine.changedSinceCheck(jobs[1]!)?.branchMoved).toBe(true);
+  }, 120_000);
+
+  it('keeps the answers of two repositories apart', () => {
+    const first = viewsOf(2);
+    // a second repository, with its own job, two commits behind instead of one
+    const other = repoWithJobs(1, ['a.txt'], 'jother');
+    git(other, 'commit', '-q', '--allow-empty', '-m', 'one');
+    git(other, 'commit', '-q', '--allow-empty', '-m', 'two');
+    const jobs = ['jbatch0', 'jbatch1', 'jother0'].map((id) => first.engine.getJob(id)!);
+    const cache = first.engine.gitFacts(jobs);
+    expect(cache.size).toBe(2);
+    expect(first.engine.behind(jobs[0]!, cache)).toEqual({ commits: 1, files: ['a.txt'] });
+    expect(first.engine.behind(jobs[2]!, cache)).toEqual({ commits: 2, files: [] });
+    expect(first.engine.overlaps(jobs[2]!, cache)).toEqual([]);
+  }, 120_000);
 });

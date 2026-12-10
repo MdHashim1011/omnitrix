@@ -216,19 +216,76 @@ function tryGit(cwd: string, args: string[]): { ok: boolean; out: string } {
   return { ok: r.status === 0, out: (r.stdout ?? '').trimEnd() };
 }
 
+type Moved = { commits: number; files: string[] };
+
+/**
+ * What git answered about one repository, kept for one look at a group of jobs. The finished code jobs of one
+ * get_results call mostly ask the same questions: where their branches point, which are merged, and what changed
+ * since the commit they all started from. On Windows, starting git takes a large part of a second, so each
+ * question goes to git once, not once a job.
+ */
+export class GitFacts {
+  private readonly ids = new Map<string, string>();
+  private merged?: Set<string>;
+  private readonly moved = new Map<string, Moved | undefined>();
+
+  constructor(readonly repo: string) {}
+
+  /** The object id of each name ('' for one that does not exist); names not asked before go to git in one call. */
+  idsOf(names: string[]): (name: string) => string {
+    const asked = names.filter((n) => !this.ids.has(n));
+    if (asked.length) for (const [n, v] of objectIds(this.repo, asked)) this.ids.set(n, v);
+    return (name) => this.ids.get(name) ?? '';
+  }
+
+  /** True when everything on the branch is already in HEAD. Every job branch is answered by one listing. */
+  isMerged(branch: string): boolean {
+    if (!branch.startsWith('omnitrix/')) return branchMerged(this.repo, branch);
+    if (!this.merged) {
+      const list = tryGit(this.repo, ['for-each-ref', '--merged=HEAD', '--format=%(refname)', 'refs/heads/omnitrix/']);
+      this.merged = new Set(list.ok ? list.out.split('\n') : []);
+    }
+    return this.merged.has(`refs/heads/${branch}`);
+  }
+
+  /** How many commits HEAD is past `base`, an object id, and which files those commits changed. The answer is shared: read it, never change it. */
+  movedSince(base: string): { readonly commits: number; readonly files: readonly string[] } | undefined {
+    if (!this.moved.has(base)) this.moved.set(base, movedSince(this.repo, base));
+    return this.moved.get(base);
+  }
+}
+
+/** One GitFacts per repository, for one look at a group of jobs. */
+export type GitCache = Map<string, GitFacts>;
+
+/** The answers already found for a repository, or a fresh set when there is no cache. */
+export function factsFor(cache: GitCache | undefined, repo: string): GitFacts {
+  let facts = cache?.get(repo);
+  if (!facts) {
+    facts = new GitFacts(repo);
+    cache?.set(repo, facts);
+  }
+  return facts;
+}
+
+function movedSince(repo: string, base: string): Moved | undefined {
+  const count = tryGit(repo, ['rev-list', '--count', `${base}..HEAD`]);
+  if (!count.ok) return undefined;
+  const commits = Number(count.out) || 0;
+  if (!commits) return { commits: 0, files: [] };
+  const diff = tryGit(repo, ['diff', '--name-only', '--no-renames', '-z', base, 'HEAD', '--']);
+  return { commits, files: diff.ok ? diff.out.split('\0').filter(Boolean) : [] };
+}
+
 /**
  * How far the repository's HEAD has moved past the commit a job's branch started from, and which files
  * changed there. Undefined when the branch is gone or already merged.
  */
-export function behind(repo: string, branch: string): { commits: number; files: string[] } | undefined {
-  const base = tryGit(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}~1`]);
-  if (!base.ok || branchMerged(repo, branch)) return undefined;
-  const count = tryGit(repo, ['rev-list', '--count', `${base.out}..HEAD`]);
-  if (!count.ok) return undefined;
-  const commits = Number(count.out) || 0;
-  if (!commits) return { commits: 0, files: [] };
-  const diff = tryGit(repo, ['diff', '--name-only', '--no-renames', '-z', base.out, 'HEAD', '--']);
-  return { commits, files: diff.ok ? diff.out.split('\0').filter(Boolean) : [] };
+export function behind(repo: string, branch: string, facts = new GitFacts(repo)): { readonly commits: number; readonly files: readonly string[] } | undefined {
+  const start = `refs/heads/${branch}~1`;
+  const base = facts.idsOf([start])(start);
+  if (!base || facts.isMerged(branch)) return undefined;
+  return facts.movedSince(base);
 }
 
 /** The commit a branch points at, read in the repository itself; undefined when the branch is gone. */
@@ -243,8 +300,9 @@ export function branchTip(repo: string, branch: string): string | undefined {
  * in the checkout. Untracked files are left out, because a test's build output is untracked too. Undefined when
  * the branch is gone.
  */
-export function sinceCheck(repo: string, branch: string, commit: string, dir: string, gitDir: string | undefined): { branchMoved: boolean; uncommitted: string[] } | undefined {
-  const tip = branchTip(repo, branch);
+export function sinceCheck(repo: string, branch: string, commit: string, dir: string, gitDir: string | undefined, facts = new GitFacts(repo)): { branchMoved: boolean; uncommitted: string[] } | undefined {
+  const ref = `refs/heads/${branch}`;
+  const tip = facts.idsOf([ref])(ref);
   if (!tip) return undefined;
   let uncommitted: string[] = [];
   // only with the git folder recorded when the checkout was made, never through the worker's own .git file

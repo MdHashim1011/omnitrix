@@ -23,7 +23,7 @@ import { diffLock, isLockfile } from './lockfile.js';
 import { outsideFiles, runTest } from './verify.js';
 import { answerFormat, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
-import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, fileText, finishWorktree, isGitRepo, objectIds, rebaseBranch, removeScratch, type RebaseOutcome } from './worktree.js';
+import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, fileText, finishWorktree, factsFor, isGitRepo, rebaseBranch, removeScratch, type GitCache, type RebaseOutcome } from './worktree.js';
 
 const MAX_ATTEMPTS = 3;
 // A model the provider no longer serves (or gives this plan no allowance for) is dropped from the account,
@@ -755,7 +755,7 @@ export class Engine {
    * files would silently drop one of the changes, so Claude has to combine them. Rejected work does not
    * count, and neither does a job whose branch is gone.
    */
-  overlaps(job: Job, known = new Map<string, string>()): { jobId: string; files: string[] }[] {
+  overlaps(job: Job, cache?: GitCache): { jobId: string; files: string[] }[] {
     const mine = job.verify?.files ?? [];
     if (job.status !== 'done' || !job.worktree || !job.task.repo || !mine.length) return [];
     const repo = path.resolve(job.task.repo);
@@ -768,14 +768,10 @@ export class Engine {
       if (shared.length) pairs.push({ jobId: other.id, theirs: `refs/heads/${other.worktree.branch}`, shared });
     }
     if (!pairs.length) return [];
-    // Every version needed below, looked up in one git call. `known` holds the answers already found for the other
-    // jobs of the same get_results call, which ask mostly the same questions; the job's own branch is asked too,
-    // because the other jobs need it. Every name holds a branch named after its job, so names from different
-    // repositories never meet in the table.
-    const names = [branch, ...pairs.flatMap((p) => [p.theirs, ...p.shared.flatMap((f) => [`${p.theirs}:${f}`, `${branch}:${f}`, `${branch}~1:${f}`, `${p.theirs}~1:${f}`])])];
-    const asked = names.filter((n) => !known.has(n));
-    if (asked.length) for (const [n, v] of objectIds(repo, asked)) known.set(n, v);
-    const id = { get: (name: string) => known.get(name) ?? '' };
+    // Every version needed below, looked up in one git call. The cache holds the answers already found for the
+    // other jobs of the same get_results call, which ask mostly the same questions.
+    const get = factsFor(cache, repo).idsOf([branch, ...pairs.flatMap((p) => [p.theirs, ...p.shared.flatMap((f) => [`${p.theirs}:${f}`, `${branch}:${f}`, `${branch}~1:${f}`, `${p.theirs}~1:${f}`])])]);
+    const id = { get };
     const found: { jobId: string; files: string[] }[] = [];
     for (const p of pairs) {
       // a job whose branch is gone has nothing left to combine
@@ -792,9 +788,10 @@ export class Engine {
   }
 
   /** How far the repository moved on since a finished code job started, and which of the job's own files changed there. */
-  behind(job: Job): { commits: number; files: string[] } | undefined {
+  behind(job: Job, cache?: GitCache): { commits: number; files: string[] } | undefined {
     if (job.status !== 'done' || !job.worktree || !job.task.repo) return undefined;
-    const b = behind(path.resolve(job.task.repo), job.worktree.branch);
+    const repo = path.resolve(job.task.repo);
+    const b = behind(repo, job.worktree.branch, factsFor(cache, repo));
     if (!b) return undefined;
     const mine = job.verify?.files ?? [];
     return { commits: b.commits, files: b.files.filter((f) => mine.includes(f)) };
@@ -804,12 +801,31 @@ export class Engine {
    * Whether a finished code job's branch or checkout changed after omnitrix checked it: a new commit on the
    * branch, or tracked files edited in the checkout and not committed. Undefined for jobs that recorded no commit.
    */
-  changedSinceCheck(job: Job): { branchMoved: boolean; uncommitted: string[] } | undefined {
+  changedSinceCheck(job: Job, cache?: GitCache): { branchMoved: boolean; uncommitted: string[] } | undefined {
     if (job.status !== 'done' || !job.worktree || !job.task.repo || !job.verify?.commit) return undefined;
     // the job file is read back from disk, so the checkout and its git folder must be the ones omnitrix made
     const own = this.ownCheckout(job);
     const gitDir = own && job.worktree.gitDir && path.basename(path.dirname(path.resolve(job.worktree.gitDir))) === 'worktrees' ? job.worktree.gitDir : undefined;
-    return sinceCheck(path.resolve(job.task.repo), job.worktree.branch, job.verify.commit, path.resolve(job.worktree.path), gitDir);
+    const repo = path.resolve(job.task.repo);
+    return sinceCheck(repo, job.worktree.branch, job.verify.commit, path.resolve(job.worktree.path), gitDir, factsFor(cache, repo));
+  }
+
+  /**
+   * Shared git answers for looking at these jobs together, as get_results does: where every code job's branch and
+   * its starting commit point, asked in one git call per repository. Pass the result to overlaps, behind and
+   * changedSinceCheck.
+   */
+  gitFacts(jobs: Job[]): GitCache {
+    const cache: GitCache = new Map();
+    const names = new Map<string, string[]>();
+    for (const j of jobs) {
+      if (j.status !== 'done' || !j.worktree || !j.task.repo) continue;
+      const repo = path.resolve(j.task.repo);
+      const ref = `refs/heads/${j.worktree.branch}`;
+      names.set(repo, [...(names.get(repo) ?? []), ref, `${ref}~1`]);
+    }
+    for (const [repo, list] of names) factsFor(cache, repo).idsOf(list);
+    return cache;
   }
 
   /** Whether a job's branch and checkout are the ones omnitrix made for it. */
