@@ -1148,6 +1148,16 @@ export class Engine {
     }
     for (const job of this.jobs.values()) {
       if (!isMine(job)) continue;
+      // ended by another process that took this one for gone; the attempt stops now rather than at its end
+      if (job.status === 'running') {
+        try {
+          this.withJobLock(job.id, () => {
+            if (this.endedElsewhere(job)) this.notify();
+          });
+        } catch {
+          // looked at again in a second
+        }
+      }
       const note = this.cancelNote(job.id);
       if (!fs.existsSync(note)) continue;
       // A note can arrive just as the job finishes; then there is nothing left to cancel.
@@ -1169,20 +1179,37 @@ export class Engine {
   private saveJob(job: Job, settle = true): void {
     const file = path.join(files.jobs(), `${job.id}.json`);
     try {
-      if (job.status === 'done') {
-        this.withJobLock(job.id, () => {
-          this.mergeDisk(job);
-          writeJson(file, job);
-        });
-      } else {
+      this.withJobLock(job.id, () => {
+        if (this.endedElsewhere(job)) return;
+        if (job.status === 'done') this.mergeDisk(job);
         writeJson(file, job);
-      }
+      });
       this.unsaved.delete(job.id);
     } catch (err) {
       if (!this.unsaved.has(job.id)) process.stderr.write(`omnitrix: could not save job ${job.id}, will retry: ${err instanceof Error ? err.message : err}\n`);
       this.unsaved.add(job.id);
     }
     if (settle) this.afterEnd(job);
+  }
+
+  /**
+   * Another process ends a job whose owner it takes for gone (after the computer slept, or when the owner has
+   * not beaten for ten minutes), and a cancel from Claude then ends it as cancelled. If the owner is alive
+   * after all, that end stands: this copy takes it, its attempt and its test stop, and nothing is saved over
+   * it. A job id never runs again once it has failed or been cancelled; a retry is a new job.
+   */
+  private endedElsewhere(job: Job): boolean {
+    if (job.status === 'failed' || job.status === 'cancelled') return false;
+    const disk = readJson<Job | null>(path.join(files.jobs(), `${job.id}.json`), null);
+    if (!disk || disk.id !== job.id || (disk.status !== 'failed' && disk.status !== 'cancelled')) return false;
+    job.status = disk.status;
+    job.error = disk.error;
+    job.updatedAt = Math.max(job.updatedAt, disk.updatedAt);
+    // a job that did not finish is not checked
+    delete job.check;
+    this.controllers.get(job.id)?.abort();
+    this.testControllers.get(job.id)?.abort();
+    return true;
   }
 
   // Every way a job ends passes through saveJob, so checks start and settle here too. Only the owner starts
