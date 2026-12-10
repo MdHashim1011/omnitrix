@@ -807,7 +807,10 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
     });
     // A helper that let go of the output pipes keeps running after the tool: a shell, a test watcher or an MCP
     // server. On Linux and macOS it stays in the tool's process group, which goes once the tool is done. On Windows,
-    // Node closes a node-based tool's job object as it exits, which stops every process below it.
+    // a node-based tool's own job object closes as it exits and stops the programs that tool started directly. The
+    // job lets their children leave it, so a helper started by a native program (cmd.exe, codex.exe, a native agent)
+    // runs on until omnitrix exits; taskkill cannot find it once its parent is gone. Containing those needs a job
+    // object without that exception, which Node cannot make and a PowerShell launcher could not compile in time.
     if (process.platform !== 'win32') child.on('close', () => stopTree(child));
 
     // decoded as one stream, so a character split across two chunks stays whole
