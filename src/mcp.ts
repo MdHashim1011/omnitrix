@@ -380,18 +380,28 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache) {
   if (j.check) out.check = { status: j.check.status, job_id: j.check.jobId, by: j.check.by, note: j.check.note };
   if (j.verify) {
     const t = j.verify.test;
-    const also = engine.overlaps(j, git);
+    // a git call that fails must not read as "nothing to report", which is what an empty answer says
+    let unasked = false;
+    const ask = <T>(read: () => T, none: T): T => {
+      try {
+        return read();
+      } catch {
+        unasked = true;
+        return none;
+      }
+    };
+    const also = ask(() => engine.overlaps(j, git), []);
     const clash = clashNote(also);
-    const moved = engine.behind(j, git);
+    const moved = ask(() => engine.behind(j, git), undefined);
     const late = moved?.commits ? behindNote(moved, j.id, t?.status === 'running' || j.check?.status === 'pending') : '';
-    const since = engine.changedSinceCheck(j, git);
+    const since = ask(() => engine.changedSinceCheck(j, git), undefined);
     const after = since && j.worktree ? sinceCheckNote(since, j.worktree.branch, !!j.verify.test) : '';
     const cap = (a: unknown[]) => a.length > 20;
     const changed = few(j.verify.files);
     const outside = j.verify.outside ? few(j.verify.outside) : undefined;
     const left = changed.left + (outside?.left ?? 0);
     out.verify = {
-      summary: verifySummary(j.verify) + (clash ? `; ${clash}` : '') + (late ? `; ${late}` : '') + (after ? `; ${after}` : ''),
+      summary: verifySummary(j.verify) + (clash ? `; ${clash}` : '') + (late ? `; ${late}` : '') + (after ? `; ${after}` : '') + (unasked ? '; git could not be asked about this branch, so other jobs changing the same files, new commits in the repository and edits made after the check are not known; ask again before merging' : ''),
       ...(after ? { changed_since_check: { branch_moved: since!.branchMoved, ...listed('uncommitted', since!.uncommitted) } } : {}),
       ...(moved?.commits ? { behind: { commits: moved.commits, ...listed('files', moved.files) } } : {}),
       ...(j.rebased ? { rebased_onto: j.rebased.onto } : {}),

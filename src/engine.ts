@@ -843,7 +843,13 @@ export class Engine {
       const ref = `refs/heads/${j.worktree.branch}`;
       names.set(repo, [...(names.get(repo) ?? []), ref, `${ref}~1`]);
     }
-    for (const [repo, list] of names) factsFor(cache, repo).idsOf(list);
+    for (const [repo, list] of names) {
+      try {
+        factsFor(cache, repo).idsOf(list);
+      } catch {
+        // nothing is kept; each job's own look asks git again and says so when it fails
+      }
+    }
     return cache;
   }
 
@@ -901,7 +907,14 @@ export class Engine {
     if (branchMerged(repo, branch)) return { status: 'not_possible', reason: `its branch ${branch} is already merged` };
     // the rebase replaces the checkout, so edits made there and not committed would be lost
     const gitDir = job.worktree.gitDir && path.basename(path.dirname(path.resolve(job.worktree.gitDir))) === 'worktrees' ? job.worktree.gitDir : undefined;
-    const edits = sinceCheck(repo, branch, job.verify?.commit ?? '', where, gitDir)?.uncommitted ?? [];
+    // only through the git folder omnitrix made for the checkout; without it the checkout cannot be looked at safely
+    if (!gitDir && fs.existsSync(where)) return { status: 'not_possible', reason: 'its checkout cannot be checked for changes that are not committed, because its record does not name the git folder omnitrix made for it' };
+    let edits: string[];
+    try {
+      edits = sinceCheck(repo, branch, job.verify?.commit ?? '', where, gitDir)?.uncommitted ?? [];
+    } catch (err) {
+      return { status: 'not_possible', reason: `its checkout could not be checked for changes that are not committed (${err instanceof Error ? err.message : err})` };
+    }
     if (edits.length) return { status: 'not_possible', reason: `its checkout has changes that are not committed (${sayNames(edits)}); commit or discard them first` };
     let out: RebaseOutcome;
     try {

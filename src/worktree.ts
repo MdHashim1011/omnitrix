@@ -1,7 +1,7 @@
 import { gitSync } from './programs.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { files } from './store.js';
+import { files, sayName } from './store.js';
 
 // a worker can change tens of thousands of files; a list cut short by the default 1 MiB buffer would read as no list
 const MAX_GIT_OUTPUT = 256 * 1024 * 1024;
@@ -177,9 +177,12 @@ export function objectIds(repo: string, names: string[]): Map<string, string> {
   const batch = [...new Set(names)].filter((n) => !/[\r\n]/.test(n));
   for (const n of names) ids.set(n, '');
   if (!batch.length) return ids;
-  const out = gitSync(['cat-file', '--batch-check=%(objectname)'], { cwd: repo, encoding: 'utf8', input: `${batch.join('\n')}\n`, windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  const out = gitSync(['-c', 'core.fsmonitor=false', 'cat-file', '--batch-check=%(objectname)'], { cwd: repo, encoding: 'utf8', input: `${batch.join('\n')}\n`, windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: GIT_TIMEOUT_MS });
   const lines = (out.stdout ?? '').split('\n');
-  // a name git cannot find comes back as "<name> missing", which is not an object id; a failed call prints nothing
+  // A failed call prints nothing, which would read as every name missing: no branch, so nothing to compare and nothing
+  // to keep. It is an error instead, and the caller says the check could not be made.
+  if (out.status !== 0 || out.error) throw gitFailed('look up object ids', out);
+  // a name git cannot find comes back as "<name> missing", which is not an object id
   batch.forEach((n, i) => ids.set(n, /^[0-9a-f]{40,64}$/.test(lines[i] ?? '') ? lines[i]! : ''));
   return ids;
 }
@@ -210,8 +213,16 @@ export function pruneWorktree(dir: string): boolean {
   return true;
 }
 
-function tryGit(cwd: string, args: string[]): { ok: boolean; out: string } {
-  const r = gitSync(['-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+// a git call that hangs (a lock, a network file system) must not hold up get_results or a rebase for ever
+const GIT_TIMEOUT_MS = 60_000;
+
+function gitFailed(what: string, r: { error?: Error; stderr?: string | Buffer }): Error {
+  const said = (r.error?.message ?? String(r.stderr ?? '')).trim();
+  return new Error(`git could not ${what}${said ? ` (git said ${sayName(said.slice(0, 200))})` : ''}`);
+}
+
+function tryGit(cwd: string, args: string[], timeout: number | undefined = GIT_TIMEOUT_MS): { ok: boolean; out: string } {
+  const r = gitSync(['-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout });
   // only the end: the first name of a NUL-separated list may start with a space
   return { ok: r.status === 0, out: (r.stdout ?? '').trimEnd() };
 }
@@ -228,13 +239,26 @@ export class GitFacts {
   private readonly ids = new Map<string, string>();
   private merged?: Set<string>;
   private readonly moved = new Map<string, Moved | undefined>();
+  // A git that failed once in this look is not asked again: each call can wait the whole time limit, and a
+  // get_results for many jobs asks many questions.
+  private failed?: Error;
+
+  private once<T>(read: () => T): T {
+    if (this.failed) throw this.failed;
+    try {
+      return read();
+    } catch (err) {
+      this.failed = err instanceof Error ? err : new Error(String(err));
+      throw this.failed;
+    }
+  }
 
   constructor(readonly repo: string) {}
 
   /** The object id of each name ('' for one that does not exist); names not asked before go to git in one call. */
   idsOf(names: string[]): (name: string) => string {
     const asked = names.filter((n) => !this.ids.has(n));
-    if (asked.length) for (const [n, v] of objectIds(this.repo, asked)) this.ids.set(n, v);
+    if (asked.length) for (const [n, v] of this.once(() => objectIds(this.repo, asked))) this.ids.set(n, v);
     return (name) => this.ids.get(name) ?? '';
   }
 
@@ -250,7 +274,7 @@ export class GitFacts {
 
   /** How many commits HEAD is past `base`, an object id, and which files those commits changed. The answer is shared: read it, never change it. */
   movedSince(base: string): { readonly commits: number; readonly files: readonly string[] } | undefined {
-    if (!this.moved.has(base)) this.moved.set(base, movedSince(this.repo, base));
+    if (!this.moved.has(base)) this.moved.set(base, this.once(() => movedSince(this.repo, base)));
     return this.moved.get(base);
   }
 }
@@ -268,13 +292,15 @@ export function factsFor(cache: GitCache | undefined, repo: string): GitFacts {
   return facts;
 }
 
-function movedSince(repo: string, base: string): Moved | undefined {
+// base is an object id that exists, so a call that fails here is git failing, not a missing commit
+function movedSince(repo: string, base: string): Moved {
   const count = tryGit(repo, ['rev-list', '--count', `${base}..HEAD`]);
-  if (!count.ok) return undefined;
+  if (!count.ok) throw new Error('git could not count the commits since the job started');
   const commits = Number(count.out) || 0;
   if (!commits) return { commits: 0, files: [] };
   const diff = tryGit(repo, ['diff', '--name-only', '--no-renames', '-z', base, 'HEAD', '--']);
-  return { commits, files: diff.ok ? diff.out.split('\0').filter(Boolean) : [] };
+  if (!diff.ok) throw new Error('git could not list the files changed since the job started');
+  return { commits, files: diff.out.split('\0').filter(Boolean) };
 }
 
 /**
@@ -307,12 +333,13 @@ export function sinceCheck(repo: string, branch: string, commit: string, dir: st
   let uncommitted: string[] = [];
   // only with the git folder recorded when the checkout was made, never through the worker's own .git file
   if (gitDir && fs.existsSync(dir)) {
-    const r = gitSync(['--no-optional-locks', ...workerGit(dir, gitDir), 'status', '--porcelain=v1', '-z', '--untracked-files=no', '--no-renames'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
-    if (r.status === 0) {
-      uncommitted = r.stdout.split('\0').filter(Boolean).map((line) => line.slice(3))
-        // omnitrix removed these before the worker ran; their absence is not a change
-        .filter((f) => !AGENT_CONFIG.some((name) => f === name || f.startsWith(`${name}/`)));
-    }
+    const r = gitSync(['--no-optional-locks', ...workerGit(dir, gitDir), 'status', '--porcelain=v1', '-z', '--untracked-files=no', '--no-renames'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: GIT_TIMEOUT_MS });
+    // no answer is not "no edits": a rebase would replace the checkout and lose them
+    // what git prints there comes from the worker's checkout, so it is left out
+    if (r.status !== 0 || r.error) throw new Error('git could not read the state of the checkout');
+    uncommitted = r.stdout.split('\0').filter(Boolean).map((line) => line.slice(3))
+      // omnitrix removed these before the worker ran; their absence is not a change
+      .filter((f) => !AGENT_CONFIG.some((name) => f === name || f.startsWith(`${name}/`)));
   }
   return { branchMoved: tip !== commit, uncommitted };
 }
@@ -383,7 +410,8 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
     return { status: 'not_possible', reason: `the job's checkout ${oldPath} could not be removed; a program may still have files open in it` };
   }
   // moves the branch only if nothing else moved it meanwhile, for example a second rebase of the same job
-  if (tryGit(root, ['update-ref', `refs/heads/${branch}`, newTip, tip]).ok === false) {
+  // no time limit: stopped half way, it would leave the branch locked, or moved while this reports that it was not
+  if (tryGit(root, ['update-ref', `refs/heads/${branch}`, newTip, tip], undefined).ok === false) {
     dropCheckout(root, tmp);
     run(root, [...workerGit(root, undefined), 'worktree', 'add', oldPath, branch]);
     return { status: 'not_possible', reason: `the branch ${branch} changed while it was being rebased; it was left as it is` };
