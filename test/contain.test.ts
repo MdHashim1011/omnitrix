@@ -7,6 +7,17 @@ import { commandLine, containProgram, contained, couldNotStart, quoteArg } from 
 import type { Launch } from '../src/drivers/cli.js';
 import { runTest } from '../src/verify.js';
 
+// folders made for a test, removed after it so that local runs do not fill the temp folder
+const made: string[] = [];
+afterEach(() => {
+  for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+});
+function madeDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  made.push(dir);
+  return dir;
+}
+
 const restore: (() => void)[] = [];
 afterEach(() => {
   while (restore.length) restore.pop()!();
@@ -75,8 +86,7 @@ describe.runIf(process.platform === 'win32')('the Windows helper that contains a
   }, 60_000);
 
   it('stops what the program left running once it exits', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-contain-'));
-    restore.push(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+    const dir = madeDir('omnitrix-contain-');
     const pidFile = path.join(dir, 'helper.pid');
     const helper = path.join(dir, 'helper.js');
     fs.writeFileSync(helper, `require('fs').writeFileSync(${JSON.stringify(pidFile)},String(process.pid));setTimeout(()=>{},120000);`);
@@ -116,8 +126,7 @@ describe.runIf(process.platform === 'win32')('the Windows helper that contains a
   }, 60_000);
 
   it('reports a test that could not start as an error, not as a failed test', async () => {
-    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-contain-bin-'));
-    restore.push(() => fs.rmSync(bin, { recursive: true, force: true }));
+    const bin = madeDir('omnitrix-contain-bin-');
     // what the helper prints when Windows cannot start the program it was given
     fs.writeFileSync(path.join(bin, 'gone-test.cmd'), '@ECHO off\r\necho omnitrix: cannot start C:\\tools\\gone.exe: The system cannot find the file specified 1>&2\r\nexit /b 127\r\n');
     setEnv('PATH', bin + path.delimiter + process.env.PATH);
@@ -139,7 +148,7 @@ describe.runIf(process.platform === 'win32')('the Windows helper that contains a
   });
 
   it('builds the helper again when it was removed', () => {
-    setEnv('LOCALAPPDATA', fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-contain-cache-')));
+    setEnv('LOCALAPPDATA', madeDir('omnitrix-contain-cache-'));
     const first = containProgram()!;
     fs.rmSync(first);
     expect(containProgram()).toBe(first);
@@ -149,7 +158,7 @@ describe.runIf(process.platform === 'win32')('the Windows helper that contains a
   it('runs the program as before when Windows will not run the helper', () => {
     const name = path.basename(containProgram()!);
     // a file where the helper should be that Windows cannot run, as when a policy or an antivirus program blocks it
-    const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-contain-cache-'));
+    const cache = madeDir('omnitrix-contain-cache-');
     fs.mkdirSync(path.join(cache, 'omnitrix'));
     fs.writeFileSync(path.join(cache, 'omnitrix', name), 'not a program');
     setEnv('LOCALAPPDATA', cache);
@@ -169,8 +178,8 @@ describe.runIf(process.platform === 'win32')('the Windows helper that contains a
 
   it('runs the program as before when the helper cannot be built, and says so once', () => {
     // a cache folder with no helper in it, and no compiler where Windows keeps it
-    setEnv('LOCALAPPDATA', fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-contain-cache-')));
-    setEnv('SystemRoot', fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-no-windows-')));
+    setEnv('LOCALAPPDATA', madeDir('omnitrix-contain-cache-'));
+    setEnv('SystemRoot', madeDir('omnitrix-no-windows-'));
     const said = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     restore.push(() => said.mockRestore());
     const start: Launch = { file: 'C:\\tools\\agent.exe', args: ['run'], verbatim: false, env: { A: '1' } };

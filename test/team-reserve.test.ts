@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Engine } from '../src/engine.js';
 import { OWNER } from '../src/owner.js';
 import { freeSeat, takeSeat } from '../src/seats.js';
@@ -9,12 +9,23 @@ import { files, loadConfig, saveConfig, writeJson } from '../src/store.js';
 import { fingerprint } from '../src/team.js';
 import { account, chatReply, mockProvider, tempHome, writeConfig } from './helpers.js';
 
+// folders made for a test, removed after it so that local runs do not fill the temp folder
+const made: string[] = [];
+afterEach(() => {
+  for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+});
+function madeDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  made.push(dir);
+  return dir;
+}
+
 beforeEach(() => {
   tempHome();
 });
 
 function joinTeam(over: Record<string, unknown> = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-team-'));
+  const dir = madeDir('omnitrix-team-');
   const file = path.join(dir, 'omnitrix.team.json');
   const text = JSON.stringify({
     version: 1,

@@ -2,12 +2,23 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Engine } from '../src/engine.js';
 import { jobView } from '../src/mcp.js';
 import { files, writeJson } from '../src/store.js';
 import { objectIds, type GitCache } from '../src/worktree.js';
 import { tempHome } from './helpers.js';
+
+// folders made for a test, removed after it so that local runs do not fill the temp folder
+const made: string[] = [];
+afterEach(() => {
+  for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+});
+function madeDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  made.push(dir);
+  return dir;
+}
 
 // Every git start counts: on Windows one takes a large part of a second, and get_results compares each code job
 // with up to 50 others, file by file.
@@ -20,7 +31,7 @@ vi.mock('../src/programs.js', async (importOriginal) => {
 const git = (cwd: string, ...args: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' });
 
 function repoWithJobs(n: number, shared: string[], prefix = 'jbatch'): string {
-  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-overlap-batch-'));
+  const repo = madeDir('omnitrix-overlap-batch-');
   git(repo, 'init', '-q', '-b', 'main');
   for (const f of shared) fs.writeFileSync(path.join(repo, f), 'base\n');
   git(repo, 'add', '.');

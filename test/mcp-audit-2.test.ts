@@ -2,11 +2,22 @@ import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { account, tempHome, writeConfig } from './helpers.js';
 import { files, writeJson } from '../src/store.js';
 import { attachedSize, Engine } from '../src/engine.js';
 import { buildServer, clashNote } from '../src/mcp.js';
+
+// folders made for a test, removed after it so that local runs do not fill the temp folder
+const made: string[] = [];
+afterEach(() => {
+  for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+});
+function madeDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  made.push(dir);
+  return dir;
+}
 
 async function connect() {
   const engine = new Engine();
@@ -132,7 +143,7 @@ describe('MCP server, second audit', () => {
 
   it('never attaches the login files of agent CLIs or shell history', () => {
     tempHome();
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-attach-'));
+    const dir = madeDir('omnitrix-attach-');
     for (const name of ['auth.json', 'oauth_creds.json', 'ConsoleHost_history.txt', '.bash_history', '.zsh_history']) {
       const f = path.join(dir, name);
       fs.writeFileSync(f, 'secret '.repeat(100));
@@ -173,7 +184,7 @@ describe('MCP server, second audit', () => {
 
   it('checks the real name of a file, so a Windows stream name or short name does not get a credential file past it', () => {
     tempHome();
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-ads-'));
+    const dir = madeDir('omnitrix-ads-');
     fs.writeFileSync(path.join(dir, '.env'), 'KEY=abc');
     const names = process.platform === 'win32' ? ['.env::$DATA', '.ENV', '.env::$data'] : ['.ENV'];
     for (const n of names) expect(attachedSize({ title: 't', type: 'review', prompt: 'p', files: [path.join(dir, n)] }), n).toBe(0);
