@@ -217,7 +217,12 @@ export class Engine {
   private pumpLater = false;
   /** tests that run after a code job, so cancel_job can stop them */
   private testControllers = new Map<string, AbortController>();
+  /** other processes' jobs this one left a cancel note for; ended here if their owner turns out gone */
+  private notesLeft = new Set<string>();
   private compactedAt = Date.now();
+  /** when tick() last ran, and since when it has run every second without a gap (0: since the start) */
+  private lastTick = Date.now();
+  private steadySince = 0;
   private timer: NodeJS.Timeout;
   private closed = false;
   /** engines not yet closed, so a test can close the ones it made before the next test changes the data folder */
@@ -276,7 +281,7 @@ export class Engine {
       // However old, a job whose owner is gone must end, or `omnitrix clean` never removes it or its worktree.
       // updatedAt is left alone so an old crashed job still counts as old for `clean`.
       if ((job.status === 'queued' || job.status === 'running') && !ownerAlive(job.owner, job.pid)) {
-        job = this.endOrphan(job, 'failed', 'interrupted: the omnitrix server stopped before this job finished');
+        job = this.endOrphan(job, () => false);
       }
       if (job.updatedAt < cutoff) continue;
       this.jobs.set(job.id, job);
@@ -286,9 +291,10 @@ export class Engine {
   /**
    * Ends a job whose owner is gone and returns its latest record. The record is read again under the job's lock,
    * because the owner may have saved it finished just before it stopped, or another process may have ended it,
-   * since this copy was read; neither is overwritten.
+   * since this copy was read; neither is overwritten. cancelled() decides under the lock, so a cancel note that
+   * another process writes meanwhile is not missed.
    */
-  private endOrphan(job: Job, status: 'failed' | 'cancelled', error: string): Job {
+  private endOrphan(job: Job, cancelled: () => boolean): Job {
     let latest = job;
     let changed = false;
     try {
@@ -296,11 +302,14 @@ export class Engine {
         const disk = readJson<Job | null>(path.join(files.jobs(), `${job.id}.json`), null);
         if (disk && disk.id === job.id) latest = disk;
         if ((latest.status !== 'queued' && latest.status !== 'running') || ownerAlive(latest.owner, latest.pid)) return;
-        latest.status = status;
-        latest.error = error;
+        const cancel = cancelled();
         // a crashed job keeps its age for `omnitrix clean`; a cancel is news
-        if (status === 'cancelled') latest.updatedAt = Date.now();
-        this.saveJob(latest, false);
+        const end: Job = { ...latest, status: cancel ? 'cancelled' : 'failed', error: cancel ? 'cancelled' : 'interrupted: the omnitrix server stopped before this job finished', updatedAt: cancel ? Date.now() : latest.updatedAt };
+        this.saveJob(end, false);
+        // tick() would retry the save from its own copy, which for another process's job is an old one; the
+        // job stays as it is on disk and the next look ends it again
+        if (this.unsaved.delete(job.id)) return;
+        latest = end;
         changed = true;
       });
     } catch (err) {
@@ -950,6 +959,7 @@ export class Engine {
   async wait(ids: string[], waitSec: number): Promise<Job[]> {
     const deadline = Date.now() + Math.max(0, waitSec) * 1000;
     const settled = (id: string, follow: boolean): boolean => {
+      this.endIfOrphaned(id);
       this.resolveCheck(id);
       this.resolveVerify(id);
       const j = this.getJob(id);
@@ -990,8 +1000,9 @@ export class Engine {
         } catch {
           return false;
         }
+        this.notesLeft.add(id);
       } else {
-        if (this.endOrphan(job, 'cancelled', 'cancelled').status !== 'cancelled') return false;
+        if (this.endOrphan(job, () => true).status !== 'cancelled') return false;
         this.notify();
       }
       return true;
@@ -1124,8 +1135,35 @@ export class Engine {
     return path.join(files.jobs(), `${id}.cancel`);
   }
 
+  /**
+   * Startup ends the jobs of owners already gone, but an owner can die later, and for up to ten minutes after
+   * a crash it can still look alive when Windows gave its pid to another program. Such a job is ended once it
+   * is seen gone: as cancelled when a cancel note waits for it, so that cancel is not lost, else as interrupted.
+   */
+  private endIfOrphaned(id: string): void {
+    const job = this.getJob(id);
+    if (!job || (job.status !== 'queued' && job.status !== 'running') || !this.steady() || ownerAlive(job.owner, job.pid)) return;
+    const end = this.endOrphan(job, () => fs.existsSync(this.cancelNote(id)));
+    if (end.status === 'queued' || end.status === 'running') return;
+    // the owner that would have read it is gone
+    fs.rmSync(this.cancelNote(id), { force: true });
+    this.notify();
+  }
+
+  /**
+   * After the computer sleeps every heartbeat is old, and on waking this process can look before the owners
+   * have beaten again. Owners are judged only once this process's own beat has run on time for a few seconds.
+   */
+  private steady(): boolean {
+    const now = Date.now();
+    return now - this.lastTick < 3000 && now - this.steadySince >= 3000;
+  }
+
   /** Every second: retry saves that failed, and act on cancel notes left by other processes. */
   private tick(): void {
+    const now = Date.now();
+    if (now - this.lastTick > 3000) this.steadySince = now;
+    this.lastTick = now;
     beat();
     // a server that runs for weeks would otherwise keep a growing ledger, which the status line reads whole
     if (Date.now() - this.compactedAt > 3600_000) {
@@ -1163,6 +1201,11 @@ export class Engine {
       // A note can arrive just as the job finishes; then there is nothing left to cancel.
       fs.rmSync(note, { force: true });
       if (job.status === 'queued' || job.status === 'running' || this.testControllers.has(job.id)) this.cancel(job.id);
+    }
+    for (const id of [...this.notesLeft]) {
+      this.endIfOrphaned(id);
+      const job = this.getJob(id);
+      if (!job || (job.status !== 'queued' && job.status !== 'running')) this.notesLeft.delete(id);
     }
     // A seat freed by another process sends us no signal, so queued jobs look again.
     if ([...this.jobs.values()].some((j) => j.status === 'queued' && isMine(j))) this.pump();
