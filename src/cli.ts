@@ -12,7 +12,7 @@ import { serveDashboard } from './dashboard.js';
 import { DEFAULT_PORT, dashboardOpening, ensureDashboard, paneHint, stopDashboard } from './dashboard-launch.js';
 import { discoverModels, runDriver, upgradeCodexModels } from './drivers/index.js';
 import { ADVISOR_NAME, CLI_TOOLS, launch, loginCli, providerTool, resolveCommand } from './drivers/cli.js';
-import { Engine } from './engine.js';
+import { Engine, testRunnerAlive } from './engine.js';
 import { verifySummary } from './verify.js';
 import { checkLabel, cleanName } from './label.js';
 import { FREE_ENDING, capped, freeIds, mergeModels, modelsFor, skipped, wanted } from './refresh.js';
@@ -1080,7 +1080,13 @@ program
   .option('--json', 'machine-readable output')
   .action(async (id: string, o: { json?: boolean }) => {
     if (!JOB_ID.test(id)) die(`"${id}" is not a job id`);
-    const out = await new Engine().rebase(id);
+    const engine = new Engine();
+    const out = await engine.rebase(id);
+    // a save that failed is otherwise tried again only by a server that keeps running
+    if (!(await engine.flushSaves())) {
+      process.stderr.write(`omnitrix: the record of job ${id} could not be saved after the rebase; it may show its state from before the rebase, or its test as interrupted\n`);
+      process.exitCode = 1;
+    }
     if (o.json) console.log(JSON.stringify(out, null, 2));
     else if (out.status === 'rebased') console.log(`rebased onto ${out.onto.slice(0, 10)}; ${verifySummary(out.verify)}`);
     else if (out.status === 'up_to_date') console.log('already starts from the current HEAD; nothing to do');
@@ -1321,8 +1327,9 @@ program
       if (!job || `${job.id}.json` !== name || !JOB_ID.test(job.id)) continue;
       if (job.updatedAt > cutoff || job.status === 'queued' || job.status === 'running') continue;
       // a finished job whose test or check is still running is in use: its process saves the record again later
-      const unsettled = job.verify?.test?.status === 'running' || job.check?.status === 'pending';
-      if (unsettled && ownerAlive(job.owner, job.pid)) continue;
+      // a rebase runs the test in its own process, named as the test's runner
+      if (job.verify?.test?.status === 'running' && testRunnerAlive(job)) continue;
+      if (job.check?.status === 'pending' && ownerAlive(job.owner, job.pid)) continue;
       // a rebase runs for up to an hour on a job last changed long ago, replaces its checkout and saves it again
       if (rebasing(path.join(files.jobs(), `${job.id}.rebasing`))) continue;
       jobs++;

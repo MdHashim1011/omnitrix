@@ -970,7 +970,24 @@ export class Engine {
       const job = readJson<Job | null>(path.join(files.jobs(), `${id}.json`), null);
       if (job) all.set(id, job);
     }
-    return [...all.values()].sort((a, b) => b.createdAt - a.createdAt).slice(0, limit);
+    return [...all.values()]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, limit)
+      .map((listed) => {
+        // through getJob, which takes in a verdict or a rebase that another process saved on our finished job
+        const j = this.jobs.get(listed.id) === listed ? (this.getJob(listed.id) ?? listed) : listed;
+        // a rebase that crashed during its test leaves it running until something settles it; the list does
+        if (j.verify?.test?.status !== 'running' || testRunnerAlive(j)) return j;
+        this.resolveVerify(j.id);
+        return this.getJob(j.id) ?? j;
+      });
+  }
+
+  /** Waits, for a while, for tick() to save jobs whose save failed; for a command that exits when it is done. */
+  async flushSaves(ms = 10_000): Promise<boolean> {
+    const deadline = Date.now() + ms;
+    while (this.unsaved.size && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+    return !this.unsaved.size;
   }
 
   /** Wait until all given jobs are finished or the time is up. */
@@ -1905,11 +1922,23 @@ export class Engine {
 
   /** A test whose process died never reports; it is marked interrupted so nobody waits for it. */
   private resolveVerify(id: string): void {
-    const j = this.getJob(id);
-    if (j?.verify?.test?.status !== 'running' || testRunnerAlive(j)) return;
-    j.verify.test = { ...j.verify.test, status: 'interrupted' };
-    j.updatedAt = Date.now();
-    this.saveJob(j);
+    const first = this.getJob(id);
+    if (first?.verify?.test?.status !== 'running' || !this.steady() || testRunnerAlive(first)) return;
+    try {
+      this.withJobLock(id, () => {
+        // the runner may have saved its result since the first look
+        const j = this.getJob(id);
+        if (j?.verify?.test?.status !== 'running' || testRunnerAlive(j)) return;
+        j.verify.test = { ...j.verify.test, status: 'interrupted' };
+        j.updatedAt = Date.now();
+        this.saveJob(j, false);
+        // tick() would retry the save from its own copy, which for another process's job is an old one; the
+        // next look marks it again
+        if (!isMine(j)) this.unsaved.delete(id);
+      });
+    } catch {
+      // looked at again next time
+    }
   }
 
   private applyFailure(account: Account, e: DriverError, model: string): void {
@@ -2079,7 +2108,7 @@ function ended(job: Job): boolean {
 }
 
 /** Whether the process running a job's test still runs: the job's owner, or the process that rebased it. */
-function testRunnerAlive(job: Job): boolean {
+export function testRunnerAlive(job: Job): boolean {
   const runner = job.verify?.test?.runner;
   return runner ? ownerAlive(runner, undefined) : isMine(job) || ownerAlive(job.owner, job.pid);
 }

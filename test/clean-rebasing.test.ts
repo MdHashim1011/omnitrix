@@ -2,7 +2,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { files, writeJson } from '../src/store.js';
+import { beat, OWNER } from '../src/owner.js';
+import { files, readJson, writeJson } from '../src/store.js';
 import { tempHome } from './helpers.js';
 
 const cli = path.resolve(__dirname, '..', 'dist', 'cli.js');
@@ -36,6 +37,26 @@ describe('omnitrix clean and a rebase', () => {
     expect(fs.existsSync(record)).toBe(true);
     expect(fs.existsSync(path.join(tree, 'work.txt'))).toBe(true);
     expect(fs.existsSync(claim)).toBe(true);
+  });
+
+  // `omnitrix rebase` runs the test in its own process, which is named as the test's runner.
+  it('cleans a job whose rebase test runner is gone, though the job owner lives', () => {
+    const { record, tree } = oldJob('jrunner1');
+    const job = readJson<Record<string, unknown>>(record, {});
+    writeJson(record, { ...job, pid: process.pid, verify: { files: [], outside: [], test: { command: 't', status: 'running', runner: '2000000000.deadbeef' } } });
+    expect(clean().status).toBe(0);
+    expect(fs.existsSync(record)).toBe(false);
+    expect(fs.existsSync(tree)).toBe(false);
+  });
+
+  it('leaves a job alone while its rebase test runner lives, though the job owner is gone', () => {
+    const { record, tree } = oldJob('jrunner2');
+    beat();
+    const job = readJson<Record<string, unknown>>(record, {});
+    writeJson(record, { ...job, owner: '2000000000.deadbeef', pid: 2_000_000_000, verify: { files: [], outside: [], test: { command: 't', status: 'running', runner: OWNER } } });
+    expect(clean().status).toBe(0);
+    expect(fs.existsSync(record)).toBe(true);
+    expect(fs.existsSync(path.join(tree, 'work.txt'))).toBe(true);
   });
 
   it('cleans a job whose rebase claim was left by a process that is gone, and the claim with it', () => {
