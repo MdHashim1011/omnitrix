@@ -165,10 +165,23 @@ export function fileText(dir: string, rev: string, file: string, gitDir?: string
   return out.status === 0 ? out.stdout : undefined;
 }
 
-/** The git object id of a file at a revision, or '' when the file or the revision does not exist there. */
-export function fileVersion(repo: string, rev: string, file: string): string {
-  const out = gitSync(['rev-parse', '--verify', '--quiet', `${rev}:${file}`], { cwd: repo, encoding: 'utf8', windowsHide: true });
-  return out.status === 0 ? out.stdout.trim() : '';
+
+/**
+ * The object ids of many names at once, each a revision or "revision:path", and '' for one that does not exist.
+ * One git call instead of one per name: on Windows, starting git takes a large part of a second, and comparing a
+ * code job with the others that changed its files needs several names per file.
+ */
+export function objectIds(repo: string, names: string[]): Map<string, string> {
+  const ids = new Map<string, string>();
+  // git reads one name per line, so a name holding a line break would shift every answer after it; it is left out
+  const batch = [...new Set(names)].filter((n) => !/[\r\n]/.test(n));
+  for (const n of names) ids.set(n, '');
+  if (!batch.length) return ids;
+  const out = gitSync(['cat-file', '--batch-check=%(objectname)'], { cwd: repo, encoding: 'utf8', input: `${batch.join('\n')}\n`, windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  const lines = (out.stdout ?? '').split('\n');
+  // a name git cannot find comes back as "<name> missing", which is not an object id; a failed call prints nothing
+  batch.forEach((n, i) => ids.set(n, /^[0-9a-f]{40,64}$/.test(lines[i] ?? '') ? lines[i]! : ''));
+  return ids;
 }
 
 /** True when everything on the branch is already in the repo's current HEAD. */

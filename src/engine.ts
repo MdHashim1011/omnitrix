@@ -23,7 +23,7 @@ import { diffLock, isLockfile } from './lockfile.js';
 import { outsideFiles, runTest } from './verify.js';
 import { answerFormat, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
-import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, fileText, fileVersion, finishWorktree, isGitRepo, rebaseBranch, removeScratch, type RebaseOutcome } from './worktree.js';
+import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, fileText, finishWorktree, isGitRepo, objectIds, rebaseBranch, removeScratch, type RebaseOutcome } from './worktree.js';
 
 const MAX_ATTEMPTS = 3;
 // A model the provider no longer serves (or gives this plan no allowance for) is dropped from the account,
@@ -755,25 +755,38 @@ export class Engine {
    * files would silently drop one of the changes, so Claude has to combine them. Rejected work does not
    * count, and neither does a job whose branch is gone.
    */
-  overlaps(job: Job): { jobId: string; files: string[] }[] {
+  overlaps(job: Job, known = new Map<string, string>()): { jobId: string; files: string[] }[] {
     const mine = job.verify?.files ?? [];
     if (job.status !== 'done' || !job.worktree || !job.task.repo || !mine.length) return [];
     const repo = path.resolve(job.task.repo);
     const branch = `refs/heads/${job.worktree.branch}`;
-    const found: { jobId: string; files: string[] }[] = [];
+    const pairs: { jobId: string; theirs: string; shared: string[] }[] = [];
     for (const other of this.listJobs(50)) {
       if (other.id === job.id || other.status !== 'done' || other.verdict === 'rejected' || !other.worktree || !other.task.repo) continue;
       if (path.resolve(other.task.repo) !== repo) continue;
       const shared = (other.verify?.files ?? []).filter((f) => mine.includes(f));
-      const theirs = `refs/heads/${other.worktree.branch}`;
-      const files = shared.filter((f) => {
-        if (!branchExists(repo, other.worktree!.branch)) return false;
+      if (shared.length) pairs.push({ jobId: other.id, theirs: `refs/heads/${other.worktree.branch}`, shared });
+    }
+    if (!pairs.length) return [];
+    // Every version needed below, looked up in one git call. `known` holds the answers already found for the other
+    // jobs of the same get_results call, which ask mostly the same questions; the job's own branch is asked too,
+    // because the other jobs need it. Every name holds a branch named after its job, so names from different
+    // repositories never meet in the table.
+    const names = [branch, ...pairs.flatMap((p) => [p.theirs, ...p.shared.flatMap((f) => [`${p.theirs}:${f}`, `${branch}:${f}`, `${branch}~1:${f}`, `${p.theirs}~1:${f}`])])];
+    const asked = names.filter((n) => !known.has(n));
+    if (asked.length) for (const [n, v] of objectIds(repo, asked)) known.set(n, v);
+    const id = { get: (name: string) => known.get(name) ?? '' };
+    const found: { jobId: string; files: string[] }[] = [];
+    for (const p of pairs) {
+      // a job whose branch is gone has nothing left to combine
+      if (!id.get(p.theirs)) continue;
+      const files = p.shared.filter((f) => {
         // either job may have started from the other's result, which then already holds both changes
-        const v = fileVersion(repo, theirs, f);
-        const own = fileVersion(repo, branch, f);
-        return v !== own && v !== fileVersion(repo, `${branch}~1`, f) && own !== fileVersion(repo, `${theirs}~1`, f);
+        const v = id.get(`${p.theirs}:${f}`);
+        const own = id.get(`${branch}:${f}`);
+        return v !== own && v !== id.get(`${branch}~1:${f}`) && own !== id.get(`${p.theirs}~1:${f}`);
       });
-      if (files.length) found.push({ jobId: other.id, files });
+      if (files.length) found.push({ jobId: p.jobId, files });
     }
     return found;
   }

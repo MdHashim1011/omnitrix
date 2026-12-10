@@ -347,7 +347,7 @@ function movedLine(j: Job): string {
   return `${m.use} could not take it (${m.reason}), so omnitrix ${where}`;
 }
 
-export function jobView(j: Job, full: boolean, engine: Engine) {
+export function jobView(j: Job, full: boolean, engine: Engine, known?: Map<string, string>) {
   const out: Record<string, unknown> = {
     job_id: j.id,
     title: j.task.title,
@@ -375,7 +375,7 @@ export function jobView(j: Job, full: boolean, engine: Engine) {
   if (j.check) out.check = { status: j.check.status, job_id: j.check.jobId, by: j.check.by, note: j.check.note };
   if (j.verify) {
     const t = j.verify.test;
-    const also = engine.overlaps(j);
+    const also = engine.overlaps(j, known);
     const clash = clashNote(also);
     const moved = engine.behind(j);
     const late = moved?.commits ? behindNote(moved, j.id, t?.status === 'running' || j.check?.status === 'pending') : '';
@@ -579,7 +579,9 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       const extra = asked.flatMap((j) => (j.escalatedTo && !job_ids.includes(j.escalatedTo) ? [engine.getJob(j.escalatedTo)] : [])).filter((j): j is Job => !!j);
       const jobs = [...asked, ...extra];
       const missing = job_ids.filter((id) => !jobs.some((j) => j.id === id));
-      const views = jobs.map((j) => jobView(j, !!full, engine));
+      // one table of git answers for the whole call: the jobs ask git mostly the same questions about each other
+      const known = new Map<string, string>();
+      const views = jobs.map((j) => jobView(j, !!full, engine, known));
       const agree = copyAgreements(jobs, (id) => engine.readOutput(id));
       const sharedCount = agree.reduce((n, g) => n + g.shared, 0);
       const agreeNote = agree.length
