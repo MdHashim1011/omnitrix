@@ -112,8 +112,9 @@ describe('the job list and a rebase that crashed during its test', () => {
     // just after the computer wakes every heartbeat can be old, so a runner is judged only a few seconds later
     (other as unknown as { lastTick: number }).lastTick = Date.now() - 60_000;
     expect(listed().verify!.test!.status).toBe('running');
-    await new Promise((r) => setTimeout(r, 4000));
-    // the very call that marks the test shows the mark
+    // the very call that marks the test shows the mark; a busy machine runs the one-second tick late, so the
+    // steady time is waited for rather than assumed
+    await until(() => listed().verify!.test!.status === 'interrupted', 15_000);
     expect(listed().verify!.test!.status).toBe('interrupted');
   }, 60_000);
 

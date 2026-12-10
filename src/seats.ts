@@ -68,15 +68,17 @@ function breakIfStale(lock: string): void {
 
 /**
  * A seat still counts while its process is alive and its job has not moved on. Checking the job record
- * as well frees a seat whose pid was reused by an unrelated process.
+ * as well frees a seat whose pid was reused by an unrelated process. The owner's heartbeat is judged only when
+ * `judgeOwners` is true: right after the computer wakes from sleep every heartbeat looks old, so the caller
+ * passes false until its own beat has run on time again, and a live pid then keeps its seat.
  */
-function seatHeld(name: string): boolean {
+function seatHeld(name: string, judgeOwners: boolean): boolean {
   const dash = name.indexOf('-');
   const pid = Number(name.slice(0, dash));
   if (!processAlive(pid)) return false;
   const job = readJson<Job | null>(path.join(files.jobs(), `${name.slice(dash + 1)}.json`), null);
   if (!job) return true;
-  return job.pid === pid && ownerAlive(job.owner, job.pid) && (job.status === 'queued' || job.status === 'running');
+  return job.pid === pid && (!judgeOwners || ownerAlive(job.owner, job.pid)) && (job.status === 'queued' || job.status === 'running');
 }
 
 /**
@@ -93,7 +95,7 @@ function seatFolder(accountId: string): string {
  * `room`, when given, is asked under the lock whether the account can take one more request with `held` seats
  * taken now: a request limit counts running requests, and the count that routing saw may be out of date.
  */
-export function takeSeat(accountId: string, limit: number, jobId: string, room?: (held: number) => boolean): string | undefined {
+export function takeSeat(accountId: string, limit: number, jobId: string, room?: (held: number) => boolean, judgeOwners = true): string | undefined {
   const dir = path.join(files.seats(), seatFolder(accountId));
   try {
     fs.mkdirSync(dir, { recursive: true });
@@ -105,7 +107,7 @@ export function takeSeat(accountId: string, limit: number, jobId: string, room?:
       let taken = 0;
       for (const name of fs.readdirSync(dir)) {
         if (name === '.lock') continue;
-        if (seatHeld(name)) taken++;
+        if (seatHeld(name, judgeOwners)) taken++;
         else remove(path.join(dir, name));
       }
       if (taken >= limit) return undefined;
@@ -120,9 +122,9 @@ export function takeSeat(accountId: string, limit: number, jobId: string, room?:
 }
 
 /** How many seats on the account are held now, by any omnitrix process: its requests still running. */
-export function seatsTaken(accountId: string): number {
+export function seatsTaken(accountId: string, judgeOwners = true): number {
   try {
-    return fs.readdirSync(path.join(files.seats(), seatFolder(accountId))).filter((n) => n !== '.lock' && seatHeld(n)).length;
+    return fs.readdirSync(path.join(files.seats(), seatFolder(accountId))).filter((n) => n !== '.lock' && seatHeld(n, judgeOwners)).length;
   } catch {
     return 0;
   }
@@ -142,12 +144,12 @@ export function priceSeat(seat: string | undefined, usd: number): void {
 }
 
 /** The estimated cost of the requests running on the account now, by any omnitrix process. */
-export function seatCosts(accountId: string): number {
+export function seatCosts(accountId: string, judgeOwners = true): number {
   const dir = path.join(files.seats(), seatFolder(accountId));
   let total = 0;
   try {
     for (const name of fs.readdirSync(dir)) {
-      if (name === '.lock' || !seatHeld(name)) continue;
+      if (name === '.lock' || !seatHeld(name, judgeOwners)) continue;
       try {
         const usd = Number(fs.readFileSync(path.join(dir, name), 'utf8'));
         if (Number.isFinite(usd) && usd > 0) total += usd;

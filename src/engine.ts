@@ -7,7 +7,7 @@ import path from 'node:path';
 import { apiAgentInstalled, runsAsAgent } from './drivers/cli.js';
 import { runDriver, upgradeCodexModels } from './drivers/index.js';
 import { gpuMemoryBytes, modelSizes } from './drivers/ollama.js';
-import { beat, isMine, OWNER, ownerAlive, sweepOwners } from './owner.js';
+import { beat, isMine, OWNER, ownerAlive, STALE_MS, sweepOwners } from './owner.js';
 import { reachable } from './init.js';
 import { budgetBlocks, budgetFor, estimateCost, loadTeam, periodStart, personSpend, readShared, shareRecord, type Reserved, type TeamSummary } from './team.js';
 import { loadQuotas, refreshQuotas } from './quota.js';
@@ -223,6 +223,8 @@ export class Engine {
   /** when tick() last ran, and since when it has run every second without a gap (0: since the start) */
   private lastTick = Date.now();
   private steadySince = 0;
+  /** the same, but from this process's start: a process started right after a wake has not seen the owners beat */
+  private awakeSince = Date.now();
   private timer: NodeJS.Timeout;
   private closed = false;
   /** engines not yet closed, so a test can close the ones it made before the next test changes the data folder */
@@ -447,7 +449,7 @@ export class Engine {
       // requests still running, in this process and in others, with what each may cost
       const reserved: Reserved = {};
       for (const a of state.team.accounts) {
-        const usd = seatCosts(a.id);
+        const usd = seatCosts(a.id, this.judgesSeats());
         if (usd > 0) reserved[a.id] = usd;
       }
       return budgetBlocks(state.team, user, own, everyone, Date.now(), reserved);
@@ -503,18 +505,23 @@ export class Engine {
     return this.apiAgentFound;
   }
 
-/** One account's usage, with its requests still running when it has a limit of requests to count them against. */
   /**
    * For an account with a request limit: whether one more request fits with the seats held now, asked when the
    * seat is taken. Routing counted the seats earlier, and another process may have taken one since.
    */
   private requestRoom(a: Account): ((held: number) => boolean) | undefined {
     if (!limitsRequests(a)) return undefined;
-    return (held) => summarize(a, this.records().get(a.id) ?? [], this.health[a.id], Date.now(), loadQuotas()[a.id], held).windows.every((w) => w.remaining > 0);
+    return (held) => {
+      // A request that another process finished after the cached read has left its seat, so only a fresh read of
+      // the ledger counts it. The ledger is read incrementally, so this costs only the lines added since.
+      this.usageCache = undefined;
+      return summarize(a, this.records().get(a.id) ?? [], this.health[a.id], Date.now(), loadQuotas()[a.id], held).windows.every((w) => w.remaining > 0);
+    };
   }
 
+  /** One account's usage, with its requests still running when it has a limit of requests to count them against. */
   private usageOf(a: Account, records: Map<string, UsageRecord[]>, quotas = loadQuotas()): UsageSummary {
-    const running = limitsRequests(a) ? seatsTaken(a.id) : 0;
+    const running = limitsRequests(a) ? seatsTaken(a.id, this.judgesSeats()) : 0;
     return summarize(a, records.get(a.id) ?? [], this.health[a.id], Date.now(), quotas[a.id], running);
   }
 
@@ -1194,10 +1201,22 @@ export class Engine {
     return now - this.lastTick < 3000 && now - this.steadySince >= 3000;
   }
 
+  /**
+   * Whether a seat whose process is alive may be freed because its owner's heartbeat is old. That happens to a live
+   * owner after a wake that this process saw, or one it started just after, when the owner is held up longer than a
+   * few seconds (a slow git call stops its beat for minutes). Freeing a seat lets a second request run on the account,
+   * so the heartbeat is trusted only once this process has itself been awake for as long as a heartbeat may be old.
+   * Until then a seat counts while its pid is alive and its job is unfinished.
+   */
+  private judgesSeats(): boolean {
+    const now = Date.now();
+    return now - this.lastTick < 3000 && now - this.awakeSince >= STALE_MS;
+  }
+
   /** Every second: retry saves that failed, and act on cancel notes left by other processes. */
   private tick(): void {
     const now = Date.now();
-    if (now - this.lastTick > 3000) this.steadySince = now;
+    if (now - this.lastTick > 3000) this.steadySince = this.awakeSince = now;
     this.lastTick = now;
     beat();
     // a server that runs for weeks would otherwise keep a growing ledger, which the status line reads whole
@@ -1561,7 +1580,7 @@ export class Engine {
         if (fullNow(acc.id)) return false;
         const better = strict ? stronger(c) : undefined;
         if (better) { waitFor ??= better; return false; }
-        seat = takeSeat(acc.id, acc.concurrency, job.id, this.requestRoom(acc));
+        seat = takeSeat(acc.id, acc.concurrency, job.id, this.requestRoom(acc), this.judgesSeats());
         if (seat === undefined) full.add(acc.id);
         return seat !== undefined;
       });
