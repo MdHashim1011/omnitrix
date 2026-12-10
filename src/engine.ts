@@ -283,7 +283,10 @@ export class Engine {
       // However old, a job whose owner is gone must end, or `omnitrix clean` never removes it or its worktree.
       // updatedAt is left alone so an old crashed job still counts as old for `clean`.
       if ((job.status === 'queued' || job.status === 'running') && !ownerAlive(job.owner, job.pid)) {
-        job = this.endOrphan(job, () => false);
+        const note = this.cancelNote(job.id);
+        job = this.endOrphan(job, () => fs.existsSync(note));
+        // the owner that would have read it is gone
+        if (job.status !== 'queued' && job.status !== 'running') fs.rmSync(note, { force: true });
       }
       if (job.updatedAt < cutoff) continue;
       this.jobs.set(job.id, job);
@@ -1072,7 +1075,9 @@ export class Engine {
     } else if (job.verify?.test?.status === 'running') {
       // the test runs in the process that ran or rebased the job, which stops it when it finds the note;
       // a test whose process is gone is marked interrupted
-      if (!testRunnerAlive(job)) {
+      // right after a wake every runner looks gone, and resolveVerify waits until owners can be judged; a note
+      // reaches a runner that is alive after all, and a gone one's test is marked interrupted later
+      if (!testRunnerAlive(job) && this.steady()) {
         this.resolveVerify(job.id);
         stopped = true;
       } else {
@@ -1255,7 +1260,8 @@ export class Engine {
       // the note is for a rebase's test, which the rebasing process stops (below, in that process)
       if (ended(job) && !this.testControllers.has(job.id)) {
         const runner = this.getJob(job.id)?.verify?.test?.runner;
-        if (runner && runner !== OWNER && ownerAlive(runner, undefined)) continue;
+        // right after a wake a live runner looks gone until it beats again, and only it can stop its test
+        if (runner && runner !== OWNER && (!this.steady() || ownerAlive(runner, undefined))) continue;
       }
       // A note can arrive just as the job finishes; then there is nothing left to cancel.
       fs.rmSync(note, { force: true });
@@ -1314,8 +1320,9 @@ export class Engine {
     job.status = disk.status;
     job.error = disk.error;
     job.updatedAt = Math.max(job.updatedAt, disk.updatedAt);
-    // a job that did not finish is not checked
+    // a job that did not finish is not checked, and a test that has not started here never will
     delete job.check;
+    if (job.verify?.test?.status === 'running' && !this.testControllers.has(job.id)) job.verify.test = { ...job.verify.test, status: 'interrupted' };
     this.controllers.get(job.id)?.abort();
     this.testControllers.get(job.id)?.abort();
     return true;
@@ -1737,7 +1744,21 @@ export class Engine {
     let asked: number | undefined;
     let answered = false;
     let recorded = false;
+    let notStarted = false;
     try {
+      // Another process ended the job while it waited here; the save above took that end and wrote nothing. Nothing
+      // is started, and the record is taken whole, so no account, model or time from this start shows in it.
+      if (job.status !== 'running') {
+        const disk = readJson<Job | null>(path.join(files.jobs(), `${job.id}.json`), null);
+        if (disk?.id === job.id) {
+          for (const k of Object.keys(job)) delete (job as unknown as Record<string, unknown>)[k];
+          Object.assign(job, disk);
+        } else {
+          job.attempts.pop();
+        }
+        notStarted = true;
+        return;
+      }
       const edit = job.task.type === 'code';
       let cwd: string | undefined;
       if (job.task.repo) {
@@ -1875,7 +1896,10 @@ export class Engine {
         }
       }
 
-      if (answered) {
+      // a save during the attempt can change the status that the checks above narrowed, so it is not compared directly
+      if (['failed', 'cancelled'].includes(job.status)) {
+        // another process ended the job, which stopped this attempt (see endedElsewhere); that end and its reason stand
+      } else if (answered) {
         // asking another account would pay for the same answer twice; the worktree keeps what was done
         job.status = 'failed';
         job.error = `the answer arrived but could not be saved: ${attempt.error}`;
@@ -1909,8 +1933,10 @@ export class Engine {
       this.running[account.id] = Math.max(0, (this.running[account.id] ?? 1) - 1);
       freeSeat(seat);
       this.controllers.delete(job.id);
-      job.updatedAt = Date.now();
-      this.saveJob(job);
+      if (!notStarted) {
+        job.updatedAt = Date.now();
+        this.saveJob(job);
+      }
       this.notify();
       this.pump();
     }
