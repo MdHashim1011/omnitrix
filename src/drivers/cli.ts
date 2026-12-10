@@ -8,6 +8,7 @@ import { cmdProgram, GIT_LOCATION, pathMatches, systemProgram } from '../program
 import { files, loadConfig, redact, resolveKey } from '../store.js';
 import { loadTeam } from '../team.js';
 import { DriverError, type Account, type DriverRequest, type DriverResult, type Effort, type ErrorKind } from '../types.js';
+import { contained, couldNotStart } from '../contain.js';
 
 /**
  * Agent CLIs (Codex, Claude Code, Gemini, Qwen, Antigravity, OpenCode).
@@ -742,7 +743,8 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
     if (tempCwd) fs.rmSync(tempCwd, { recursive: true, force: true });
     throw new DriverError('cancelled', 'cancelled');
   }
-  const start = launch(resolved, tool.args({ model: req.model, edit, cwd, outFile, effort: req.effort, off, advisor: req.advisor }));
+  // on Windows through the helper that stops what the tool leaves running (see contain.ts)
+  const start = contained(launch(resolved, tool.args({ model: req.model, edit, cwd, outFile, effort: req.effort, off, advisor: req.advisor })));
   if (start.error) {
     if (tempCwd) fs.rmSync(tempCwd, { recursive: true, force: true });
     throw new DriverError(`cannot start ${tool.command} safely: ${start.error}`, 'bad_request');
@@ -842,6 +844,11 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
         // text from a tool that then crashed may be cut off, so only a clean exit counts
         if ((parsed.text && !parsed.error && code === 0) || editedQuietly) {
           resolve({ text: parsed.text || '(no summary from the agent; see the diff)', inputTokens: parsed.inputTokens, outputTokens: parsed.outputTokens, costUsd: parsed.costUsd });
+          return;
+        }
+        const notStarted = couldNotStart(code, stderr);
+        if (notStarted) {
+          reject(new DriverError(`cannot start ${tool.command}: ${redact(notStarted)}`, 'network'));
           return;
         }
         // A tool's own failure message counts even after an answer (Codex reports a used-up plan after its last

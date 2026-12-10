@@ -8,6 +8,7 @@ import { childEnv, launch, resolveCommand, stopTree, stripTerminalCodes, type Re
 import { redact } from './store.js';
 import { describeLock } from './lockfile.js';
 import type { JobVerify, TaskSpec } from './types.js';
+import { contained, couldNotStart } from './contain.js';
 
 const MAX_OUTPUT = 4000;
 
@@ -69,8 +70,9 @@ export function runTest(command: string[], cwd: string, timeoutMs: number, signa
   const refuse = (output: string): Promise<TestResult> => Promise.resolve({ command: shown, status: 'error', output, durationMs: 0 });
   const resolved = findProgram(command[0]!);
   if (!resolved) return refuse(`"${command[0]}" is not a program name or path that omnitrix can start`);
-  // a .cmd program such as npm.cmd goes through cmd.exe, safely (see launch)
-  const start = launch(resolved, command.slice(1));
+  // a .cmd program such as npm.cmd goes through cmd.exe, safely (see launch); on Windows through the helper that
+  // stops what the test leaves running (see contain.ts)
+  const start = contained(launch(resolved, command.slice(1)));
   if (start.error) return refuse(start.error);
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-test-home-'));
   return new Promise((resolve) => {
@@ -128,7 +130,12 @@ export function runTest(command: string[], cwd: string, timeoutMs: number, signa
     child.stderr!.on('data', keep);
     child.on('error', (err) => finish({ command: shown, status: 'error', output: `cannot start ${command[0]}: ${err.message}` }));
     child.on('close', (code) => {
+      // a server or watcher the test left running in its process group goes too (on Windows the helper in
+      // contain.ts stops it)
+      if (process.platform !== 'win32') stopTree(child);
       if (stopped) return finish({ command: shown, status: 'error', output: `${out}\n${stopped}` });
+      const notStarted = couldNotStart(code, out);
+      if (notStarted) return finish({ command: shown, status: 'error', output: `cannot start ${command[0]}: ${notStarted}` });
       finish({ command: shown, status: code === 0 ? 'passed' : 'failed', exitCode: code ?? undefined, output: out });
     });
   });

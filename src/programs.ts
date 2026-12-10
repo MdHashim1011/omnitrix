@@ -21,8 +21,12 @@ export function fullPath(p: string | undefined): p is string {
 
 /** A program from Windows' own System32 folder, such as taskkill.exe or cmd.exe. */
 export function systemProgram(name: string): string {
-  const root = fullPath(process.env.SystemRoot) ? process.env.SystemRoot : 'C:\\Windows';
-  return path.join(root, 'System32', `${name}.exe`);
+  return path.join(systemRoot(), 'System32', `${name}.exe`);
+}
+
+/** The Windows folder: the one SystemRoot names when that is a full path, else C:\Windows. */
+export function systemRoot(): string {
+  return fullPath(process.env.SystemRoot) ? process.env.SystemRoot : 'C:\\Windows';
 }
 
 /** cmd.exe: the one ComSpec names when that is a full path, else the one in System32. */

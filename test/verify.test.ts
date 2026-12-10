@@ -282,11 +282,19 @@ describe('a test that leaves a program running', () => {
     const started = Date.now();
     // the path goes in as an argument, not as text pasted into the program
     const r = await runTest([process.execPath, script, pidFile], dir, 2000);
-    expect(r.status).toBe('error');
-    expect(r.output).toContain('stopped after 2 s');
-    expect(Date.now() - started).toBeLessThan(20_000);
     // the program got its path, so the cleanup can stop what it left running
-    expect(Number(fs.readFileSync(pidFile, 'utf8'))).toBeGreaterThan(0);
+    const left = Number(fs.readFileSync(pidFile, 'utf8'));
+    expect(left).toBeGreaterThan(0);
+    if (process.platform === 'win32') {
+      // the helper in contain.ts stops it as the test exits, which closes the output, so the test simply passes
+      expect(r.status, r.output).toBe('passed');
+      expect(() => process.kill(left, 0)).toThrow();
+    } else {
+      // a detached program leaves the test's process group, so only the time limit ends the wait
+      expect(r.status).toBe('error');
+      expect(r.output).toContain('stopped after 2 s');
+    }
+    expect(Date.now() - started).toBeLessThan(20_000);
   }, 60_000);
 });
 
