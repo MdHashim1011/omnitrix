@@ -865,7 +865,7 @@ export class Engine {
    * Moves a finished code job's branch onto the repository's current HEAD, so Claude reviews and tests the
    * code it would merge, then checks the result again: changed files, lockfiles and the task's test.
    */
-  async rebase(id: string): Promise<{ status: 'rebased'; onto: string; verify: JobVerify } | { status: 'up_to_date' } | { status: 'conflict'; files: string[] } | { status: 'not_possible'; reason: string }> {
+  async rebase(id: string): Promise<{ status: 'rebased'; onto: string; verify: JobVerify } | { status: 'up_to_date'; verify?: JobVerify } | { status: 'conflict'; files: string[] } | { status: 'not_possible'; reason: string }> {
     // only a real job id may become the name of a claim file
     if (typeof id !== 'string' || !JOB_ID.test(id)) return { status: 'not_possible', reason: `no job "${id}"` };
     // A second rebase of the same job would remove the checkout the first one is testing in, and the first one
@@ -909,12 +909,13 @@ export class Engine {
     const gitDir = job.worktree.gitDir && path.basename(path.dirname(path.resolve(job.worktree.gitDir))) === 'worktrees' ? job.worktree.gitDir : undefined;
     // only through the git folder omnitrix made for the checkout; without it the checkout cannot be looked at safely
     if (!gitDir && fs.existsSync(where)) return { status: 'not_possible', reason: 'its checkout cannot be checked for changes that are not committed, because its record does not name the git folder omnitrix made for it' };
-    let edits: string[];
+    let since: ReturnType<typeof sinceCheck>;
     try {
-      edits = sinceCheck(repo, branch, job.verify?.commit ?? '', where, gitDir)?.uncommitted ?? [];
+      since = sinceCheck(repo, branch, job.verify?.commit ?? '', where, gitDir);
     } catch (err) {
       return { status: 'not_possible', reason: `its checkout could not be checked for changes that are not committed (${err instanceof Error ? err.message : err})` };
     }
+    const edits = since?.uncommitted ?? [];
     if (edits.length) return { status: 'not_possible', reason: `its checkout has changes that are not committed (${sayNames(edits)}); commit or discard them first` };
     let out: RebaseOutcome;
     try {
@@ -922,6 +923,7 @@ export class Engine {
     } catch (err) {
       return { status: 'not_possible', reason: err instanceof Error ? err.message : String(err) };
     }
+    if (out.status === 'up_to_date') return this.testAgain(job, where, since);
     if (out.status !== 'rebased') return out;
     let changed: string[];
     try {
@@ -940,21 +942,56 @@ export class Engine {
       // Saved as running first, with this process as its runner: the branch has already moved, so wait and
       // get_results wait for the new result rather than show the old one, and cancel_job can stop the test.
       this.saveRebase(job, out, { ...verify, test: { command, status: 'running', runner: OWNER } });
-      const limit = Math.min(this.config().settings.jobTimeoutSec, 3600) * 1000;
-      const stop = new AbortController();
-      this.testControllers.set(job.id, stop);
-      try {
-        verify.test = await runTest(job.task.test, out.path, limit, stop.signal);
-      } catch (err) {
-        verify.test = { command, status: 'error', output: `the test could not run: ${err instanceof Error ? err.message : err}` };
-      } finally {
-        this.testControllers.delete(job.id);
-      }
+      verify.test = await this.rebaseTest(job.id, job.task.test, out.path);
     }
     this.saveRebase(job, out, verify);
     // a cancel that came as the test ended; `omnitrix rebase` exits now and would not read it
     if (job.task.test) fs.rmSync(this.cancelNote(job.id), { force: true });
     return { status: 'rebased', onto: out.onto, verify };
+  }
+
+  /** Runs a job's test for a rebase, where cancel_job can stop it. */
+  private async rebaseTest(id: string, test: string[], dir: string): Promise<NonNullable<JobVerify['test']>> {
+    const limit = Math.min(this.config().settings.jobTimeoutSec, 3600) * 1000;
+    const stop = new AbortController();
+    this.testControllers.set(id, stop);
+    try {
+      return await runTest(test, dir, limit, stop.signal);
+    } catch (err) {
+      return { command: test.join(' '), status: 'error', output: `the test could not run: ${err instanceof Error ? err.message : err}` };
+    } finally {
+      this.testControllers.delete(id);
+    }
+  }
+
+  /**
+   * A branch that already starts from HEAD is not moved. Its test still runs again when the last run was
+   * interrupted or cancelled, as that run left no result for the code on the branch, and nothing else would
+   * ever run it. Only while the branch is still the commit that was checked, in the same checkout, which
+   * rebaseClaimed has just found free of edits.
+   */
+  private async testAgain(job: Job, where: string, since: ReturnType<typeof sinceCheck>): Promise<{ status: 'up_to_date'; verify?: JobVerify }> {
+    const last = job.verify?.test?.status;
+    if (!job.task.test || !since || since.branchMoved || (last !== 'interrupted' && last !== 'cancelled') || !fs.existsSync(where)) return { status: 'up_to_date' };
+    // a note left for the run that was cancelled would stop this one
+    fs.rmSync(this.cancelNote(job.id), { force: true });
+    this.saveTest(job, { command: job.task.test.join(' '), status: 'running', runner: OWNER });
+    const verify = this.saveTest(job, await this.rebaseTest(job.id, job.task.test, where));
+    fs.rmSync(this.cancelNote(job.id), { force: true });
+    return { status: 'up_to_date', verify };
+  }
+
+  /** Saves a test result on the latest copy of the job from disk, as saveRebase does, and changes nothing else. */
+  private saveTest(job: Job, test: NonNullable<JobVerify['test']>): JobVerify {
+    const disk = readJson<Job | null>(path.join(files.jobs(), `${job.id}.json`), null);
+    const latest = disk && disk.id === job.id ? disk : job;
+    // later than the save it replaces even if the clock went back
+    latest.verify = { ...(latest.verify ?? job.verify ?? { files: [] }), test: { ...test, at: Math.max(Date.now(), (latest.verify?.test?.at ?? 0) + 1) } };
+    latest.updatedAt = Date.now();
+    this.jobs.set(job.id, latest);
+    this.saveJob(latest);
+    this.notify();
+    return latest.verify;
   }
 
   private saveRebase(job: Job, out: Extract<RebaseOutcome, { status: 'rebased' }>, verify: JobVerify): void {
@@ -1478,7 +1515,10 @@ export class Engine {
     // A test or a check only moves forward. A copy read while it ran, by the dashboard hiding the job or by a
     // verdict from another process, must not save it back as still running.
     const test = disk.verify?.test;
-    if (job.verify?.test?.status === 'running' && test && test.status !== 'running' && disk.verify!.commit === job.verify.commit) job.verify.test = test;
+    // (unless ours is a newer run: `omnitrix rebase` running a cancelled or interrupted test again)
+    if (job.verify?.test?.status === 'running' && test && test.status !== 'running' && disk.verify!.commit === job.verify.commit && (job.verify.test.at ?? 0) <= (test.at ?? 0)) job.verify.test = test;
+    // a test that `omnitrix rebase` ran again on the same commit, running or ended, is newer than ours
+    if (job.verify && test?.at && test.at > (job.verify.test?.at ?? 0) && disk.verify!.commit === job.verify.commit) job.verify.test = test;
     if (job.check?.status === 'pending' && disk.check && (disk.check.status !== 'pending' || (disk.check.jobId && !job.check.jobId))) job.check = disk.check;
     // `omnitrix rebase` runs in its own process and saves the moved branch and its new check
     if (disk.rebased && disk.rebased.at > (job.rebased?.at ?? 0)) {

@@ -150,7 +150,7 @@ const jobOut = z.object({
     summary: z.string(),
     files: z.array(z.string()),
     outside: z.array(z.string()).optional(),
-    test: z.object({ command: z.string(), status: z.enum(['running', 'passed', 'failed', 'error', 'interrupted']), exit_code: z.number().optional(), output: z.string().optional(), seconds: z.number().optional() }).optional(),
+    test: z.object({ command: z.string(), status: z.enum(['running', 'passed', 'failed', 'error', 'interrupted', 'cancelled']), exit_code: z.number().optional(), output: z.string().optional(), seconds: z.number().optional() }).optional(),
     also_changed: z.array(z.object({ job_id: z.string(), files: z.array(z.string()), more: z.number().optional() })).optional(),
     more: z.number().optional(),
     behind: z.object({ commits: z.number(), files: z.array(z.string()), more: z.number().optional() }).optional()

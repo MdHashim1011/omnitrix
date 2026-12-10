@@ -118,7 +118,7 @@ export function score(t: BenchTask, job: Job, output: string | undefined): Pick<
     if (v?.outside?.length) return { status: 'fail', reason: `changed files the task did not name: ${v.outside.slice(0, 3).join(', ')}` };
     const test = v?.test;
     // the test could not run, which says nothing about the worker's answer
-    if (test?.status === 'error' || test?.status === 'interrupted') return { status: 'error', reason: `test ${test.status}` };
+    if (test?.status === 'error' || test?.status === 'interrupted' || test?.status === 'cancelled') return { status: 'error', reason: `test ${test.status}` };
     if (test?.status !== 'passed') return { status: 'fail', reason: test ? `test ${test.status}` : 'no test ran' };
     // an exit code of 0 counts only with the reporter's own counts, so code that ends the process early does not pass
     const out = test.output ?? '';

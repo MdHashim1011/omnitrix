@@ -115,10 +115,98 @@ describe("a rebase's own test", () => {
     // the owner looks at its notes before the rebasing process does, and leaves this one for it
     (owner as unknown as { tick(): void }).tick();
     const out = await rebase;
-    expect(out).toMatchObject({ status: 'rebased', verify: { test: { status: 'error' } } });
+    expect(out).toMatchObject({ status: 'rebased', verify: { test: { status: 'cancelled' } } });
     expect(String((out as { verify: { test: { output: string } } }).verify.test.output)).toMatch(/cancelled/);
     expect(Date.now() - t).toBeLessThan(10_000);
-    expect(onDisk(job.id).verify!.test!.status).toBe('error');
+    expect(onDisk(job.id).verify!.test!.status).toBe('cancelled');
+    // the owner holds the cancelled result too
+    expect(owner.getJob(job.id)!.verify!.test!.status).toBe('cancelled');
+    // the branch already starts from HEAD, so a second rebase moves nothing, but runs the cancelled test again
+    fs.writeFileSync(gate, '');
+    const again = await other.rebase(job.id);
+    expect(again).toMatchObject({ status: 'up_to_date', verify: { test: { status: 'passed' } } });
+    expect(onDisk(job.id).verify!.test!.status).toBe('passed');
+    // the owner takes in the new result, and a verdict it saves later does not put the cancelled one back
+    expect(owner.getJob(job.id)!.verify!.test!.status).toBe('passed');
+    owner.verdict(job.id, true);
+    expect(onDisk(job.id).verify!.test!.status).toBe('passed');
+    expect(onDisk(job.id).verify!.commit).toBe((out as { verify: { commit: string } }).verify.commit);
+  }, 60_000);
+
+  it('runs again on a second rebase when it was interrupted, and only then', async () => {
+    const gate = path.join(home, 'gate5');
+    fs.writeFileSync(gate, '');
+    const { other, job } = await setup(gate);
+    expect(await other.rebase(job.id)).toMatchObject({ status: 'rebased', verify: { test: { status: 'passed' } } });
+    // a test that passed is not run again
+    const quiet = await other.rebase(job.id);
+    expect(quiet).toEqual({ status: 'up_to_date' });
+    // what a crash of the rebasing process leaves once the test is marked interrupted
+    const disk = onDisk(job.id);
+    disk.verify!.test = { command: disk.verify!.test!.command, status: 'interrupted' };
+    writeJson(jobFile(job.id), disk);
+    vi.resetModules();
+    const third = new (await import('../src/engine.js')).Engine();
+    cleanups.push(() => third.close());
+    // a cancel note left for an earlier run, which nobody read, does not stop this one
+    const note = path.join(files.jobs(), `${job.id}.cancel`);
+    fs.writeFileSync(note, '');
+    const out = await third.rebase(job.id);
+    expect(out).toMatchObject({ status: 'up_to_date', verify: { test: { status: 'passed' } } });
+    expect(fs.existsSync(note)).toBe(false);
+    const after = onDisk(job.id);
+    expect(after.verify!.test!.status).toBe('passed');
+    expect(after.verify!.test!.runner).toBeUndefined();
+    expect(after.verify!.commit).toBe(disk.verify!.commit);
+    expect(after.worktree!.path).toBe(disk.worktree!.path);
+    expect(after.rebased).toEqual(disk.rebased);
+  }, 60_000);
+
+  it('can be cancelled by the job owner while it runs again', async () => {
+    const gate = path.join(home, 'gate7');
+    const { owner, other, job } = await setup(gate);
+    const first = other.rebase(job.id);
+    await until(() => onDisk(job.id).verify?.test?.status === 'running', 10_000);
+    expect(owner.cancel(job.id)).toBe(true);
+    expect(await first).toMatchObject({ verify: { test: { status: 'cancelled' } } });
+    const again = other.rebase(job.id);
+    await until(() => onDisk(job.id).verify?.test?.status === 'running', 10_000);
+    expect(owner.getJob(job.id)!.verify!.test!.status).toBe('running');
+    expect(owner.cancel(job.id)).toBe(true);
+    expect(await again).toMatchObject({ status: 'up_to_date', verify: { test: { status: 'cancelled' } } });
+  }, 60_000);
+
+  it('is not run again when its checkout is gone', async () => {
+    const gate = path.join(home, 'gate8');
+    fs.writeFileSync(gate, '');
+    const { other, job } = await setup(gate);
+    expect(await other.rebase(job.id)).toMatchObject({ status: 'rebased' });
+    const disk = onDisk(job.id);
+    disk.verify!.test = { command: disk.verify!.test!.command, status: 'interrupted' };
+    writeJson(jobFile(job.id), disk);
+    fs.rmSync(disk.worktree!.path, { recursive: true, force: true, maxRetries: 3 });
+    vi.resetModules();
+    const third = new (await import('../src/engine.js')).Engine();
+    cleanups.push(() => third.close());
+    expect(await third.rebase(job.id)).toEqual({ status: 'up_to_date' });
+    expect(onDisk(job.id).verify!.test!.status).toBe('interrupted');
+  }, 60_000);
+
+  it('is not run again when the branch moved after the check', async () => {
+    const gate = path.join(home, 'gate6');
+    fs.writeFileSync(gate, '');
+    const { other, job } = await setup(gate);
+    expect(await other.rebase(job.id)).toMatchObject({ status: 'rebased' });
+    const disk = onDisk(job.id);
+    disk.verify!.test = { command: disk.verify!.test!.command, status: 'interrupted' };
+    // the commit the test was about is no longer the branch's tip
+    disk.verify!.commit = 'e'.repeat(40);
+    writeJson(jobFile(job.id), disk);
+    vi.resetModules();
+    const third = new (await import('../src/engine.js')).Engine();
+    cleanups.push(() => third.close());
+    expect(await third.rebase(job.id)).toEqual({ status: 'up_to_date' });
+    expect(onDisk(job.id).verify!.test!.status).toBe('interrupted');
   }, 60_000);
 
   it('is not stopped by a cancel note left before it started, and leaves none behind', async () => {

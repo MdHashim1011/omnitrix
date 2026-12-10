@@ -1089,7 +1089,7 @@ program
     }
     if (o.json) console.log(JSON.stringify(out, null, 2));
     else if (out.status === 'rebased') console.log(`rebased onto ${out.onto.slice(0, 10)}; ${verifySummary(out.verify)}`);
-    else if (out.status === 'up_to_date') console.log('already starts from the current HEAD; nothing to do');
+    else if (out.status === 'up_to_date') console.log(out.verify ? `already starts from the current HEAD; its test ran again: ${verifySummary(out.verify)}` : 'already starts from the current HEAD; nothing to do');
     else if (out.status === 'conflict') console.log(`conflict in ${sayNames(out.files)}; nothing was changed. Merge this job by hand, or retry it from the current HEAD.`);
     else console.log(`cannot rebase: ${out.reason}`);
     if (out.status === 'conflict' || out.status === 'not_possible') process.exitCode = 1;

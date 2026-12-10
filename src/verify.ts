@@ -101,12 +101,14 @@ export function runTest(command: string[], cwd: string, timeoutMs: number, signa
     // A program the test started outside its own process tree can keep the output open after the test is
     // stopped, and the output would then never close; the result is given a few seconds later regardless.
     const stop = (why: string) => {
+      // the first reason stands: a cancel during a time limit's grace period is not a cancel, nor the reverse
+      if (stopped) return;
       stopped = why;
       stopTree(child);
       setTimeout(() => {
         child?.stdout?.destroy();
         child?.stderr?.destroy();
-        finish({ command: shown, status: 'error', output: `${out}\n${why}` });
+        finish({ command: shown, status: why === 'cancelled' ? 'cancelled' : 'error', output: `${out}\n${why}` });
       }, 5000).unref();
     };
     const timer = setTimeout(() => stop(`stopped after ${Math.round(timeoutMs / 1000)} s`), timeoutMs);
@@ -133,7 +135,7 @@ export function runTest(command: string[], cwd: string, timeoutMs: number, signa
       // a server or watcher the test left running in its process group goes too (on Windows the helper in
       // contain.ts stops it)
       if (process.platform !== 'win32') stopTree(child);
-      if (stopped) return finish({ command: shown, status: 'error', output: `${out}\n${stopped}` });
+      if (stopped) return finish({ command: shown, status: stopped === 'cancelled' ? 'cancelled' : 'error', output: `${out}\n${stopped}` });
       const notStarted = couldNotStart(code, out, start.mark);
       if (notStarted) return finish({ command: shown, status: 'error', output: `cannot start ${command[0]}: ${notStarted}` });
       finish({ command: shown, status: code === 0 ? 'passed' : 'failed', exitCode: code ?? undefined, output: out });
@@ -163,6 +165,7 @@ export function verifySummary(v: JobVerify): string {
         : t.status === 'passed' ? `tests passed (${t.command}${took})`
         : t.status === 'failed' ? `tests failed (${why}, ${t.command}${took})`
         : t.status === 'interrupted' ? `tests interrupted (${t.command})`
+        : t.status === 'cancelled' ? `tests cancelled (${t.command})`
         : `tests could not run (${t.command})`,
     );
   }

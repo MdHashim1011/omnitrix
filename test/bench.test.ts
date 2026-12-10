@@ -171,6 +171,7 @@ describe('scoring a benchmark result', () => {
     // the test could not run: not the worker's fault
     expect(score(t, job({ verify: { files: ['src/chunk.js'], test: { command: 'node', status: 'error' } } }), '')).toEqual({ status: 'error', reason: 'test error' });
     expect(score(t, job({ verify: { files: ['src/chunk.js'], test: { command: 'node', status: 'interrupted' } } }), '')).toEqual({ status: 'error', reason: 'test interrupted' });
+    expect(score(t, job({ verify: { files: ['src/chunk.js'], test: { command: 'node', status: 'cancelled' } } }), '')).toEqual({ status: 'error', reason: 'test cancelled' });
     expect(score(t, job({ status: 'failed', error: 'quota' }), '')).toEqual({ status: 'error', reason: 'quota' });
     expect(score(t, job({ status: 'cancelled' }), '')).toEqual({ status: 'error', reason: 'cancelled' });
   });

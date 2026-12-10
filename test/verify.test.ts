@@ -217,9 +217,21 @@ describe('the check omnitrix makes of a code job', () => {
     await expect.poll(() => engine.getJob(job!.id)?.verify?.test?.status, { timeout: 20_000 }).toBe('running');
     expect(engine.cancel(job!.id)).toBe(true);
     const [done] = await engine.wait([job!.id], 10);
-    expect(done!.verify!.test).toMatchObject({ status: 'error' });
+    expect(done!.verify!.test).toMatchObject({ status: 'cancelled' });
     expect(done!.verify!.test!.output).toMatch(/cancelled/);
+    expect(verifySummary(done!.verify!)).toMatch(/tests cancelled \(/);
+    expect(verifySummary(done!.verify!)).not.toMatch(/could not run/);
   }, 40_000);
+
+  it('keeps the time limit as the reason when a cancel comes after it', async () => {
+    const stop = new AbortController();
+    const run = runTest(node('setInterval(()=>{},1000)'), repo(), 300, stop.signal);
+    await new Promise((r) => setTimeout(r, 800));
+    stop.abort();
+    const t = await run;
+    expect(t.status).toBe('error');
+    expect(t.output).toMatch(/stopped after/);
+  }, 20_000);
 
   it('never hangs on an argument that cannot be passed to a program', async () => {
     const { runTest } = await import('../src/verify.js');
@@ -296,6 +308,44 @@ describe('a test that leaves a program running', () => {
     }
     expect(Date.now() - started).toBeLessThan(20_000);
   }, 60_000);
+
+  // On Windows the helper in contain.ts stops the whole tree, so the output always closes and the result never
+  // comes from the fallback a few seconds after the stop.
+  const holdsOutput = (dir: string, pidFile: string) => {
+    const script = path.join(dir, 'hold.js');
+    fs.writeFileSync(script, `const { spawn } = require('child_process'); const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] }); require('fs').writeFileSync(process.argv[2], String(c.pid)); c.unref(); setInterval(() => {}, 1000);`);
+    cleanups.push(() => {
+      try {
+        process.kill(Number(fs.readFileSync(pidFile, 'utf8')));
+      } catch {
+        // already gone
+      }
+    });
+    return [process.execPath, script, pidFile];
+  };
+
+  it.skipIf(process.platform === 'win32')('says cancelled when a cancelled test leaves its output open', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-test-held-'));
+    const stop = new AbortController();
+    const run = runTest(holdsOutput(dir, path.join(dir, 'pid')), dir, 60_000, stop.signal);
+    await new Promise((r) => setTimeout(r, 1000));
+    stop.abort();
+    const r = await run;
+    expect(r.status).toBe('cancelled');
+    expect(r.output).toMatch(/cancelled$/);
+  }, 30_000);
+
+  it.skipIf(process.platform === 'win32')('keeps the time limit as the reason when a cancel comes while the output is still open', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-test-held-'));
+    const stop = new AbortController();
+    const run = runTest(holdsOutput(dir, path.join(dir, 'pid')), dir, 1000, stop.signal);
+    // after the time limit, within the few seconds before the result is given
+    await new Promise((r) => setTimeout(r, 2500));
+    stop.abort();
+    const r = await run;
+    expect(r.status).toBe('error');
+    expect(r.output).toMatch(/stopped after 1 s$/);
+  }, 30_000);
 });
 
 // Found by the Part 26 review of verify.ts.

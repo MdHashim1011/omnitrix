@@ -267,13 +267,15 @@ export interface JobVerify {
   lockfiles?: LockDiff[];
   test?: {
     command: string;
-    status: 'running' | 'passed' | 'failed' | 'error' | 'interrupted';
+    status: 'running' | 'passed' | 'failed' | 'error' | 'interrupted' | 'cancelled';
     exitCode?: number;
     /** the end of what the test printed, with keys hidden */
     output?: string;
     durationMs?: number;
     /** while running: the owner token of the process running it, when that is not the job's owner (a rebase) */
     runner?: string;
+    /** when a test run again by `omnitrix rebase` on a branch it did not move was saved, so other processes take it in */
+    at?: number;
   };
 }
 
