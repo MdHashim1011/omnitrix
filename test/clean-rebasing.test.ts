@@ -1,0 +1,51 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { files, writeJson } from '../src/store.js';
+import { tempHome } from './helpers.js';
+
+const cli = path.resolve(__dirname, '..', 'dist', 'cli.js');
+let home = '';
+beforeEach(() => {
+  home = tempHome();
+});
+
+const old = Date.now() - 30 * 24 * 3600_000;
+
+/** A finished job last changed a month ago, with its checkout in omnitrix's own folder. */
+function oldJob(id: string): { record: string; tree: string } {
+  const tree = path.join(files.worktrees(), id);
+  fs.mkdirSync(tree, { recursive: true });
+  fs.writeFileSync(path.join(tree, 'work.txt'), 'w');
+  const record = path.join(files.jobs(), `${id}.json`);
+  writeJson(record, { id, task: { title: 't', type: 'code', prompt: 'p' }, status: 'done', createdAt: old, updatedAt: old, attempts: [], worktree: { path: tree, branch: `omnitrix/${id}` } });
+  return { record, tree };
+}
+
+const clean = () => spawnSync(process.execPath, [cli, 'clean'], { env: { ...process.env, OMNITRIX_HOME: home }, encoding: 'utf8' });
+
+describe('omnitrix clean and a rebase', () => {
+  // A rebase can run for up to an hour on a job last changed long ago, and saves the record again at its end.
+  it('leaves a job alone while a live process rebases it', () => {
+    const { record, tree } = oldJob('jrebasing1');
+    const claim = path.join(files.jobs(), 'jrebasing1.rebasing');
+    fs.writeFileSync(claim, JSON.stringify({ pid: process.pid }));
+    fs.utimesSync(claim, old / 1000, old / 1000);
+    expect(clean().status).toBe(0);
+    expect(fs.existsSync(record)).toBe(true);
+    expect(fs.existsSync(path.join(tree, 'work.txt'))).toBe(true);
+    expect(fs.existsSync(claim)).toBe(true);
+  });
+
+  it('cleans a job whose rebase claim was left by a process that is gone, and the claim with it', () => {
+    const { record, tree } = oldJob('jrebasing2');
+    const claim = path.join(files.jobs(), 'jrebasing2.rebasing');
+    fs.writeFileSync(claim, JSON.stringify({ owner: '2000000000.deadbeef', pid: 2_000_000_000 }));
+    fs.utimesSync(claim, old / 1000, old / 1000);
+    expect(clean().status).toBe(0);
+    expect(fs.existsSync(record)).toBe(false);
+    expect(fs.existsSync(tree)).toBe(false);
+    expect(fs.existsSync(claim)).toBe(false);
+  });
+});

@@ -1311,6 +1311,11 @@ program
         if (!o.dryRun && fs.statSync(file).mtimeMs < cutoff) fs.rmSync(file, { force: true });
         continue;
       }
+      // a rebase claim left by a process that is gone is litter too; a live one is handled with its job
+      if (name.endsWith('.rebasing')) {
+        if (!o.dryRun && fs.statSync(file).mtimeMs < cutoff && !rebasing(file)) fs.rmSync(file, { force: true });
+        continue;
+      }
       const job = readJson<Job | null>(file, null);
       // a record that is not omnitrix's own for this file name could point anywhere, so it is left alone
       if (!job || `${job.id}.json` !== name || !JOB_ID.test(job.id)) continue;
@@ -1318,6 +1323,8 @@ program
       // a finished job whose test or check is still running is in use: its process saves the record again later
       const unsettled = job.verify?.test?.status === 'running' || job.check?.status === 'pending';
       if (unsettled && ownerAlive(job.owner, job.pid)) continue;
+      // a rebase runs for up to an hour on a job last changed long ago, replaces its checkout and saves it again
+      if (rebasing(path.join(files.jobs(), `${job.id}.rebasing`))) continue;
       jobs++;
       // only a worktree inside omnitrix's own folder is ever deleted
       const tree = job.worktree && path.resolve(job.worktree.path) !== path.resolve(files.worktrees()) && inside(job.worktree.path, files.worktrees()) ? job.worktree.path : undefined;
@@ -1422,5 +1429,19 @@ program
       console.log('note  Claude Code passes on only the key variables that existed when it started; restart it after setting one');
     }
   });
+
+/** Whether a live process holds this rebase claim; read as the rebase itself reads it (claimFile in engine.ts). */
+function rebasing(claim: string): boolean {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(claim);
+  } catch {
+    return false;
+  }
+  const held = readJson<{ owner?: string; pid?: number } | null>(claim, null);
+  // empty while its process writes it
+  if (!held) return Date.now() - stat.mtimeMs <= 60_000;
+  return ownerAlive(held.owner, held.pid);
+}
 
 program.parseAsync().catch((err) => fail(err instanceof Error ? err.message : String(err)));
