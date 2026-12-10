@@ -2,7 +2,7 @@
 // merging them by hand rarely works, and a regenerated lockfile can quietly change versions nobody reviewed.
 // This module tells, for a lockfile, which packages were added, changed or removed between two versions.
 import { gitSync } from './programs.js';
-import { inside, leaves } from './store.js';
+import { inside, leaves, sayName } from './store.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -249,13 +249,14 @@ function list(items: string[], max = 3): string {
 
 /** One line, such as "package-lock.json: 2 added, 1 changed (a 1.0.0 -> 2.0.0), 0 removed". */
 export function describeLock(d: LockDiff): string {
-  if (!d.supported) return `${d.file} changed; omnitrix cannot read this format, so review it by hand`;
-  if (d.unreadable) return `${d.file} could not be read as a lockfile (it may hold merge conflict markers); review it by hand`;
-  if (!d.added.length && d.additiveOnly) return `${d.file}: no package changes`;
-  if (d.additiveOnly) return `${d.file}: ${d.added.length} added, nothing changed or removed`;
-  const changed = d.changed.length ? ` (${list(d.changed.map((c) => `${c.name} ${c.from} -> ${c.to}`))})` : '';
-  const removed = d.removed.length ? ` (${list(d.removed)})` : '';
-  return `${d.file}: ${d.added.length} added, ${d.changed.length} changed${changed}, ${d.removed.length} removed${removed}`;
+  const file = sayName(d.file);
+  if (!d.supported) return `${file} changed; omnitrix cannot read this format, so review it by hand`;
+  if (d.unreadable) return `${file} could not be read as a lockfile (it may hold merge conflict markers); review it by hand`;
+  if (!d.added.length && d.additiveOnly) return `${file}: no package changes`;
+  if (d.additiveOnly) return `${file}: ${d.added.length} added, nothing changed or removed`;
+  const changed = d.changed.length ? ` (${list(d.changed.map((c) => `${sayName(c.name)} ${sayName(c.from)} -> ${sayName(c.to)}`))})` : '';
+  const removed = d.removed.length ? ` (${list(d.removed.map(sayName))})` : '';
+  return `${file}: ${d.added.length} added, ${d.changed.length} changed${changed}, ${d.removed.length} removed${removed}`;
 }
 
 function git(cwd: string, args: string[]): { ok: boolean; out: string } {

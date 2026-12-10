@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { Engine } from './engine.js';
 import { refreshQuotas } from './quota.js';
-import { ensureHome, files, findAccount, homeDir, readJson, updateConfig, writeJson } from './store.js';
+import { ensureHome, files, findAccount, homeDir, readJson, shortName, updateConfig, writeJson } from './store.js';
 import { checkLabel } from './label.js';
 import type { Job } from './types.js';
 import type { PoolAccountView } from './engine.js';
@@ -125,12 +125,12 @@ export function recentJobs(engine: Engine, limit = 30, behindOf?: (j: Job) => Be
 
 function moved(b: Behind | undefined): { commits: number; files: string[]; more: number } | undefined {
   if (!b?.commits) return undefined;
-  return { commits: b.commits, files: b.files.slice(0, 5), more: Math.max(0, b.files.length - 5) };
+  return { commits: b.commits, files: b.files.slice(0, 5).map(shortName), more: Math.max(0, b.files.length - 5) };
 }
 
 function changed(s: SinceCheck | undefined): { branchMoved: boolean; files: string[]; more: number } | undefined {
   if (!s || (!s.branchMoved && !s.uncommitted.length)) return undefined;
-  return { branchMoved: s.branchMoved, files: s.uncommitted.slice(0, 5), more: Math.max(0, s.uncommitted.length - 5) };
+  return { branchMoved: s.branchMoved, files: s.uncommitted.slice(0, 5).map(shortName), more: Math.max(0, s.uncommitted.length - 5) };
 }
 
 /** Where the dashboard on a port writes its process id, so it can be found, checked and stopped. */

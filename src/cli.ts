@@ -21,7 +21,7 @@ import { loadStats } from './stats.js';
 import { PROVIDERS, getProvider } from './providers.js';
 import { renderStatusLine } from './statusline.js';
 import { routeDef, routeList, subscriptionClaude } from './router.js';
-import { deleteSecret, dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, loadHealth, updateConfig, readJson, redact, resolveKey, saveConfig, saveHealth, setSecret, uniqueAccountId } from './store.js';
+import { deleteSecret, dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, loadHealth, updateConfig, readJson, redact, resolveKey, sayNames, saveConfig, saveHealth, setSecret, uniqueAccountId } from './store.js';
 import { branchExists, branchMerged, deleteBranch, pruneWorktree } from './worktree.js';
 import { EFFORTS, DriverError, TASK_TYPES, type Account, type Config, type Job, type Limits, type RouteDef, type TaskType, type UsageRecord } from './types.js';
 import { refreshQuotas } from './quota.js';
@@ -1090,7 +1090,7 @@ program
     if (o.json) console.log(JSON.stringify(out, null, 2));
     else if (out.status === 'rebased') console.log(`rebased onto ${out.onto.slice(0, 10)}; ${verifySummary(out.verify)}`);
     else if (out.status === 'up_to_date') console.log('already starts from the current HEAD; nothing to do');
-    else if (out.status === 'conflict') console.log(`conflict in ${out.files.join(', ')}; nothing was changed. Merge this job by hand, or retry it from the current HEAD.`);
+    else if (out.status === 'conflict') console.log(`conflict in ${sayNames(out.files)}; nothing was changed. Merge this job by hand, or retry it from the current HEAD.`);
     else console.log(`cannot rebase: ${out.reason}`);
     if (out.status === 'conflict' || out.status === 'not_possible') process.exitCode = 1;
     process.exit();

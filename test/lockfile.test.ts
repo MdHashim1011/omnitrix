@@ -331,7 +331,7 @@ describe('lockfile changes that keep the version number', () => {
     const d = diffLock('package-lock.json', lock(registry), lock({ resolved: 'https://example.invalid/lib-1.0.0.tgz', integrity: 'sha512-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB' }));
     expect(d.additiveOnly).toBe(false);
     expect(d.changed).toEqual([{ name: 'lib', from: '1.0.0 from https://registry.npmjs.org/lib/-/lib-1.0.0.tgz', to: '1.0.0 from https://example.invalid/lib-1.0.0.tgz' }]);
-    expect(describeLock(d)).toMatch(/1 changed \(lib 1\.0\.0 from https:\/\/registry/);
+    expect(describeLock(d)).toMatch(/1 changed \(lib "1\.0\.0 from https:\/\/registry/);
   });
 
   it('reports a package whose contents hash changed', () => {

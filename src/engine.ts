@@ -15,7 +15,7 @@ import { route, splitUse, subscriptionClaude, routeDef, routeList, effectivePriv
 import { freeSeat, priceSeat, seatCosts, seatsTaken, takeSeat } from './seats.js';
 import { loadStats, recordVerdict } from './stats.js';
 import { recordAccepted } from './setup-time.js';
-import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, networkPath, loadHealth, processAlive, readJson, redact, saveHealth, updateHealth, withLock, writeJson } from './store.js';
+import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, networkPath, loadHealth, processAlive, readJson, redact, saveHealth, sayNames, updateHealth, withLock, writeJson } from './store.js';
 import { DriverError, type Account, type AccountHealth, type Config, type Effort, type Job, type JobCheck, type JobVerify, type TaskSpec, type TaskType, type UsageRecord } from './types.js';
 import { statsKey } from './models.js';
 import { compactLedger, headroom, LedgerTail, recordUsage, summarize, typicalLatency, type UsageSummary } from './usage.js';
@@ -892,7 +892,7 @@ export class Engine {
     // the rebase replaces the checkout, so edits made there and not committed would be lost
     const gitDir = job.worktree.gitDir && path.basename(path.dirname(path.resolve(job.worktree.gitDir))) === 'worktrees' ? job.worktree.gitDir : undefined;
     const edits = sinceCheck(repo, branch, job.verify?.commit ?? '', where, gitDir)?.uncommitted ?? [];
-    if (edits.length) return { status: 'not_possible', reason: `its checkout has changes that are not committed (${edits.slice(0, 5).join(', ')}${edits.length > 5 ? ' and more' : ''}); commit or discard them first` };
+    if (edits.length) return { status: 'not_possible', reason: `its checkout has changes that are not committed (${sayNames(edits)}); commit or discard them first` };
     let out: RebaseOutcome;
     try {
       out = rebaseBranch(repo, job.id, branch, where);

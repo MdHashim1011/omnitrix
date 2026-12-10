@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { childEnv, launch, resolveCommand, stopTree, stripTerminalCodes, type Resolved } from './drivers/cli.js';
-import { redact } from './store.js';
+import { redact, sayName } from './store.js';
 import { describeLock } from './lockfile.js';
 import type { JobVerify, TaskSpec } from './types.js';
 import { contained, couldNotStart } from './contain.js';
@@ -150,8 +150,10 @@ export function testSeconds(ms: number): number {
 export function verifySummary(v: JobVerify): string {
   const n = v.files.length;
   const parts = [n ? `changed ${n} file${n === 1 ? '' : 's'}` : 'changed no files'];
-  if (v.outside) parts[0] += v.outside.length ? `; ${v.outside.length} not named in the task: ${v.outside.slice(0, 5).join(', ')}${v.outside.length > 5 ? ', ...' : ''}` : n ? ', all named in the task' : '';
-  for (const lock of v.lockfiles ?? []) parts.push(describeLock(lock));
+  if (v.outside) parts[0] += v.outside.length ? `; ${v.outside.length} not named in the task: ${v.outside.slice(0, 5).map(sayName).join(', ')}${v.outside.length > 5 ? ', ...' : ''}` : n ? ', all named in the task' : '';
+  const locks = v.lockfiles ?? [];
+  for (const lock of locks.slice(0, 5)) parts.push(describeLock(lock));
+  if (locks.length > 5) parts.push(`${locks.length - 5} more lockfiles changed`);
   const t = v.test;
   if (t) {
     const took = t.durationMs !== undefined ? `, ${testSeconds(t.durationMs)} s` : '';

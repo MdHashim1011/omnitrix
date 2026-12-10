@@ -489,6 +489,33 @@ export function uniqueAccountId(cfg: Config, base: string): string {
   return id;
 }
 
+// A worker chooses the names of the files it commits and of the packages in its lockfiles, and Claude reads
+// them inside omnitrix's own sentences. Characters that break a line or hide or reverse text become '?'.
+const HIDING = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/gu;
+// ASCII letters, digits and the signs of paths and versions read as a name and nothing else. Letters of other
+// scripts can look like a space or a colon, so a name with any of them is quoted.
+const PLAIN = /^[A-Za-z0-9._/@+~=-]+$/;
+
+/** A worker-chosen name as Claude sees it in a list: cleaned, and cut when long. */
+export function shortName(name: string): string {
+  const s = name.replace(HIDING, '?');
+  if (s.length <= 300) return s;
+  // never the first half of a character whose second half is cut off
+  const end = /[\uD800-\uDBFF]/.test(s[299]!) ? 299 : 300;
+  return `${s.slice(0, end)}...`;
+}
+
+/** A worker-chosen name inside a sentence: quoted unless it is plain, so it cannot pass for omnitrix's words. */
+export function sayName(name: string): string {
+  const s = shortName(name);
+  return PLAIN.test(s) ? s : JSON.stringify(s);
+}
+
+/** Up to `max` worker-chosen names inside a sentence, and how many more there are. */
+export function sayNames(names: string[], max = 5): string {
+  return names.slice(0, max).map(sayName).join(', ') + (names.length > max ? ` and ${names.length - max} more` : '');
+}
+
 /** Hide anything that looks like a secret before it is shown or saved. */
 export function redact(text: string): string {
   let out = text;
