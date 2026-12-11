@@ -73,6 +73,8 @@ function breakIfStale(lock: string): void {
  * passes false until its own beat has run on time again, and a live pid then keeps its seat.
  */
 function seatHeld(name: string, judgeOwners: boolean): boolean {
+  // the lock, and a seat still being written, are not seats
+  if (name.startsWith('.')) return false;
   const dash = name.indexOf('-');
   const pid = Number(name.slice(0, dash));
   if (!processAlive(pid)) return false;
@@ -95,7 +97,7 @@ function seatFolder(accountId: string): string {
  * `room`, when given, is asked under the lock whether the account can take one more request with `held` seats
  * taken now: a request limit counts running requests, and the count that routing saw may be out of date.
  */
-export function takeSeat(accountId: string, limit: number, jobId: string, room?: (held: number) => boolean, judgeOwners = true): string | undefined {
+export function takeSeat(accountId: string, limit: number, jobId: string, room?: (held: number) => boolean, judgeOwners = true, price?: number): string | undefined {
   const dir = path.join(files.seats(), seatFolder(accountId));
   try {
     fs.mkdirSync(dir, { recursive: true });
@@ -113,12 +115,32 @@ export function takeSeat(accountId: string, limit: number, jobId: string, room?:
       if (taken >= limit) return undefined;
       if (room && !room(taken)) return undefined;
       const seat = path.join(dir, `${process.pid}-${jobId}`);
-      fs.writeFileSync(seat, '');
+      // Written under another name and then renamed, so a process that counts the team's running costs never
+      // finds the seat without its price. The name is no seat's name, and a copy left by a crash is removed above.
+      const draft = path.join(dir, `.${process.pid}-${jobId}.draft`);
+      fs.writeFileSync(draft, price !== undefined && price > 0 ? String(price) : '');
+      fs.renameSync(draft, seat);
       return seat;
     });
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Runs fn while no other omnitrix process takes a seat on a team account. A person's team budget counts the
+ * requests running on all the team's accounts, so checking it and taking the seat must be one step for all of
+ * them, not only for the one account.
+ */
+export function withTeamSeats<T>(fn: () => T): T | undefined {
+  const dir = path.join(files.seats(), '.team');
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+  } catch {
+    return undefined;
+  }
+  // undefined when another process holds it for long: the job waits for the next pass, like a full account
+  return withLock(dir, fn);
 }
 
 /** How many seats on the account are held now, by any omnitrix process: its requests still running. */
@@ -127,19 +149,6 @@ export function seatsTaken(accountId: string, judgeOwners = true): number {
     return fs.readdirSync(path.join(files.seats(), seatFolder(accountId))).filter((n) => n !== '.lock' && seatHeld(n, judgeOwners)).length;
   } catch {
     return 0;
-  }
-}
-
-/**
- * Writes what the request on this seat may cost at most. Team budgets count requests still running, in every
- * omnitrix process, and the seat lasts exactly as long as the request, until its usage record exists.
- */
-export function priceSeat(seat: string | undefined, usd: number): void {
-  if (!seat) return;
-  try {
-    fs.writeFileSync(seat, String(usd));
-  } catch {
-    // the seat went with its process; nothing is running there to count
   }
 }
 

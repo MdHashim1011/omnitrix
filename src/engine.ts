@@ -12,7 +12,7 @@ import { reachable } from './init.js';
 import { budgetBlocks, budgetFor, estimateCost, loadTeam, periodStart, personSpend, readShared, shareRecord, type Reserved, type TeamSummary } from './team.js';
 import { loadQuotas, refreshQuotas } from './quota.js';
 import { route, splitUse, subscriptionClaude, routeDef, routeList, effectivePrivacy, fit, contextLimitKey, minuteLimitKey, modelHealthKey, answerRoom, answerTokens, type Candidate, type Rejected, type RouteContext } from './router.js';
-import { freeSeat, priceSeat, seatCosts, seatsTaken, takeSeat } from './seats.js';
+import { freeSeat, seatCosts, seatsTaken, takeSeat, withTeamSeats } from './seats.js';
 import { loadStats, recordVerdict } from './stats.js';
 import { recordAccepted } from './setup-time.js';
 import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, networkPath, loadHealth, processAlive, readJson, redact, saveHealth, sayNames, updateHealth, withLock, writeJson } from './store.js';
@@ -520,6 +520,31 @@ export class Engine {
       this.usageCache = undefined;
       return summarize(a, this.records().get(a.id) ?? [], this.health[a.id], Date.now(), loadQuotas()[a.id], held).windows.every((w) => w.remaining > 0);
     };
+  }
+
+  /**
+   * A seat on the account for the job, or undefined when there is no room. On a team account the seat carries what
+   * the request may cost, and the person's budget is checked again while no other process can take a team seat:
+   * the check made for the whole pass is older, and another process may have spent the budget since.
+   */
+  private seatFor(acc: Account, cfg: Config, job: Job, modelId: string): string | undefined {
+    const room = this.requestRoom(acc);
+    if (!acc.team) return takeSeat(acc.id, acc.concurrency, job.id, room, this.judgesSeats());
+    // what this request may cost at most, from its prompt and its output limit, until its record exists
+    const model = acc.models.find((m) => m.id === modelId);
+    const out = job.task.size === 'small' ? 4000 : job.task.size === 'large' ? 32000 : 16000;
+    const price = estimateCost(model, Math.ceil(job.task.prompt.length / 4), out) ?? 0;
+    try {
+      return withTeamSeats(() => {
+        // a request another process finished meanwhile has left its seat; only a fresh read of the ledger counts it
+        this.usageCache = undefined;
+        const blocked = this.teamBlocks(cfg, this.records());
+        if (blocked?.[acc.id]) return undefined;
+        return takeSeat(acc.id, acc.concurrency, job.id, room, this.judgesSeats(), price);
+      });
+    } catch {
+      return undefined;
+    }
   }
 
   /** One account's usage, with its requests still running when it has a limit of requests to count them against. */
@@ -1640,7 +1665,7 @@ export class Engine {
         if (fullNow(acc.id)) return false;
         const better = strict ? stronger(c) : undefined;
         if (better) { waitFor ??= better; return false; }
-        seat = takeSeat(acc.id, acc.concurrency, job.id, this.requestRoom(acc), this.judgesSeats());
+        seat = this.seatFor(acc, cfg, job, c.model);
         if (seat === undefined) full.add(acc.id);
         return seat !== undefined;
       });
@@ -1780,14 +1805,6 @@ export class Engine {
     job.modelKey = chosen ? statsKey(chosen) : cand.model;
     job.updatedAt = Date.now();
     this.saveJob(job);
-    if (account.team) {
-      // what this request may cost at most, from its prompt and its output limit, until its record exists
-      const model = account.models.find((m) => m.id === cand.model);
-      const out = job.task.size === 'small' ? 4000 : job.task.size === 'large' ? 32000 : 16000;
-      // kept in the seat, which every omnitrix process reads, so a second process does not spend the same budget
-      priceSeat(seat, estimateCost(model, Math.ceil(job.task.prompt.length / 4), out) ?? 0);
-    }
-
     const t0 = Date.now();
     let worktree: { path: string; branch: string; root: string; gitDir?: string; base?: string } | undefined;
     let scratch: { path: string; root: string } | undefined;
