@@ -1,7 +1,7 @@
 import { gitSync } from './programs.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { files, sayName } from './store.js';
+import { files, homeDir, sayName } from './store.js';
 
 // a worker can change tens of thousands of files; a list cut short by the default 1 MiB buffer would read as no list
 const MAX_GIT_OUTPUT = 256 * 1024 * 1024;
@@ -45,10 +45,32 @@ export function createWorktree(repo: string, jobId: string): { path: string; bra
 // rebase would also start git's automatic maintenance, one more git process (about 0.2 s on Windows) per job;
 // the user's own next commit runs it instead.
 function workerGit(dir: string, gitDir: string | undefined): string[] {
-  const noHooks = path.join(files.worktrees(), '.no-hooks');
-  fs.mkdirSync(noHooks, { recursive: true });
+  const noHooks = emptyHooks();
   const where = gitDir ? ['--git-dir', gitDir, '--work-tree', dir] : [];
   return [...where, '-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${noHooks}`, '-c', 'maintenance.auto=false', '-c', 'gc.auto=0'];
+}
+
+/**
+ * The empty folder git is pointed at for hooks. It lives in omnitrix's own folder, not beside the checkouts,
+ * where a worker could reach it as "../" and plant a post-commit hook that omnitrix would then run as the user.
+ * It is checked before every use and made empty again if anything was put in it or put in its place.
+ */
+function emptyHooks(): string {
+  const dir = path.join(homeDir(), 'no-hooks');
+  let fine = false;
+  try {
+    fine = fs.lstatSync(dir).isDirectory() && fs.readdirSync(dir).length === 0;
+  } catch {
+    // not there yet
+  }
+  if (!fine) {
+    // rmSync removes a link itself, never what it points to
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    // mkdir accepts a link someone put back in the moment between
+    if (!fs.lstatSync(dir).isDirectory() || fs.readdirSync(dir).length) throw new Error(`omnitrix could not make an empty folder for git hooks at ${dir}`);
+  }
+  return dir;
 }
 
 /**
@@ -128,7 +150,9 @@ export function finishWorktree(dir: string, message: string, gitDir?: string, st
   // use the repo owner's git identity; only fall back when none is set
   const hasIdentity = gitSync([...safe, 'config', 'user.email'], { cwd: dir, encoding: 'utf8', windowsHide: true }).stdout.trim() !== '';
   const identity = hasIdentity ? [] : ['-c', 'user.name=omnitrix', '-c', 'user.email=omnitrix@localhost'];
-  git(dir, [...safe, ...identity, 'commit', '-q', '--no-verify', '-m', message]);
+  // the hooks folder is checked again right before the commit, which runs post-commit: another worker may still
+  // be running since the check above
+  git(dir, [...workerGit(dir, gitDir), ...identity, 'commit', '-q', '--no-verify', '-m', message]);
   const stat = git(dir, [...safe, 'diff', '--stat', '--ignore-submodules=none', 'HEAD~1', 'HEAD', '--']);
   return { diffStat: stat, changed: true };
 }

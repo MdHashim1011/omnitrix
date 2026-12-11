@@ -44,7 +44,10 @@ function findProgram(name: string): Resolved | undefined {
  * any file by its full path.
  */
 function testEnv(home: string, extra: Record<string, string>): Record<string, string> {
-  return childEnv(process.env, {
+  // it names the folder that holds every saved key, which the test code has no reason to know
+  const parent = { ...process.env };
+  delete parent.OMNITRIX_HOME;
+  return childEnv(parent, {
     ...extra,
     HOME: home,
     USERPROFILE: home,

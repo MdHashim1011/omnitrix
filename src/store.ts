@@ -511,7 +511,41 @@ export function sayNames(names: string[], max = 5): string {
 }
 
 /** Hide anything that looks like a secret before it is shown or saved. */
+let learnedFrom = '';
+let keyEnvNames: string[] = [];
+
+/**
+ * Makes every configured account's key known to redact, not only those this process has used: a worker on one
+ * account, or the test code it wrote, can print another account's key. The files are read again only when they
+ * changed; keys kept in environment variables are looked up each time, as they are cheap to read.
+ */
+function learnKeys(): void {
+  const stamp = [files.config(), files.secrets()]
+    .map((f) => {
+      try {
+        const s = fs.statSync(f);
+        return `${f}:${s.mtimeMs}:${s.size}`;
+      } catch {
+        return `${f}:-`;
+      }
+    })
+    .join('|');
+  if (stamp !== learnedFrom) {
+    try {
+      const accounts = loadConfig().accounts;
+      keyEnvNames = accounts.flatMap((a) => (a.apiKey?.startsWith('env:') ? [a.apiKey.slice(4)] : []));
+      for (const a of accounts) if (a.apiKey === 'secret') resolveKey(a);
+      // only once read: a file held by another program for a moment is read again at the next call
+      learnedFrom = stamp;
+    } catch {
+      // no config yet, or one that cannot be read: the keys already known are still hidden
+    }
+  }
+  for (const name of keyEnvNames) known(process.env[name] || undefined);
+}
+
 export function redact(text: string): string {
+  learnKeys();
   let out = text;
   for (const key of knownKeys) out = out.split(key).join('***');
   return out
@@ -526,5 +560,7 @@ export function redact(text: string): string {
     .replace(/(Bearer\s+)[A-Za-z0-9._\-]{12,}/gi, '$1***')
     // Basic carries the user name and password, only encoded
     .replace(/(Basic\s+)[A-Za-z0-9+/]{8,}={0,2}/gi, '$1***')
-    .replace(/("?(api[_-]?key|authorization|x-api-key|token)"?\s*[:=]\s*"?)[^"\s,}]{8,}/gi, '$1***');
+    .replace(/("?(api[_-]?key|authorization|x-api-key|token|password|passwd|secret)"?\s*[:=]\s*"?)[^"\s,}]{8,}/gi, '$1***')
+    // the password in an address such as https://user:password@host
+    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)[^\s@/]+@/gi, '$1***@');
 }
