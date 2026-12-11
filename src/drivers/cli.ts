@@ -507,7 +507,10 @@ function killTree(pid: number | undefined): void {
 }
 
 export function classifyCliError(text: string): ErrorKind {
-  const t = text.toLowerCase();
+  // A count in JSON output ("output_tokens":403, "duration_ms":429) is no status: only a number under a status or code
+  // key ("code", "error_code", "statusCode", "httpStatusCode"), also as escaped JSON inside a message, is left for the
+  // rules below to read
+  const t = text.toLowerCase().replace(/\\?"(\w+)\\?"\s*:\s*\d+/g, (all, key: string) => (/(^|_)(code|status)$|status_?code$|^http_?(status|code)/.test(key) ? all : `"${key}":#`));
   // "too many tokens per minute" is a limit that passes in a minute, not a prompt that is too long
   if (/(rate limit|rate-limit|too many requests|too many tokens)/.test(t) && /(per min(ute)?\b|\btpm\b|\brpm\b)/.test(t)) return 'rate_limit';
   // a prompt that is too long is the task's problem, wherever it ran
