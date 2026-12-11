@@ -315,7 +315,10 @@ function parseGeminiStyle(stdout: string) {
   const text = typeof j.response === 'string' ? j.response : typeof j.result === 'string' ? j.result : '';
   // Antigravity writes its status in capitals
   const failed = j.status && String(textOf(j.status, 'failed')).toLowerCase() !== 'success' && !text;
-  const error = j.error ? (typeof j.error === 'string' ? j.error : textOf(j.error.message, 'error')) : failed ? textOf(j.status, 'failed') : undefined;
+  // Qwen ends with a Claude-style result that marks a failure only with is_error; the code says whether to wait or sign in
+  const code = j.error && typeof j.error === 'object' ? j.error.code ?? j.error.status : undefined;
+  const error = j.error ? (typeof j.error === 'string' ? j.error : textOf(j.error.message, 'error') + (typeof code === 'number' || typeof code === 'string' ? ` (${code})` : ''))
+    : j.is_error === true ? text || textOf(j.subtype, '') || 'error' : failed ? textOf(j.status, 'failed') : undefined;
   return { text, inputTokens, outputTokens, error };
 }
 
@@ -868,9 +871,11 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
           return;
         }
         // A tool's own failure message counts even after an answer (Codex reports a used-up plan after its last
-        // message). Plain output that was read as the answer is the tool's message here, so it counts too.
+        // message). Plain output with no JSON in it is the tool's own message here, so it counts too. JSON output is
+        // not read: its events hold what the worker's commands printed (a git push refused with a 403), and the
+        // tool's own failure in them is already in said.
         const said = [parsed.error, parsed.failure].find((s): s is string => typeof s === 'string' && s !== '') ?? '';
-        const plain = !parsed.text || parsed.text === stdout.trim();
+        const plain = !lines(stdout).length && !answerJson(stdout);
         const detail = redact(stripTerminalCodes(said + '\n' + stderr.slice(-1500) + (plain ? '\n' + stdout.slice(-500) : ''))).trim();
         reject(new DriverError(`${tool.command} exited with code ${code}: ${detail || 'no output'}`, classifyCliError(detail)));
       });
