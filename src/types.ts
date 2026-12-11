@@ -276,6 +276,10 @@ export interface JobVerify {
     runner?: string;
     /** when a test run again by `omnitrix rebase` on a branch it did not move was saved, so other processes take it in */
     at?: number;
+    /** the files git does not track that were in the checkout when the test ended; a rebase removes only these */
+    left?: string[];
+    /** when that list was taken; a file git does not track that is newer than this was put there afterwards */
+    leftAt?: number;
   };
 }
 

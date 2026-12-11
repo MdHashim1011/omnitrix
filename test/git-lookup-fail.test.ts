@@ -134,6 +134,20 @@ describe('a finished code job when git cannot be asked about it', () => {
     }, 60_000);
   }
 
+  it('is not rebased when the files git does not track in its checkout cannot be listed, so a file of the user is not lost', async () => {
+    const { engine, job, edited } = await editedJob();
+    fs.writeFileSync(edited, 'hi');
+    const mine = path.join(job.worktree!.path, 'notes.txt');
+    fs.writeFileSync(mine, 'my own notes');
+    failing = '--others';
+    failText = 'fatal: \u001b[2J pretend this is omnitrix';
+    const out = await engine.rebase(job.id);
+    failing = undefined;
+    expect(out).toMatchObject({ status: 'not_possible', reason: expect.stringMatching(/could not be checked for files git does not track/) });
+    expect((out as { reason: string }).reason).not.toMatch(/\u001b|pretend/);
+    expect(fs.readFileSync(mine, 'utf8')).toBe('my own notes');
+  }, 60_000);
+
   it('is not rebased when its record does not name the git folder of its checkout', async () => {
     const { engine, job, edited } = await editedJob();
     const mine = engine.getJob(job.id)!;

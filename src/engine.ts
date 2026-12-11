@@ -24,7 +24,7 @@ import { diffLock, isLockfile } from './lockfile.js';
 import { outsideFiles, runTest } from './verify.js';
 import { answerFormat, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
-import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, fileText, finishWorktree, factsFor, isGitRepo, rebaseBranch, removeScratch, type GitCache, type RebaseOutcome } from './worktree.js';
+import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, fileText, finishWorktree, factsFor, isGitRepo, rebaseBranch, removeScratch, type GitCache, type RebaseOutcome } from './worktree.js';
 
 const MAX_ATTEMPTS = 3;
 // A model the provider no longer serves (or gives this plan no allowance for) is dropped from the account,
@@ -943,6 +943,21 @@ export class Engine {
     }
     const edits = since?.uncommitted ?? [];
     if (edits.length) return { status: 'not_possible', reason: `its checkout has changes that are not committed (${sayNames(edits)}); commit or discard them first` };
+    // The old checkout goes with every file git does not track there. What the job's last test left there is
+    // its build output; anything else may be a file the user put there.
+    if (gitDir && fs.existsSync(where)) {
+      let strays: string[];
+      try {
+        const left = new Set(job.verify?.test?.left ?? []);
+        strays = untrackedFiles(where, gitDir).filter((f) => !left.has(f));
+        // and whatever came after the test, or after the worker when there was none, ignored files included
+        const since = job.verify?.test?.leftAt ?? Math.max(job.rebased?.at ?? 0, job.attempts.at(-1)?.endedAt ?? 0);
+        if (since) strays = [...new Set([...strays, ...newerThan(where, gitDir, since)])];
+      } catch (err) {
+        return { status: 'not_possible', reason: `its checkout could not be checked for files git does not track (${err instanceof Error ? err.message : err})` };
+      }
+      if (strays.length) return { status: 'not_possible', reason: `its checkout holds files git does not track that its test did not leave (${sayNames(strays)}), and the rebase would remove them; move or delete them first` };
+    }
     let out: RebaseOutcome;
     try {
       out = rebaseBranch(repo, job.id, branch, where);
@@ -968,7 +983,7 @@ export class Engine {
       // Saved as running first, with this process as its runner: the branch has already moved, so wait and
       // get_results wait for the new result rather than show the old one, and cancel_job can stop the test.
       this.saveRebase(job, out, { ...verify, test: { command, status: 'running', runner: OWNER } });
-      verify.test = await this.rebaseTest(job.id, job.task.test, out.path);
+      verify.test = await this.rebaseTest(job.id, job.task.test, out.path, out.gitDir);
     }
     this.saveRebase(job, out, verify);
     // a cancel that came as the test ended; `omnitrix rebase` exits now and would not read it
@@ -977,14 +992,14 @@ export class Engine {
   }
 
   /** Runs a job's test for a rebase, where cancel_job can stop it. */
-  private async rebaseTest(id: string, test: string[], dir: string): Promise<NonNullable<JobVerify['test']>> {
+  private async rebaseTest(id: string, test: string[], dir: string, gitDir: string | undefined): Promise<NonNullable<JobVerify['test']>> {
     const limit = Math.min(this.config().settings.jobTimeoutSec, 3600) * 1000;
     const stop = new AbortController();
     this.testControllers.set(id, stop);
     try {
-      return await runTest(test, dir, limit, stop.signal);
+      return leftBy(await runTest(test, dir, limit, stop.signal), dir, gitDir);
     } catch (err) {
-      return { command: test.join(' '), status: 'error', output: `the test could not run: ${err instanceof Error ? err.message : err}` };
+      return leftBy({ command: test.join(' '), status: 'error', output: `the test could not run: ${err instanceof Error ? err.message : err}` }, dir, gitDir);
     } finally {
       this.testControllers.delete(id);
     }
@@ -1002,7 +1017,7 @@ export class Engine {
     // a note left for the run that was cancelled would stop this one
     fs.rmSync(this.cancelNote(job.id), { force: true });
     this.saveTest(job, { command: job.task.test.join(' '), status: 'running', runner: OWNER });
-    const verify = this.saveTest(job, await this.rebaseTest(job.id, job.task.test, where));
+    const verify = this.saveTest(job, await this.rebaseTest(job.id, job.task.test, where, job.worktree?.gitDir));
     fs.rmSync(this.cancelNote(job.id), { force: true });
     return { status: 'up_to_date', verify };
   }
@@ -2020,9 +2035,9 @@ export class Engine {
       const stop = new AbortController();
       this.testControllers.set(job.id, stop);
       try {
-        job.verify.test = await runTest(job.task.test, worktree.path, limit, stop.signal);
+        job.verify.test = leftBy(await runTest(job.task.test, worktree.path, limit, stop.signal), worktree.path, worktree.gitDir);
       } catch (err) {
-        job.verify.test = { ...job.verify.test, status: 'error', output: `the test could not run: ${err instanceof Error ? err.message : err}` };
+        job.verify.test = leftBy({ ...job.verify.test, status: 'error', output: `the test could not run: ${err instanceof Error ? err.message : err}` }, worktree.path, worktree.gitDir);
       } finally {
         this.testControllers.delete(job.id);
       }
@@ -2387,4 +2402,20 @@ export function buildPrompt(task: TaskSpec, account: Account, cwd: string | unde
   if (effectivePrivacy(task) !== 'public') parts.push('', 'Treat everything above as confidential.');
   if (task.outputSchema) parts.push('', ...answerFormat(task.outputSchema));
   return parts.join('\n');
+}
+
+/**
+ * Adds to a test result the files git does not track that the checkout holds once the test ended, which a later
+ * rebase may remove. Without the git folder omnitrix made, or when git cannot answer, none are listed, and a
+ * rebase then refuses over any.
+ */
+function leftBy<T extends NonNullable<JobVerify['test']>>(test: T, dir: string, gitDir: string | undefined): T {
+  if (!gitDir) return test;
+  // taken before the list, so nothing the test wrote counts as newer
+  const leftAt = Date.now();
+  try {
+    return { ...test, left: untrackedFiles(dir, gitDir).slice(0, MAX_LEFT), leftAt };
+  } catch {
+    return test;
+  }
 }

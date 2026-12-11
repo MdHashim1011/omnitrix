@@ -371,6 +371,42 @@ export function sinceCheck(repo: string, branch: string, commit: string, dir: st
   return { branchMoved: tip !== commit, uncommitted };
 }
 
+/** At most this many names are kept of what a test left; a rebase refuses over any further ones. */
+export const MAX_LEFT = 10_000;
+
+/**
+ * The files in a job's checkout that git does not track and does not ignore, through the git folder omnitrix
+ * made for it. The agent settings omnitrix keeps out of the commit are left out. Throws when git cannot answer,
+ * since an empty list would let a rebase remove files nobody looked at.
+ */
+export function untrackedFiles(dir: string, gitDir: string): string[] {
+  const r = gitSync(['--no-optional-locks', ...workerGit(dir, gitDir), 'ls-files', '--others', '--exclude-standard', '-z'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT, timeout: GIT_TIMEOUT_MS });
+  if (r.status !== 0 || r.error) throw new Error('git could not list the files it does not track in the checkout');
+  return r.stdout.split('\0').filter(Boolean).filter((f) => !AGENT_CONFIG.some((name) => f === name || f.startsWith(`${name}/`)));
+}
+
+/**
+ * The files and folders in a job's checkout that git does not track, ignored ones included, that were made or
+ * changed after `since`. A folder whose every file is untracked is listed once, and is newer when an entry
+ * directly in it was added or removed. Throws when git cannot answer.
+ */
+export function newerThan(dir: string, gitDir: string, since: number): string[] {
+  // no --exclude-standard: the worker wrote the .gitignore files, and a file the user keeps out of git, such as
+  // a .env, is lost with the checkout all the same
+  const r = gitSync(['--no-optional-locks', ...workerGit(dir, gitDir), 'ls-files', '--others', '--directory', '-z'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT, timeout: GIT_TIMEOUT_MS });
+  if (r.status !== 0 || r.error) throw new Error('git could not list the files it does not track in the checkout');
+  return r.stdout.split('\0').filter(Boolean).filter((f) => {
+    let s: fs.Stats;
+    try {
+      s = fs.lstatSync(path.join(dir, f));
+    } catch {
+      return false;
+    }
+    // a copied file keeps its old modification time, but not its creation or change time
+    return Math.floor(Math.max(s.mtimeMs, s.ctimeMs, s.birthtimeMs)) > since;
+  });
+}
+
 export type RebaseOutcome =
   | { status: 'rebased'; path: string; gitDir: string; root: string; onto: string; diffStat: string }
   | { status: 'up_to_date' }
