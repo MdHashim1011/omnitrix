@@ -37,6 +37,8 @@ const MAX_REST_TRIES = 24;
 // config.json), so it also rests this long in health.json, which every process reads.
 const GONE_PAUSE_MS = 24 * 60 * 60_000;
 const MODEL_PAUSE_MS = 5 * 60_000;
+/** The longest a provider error's Retry-After pauses a model: an outage named longer is looked at again after this. */
+const SERVER_WAIT_MAX_MS = 3600_000;
 const MODEL_FAULTS = new Set(['model_gone', 'paid_model', 'model_quota', 'server', 'timeout', 'too_long']);
 /** Faults of one model that another model of the same account may not have; they do not use up a job's attempts. */
 const ONE_MODEL = new Set(['model_gone', 'paid_model', 'model_quota', 'too_long']);
@@ -2108,7 +2110,7 @@ export class Engine {
     if (e.kind === 'server' || e.kind === 'timeout') {
       // pause just this model; the router skips it and the job moves on to the account's other models
       const crashed = e.kind === 'server' && account.local && LOCAL_CRASH.test(e.message);
-      this.setHealth(modelHealthKey(account.id, model), { state: 'cooling', until: now + (crashed ? CRASH_PAUSE_MS : MODEL_PAUSE_MS), reason: crashed ? 'its server process crashed' : e.kind === 'timeout' ? 'no answer' : 'provider error' });
+      this.setHealth(modelHealthKey(account.id, model), { state: 'cooling', until: now + (crashed ? CRASH_PAUSE_MS : Math.max(MODEL_PAUSE_MS, e.kind === 'server' ? Math.min(e.retryAfterMs ?? 0, SERVER_WAIT_MAX_MS) : 0)), reason: crashed ? 'its server process crashed' : e.kind === 'timeout' ? 'no answer' : 'provider error' });
       if (account.models.length > 1) return;
     }
     switch (e.kind) {

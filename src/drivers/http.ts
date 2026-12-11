@@ -147,8 +147,11 @@ function send(url: string, headers: Record<string, string>, body: string, limit:
     const client = target.protocol === 'https:' ? https : target.protocol === 'http:' ? http : undefined;
     if (!client) return reject(new Error(`unsupported address ${target.protocol}`));
     const sent = { ...headers, 'accept-encoding': 'gzip, deflate, br', 'content-length': String(Buffer.byteLength(body)) };
+    // set once the answer began; see the error handlers below
+    let began = 0;
     const req = client.request(target, { method: 'POST', headers: sent, signal }, (res) => {
       const status = res.statusCode ?? 0;
+      began = status || 1;
       // a redirect would carry the key and the prompt to another server, so it is never followed or waited on
       if (status >= 300 && status < 400) {
         res.destroy();
@@ -172,12 +175,14 @@ function send(url: string, headers: Record<string, string>, body: string, limit:
       });
       // a broken compressed answer must not leave the connection open once the request has failed
       stream.on('error', (err) => {
-        reject(err);
+        reject(new DriverError(`the answer broke off: ${err.message}`, 'server', status));
         req.destroy();
       });
-      res.on('error', reject);
+      // once the answer began, the provider was reached: a cut is its fault, as a 5xx would be, and pauses the
+      // model rather than the whole account
+      res.on('error', (err) => reject(new DriverError(`the answer broke off: ${err.message}`, 'server', status)));
       res.on('close', () => {
-        if (!res.complete) reject(new Error('the connection closed before the answer was complete'));
+        if (!res.complete) reject(new DriverError('the connection closed before the answer was complete', 'server', status));
       });
       stream.on('end', () => {
         const h = new Headers();
@@ -190,7 +195,9 @@ function send(url: string, headers: Record<string, string>, body: string, limit:
       socket.destroy();
       reject(new DriverError(`the provider switched protocols (HTTP ${res.statusCode}) instead of answering`, 'server', res.statusCode));
     });
-    req.on('error', reject);
+    // a network that went away on this computer is still the connection's fault, whenever it happens
+    const local = (err: NodeJS.ErrnoException) => ['ENETDOWN', 'ENETUNREACH', 'EHOSTUNREACH', 'EADDRNOTAVAIL'].includes(err.code ?? '');
+    req.on('error', (err) => reject(began && !local(err) ? new DriverError(`the answer broke off: ${err.message}`, 'server', began) : err));
     req.end(body);
   });
 }
@@ -332,7 +339,10 @@ export async function postJson(url: string, headers: Record<string, string>, bod
       // another limit, so the engine's own longer rest applies instead. A wait longer than that rest is kept, and
       // so is a header with a limit per day, which Groq counts over the last 24 hours and does free in minutes.
       const ignored = used && given !== undefined && given < USED_UP_MS && (kind === 'quota' || (header === undefined && DAY.test(text.toLowerCase())));
-      const wait = ignored ? undefined : given;
+      // A provider error waits only for a Retry-After: the x-ratelimit-reset counters come on ordinary answers
+      // too, and one of them can be a daily counter, hours away
+      const ra = res.headers.get('retry-after');
+      const wait = kind === 'server' ? (ra ? retryAfterMs(new Headers({ 'retry-after': ra })) : undefined) : ignored ? undefined : given;
       throw new DriverError(`HTTP ${res.status}: ${clip(errorMessage(text), 400)}`, kind, res.status, wait, undefined, minuteLimit(text));
     }
     let json: any;
@@ -343,9 +353,10 @@ export async function postJson(url: string, headers: Record<string, string>, bod
     }
     return { json, headers: res.headers };
   } catch (err) {
-    if (err instanceof DriverError) throw err;
+    // first, since stopping the request also cuts an answer that already began
     if (signal?.aborted) throw new DriverError('cancelled', 'cancelled');
     if (ctrl.signal.aborted) throw new DriverError(`no answer after ${Math.round(timeoutMs / 1000)}s`, 'timeout');
+    if (err instanceof DriverError) throw err;
     const msg = err instanceof Error ? (err.cause instanceof Error ? `${err.message}: ${err.cause.message}` : err.message) : String(err);
     // a malformed address fails here too, so it must not be parsed again to name the host
     const host = URL.canParse(url) ? new URL(url).host : 'the provider (the address is not a valid URL)';
