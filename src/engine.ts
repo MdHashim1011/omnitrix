@@ -738,8 +738,18 @@ export class Engine {
     return { ...t, prompt, privacy, use: t.use ?? `${prev.accountId}/${prev.model}` };
   }
 
-  /** Throws before queuing anything if a task can never run. */
-  dispatch(tasks: TaskSpec[], links: Pick<Job, 'checkOf' | 'retryOf' | 'escalatedFrom'> = {}): Job[] {
+  /** Why dispatch would refuse this new task (route_preview shows it), or undefined when it would take it. */
+  refusal(task: TaskSpec): string | undefined {
+    try {
+      this.validate([task], {});
+      return undefined;
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  /** Throws before anything is queued if a task can never run. */
+  private validate(tasks: TaskSpec[], links: Pick<Job, 'checkOf' | 'retryOf' | 'escalatedFrom'>): void {
     const { settings, accounts } = this.config();
     // A retry, an escalation or a check is made from a task that was already accepted. Refused here, it would vanish
     // (an escalation logs only to stderr) or throw after the verdict was saved; it fails in start() instead, in view.
@@ -771,6 +781,10 @@ export class Engine {
       // checked last, since it starts git
       if (fresh && t.repo && !isGitRepo(t.repo)) throw new Error(`task "${t.title}": "repo" is not a git repository: ${t.repo}`);
     }
+  }
+
+  dispatch(tasks: TaskSpec[], links: Pick<Job, 'checkOf' | 'retryOf' | 'escalatedFrom'> = {}): Job[] {
+    this.validate(tasks, links);
     const now = Date.now();
     const created = tasks.map((t) => this.followUp(t)).flatMap((t) => this.copiesOf(t)).map((task) => {
       const job: Job = { id: this.freeId(), task, status: 'queued', createdAt: now, updatedAt: now, attempts: [], pid: process.pid, owner: OWNER, ...links };

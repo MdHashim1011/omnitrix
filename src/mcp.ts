@@ -531,17 +531,24 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     'route_preview',
     {
       title: 'Preview routing',
-      description: 'Show which account and model would get each task, and why, without running anything.',
+      description: 'Show which account and model would get each task, and why, without running anything. A task that dispatch would refuse is shown with the reason; dispatch refuses the whole batch when any task in it is refused.',
       inputSchema: z.object({ tasks: z.array(taskSchema).min(1).max(30) }),
       annotations: { readOnlyHint: true },
     },
     async ({ tasks }) => {
       const lines: string[] = [];
-      for (const { follow_up_of, output_schema: _schema, ...rest } of tasks) {
-        // a follow-up is previewed as dispatch would send it, on the model that gave the earlier answer
-        const t = { ...rest, ...(follow_up_of ? { followUpOf: follow_up_of } : {}) } as TaskSpec;
-        const { candidates, rejected } = engine.previewTask(t);
+      for (const { follow_up_of, output_schema, ...rest } of tasks) {
+        // a follow-up is previewed as dispatch would send it, on the model that gave the earlier answer; the answer's
+        // schema plays no part in routing, but the checks read it (escalate may rest on it)
+        const t = { ...rest, ...(follow_up_of ? { followUpOf: follow_up_of } : {}), ...(output_schema ? { outputSchema: output_schema } : {}) } as TaskSpec;
         lines.push(`## ${t.title} (${t.type})`);
+        // the same checks as dispatch, so a task it would refuse is not shown going to an account
+        const refused = engine.refusal(t);
+        if (refused) {
+          lines.push(`  dispatch would refuse it: ${refused}`);
+          continue;
+        }
+        const { candidates, rejected } = engine.previewTask(t);
         if (!candidates.length) lines.push('  nobody can take it: ' + rejected.slice(0, 6).map((r) => `${r.accountId}: ${r.reason}`).join('; '));
         candidates.slice(0, 3).forEach((c, i) => lines.push(`  ${i + 1}. ${c.accountId}/${c.model}  score ${c.score.toFixed(2)}  (${c.why.join(', ')})`));
       }
