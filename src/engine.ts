@@ -1666,6 +1666,8 @@ export class Engine {
       // and when it is the only one left because the others rest for a short while, the job waits for them too
       const back = fresh.length && !others ? this.nextChance(job, ctx!, rejected, tried, true) : undefined;
       if (back !== undefined) {
+        // this wait has no time limit, so it is not part of the one for rests below
+        endRestWait(job);
         if (job.waitingUntil !== back) {
           job.waitingUntil = back;
           job.waitingFor = undefined;
@@ -1704,6 +1706,7 @@ export class Engine {
         // every account that could take it is resting for a short while: wait for the first one back
         const back = this.nextChance(job, ctx!, rejected, tried);
         if (back !== undefined) {
+          job.restWaitSince ??= ctx!.now ?? Date.now();
           if (job.waitingUntil !== back) {
             job.waitingUntil = back;
             job.waitingFor = undefined;
@@ -1716,6 +1719,7 @@ export class Engine {
         job.status = 'failed';
         job.waitingUntil = undefined;
         job.waitingFor = undefined;
+        job.restWaitSince = undefined;
         const lastError = job.attempts.at(-1)?.error;
         const reasons = lastingReasons(job.task, ctx!, rejected).slice(0, 8).map((r) => `${r.accountId}${r.model ? '/' + r.model : ''}: ${r.reason}`);
         job.error = lastError
@@ -1729,6 +1733,8 @@ export class Engine {
       // again every second
       const reason = waitFor ? `${waitFor.accountId}, which is stronger at this task than the free accounts`
         : fresh.length ? `${fresh[0]!.accountId}; every account that can take it is busy` : undefined;
+      // waiting for a busy or a stronger account is not waiting for a rest
+      if (fresh.length) endRestWait(job);
       if (reason && job.waitingFor !== reason) {
         job.waitingFor = reason;
         job.updatedAt = Date.now();
@@ -1749,7 +1755,8 @@ export class Engine {
     // the same moment the router just used, so a rest that ends in between is not missed
     const now = ctx.now ?? Date.now();
     // waiting for the other accounts instead of the Claude account has no time limit, like waiting for a busy one
-    if (!othersOnly && now - job.createdAt > MAX_RESTING_WAIT_MS) return undefined;
+    // time spent running, or waiting for a busy or stronger account, does not count
+    if (!othersOnly && (job.restWaitedMs ?? 0) + restWaitNow(job, now) > MAX_RESTING_WAIT_MS) return undefined;
     const cutoff = now + WAIT_FOR_REST_MS;
     const ends = new Set(rejected.map((r) => r.until ?? 0).filter((u) => u > now && u <= cutoff));
     const looked = new Set<number>();
@@ -1804,6 +1811,8 @@ export class Engine {
 
   private async start(job: Job, cand: Candidate, cfg: Config, seat?: string): Promise<void> {
     const account = findAccount(cfg, cand.accountId)!;
+    // before waitingUntil is cleared, which bounds the time counted
+    endRestWait(job);
     job.waitingUntil = undefined;
     job.waitingFor = undefined;
     this.running[account.id] = (this.running[account.id] ?? 0) + 1;
@@ -2418,4 +2427,22 @@ function leftBy<T extends NonNullable<JobVerify['test']>>(test: T, dir: string, 
   } catch {
     return test;
   }
+}
+
+/** Ends a wait for accounts that rest for a short while, adding its time to the job's earlier such waits. */
+function endRestWait(job: Job): void {
+  if (job.restWaitSince === undefined) return;
+  job.restWaitedMs = (job.restWaitedMs ?? 0) + restWaitNow(job, Date.now());
+  job.restWaitSince = undefined;
+}
+
+/**
+ * How long the job's current wait for a rest has lasted. Time past the moment the job was to try again does not
+ * count: after a sleep of the computer, or a long stall, the rest is over and the job did not wait for it.
+ */
+export function restWaitNow(job: Pick<Job, 'restWaitSince' | 'waitingUntil'>, now: number): number {
+  if (job.restWaitSince === undefined) return 0;
+  const end = job.waitingUntil === undefined ? now : Math.min(now, job.waitingUntil + 2000);
+  // a clock set back makes no time negative
+  return Math.max(0, end - job.restWaitSince);
 }
