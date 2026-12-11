@@ -742,20 +742,52 @@ export class Engine {
   refusal(task: TaskSpec): string | undefined {
     try {
       this.validate([task], {});
+      // dispatch also refuses a follow-up of a job it cannot follow up
+      if (task.followUpOf) this.followUp(task);
       return undefined;
     } catch (err) {
       return err instanceof Error ? err.message : String(err);
     }
   }
 
+  /**
+   * Whether some account could ever check this task's result: for at least one account and model that could do
+   * the task, another account answers without tools, keeps the task's privacy and is not much weaker (the same
+   * rules as startCheck's check job). Rests, quotas and team budgets pass, so they are left out. A task that
+   * nobody could do is left to routing, which says why. A follow-up is judged as dispatch sends it: on the earlier
+   * model, with the earlier task's privacy when it names none.
+   */
+  private checkable(t: TaskSpec, cfg: Config, ctx: RouteContext): boolean {
+    const workers = route(t, ctx).candidates;
+    if (!workers.length) return true;
+    const tried = new Set<string>();
+    for (const c of workers) {
+      const worker = cfg.accounts.find((a) => a.id === c.accountId)?.models.find((m) => m.id === c.model);
+      const minFit = worker ? fit(worker.skills, 'review') - CHECKER_MARGIN : undefined;
+      const key = `${c.accountId} ${minFit}`;
+      if (tried.has(key)) continue;
+      tried.add(key);
+      const check: TaskSpec = { title: 'check', type: 'review', prompt: '', privacy: t.privacy, size: 'small', avoid: [c.accountId], textOnly: true, minFit };
+      if (route(check, ctx).candidates.length) return true;
+    }
+    return false;
+  }
+
   /** Throws before anything is queued if a task can never run. */
   private validate(tasks: TaskSpec[], links: Pick<Job, 'checkOf' | 'retryOf' | 'escalatedFrom'>): void {
-    const { settings, accounts } = this.config();
+    const { settings } = this.config();
     // A retry, an escalation or a check is made from a task that was already accepted. Refused here, it would vanish
     // (an escalation logs only to stderr) or throw after the verdict was saved; it fails in start() instead, in view.
     const fresh = !links.checkOf && !links.retryOf && !links.escalatedFrom;
-    // a check is asked of a model without tools, which agent programs are not (see route, textOnly)
-    const canCheck = !fresh || accounts.some((a) => a.enabled && a.driver !== 'cli' && !settings.bannedProviders.includes(a.provider));
+    // one routing context for the batch, made only when a task asks for a check
+    let check: { cfg: Config; ctx: RouteContext } | undefined;
+    const checkable = (t: TaskSpec) => {
+      if (!check) {
+        const cfg = this.config();
+        check = { cfg, ctx: { ...this.routeContext(cfg), health: {}, usage: {}, blocked: {} } };
+      }
+      return this.checkable(t.followUpOf ? this.followUp(t) : t, check.cfg, check.ctx);
+    };
     for (const t of tasks) {
       knownRoute(t, settings);
       // without a repo the agent would edit a temp folder that is deleted afterwards
@@ -770,7 +802,7 @@ export class Engine {
       if (t.strict && !t.use && !t.followUpOf) throw new Error(`task "${t.title}": strict keeps a task on the account named in use, so it needs use`);
       if (t.escalate && (t.use || t.route || t.copies !== undefined || t.followUpOf)) throw new Error(`task "${t.title}": escalate chooses the models itself, so it cannot be combined with use, route, copies or follow_up_of`);
       if (t.check && !t.acceptance?.trim()) throw new Error(`task "${t.title}": a check needs "acceptance", the line the result is checked against`);
-      if (t.check && !canCheck) throw new Error(`task "${t.title}": check needs an account that answers without tools, such as one with an API key, and none is enabled; leave out check, or add such an account`);
+      if (t.check && fresh && !checkable(t)) throw new Error(`task "${t.title}": check needs an account other than the worker that answers without tools (not an agent program), keeps the task's privacy and is not much weaker than the worker, and none in this pool could; leave out check, or add or enable such an account`);
       if (t.copies !== undefined && (!Number.isInteger(t.copies) || t.copies < 2 || t.copies > 5)) throw new Error(`task "${t.title}": "copies" is a whole number from 2 to 5`);
       if (t.copies !== undefined && t.type === 'code') throw new Error(`task "${t.title}": a code task cannot have copies, because they would change the same files`);
       if (t.test !== undefined && (t.type !== 'code' || !Array.isArray(t.test) || !t.test.length || t.test.length > 30 || t.test.some((a) => typeof a !== 'string' || !a || a.length > 500 || a.includes('\0')))) {

@@ -60,7 +60,8 @@ describe('a job another process ended while this one ran it', () => {
   it('is not saved over with the answer that arrives after the cancel', async () => {
     const p = await mockProvider(() => ({ json: chatReply('ok'), delayMs: 300 }));
     closers.push(p.close);
-    writeConfig([account({ id: 'a', baseUrl: p.url, local: true })]);
+    // a second account, so that dispatch accepts the check (another account must be able to run it)
+    writeConfig([account({ id: 'a', baseUrl: p.url, local: true }), account({ id: 'b', baseUrl: p.url, local: true })]);
     const engine = new Engine();
     const [job] = engine.dispatch([{ title: 't', type: 'bulk', prompt: 'x', acceptance: 'says ok', check: true }]);
     await running(engine, job!.id);

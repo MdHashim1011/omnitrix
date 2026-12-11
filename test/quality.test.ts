@@ -5,7 +5,7 @@ import { checkedTask, Engine, otherModelPrompt, readVerdict } from '../src/engin
 import { loadStats } from '../src/stats.js';
 import { makeModel } from '../src/models.js';
 import { route, type RouteContext } from '../src/router.js';
-import { defaultSettings, files, readJson, redact, setSecret, writeJson } from '../src/store.js';
+import { defaultSettings, files, readJson, redact, saveHealth, setSecret, writeJson } from '../src/store.js';
 import type { Account, Job, TaskSpec } from '../src/types.js';
 import { account, chatReply, mockProvider, tempHome, writeConfig } from './helpers.js';
 
@@ -143,11 +143,13 @@ describe('second-model check', () => {
     expect(done!.check).toMatchObject({ status: 'unclear', note: 'Looks fine to me overall.' });
   });
 
-  it('reports the check as unavailable when no other suitable account exists', async () => {
+  it('reports the check as unavailable when no other suitable account is free when it runs', async () => {
     const worker = await mockProvider(() => ({ json: chatReply('done') }));
     closers.push(worker.close);
-    // the only other account may train on prompts, so it cannot check private work
-    writeConfig([account({ id: 'worker', baseUrl: worker.url, local: true }), account({ id: 'free', baseUrl: worker.url, trainsOnData: true })]);
+    // the only other account could check, but it is out of quota for the next hour (dispatch refuses a check
+    // that no account could ever run, see check-refuse.test.ts)
+    writeConfig([account({ id: 'worker', baseUrl: worker.url, local: true }), account({ id: 'free', baseUrl: worker.url })]);
+    saveHealth({ free: { state: 'exhausted', until: Date.now() + 3600_000, reason: 'quota' } });
     const engine = new Engine();
     const [job] = engine.dispatch([checked()]);
     const [done] = await engine.wait([job!.id], 10);
