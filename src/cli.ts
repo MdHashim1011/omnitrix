@@ -10,6 +10,7 @@ import { gitSync } from './programs.js';
 import { fileURLToPath } from 'node:url';
 import { serveDashboard } from './dashboard.js';
 import { DEFAULT_PORT, dashboardOpening, ensureDashboard, paneHint, stopDashboard } from './dashboard-launch.js';
+import { notPulled } from './drivers/http.js';
 import { discoverModels, runDriver, upgradeCodexModels } from './drivers/index.js';
 import { ADVISOR_NAME, CLI_TOOLS, launch, loginCli, providerTool, resolveCommand } from './drivers/cli.js';
 import { Engine } from './engine.js';
@@ -582,6 +583,10 @@ async function testAccount(id: string, o: { model?: string }): Promise<boolean> 
       const msg = err instanceof Error ? err.message : String(err);
       console.log('failed');
       if (err instanceof DriverError && err.kind === 'model_gone' && !o.model) {
+        if (notPulled(msg)) {
+          console.log(`  ${model} is not pulled on this computer; run "ollama pull ${model}". Trying the next model`);
+          continue;
+        }
         dropModel(id, model);
         console.log(`  ${model} is no longer available, so it was removed from ${id}; trying the next model`);
         continue;

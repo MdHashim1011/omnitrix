@@ -132,6 +132,15 @@ export function retryDelayInBody(body: string): number | undefined {
   return m ? Math.min(Number(m[1]) * 1000, MAX_WAIT) : undefined;
 }
 
+/**
+ * Ollama's answer for a model it has not pulled. One "ollama pull" brings the model back, so it is paused and kept in
+ * the account, never dropped (a drop also keeps it out of later refreshes). Read from the message, since an Ollama
+ * server can be added under any provider.
+ */
+export function notPulled(message: string): boolean {
+  return /try pulling it first/i.test(message);
+}
+
 function retiredModel(text: string): boolean {
   // OpenAI-style errors always carry "param", set to null when no parameter is at fault
   // a code that names a missing model settles it, whatever "param" holds
@@ -142,9 +151,9 @@ function retiredModel(text: string): boolean {
   if (/(parameter|\bparam\b|argument|max_tokens|max_completion_tokens|reasoning_effort|temperature)/.test(text)) return false;
   // NVIDIA lists models that a given key cannot call and answers them with "Function '<id>': Not found for account"
   if (/function '[^']*': not found for account/.test(text)) return true;
-  // Fireworks writes "model not found". Ollama's 'model "x" not found, try pulling it first' is left out: a model not
-  // pulled yet would be dropped from the account, where one pull would bring it back.
-  const names = /(model_not_found|invalid_model|models\/|the model|model `|model '|model not found)/.test(text);
+  // Fireworks writes "model not found", Ollama the name in escaped double quotes (model \"x\" not found, try pulling
+  // it first); see notPulled
+  const names = /(model_not_found|invalid_model|models\/|the model|model `|model '|model not found|model \\")/.test(text);
   return names && /(no longer available|not found|does not exist|is not supported|deprecated|retired)/.test(text);
 }
 

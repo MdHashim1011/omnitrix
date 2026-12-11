@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { apiAgentInstalled, runsAsAgent } from './drivers/cli.js';
+import { notPulled } from './drivers/http.js';
 import { runDriver, upgradeCodexModels } from './drivers/index.js';
 import { gpuMemoryBytes, modelSizes } from './drivers/ollama.js';
 import { beat, isMine, OWNER, ownerAlive, STALE_MS, sweepOwners } from './owner.js';
@@ -36,6 +37,8 @@ const MAX_REST_TRIES = 24;
 // A model with no allowance stays unusable, but the config drop that removes it can be lost (no lock on
 // config.json), so it also rests this long in health.json, which every process reads.
 const GONE_PAUSE_MS = 24 * 60 * 60_000;
+/** A model Ollama has not pulled yet (notPulled) is looked at again after this, as the owner may pull it at any time. */
+const NOT_PULLED_PAUSE_MS = 60 * 60_000;
 const MODEL_PAUSE_MS = 5 * 60_000;
 /** The longest a provider error's Retry-After pauses a model: an outage named longer is looked at again after this. */
 const SERVER_WAIT_MAX_MS = 3600_000;
@@ -1995,7 +1998,8 @@ export class Engine {
         const out = e.kind === 'timeout' && account.local ? avoidAfterTimeout(account.id, cand.model, this.localSizes) : [`${account.id}/${cand.model}`];
         job.task = { ...job.task, avoid: [...new Set([...(job.task.avoid ?? []), ...out])] };
       }
-      if (e.kind === 'model_gone') {
+      // a model Ollama has not pulled comes back with one pull, so it stays in the account, paused (applyFailure)
+      if (e.kind === 'model_gone' && !notPulled(e.message)) {
         try {
           dropModel(account.id, cand.model);
         } catch {
@@ -2102,7 +2106,8 @@ export class Engine {
       return;
     }
     if (e.kind === 'model_gone') {
-      this.setHealth(modelHealthKey(account.id, model), { state: 'cooling', until: now + GONE_PAUSE_MS, reason: 'not available on this account' });
+      const pull = notPulled(e.message);
+      this.setHealth(modelHealthKey(account.id, model), { state: 'cooling', until: now + (pull ? NOT_PULLED_PAUSE_MS : GONE_PAUSE_MS), reason: pull ? 'not pulled on this computer; run ollama pull ' + model : 'not available on this account' });
       return;
     }
     // The other models of the account may be free, so only this one rests: for a day, or for as long as the
