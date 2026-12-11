@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -114,6 +114,11 @@ export function commandLine(start: Pick<Launch, 'file' | 'args' | 'verbatim'>): 
   return [quoteArg(start.file), ...(start.verbatim ? start.args : start.args.map(quoteArg))].join(' ');
 }
 
+function helperDir(): string {
+  const local = process.env.LOCALAPPDATA;
+  return fullPath(local) ? path.join(local, 'omnitrix') : path.join(path.dirname(files.ledger()), 'bin');
+}
+
 // the helper, or null when it could not be built, for each folder it is kept in
 const built = new Map<string, string | null>();
 
@@ -123,8 +128,7 @@ const built = new Map<string, string | null>();
  */
 export function containProgram(): string | undefined {
   if (process.platform !== 'win32') return undefined;
-  const local = process.env.LOCALAPPDATA;
-  const dir = fullPath(local) ? path.join(local, 'omnitrix') : path.join(path.dirname(files.ledger()), 'bin');
+  const dir = helperDir();
   const known = built.get(dir);
   // removed since, by a clean-up or an antivirus program: build it again rather than fail every job
   if (known && !fs.existsSync(known)) built.delete(dir);
@@ -165,34 +169,75 @@ function sharedBuildServersOff(): Record<string, string> {
   return off;
 }
 
-function build(dir: string): string | null {
+/** Where the helper is kept, and how to compile it there; `tag` keeps one process's two builds apart. */
+function compileIn(dir: string, tag: string) {
   const name = `contain-${createHash('sha256').update(SOURCE).digest('hex').slice(0, 12)}`;
   const exe = path.join(dir, `${name}.exe`);
-  if (fs.existsSync(exe)) return usable(exe);
   const framework = ['Framework64', 'Framework'].map((f) => path.join(systemRoot(), 'Microsoft.NET', f, 'v4.0.30319')).find((f) => fs.existsSync(path.join(f, 'csc.exe')));
-  if (!framework) return unbuilt('the C# compiler of .NET Framework 4 was not found');
-  // each process writes its own files and moves the program into place, so two processes building at once do not clash
-  const source = path.join(dir, `${name}.${process.pid}.cs`);
-  const temp = path.join(dir, `${name}.${process.pid}.tmp.exe`);
+  // each build writes its own files and moves the program into place, so two builds at once do not clash
+  const source = path.join(dir, `${name}.${process.pid}${tag}.cs`);
+  const temp = path.join(dir, `${name}.${process.pid}${tag}.tmp.exe`);
+  // -noconfig: only the options given here, never a response file found beside the compiler; System.dll by its full
+  // path, never one found in the folder the compiler runs in
+  const args = framework ? ['-nologo', '-noconfig', '-optimize+', '-target:exe', `-r:${path.join(framework, 'System.dll')}`, `-out:${temp}`, source] : [];
+  return { exe, csc: framework && path.join(framework, 'csc.exe'), args, source, temp };
+}
+
+function place(temp: string, exe: string): void {
+  try {
+    fs.renameSync(temp, exe);
+  } catch (err) {
+    // another build moved its copy into place first, and may be running it
+    if (!fs.existsSync(exe)) throw err;
+  }
+}
+
+function build(dir: string): string | null {
+  const c = compileIn(dir, '');
+  if (fs.existsSync(c.exe)) return usable(c.exe);
+  if (!c.csc) return unbuilt('the C# compiler of .NET Framework 4 was not found');
   try {
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(source, SOURCE);
-    // -noconfig: only the options given here, never a response file found beside the compiler; System.dll by its full
-    // path, never one found in the folder the compiler runs in
-    const r = spawnSync(path.join(framework, 'csc.exe'), ['-nologo', '-noconfig', '-optimize+', '-target:exe', `-r:${path.join(framework, 'System.dll')}`, `-out:${temp}`, source], { cwd: dir, encoding: 'utf8', windowsHide: true, timeout: 120_000 });
+    fs.writeFileSync(c.source, SOURCE);
+    const r = spawnSync(c.csc, c.args, { cwd: dir, encoding: 'utf8', windowsHide: true, timeout: 120_000 });
     if (r.status !== 0) return unbuilt(`the compiler failed: ${(r.stdout || r.stderr || r.error?.message || `exit ${r.status}`).trim().slice(0, 300)}`);
-    try {
-      fs.renameSync(temp, exe);
-    } catch (err) {
-      // another omnitrix process moved its copy into place first, and may be running it
-      if (!fs.existsSync(exe)) throw err;
-    }
-    return usable(exe);
+    place(c.temp, c.exe);
+    return usable(c.exe);
   } catch (err) {
     return unbuilt(err instanceof Error ? err.message : String(err));
   } finally {
-    fs.rmSync(temp, { force: true });
-    fs.rmSync(source, { force: true });
+    fs.rmSync(c.temp, { force: true });
+    fs.rmSync(c.source, { force: true });
+  }
+}
+
+/**
+ * Compiles the helper in the background, for the MCP server to call as it starts. Built on first use instead, the
+ * compiler (up to two minutes on a slow computer) would hold up the whole server, every other tool call included.
+ * A failure here says nothing and never rejects: the build on first use tries again and reports it.
+ */
+export async function prepareContain(): Promise<void> {
+  if (process.platform !== 'win32') return;
+  const dir = helperDir();
+  const c = compileIn(dir, '.bg');
+  if (built.has(dir) || fs.existsSync(c.exe) || !c.csc) return;
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(c.source, SOURCE);
+    await new Promise<void>((resolve, reject) => execFile(c.csc!, c.args, { cwd: dir, windowsHide: true, timeout: 120_000 }, (err) => (err ? reject(err) : resolve())));
+    // a job that came first built and checked its own copy, and may be running it
+    if (!fs.existsSync(c.exe)) place(c.temp, c.exe);
+  } catch {
+    // the build on first use reports it
+  } finally {
+    // nothing awaits this build, so a file an antivirus program still holds must not end the server
+    for (const left of [c.temp, c.source]) {
+      try {
+        fs.rmSync(left, { force: true });
+      } catch {
+        // left for the next build to write over
+      }
+    }
   }
 }
 

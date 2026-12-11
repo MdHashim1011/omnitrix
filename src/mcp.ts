@@ -3,6 +3,7 @@
 import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod';
+import { prepareContain } from './contain.js';
 import { Engine, type PoolAccountView } from './engine.js';
 import type { GitCache } from './worktree.js';
 import { refreshQuotas } from './quota.js';
@@ -775,6 +776,7 @@ export function startMcp(): void {
   serveStdio(() => buildServer(engine, { dashboardNote }), { onerror: (err) => process.stderr.write(`omnitrix: ${err.message}\n`) });
   // an update leaves the old background dashboard running; Claude Code restarting omnitrix is the moment to replace it
   void refreshDashboards();
+  void prepareContain();
   try {
     upgradeCodexModels();
   } catch (err) {
