@@ -115,7 +115,8 @@ export function score(t: BenchTask, job: Job, output: string | undefined): Pick<
   if (t.kind === 'code') {
     const v = job.verify;
     if (v?.files.includes(t.test)) return { status: 'fail', reason: 'changed the test file' };
-    if (v?.outside?.length) return { status: 'fail', reason: `changed files the task did not name: ${v.outside.slice(0, 3).join(', ')}` };
+    // the worker chose these names, so they are quoted: a name could read as the rest of the reason
+    if (v?.outside?.length) return { status: 'fail', reason: `changed files the task did not name: ${v.outside.slice(0, 3).map((f) => JSON.stringify(f)).join(', ')}` };
     const test = v?.test;
     // the test could not run, which says nothing about the worker's answer
     if (test?.status === 'error' || test?.status === 'interrupted' || test?.status === 'cancelled') return { status: 'error', reason: `test ${test.status}` };
@@ -137,7 +138,7 @@ export function score(t: BenchTask, job: Job, output: string | undefined): Pick<
     if (value.line < 1 || value.line > lines || !value.problem.trim()) return { status: 'fail', reason: 'no line of the file, or no description of the problem' };
     // "findUsersByName()", "users.findUsersByName", "`findUsersByName`" or "findUsersByName function" still names it
     const named = value.function.replace(/[`'"]/g, '').trim().replace(/\s+function$/i, '').replace(/\(.*\)$/, '').split('.').pop()!.trim();
-    return named === t.bug ? { status: 'pass' } : { status: 'fail', reason: `named ${named.slice(0, 60)}, not ${t.bug}` };
+    return named === t.bug ? { status: 'pass' } : { status: 'fail', reason: `named ${JSON.stringify(named.slice(0, 60))}, not ${t.bug}` };
   }
   const problem = t.check(text);
   return problem ? { status: 'fail', reason: problem } : { status: 'pass' };

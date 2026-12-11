@@ -154,7 +154,7 @@ describe('scoring a benchmark result', () => {
     const passed = { command: 'node', status: 'passed' as const, output: tap };
     expect(score(t, job({ verify: { files: ['src/chunk.js'], outside: [], test: passed } }), '')).toEqual({ status: 'pass' });
     expect(score(t, job({ verify: { files: ['src/chunk.js', t.test], test: passed } }), '')).toEqual({ status: 'fail', reason: 'changed the test file' });
-    expect(score(t, job({ verify: { files: ['src/chunk.js', 'README.md'], outside: ['README.md'], test: passed } }), '')).toEqual({ status: 'fail', reason: 'changed files the task did not name: README.md' });
+    expect(score(t, job({ verify: { files: ['src/chunk.js', 'README.md'], outside: ['README.md'], test: passed } }), '')).toEqual({ status: 'fail', reason: 'changed files the task did not name: "README.md"' });
     expect(score(t, job({ verify: { files: ['src/chunk.js'], test: { command: 'node', status: 'failed' } } }), '')).toEqual({ status: 'fail', reason: 'test failed' });
     expect(score(t, job({ verify: { files: [] } }), '')).toEqual({ status: 'fail', reason: 'no test ran' });
     // exit code 0 without the reporter's counts: the worker's code may have ended the process before the assertions
@@ -202,7 +202,7 @@ describe('scoring a benchmark result', () => {
     const r = task('review-sql');
     expect(score(r, job({}), '{"function": "findUsersByName", "line": 12, "problem": "SQL injection"}').status).toBe('pass');
     expect(score(r, job({}), '```json\n{"function": "users.findUsersByName()", "line": 1, "problem": "x"}\n```').status).toBe('pass');
-    expect(score(r, job({}), '{"function": "deleteUser", "line": 16, "problem": "x"}')).toEqual({ status: 'fail', reason: 'named deleteUser, not findUsersByName' });
+    expect(score(r, job({}), '{"function": "deleteUser", "line": 16, "problem": "x"}')).toEqual({ status: 'fail', reason: 'named "deleteUser", not findUsersByName' });
     const noJson = { status: 'fail', reason: 'no JSON with a function name, line and problem' };
     expect(score(r, job({}), 'The bug is in findUsersByName.')).toEqual(noJson);
     expect(score(r, job({}), '{"function": 12, "line": 12, "problem": "x"}')).toEqual(noJson);

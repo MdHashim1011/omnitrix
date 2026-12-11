@@ -237,8 +237,21 @@ export function gitState(cwd: string): GitState | undefined {
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max).trimEnd()}\n[... cut, ${text.length - max} more characters]` : text);
 const quote = (text: string) => text.split('\n').map((l) => `> ${l}`).join('\n');
-/** one line of names and titles from the repository or the job list, which anyone may have written */
-const plain = (text: string) => redact(stripTerminalCodes(text)).replace(/[\u0000-\u001f\u007f]+/g, ' ');
+const MAX_NAME = 500;
+/**
+ * One line of names and titles from the repository or the job list, which anyone may have written: no control or
+ * format characters (those that reverse or hide text included), no run of backticks that could close the block it
+ * stands in, and cut to a length, after masking, since half a key no longer matches the patterns.
+ */
+const plain = (text: string) => {
+  const line = redact(stripTerminalCodes(text))
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]+/gu, ' ')
+    .replace(/`{3,}/g, (run) => "'".repeat(run.length));
+  if (line.length <= MAX_NAME) return line;
+  // the first half of a character would be left alone at the cut
+  const end = line.charCodeAt(MAX_NAME - 1) >= 0xd800 && line.charCodeAt(MAX_NAME - 1) <= 0xdbff ? MAX_NAME - 1 : MAX_NAME;
+  return `${line.slice(0, end)} [... cut, ${line.length - end} more characters]`;
+};
 const MAX_LIST = 40;
 
 /** Jobs of this project that the worker should know about: still running, or finished in the last day and not

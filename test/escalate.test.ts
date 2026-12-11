@@ -262,5 +262,6 @@ process.stdin.on('data',d=>stdin+=d);process.stdin.on('end',()=>{
     expect(second.verify!.test).toMatchObject({ status: 'passed' });
     expect(second.model).not.toBe(done!.model);
     expect(second.task.prompt).toMatch(/An earlier attempt did not pass[\s\S]*exit code 3[\s\S]*hello\.txt says bad/);
+    expect(second.task.prompt).toMatch(/<<<(TEST-[0-9a-f]{12})\n[\s\S]*hello\.txt says bad\s*\1>>>/);
   }, 90_000);
 });
