@@ -136,11 +136,15 @@ function retiredModel(text: string): boolean {
   // OpenAI-style errors always carry "param", set to null when no parameter is at fault
   // a code that names a missing model settles it, whatever "param" holds
   if (/"code"\s*:\s*"model_not_found"/.test(text)) return true;
+  // Anthropic names a missing model as "model: <id>" in a not_found_error
+  if (/"not_found_error"/.test(text) && /"message"\s*:\s*"model: /.test(text)) return true;
   text = text.replace(/"param"\s*:\s*null/g, '');
   if (/(parameter|\bparam\b|argument|max_tokens|max_completion_tokens|reasoning_effort|temperature)/.test(text)) return false;
   // NVIDIA lists models that a given key cannot call and answers them with "Function '<id>': Not found for account"
   if (/function '[^']*': not found for account/.test(text)) return true;
-  const names = /(model_not_found|invalid_model|models\/|the model|model `|model ')/.test(text);
+  // Fireworks writes "model not found". Ollama's 'model "x" not found, try pulling it first' is left out: a model not
+  // pulled yet would be dropped from the account, where one pull would bring it back.
+  const names = /(model_not_found|invalid_model|models\/|the model|model `|model '|model not found)/.test(text);
   return names && /(no longer available|not found|does not exist|is not supported|deprecated|retired)/.test(text);
 }
 
