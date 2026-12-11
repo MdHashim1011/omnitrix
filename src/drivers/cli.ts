@@ -520,9 +520,15 @@ export function classifyCliError(text: string): ErrorKind {
   // A status number never sits between colons or right after a file name, which is where a stack trace puts a
   // line number (main.js:429:7); compact JSON such as "code":429 still counts.
   if (/(rate limit|rate-limit|too many requests|(?<!\w:)\b429\b(?!:\d))/.test(t)) return 'rate_limit';
+  // A 403 takes the account out until a manual fix only when it is about the login, the key or a permission, as
+  // for HTTP accounts (classifyStatus); a block page or a region block only rests the account. A used-up plan
+  // that comes with a 403 is checked below.
+  if (/(?<!\w:)\b403\b(?!:\d)/.test(t) && !/(log ?in|sign in|unauthori[sz]ed|authenticat|api[ _-]?key|credential|permission|invalid[ _-]?token|not allowed to access|usage limit|quota|exceeded your|out of credits|insufficient|limit reached|hit your limit)/.test(t)) return 'network';
   // "insufficient permissions" is a login problem, not a used-up plan. A bare "permission denied" or a file
   // called login.ts is not: an agent that could not write a file must not take the account out of the pool.
-  if (/(not logged in|log ?in again|run \S*login|please (log ?in|sign in)|unauthori[sz]ed|(?<!\w:)\b40[13]\b(?!:\d)|authenticat|(invalid|incorrect|missing|no) api key|api key (is )?(invalid|missing|not valid)|insufficient permissions)/.test(t)) return 'auth';
+  if (/(not logged in|log ?in again|run \S*login|please (log ?in|sign in)|unauthori[sz]ed|(?<!\w:)\b401\b(?!:\d)|authenticat|(invalid|incorrect|missing|no) api key|api key (is )?(invalid|missing|not valid)|insufficient permissions)/.test(t)) return 'auth';
+  // a 403 that asks to sign in again, or names a missing permission or a bad credential, such as Google's "The caller does not have permission"
+  if (/(?<!\w:)\b403\b(?!:\d)/.test(t) && /(log ?in|sign in|permission|credential|api[ _-]?key|invalid[ _-]?token|not allowed to access)/.test(t)) return 'auth';
   // "exceeded" and "insufficient" alone are not enough: a crash ("Maximum call stack size exceeded"), low memory or
   // a retry limit after a 503 would otherwise rest the whole account for an hour
   if (/(usage limit|quota|exceeded your|out of credits|insufficient (credits?|balance|funds)|limit reached|hit your limit)/.test(t)) return 'quota';
