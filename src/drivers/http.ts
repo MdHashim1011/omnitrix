@@ -33,7 +33,17 @@ const MODEL_SCOPE = /(for model\b|per[ _]?model|"model"\s*:\s*"|rate limit reach
 
 export function classifyStatus(status: number, body: string): ErrorKind {
   const text = body.toLowerCase();
-  if (status === 401 || status === 403) return 'auth';
+  if (status === 401) return 'auth';
+  if (status === 403) {
+    // A sign-in error takes the account out until the owner fixes it, so a 403 counts as one only when the
+    // provider's own answer is about the key or the account's rights; a web page ("you don't have permission
+    // to access this server") comes from a firewall in front of it. A moderation refusal is about the prompt.
+    // Anything else, such as a block page, a region block or an empty answer, rests the account as a network
+    // fault does: it uses up none of the job's tries, and the breaker lengthens the rest when it repeats.
+    if (!/^\s*</.test(body) && /(api[ _-]?key|unauthori[sz]ed|credential|authenticat|permission|invalid[ _-]?token|not allowed to access)/.test(text)) return 'auth';
+    if (/(moderation|flagged)/.test(text)) return 'bad_request';
+    return 'network';
+  }
   // Gemini answers a wrong key with 400; the key is the problem, not the task
   if (status === 400 && /(api_key_invalid|api key not valid|invalid api key)/.test(text)) return 'auth';
   // Anthropic answers an empty prepaid balance with 400: no request on the account works until it is topped up

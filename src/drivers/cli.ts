@@ -734,7 +734,8 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
   if (req.advisor && !ADVISOR_NAME.test(req.advisor)) throw new DriverError(`unsafe advisor model name: ${req.advisor}`, 'bad_request');
 
   const resolved = resolveCommand(tool.command);
-  if (!resolved) throw new DriverError(`"${tool.command}" is not installed or not on PATH`, 'auth');
+  // a rest, not a sign-in error: the program may be installed or put on PATH later, and the account then works
+  if (!resolved) throw new DriverError(`"${tool.command}" is not installed or not on PATH`, 'network');
 
   const tempCwd = req.cwd ? undefined : fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-'));
   const cwd = req.cwd ?? tempCwd!;
