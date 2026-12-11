@@ -31,8 +31,8 @@ describe('a prompt longer than the model takes', () => {
   it('is read as too long, so another model can take the task', () => {
     expect(classifyStatus(400, JSON.stringify({ error: { message: "This model's maximum context length is 128000 tokens. However, your messages resulted in 200000 tokens.", type: 'invalid_request_error', param: 'messages', code: 'context_length_exceeded' } }))).toBe('too_long');
     expect(classifyStatus(400, JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'prompt is too long: 250000 tokens > 200000 maximum' } }))).toBe('too_long');
-    // a parameter that is wrong is still the request's fault
-    expect(classifyStatus(400, JSON.stringify({ error: { message: 'max_tokens is too large: 99999', param: 'max_tokens' } }))).toBe('bad_request');
+    // an answer size that omnitrix set is more than this model takes; another model may take it
+    expect(classifyStatus(400, JSON.stringify({ error: { message: 'max_tokens is too large: 99999', param: 'max_tokens' } }))).toBe('too_long');
   });
 });
 

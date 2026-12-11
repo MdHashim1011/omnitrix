@@ -99,6 +99,15 @@ export function classifyStatus(status: number, body: string): ErrorKind {
   // context can take it. A wrong max_tokens or other parameter stays the request's fault.
   if (status === 400 && /(context_length_exceeded|maximum context length|prompt is too long|context window)/.test(text)) return 'too_long';
   if ((status === 404 || status === 400) && retiredModel(text)) return 'model_gone';
+  // The request goes to the same path for every task and model, so a 405, or a 404 that is a web page or a bare
+  // "not found" (FastAPI's {"detail":"Not Found"}), means the account's address is wrong: it rests as a network
+  // fault does, and the job moves on. A provider's own JSON error, such as OpenRouter's "No endpoints found that
+  // support image input", can be about the task and stays a bad request.
+  if (status === 405 || (status === 404 && (!/^\s*[{[]/.test(body) || /^(404:? )?(page )?not found\.?$/.test(errorMessage(body).toLowerCase())))) return 'network';
+  // omnitrix itself sets the answer size and the reasoning effort; a model that refuses either may still serve
+  // other jobs, so the job moves on to another model, as for a prompt too long for it, and nothing is paused.
+  // Only the message counts: some servers repeat the whole request, max_tokens included, beside another fault.
+  if (status === 400 && /(max_tokens|max_completion_tokens|reasoning_effort)/.test(errorMessage(body).toLowerCase())) return 'too_long';
   if (status >= 400) return 'bad_request';
   return 'unknown';
 }

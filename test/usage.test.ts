@@ -72,7 +72,7 @@ describe('http helpers', () => {
     // a retired or unknown model: the job should move on to another model, not fail
     expect(classifyStatus(404, '{"error":{"message":"This model models/gemini-2.5-flash is no longer available to new users."}}')).toBe('model_gone');
     expect(classifyStatus(404, '{"error":{"message":"The model `gpt-x` does not exist"}}')).toBe('model_gone');
-    expect(classifyStatus(404, 'page not found')).toBe('bad_request');
+    expect(classifyStatus(404, 'page not found')).toBe('network');
     // a plan with no allowance for one model must not mark the whole account as out of quota
     expect(classifyStatus(429, 'Quota exceeded for metric: free_tier_input_token_count, limit: 0, model: gemini-3.1-pro')).toBe('model_gone');
     // a used-up allowance of one model rests that model, and the account only when it has no other

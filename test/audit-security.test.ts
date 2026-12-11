@@ -251,8 +251,8 @@ describe('HTTP safety', () => {
 
 describe('telling a retired model from a bad request', () => {
   it('does not mistake an unsupported parameter for a retired model', () => {
-    expect(classifyStatus(400, '{"error":{"message":"Unsupported parameter: \'max_tokens\' is not supported with this model. Use \'max_completion_tokens\' instead.","param":"max_tokens"}}')).toBe('bad_request');
-    expect(classifyStatus(400, '{"error":{"message":"The \'reasoning_effort\' parameter is not supported with this model."}}')).toBe('bad_request');
+    expect(classifyStatus(400, '{"error":{"message":"Unsupported parameter: \'max_tokens\' is not supported with this model. Use \'max_completion_tokens\' instead.","param":"max_tokens"}}')).toBe('too_long');
+    expect(classifyStatus(400, '{"error":{"message":"The \'reasoning_effort\' parameter is not supported with this model."}}')).toBe('too_long');
     expect(classifyStatus(400, '{"error":{"message":"models/gemini-3-flash: parameter thinking_budget is not supported"}}')).toBe('bad_request');
     expect(classifyStatus(404, '{"error":{"message":"The model `gpt-4-old` does not exist or you do not have access to it.","code":"model_not_found"}}')).toBe('model_gone');
     expect(classifyStatus(404, '{"error":{"message":"models/gemini-2.5-pro is no longer available"}}')).toBe('model_gone');
