@@ -31,7 +31,7 @@ export function outsideFiles(changed: string[], task: TaskSpec, repoRoot: string
  * macOS and Linux, so only a plain program name or an existing absolute path is accepted. A name found
  * through a relative PATH entry such as "." would come from the worker's folder, so it is refused too.
  */
-function findProgram(name: string): Resolved | undefined {
+export function findProgram(name: string): Resolved | undefined {
   if (path.isAbsolute(name)) return fs.existsSync(name) ? { file: name, prefix: [], shell: /\.(cmd|bat)$/i.test(name) } : undefined;
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) return undefined;
   const found = resolveCommand(name);

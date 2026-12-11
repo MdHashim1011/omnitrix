@@ -204,11 +204,12 @@ describe('jobs owned by another process', () => {
     closers.push(p.close);
     writeConfig([account({ id: 'a', baseUrl: p.url, local: true })]);
     const engine = new Engine();
-    // the first job fails before its first await, and the start of the second happens inside that failure
+    // the first job fails before its first await, and the start of the second happens inside that failure. A new
+    // task with a missing repo is refused at dispatch; a retry of one whose repo was removed since still starts.
     const [broken, good] = engine.dispatch([
       { title: 'no repo', type: 'review', prompt: 'p', repo: path.join(process.env.OMNITRIX_HOME!, 'not-a-repo') },
       { title: 'fine', type: 'writing', prompt: 'q' },
-    ]);
+    ], { retryOf: 'j-gone' });
     const [b, g] = await engine.wait([broken!.id, good!.id], 10);
     expect(b!.status).toBe('failed');
     expect(g!.status).toBe('done');

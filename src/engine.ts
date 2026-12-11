@@ -21,7 +21,7 @@ import { DriverError, type Account, type AccountHealth, type Config, type Effort
 import { statsKey } from './models.js';
 import { compactLedger, headroom, LedgerTail, recordUsage, summarize, typicalLatency, type UsageSummary } from './usage.js';
 import { diffLock, isLockfile } from './lockfile.js';
-import { outsideFiles, runTest } from './verify.js';
+import { findProgram, outsideFiles, runTest } from './verify.js';
 import { answerFormat, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
 import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, fileText, finishWorktree, factsFor, isGitRepo, rebaseBranch, removeScratch, type GitCache, type RebaseOutcome } from './worktree.js';
@@ -737,7 +737,12 @@ export class Engine {
 
   /** Throws before queuing anything if a task can never run. */
   dispatch(tasks: TaskSpec[], links: Pick<Job, 'checkOf' | 'retryOf' | 'escalatedFrom'> = {}): Job[] {
-    const settings = this.config().settings;
+    const { settings, accounts } = this.config();
+    // A retry, an escalation or a check is made from a task that was already accepted. Refused here, it would vanish
+    // (an escalation logs only to stderr) or throw after the verdict was saved; it fails in start() instead, in view.
+    const fresh = !links.checkOf && !links.retryOf && !links.escalatedFrom;
+    // a check is asked of a model without tools, which agent programs are not (see route, textOnly)
+    const canCheck = !fresh || accounts.some((a) => a.enabled && a.driver !== 'cli' && !settings.bannedProviders.includes(a.provider));
     for (const t of tasks) {
       knownRoute(t, settings);
       // without a repo the agent would edit a temp folder that is deleted afterwards
@@ -752,11 +757,16 @@ export class Engine {
       if (t.strict && !t.use && !t.followUpOf) throw new Error(`task "${t.title}": strict keeps a task on the account named in use, so it needs use`);
       if (t.escalate && (t.use || t.route || t.copies !== undefined || t.followUpOf)) throw new Error(`task "${t.title}": escalate chooses the models itself, so it cannot be combined with use, route, copies or follow_up_of`);
       if (t.check && !t.acceptance?.trim()) throw new Error(`task "${t.title}": a check needs "acceptance", the line the result is checked against`);
+      if (t.check && !canCheck) throw new Error(`task "${t.title}": check needs an account that answers without tools, such as one with an API key, and none is enabled; leave out check, or add such an account`);
       if (t.copies !== undefined && (!Number.isInteger(t.copies) || t.copies < 2 || t.copies > 5)) throw new Error(`task "${t.title}": "copies" is a whole number from 2 to 5`);
       if (t.copies !== undefined && t.type === 'code') throw new Error(`task "${t.title}": a code task cannot have copies, because they would change the same files`);
       if (t.test !== undefined && (t.type !== 'code' || !Array.isArray(t.test) || !t.test.length || t.test.length > 30 || t.test.some((a) => typeof a !== 'string' || !a || a.length > 500 || a.includes('\0')))) {
         throw new Error(`task "${t.title}": "test" is a test command for a code task, given as the program and its arguments, such as ["npm", "test"]`);
       }
+      // found now, before a worker spends quota on a change whose test could never start
+      if (fresh && t.test && !findProgram(t.test[0]!)) throw new Error(`task "${t.title}": the test program "${t.test[0]}" was not found; give a program on PATH, such as npm, or the full path of one that exists`);
+      // checked last, since it starts git
+      if (fresh && t.repo && !isGitRepo(t.repo)) throw new Error(`task "${t.title}": "repo" is not a git repository: ${t.repo}`);
     }
     const now = Date.now();
     const created = tasks.map((t) => this.followUp(t)).flatMap((t) => this.copiesOf(t)).map((task) => {

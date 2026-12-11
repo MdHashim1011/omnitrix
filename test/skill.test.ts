@@ -95,8 +95,8 @@ describe('the task templates', () => {
         walk(task.output_schema);
         const parsed = taskSchema.safeParse(task);
         expect(parsed.success, `${task.title}: ${parsed.success ? '' : parsed.error.message}`).toBe(true);
-        // placeholders stand for real values: a repository that exists, files inside it
-        const real = { ...task, ...(task.repo ? { repo } : {}), ...(task.files ? { files: task.repo ? ['a.ts'] : [path.join(repo, 'a.ts')] } : {}) };
+        // placeholders stand for real values: a repository that exists, files inside it, a program on PATH
+        const real = { ...task, ...(task.repo ? { repo } : {}), ...(task.test ? { test: ['node', '--version'] } : {}), ...(task.files ? { files: task.repo ? ['a.ts'] : [path.join(repo, 'a.ts')] } : {}) };
         const { output_schema, follow_up_of, ...rest } = real;
         const jobs = engine.dispatch([{ ...rest, ...(output_schema ? { outputSchema: output_schema } : {}) }]);
         expect(jobs.length, task.title).toBeGreaterThan(0);
