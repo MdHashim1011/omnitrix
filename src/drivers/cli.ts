@@ -510,7 +510,9 @@ export function classifyCliError(text: string): ErrorKind {
   // A count in JSON output ("output_tokens":403, "duration_ms":429) is no status: only a number under a status or code
   // key ("code", "error_code", "statusCode", "httpStatusCode"), also as escaped JSON inside a message, is left for the
   // rules below to read
-  const t = text.toLowerCase().replace(/\\?"(\w+)\\?"\s*:\s*\d+/g, (all, key: string) => (/(^|_)(code|status)$|status_?code$|^http_?(status|code)/.test(key) ? all : `"${key}":#`));
+  // Nor is a place in a crash report or a parse error: "line 403" in a traceback, "line 1 column 429 (char 428)",
+  // "at position 401". After "line" a colon is left alone, since "status line: 403" is a status.
+  const t = text.toLowerCase().replace(/\\?"(\w+)\\?"\s*:\s*\d+/g, (all, key: string) => (/(^|_)(code|status)$|status_?code$|^http_?(status|code)/.test(key) ? all : `"${key}":#`)).replace(/\b(?:lines?|lineno)[\s=]*\d+(?:-\d+)?|\b(?:column|col|char|position|offset)[\s=:]*\d+/g, (place) => place.replace(/\d+(?:-\d+)?$/, '#'));
   // "too many tokens per minute" is a limit that passes in a minute, not a prompt that is too long
   if (/(rate limit|rate-limit|too many requests|too many tokens)/.test(t) && /(per min(ute)?\b|\btpm\b|\brpm\b)/.test(t)) return 'rate_limit';
   // a prompt that is too long is the task's problem, wherever it ran
@@ -530,11 +532,13 @@ export function classifyCliError(text: string): ErrorKind {
   // "insufficient permissions" is a login problem, not a used-up plan. A bare "permission denied" or a file
   // called login.ts is not: an agent that could not write a file must not take the account out of the pool.
   if (/(not logged in|log ?in again|run \S*login|please (log ?in|sign in)|unauthori[sz]ed|(?<!\w:)\b401\b(?!:\d)|authenticat|(invalid|incorrect|missing|no) api key|api key (is )?(invalid|missing|not valid)|insufficient permissions)/.test(t)) return 'auth';
-  // a 403 that asks to sign in again, or names a missing permission or a bad credential, such as Google's "The caller does not have permission"
-  if (/(?<!\w:)\b403\b(?!:\d)/.test(t) && /(log ?in|sign in|permission|credential|api[ _-]?key|invalid[ _-]?token|not allowed to access)/.test(t)) return 'auth';
   // "exceeded" and "insufficient" alone are not enough: a crash ("Maximum call stack size exceeded"), low memory or
   // a retry limit after a 503 would otherwise rest the whole account for an hour
-  if (/(usage limit|quota|exceeded your|out of credits|insufficient (credits?|balance|funds)|limit reached|hit your limit)/.test(t)) return 'quota';
+  const usedUp = /(usage limit|quota(?! project)|exceeded your|out of credits|insufficient (credits?|balance|funds)|limit reached|hit your limit)/.test(t);
+  // a 403 that asks to sign in again, or names a missing permission or a bad credential, such as Google's "The caller
+  // does not have permission"; a used-up plan that says it takes away permission until it resets is still a used-up plan
+  if (/(?<!\w:)\b403\b(?!:\d)/.test(t) && !usedUp && /(log ?in|sign in|permission|credential|api[ _-]?key|invalid[ _-]?token|not allowed to access)/.test(t)) return 'auth';
+  if (usedUp) return 'quota';
   return 'unknown';
 }
 
