@@ -59,13 +59,7 @@ function realish(p: string, links = 0): string {
   }
 }
 
-/**
- * True for a Windows network path (\\host\share, //host/share, \\?\UNC\..., and the \\.\ device paths). Windows
- * answers any look at one, a realpath or a stat, by connecting to the host and offering the user's login hash.
- */
-export function networkPath(p: string): boolean {
-  return process.platform === 'win32' && /^[\\/]{2}/.test(p);
-}
+export { networkPath } from './netpath.js';
 
 /** True when a path from path.relative leaves its folder. A name that only starts with two dots, such as "..cache", stays inside. */
 export function leaves(rel: string): boolean {

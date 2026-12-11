@@ -1,6 +1,7 @@
 import { spawnSync, type SpawnSyncOptions, type SpawnSyncOptionsWithStringEncoding, type SpawnSyncReturns } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { networkPath } from './netpath.js';
 
 /**
  * Absolute paths for the programs omnitrix starts itself. On Windows, Node looks for a bare program name
@@ -136,9 +137,12 @@ function withoutGitLocation(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 export function gitSync(args: string[], options: SpawnSyncOptionsWithStringEncoding): SpawnSyncReturns<string>;
 export function gitSync(args: string[], options?: SpawnSyncOptions): SpawnSyncReturns<string | Buffer>;
 export function gitSync(args: string[], options: SpawnSyncOptions = {}): SpawnSyncReturns<string | Buffer> {
-  const git = gitProgram();
+  // A folder from a job record, or one a link turns into a network share, would have git log in to that server
+  // with the user's login hash. git is never started there.
+  const remote = options.cwd !== undefined && networkPath(String(options.cwd));
+  const git = remote ? undefined : gitProgram();
   if (git) return spawnSync(git, args, { ...options, env: withoutGitLocation(options.env ?? process.env) });
-  const message = 'git was not found in any trusted PATH folder';
+  const message = remote ? 'git is not run in a network folder' : 'git was not found in any trusted PATH folder';
   const text = !!options.encoding && options.encoding !== 'buffer';
   const stdout = text ? '' : Buffer.alloc(0);
   const stderr = text ? message : Buffer.from(message);

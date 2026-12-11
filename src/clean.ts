@@ -4,7 +4,7 @@ import path from 'node:path';
 import { claimFile, claimMaybeHeld, releaseClaim } from './claim.js';
 import { testRunnerAlive } from './engine.js';
 import { ownerAlive } from './owner.js';
-import { files, homeDir, inside, JOB_ID, readJson, withLock } from './store.js';
+import { files, homeDir, inside, JOB_ID, networkPath, readJson, withLock } from './store.js';
 import type { Job } from './types.js';
 import { branchExists, branchMerged, deleteBranch, pruneWorktree } from './worktree.js';
 
@@ -89,9 +89,10 @@ export function cleanOld(o: { days: number; branches?: boolean; dryRun?: boolean
 }
 
 function removeJob(job: Job, file: string, o: { branches?: boolean; dryRun?: boolean }, out: CleanResult): void {
-  const repo = job.task.repo && path.isAbsolute(job.task.repo) ? job.task.repo : undefined;
+  // a repository on a network share is never looked at: even a look sends the user's login hash there
+  const repo = job.task.repo && path.isAbsolute(job.task.repo) && !networkPath(job.task.repo) ? job.task.repo : undefined;
   // only a worktree inside omnitrix's own folder is ever deleted
-  const tree = job.worktree && path.resolve(job.worktree.path) !== path.resolve(files.worktrees()) && inside(job.worktree.path, files.worktrees()) ? job.worktree.path : undefined;
+  const tree = job.worktree && !networkPath(job.worktree.path) && path.resolve(job.worktree.path) !== path.resolve(files.worktrees()) && inside(job.worktree.path, files.worktrees()) ? job.worktree.path : undefined;
   if (o.dryRun) {
     if (tree) out.trees++;
   } else {
