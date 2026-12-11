@@ -59,6 +59,16 @@ function makeRepo() {
   return { dir, commit };
 }
 
+/**
+ * Writes a file as the user would, a while after the job: a second later. Linux stamps files with a coarse clock
+ * that can lag Date.now() by a few milliseconds, so a file written at once can look older than the end of the job.
+ */
+function writeLater(file: string, text: string): void {
+  fs.writeFileSync(file, text);
+  const later = new Date(Date.now() + 1000);
+  fs.utimesSync(file, later, later);
+}
+
 /** Changes a job's stored record and returns an engine that reads it, as another process would. */
 function rewrite(id: string, change: (record: any) => void): Engine {
   const stored = path.join(files.jobs(), `${id}.json`);
@@ -151,7 +161,7 @@ describe('a rebase and the files git does not track in the checkout', () => {
     const r = makeRepo();
     const { engine, job } = await codeJob(r.dir, builds);
     const env = path.join(job.worktree!.path, '.env');
-    fs.writeFileSync(env, 'KEY=mine');
+    writeLater(env, 'KEY=mine');
     r.commit('README.md', 'v2');
     const out = await engine.rebase(job.id);
     expect(out.status === 'not_possible' && out.reason).toMatch(/\.env/);
@@ -161,7 +171,7 @@ describe('a rebase and the files git does not track in the checkout', () => {
   it('refuses for a file put after the test in an ignored folder the test made', async () => {
     const r = makeRepo();
     const { engine, job } = await codeJob(r.dir, builds);
-    fs.writeFileSync(path.join(job.worktree!.path, 'ignored', 'mine.txt'), 'mine');
+    writeLater(path.join(job.worktree!.path, 'ignored', 'mine.txt'), 'mine');
     r.commit('README.md', 'v2');
     const out = await engine.rebase(job.id);
     expect(out.status === 'not_possible' && out.reason).toMatch(/ignored\//);
@@ -170,7 +180,7 @@ describe('a rebase and the files git does not track in the checkout', () => {
   it('refuses for an ignored file put there after a job without a test', async () => {
     const r = makeRepo();
     const { engine, job } = await codeJob(r.dir);
-    fs.writeFileSync(path.join(job.worktree!.path, '.env'), 'KEY=mine');
+    writeLater(path.join(job.worktree!.path, '.env'), 'KEY=mine');
     r.commit('README.md', 'v2');
     const out = await engine.rebase(job.id);
     expect(out.status === 'not_possible' && out.reason).toMatch(/\.env/);
