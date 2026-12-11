@@ -20,8 +20,11 @@ export function missingKey(account: Account): string {
   return `no API key for ${account.id}: none is set; use "omnitrix set ${account.id} --key-env NAME"`;
 }
 
-const MINUTE = /per[ _]?min(ute)?(?![a-z])|perminute|per_minute|\b[rt]pm\b/;
-const DAY = /per[ _]?day|perday|\b[rt]pd\b/;
+// "per-min" as in OpenRouter's "free-models-per-min"
+const MINUTE = /per[ _-]?min(ute)?(?![a-z])|perminute|per_minute|\b[rt]pm\b/;
+const DAY = /per[ _-]?day|perday|\b[rt]pd\b/;
+/** The rest the engine gives a used-up allowance when the provider names no longer one (engine.ts, applyFailure). */
+const USED_UP_MS = 3600_000;
 // an allowance that names its model: Groq's "rate limit reached for model `m`", Gemini's "PerModel" quota ids,
 // OpenAI's "rate limit reached for gpt-x in organization"
 // "limit: 0", also at the end of a sentence ("limit: 0."), but not "limit: 0.5"
@@ -59,6 +62,8 @@ export function classifyStatus(status: number, body: string): ErrorKind {
     if (ZERO_LIMIT.test(text)) return 'model_gone';
     // OpenRouter's daily allowance of free requests is the key's, shared by all its free models
     if (/free-models-per-day/.test(text)) return 'quota';
+    // and its limit per minute passes in a minute, even when an offer of more requests per day comes with it
+    if (/free-models-per-min/.test(text)) return 'rate_limit';
     // OpenRouter's "Provider returned error" is the upstream provider of one model, not the key's own limit
     if (/provider returned error/.test(text)) return 'server';
     // A limit per minute passes in a minute, however the provider words it ("tokens per minute", "per min",
@@ -319,10 +324,15 @@ export async function postJson(url: string, headers: Record<string, string>, bod
     const text = res.text;
     if (!res.ok) {
       const kind = classifyStatus(res.status, text);
-      // When an answer names a limit per day beside one per minute, its short wait is for the minute; the day
-      // limit may still hold, so the engine's own longer rest applies instead
-      const both = (kind === 'model_quota' || kind === 'quota') && MINUTE.test(text.toLowerCase()) && DAY.test(text.toLowerCase());
-      const wait = both ? undefined : retryAfterMs(res.headers) ?? retryDelayInBody(text);
+      const used = kind === 'model_quota' || kind === 'quota';
+      const header = retryAfterMs(res.headers);
+      const given = header ?? retryDelayInBody(text);
+      // A used-up allowance comes back in hours. Gemini sends a short retryDelay in the answer beside a limit
+      // per day too, and an empty plan can come with a counter per minute in the headers: both are about
+      // another limit, so the engine's own longer rest applies instead. A wait longer than that rest is kept, and
+      // so is a header with a limit per day, which Groq counts over the last 24 hours and does free in minutes.
+      const ignored = used && given !== undefined && given < USED_UP_MS && (kind === 'quota' || (header === undefined && DAY.test(text.toLowerCase())));
+      const wait = ignored ? undefined : given;
       throw new DriverError(`HTTP ${res.status}: ${clip(errorMessage(text), 400)}`, kind, res.status, wait, undefined, minuteLimit(text));
     }
     let json: any;
