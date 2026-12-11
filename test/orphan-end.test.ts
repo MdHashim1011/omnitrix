@@ -16,8 +16,12 @@ afterEach(async () => {
   for (const e of engines) await e.close();
 });
 
+// An engine that has run on time for a while: one just started cannot tell a crashed owner from one whose
+// computer has just woken, so it judges a live pid with an old heartbeat only once it has been awake for as long
+// as a heartbeat may be old.
 function engine(): Engine {
   const e = new Engine();
+  (e as unknown as { awakeSince: number }).awakeSince = Date.now() - 11 * 60_000;
   engines.push(e);
   return e;
 }
@@ -91,11 +95,15 @@ describe('a job whose owner is found gone after the engine started', () => {
     const e = engine();
     const job = writeJob(`${process.pid}.dead0005`);
     // what a sleep looks like from inside: this process's own beat is late too
-    (e as unknown as { lastTick: number }).lastTick = Date.now() - 60_000;
+    (e as unknown as { lastTick: number }).lastTick = Date.now() - 2 * 60_000;
     const [first] = await e.wait([job.id], 1.5);
     expect(first!.status).toBe('running');
-    // once its own beat runs on time again, the owner is judged
-    const [end] = await e.wait([job.id], 6);
+    // a tick has run since: awake again, but not yet for as long as a heartbeat may be old
+    const [second] = await e.wait([job.id], 1.5);
+    expect(second!.status).toBe('running');
+    // once it has been awake that long, the owner is judged
+    (e as unknown as { awakeSince: number }).awakeSince = Date.now() - 11 * 60_000;
+    const [end] = await e.wait([job.id], 3);
     expect(end!.status).toBe('failed');
   }, 15_000);
 

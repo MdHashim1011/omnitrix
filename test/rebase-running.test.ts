@@ -233,6 +233,10 @@ describe("a rebase's own test", () => {
     disk.verify!.test = { command: 'node -e', status: 'running', runner: `${process.pid}.dead0065` };
     disk.rebased = { at: Date.now(), onto: 'f'.repeat(40) };
     writeJson(jobFile(job.id), disk);
+    // the pid is this live test process, so only an owner awake longer than a heartbeat may be old judges it
+    const clock = owner as unknown as { lastTick: number; awakeSince: number };
+    clock.lastTick = Date.now();
+    clock.awakeSince = Date.now() - 11 * 60_000;
     const [end] = await owner.wait([job.id], 3);
     expect(end!.verify!.test!.status).toBe('interrupted');
   }, 60_000);

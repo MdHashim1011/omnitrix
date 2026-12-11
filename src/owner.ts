@@ -53,6 +53,15 @@ export function ownerAlive(owner: string | undefined, pid: number | undefined): 
   }
 }
 
+/**
+ * Whether an owner's process may still run, judged by its pid alone. Right after the computer wakes every
+ * heartbeat is old until its process beats again, so whoever cannot wait for that asks this instead: a pid
+ * reused by another program only delays a decision until that program exits.
+ */
+export function ownerMaybeAlive(owner: string | undefined, pid: number | undefined): boolean {
+  return processAlive(owner ? Number(owner.split('.')[0]) : pid);
+}
+
 /** Whether this process started the job, so only it may run or abort it. */
 export function isMine(job: { owner?: string; pid?: number }): boolean {
   return job.owner ? job.owner === OWNER : job.pid === process.pid;

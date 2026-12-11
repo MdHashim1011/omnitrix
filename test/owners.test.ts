@@ -21,6 +21,11 @@ function writeJob(over: Partial<Job>): Job {
   return job;
 }
 
+/** An engine that has run on time for a while, so it judges owners by their heartbeat. */
+function settle(engine: Engine): void {
+  (engine as unknown as { awakeSince: number }).awakeSince = Date.now() - 11 * 60_000;
+}
+
 function heartbeat(owner: string, ageMs = 0): void {
   fs.mkdirSync(files.owners(), { recursive: true });
   const file = path.join(files.owners(), owner);
@@ -30,16 +35,22 @@ function heartbeat(owner: string, ageMs = 0): void {
 }
 
 describe('job owners', () => {
-  it('marks a job interrupted when its pid was reused by another process', () => {
+  it('marks a job interrupted when its pid was reused by another process', async () => {
     writeConfig([account({ id: 'a' })]);
     const job = writeJob({ pid: process.pid, owner: deadOwner });
-    new Engine();
+    const engine = new Engine();
+    // just started, it cannot tell this from an owner whose computer has just woken
+    expect(readJson<Job | null>(path.join(files.jobs(), `${job.id}.json`), null)!.status).toBe('running');
+    settle(engine);
+    const [end] = await engine.wait([job.id], 2);
+    expect(end!.status).toBe('failed');
     expect(readJson<Job | null>(path.join(files.jobs(), `${job.id}.json`), null)!.status).toBe('failed');
   });
 
   it('does not treat a job left under a reused pid as its own', () => {
     writeConfig([account({ id: 'a' })]);
     const engine = new Engine();
+    settle(engine);
     const job = writeJob({ pid: process.pid, owner: deadOwner });
     expect(engine.cancel(job.id)).toBe(true);
     // a dead owner is cancelled directly instead of waiting on a controller that does not exist

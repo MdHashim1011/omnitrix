@@ -2,8 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { claimFile, claimMaybeHeld, releaseClaim } from './claim.js';
-import { testRunnerAlive } from './engine.js';
-import { ownerAlive } from './owner.js';
+import { ownerMaybeAlive } from './owner.js';
 import { files, homeDir, inside, JOB_ID, networkPath, readJson, withLock } from './store.js';
 import type { Job } from './types.js';
 import { branchExists, branchMerged, deleteBranch, pruneWorktree } from './worktree.js';
@@ -13,10 +12,12 @@ export type CleanResult = { jobs: number; trees: number; branches: number; kept:
 /** Whether a finished job is old enough and no longer in use, so that clean may remove it. */
 function removable(job: Job, cutoff: number): boolean {
   if (job.updatedAt > cutoff || job.status === 'queued' || job.status === 'running') return false;
-  // a finished job whose test or check is still running is in use: its process saves the record again later
-  // a rebase runs the test in its own process, named as the test's runner
-  if (job.verify?.test?.status === 'running' && testRunnerAlive(job)) return false;
-  if (job.check?.status === 'pending' && ownerAlive(job.owner, job.pid)) return false;
+  // a finished job whose test or check is still running is in use: its process saves the record again later.
+  // A rebase runs the test in its own process, named as the test's runner. Clean has no beat of its own to tell
+  // a wake from a crash, so a process whose pid still runs counts even when its heartbeat is old.
+  const test = job.verify?.test;
+  if (test?.status === 'running' && ownerMaybeAlive(test.runner ?? job.owner, test.runner ? undefined : job.pid)) return false;
+  if (job.check?.status === 'pending' && ownerMaybeAlive(job.owner, job.pid)) return false;
   return true;
 }
 

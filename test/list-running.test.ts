@@ -83,6 +83,13 @@ async function finishedJob(gate: string) {
 }
 
 /** What a rebase in a process that then crashed leaves behind: the moved branch with its test still running. */
+/** An engine awake for longer than a heartbeat may be old, so a live pid with an old heartbeat counts as gone. */
+function settle(engine: unknown): void {
+  const clock = engine as { lastTick: number; awakeSince: number };
+  clock.lastTick = Date.now();
+  clock.awakeSince = Date.now() - 11 * 60_000;
+}
+
 function crashedRebase(id: string): void {
   const disk = onDisk(id)!;
   disk.verify = { ...disk.verify!, commit: 'e'.repeat(40), test: { command: 'node -e', status: 'running', runner: `${process.pid}.dead0066` } };
@@ -94,6 +101,7 @@ describe('the job list and a rebase that crashed during its test', () => {
   it('shows the test as interrupted in the process that owns the job', async () => {
     const { owner, job } = await finishedJob(path.join(home, 'gate1'));
     crashedRebase(job.id);
+    settle(owner);
     const listed = () => owner.listJobs().find((j) => j.id === job.id)!;
     // the owner's list shows the moved branch, not its own copy from before the rebase
     expect(listed().verify!.commit).toBe('e'.repeat(40));
@@ -110,8 +118,10 @@ describe('the job list and a rebase that crashed during its test', () => {
     cleanups.push(() => other.close());
     const listed = () => other.listJobs().find((j) => j.id === job.id)!;
     // just after the computer wakes every heartbeat can be old, so a runner is judged only a few seconds later
-    (other as unknown as { lastTick: number }).lastTick = Date.now() - 60_000;
+    (other as unknown as { lastTick: number }).lastTick = Date.now() - 2 * 60_000;
     expect(listed().verify!.test!.status).toBe('running');
+    // a live pid with an old heartbeat is judged once this process has been awake as long as a heartbeat may be old
+    settle(other);
     // the very call that marks the test shows the mark; a busy machine runs the one-second tick late, so the
     // steady time is waited for rather than assumed
     await until(() => listed().verify!.test!.status === 'interrupted', 15_000);

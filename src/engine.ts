@@ -8,7 +8,7 @@ import { apiAgentInstalled, runsAsAgent } from './drivers/cli.js';
 import { notPulled } from './drivers/http.js';
 import { runDriver, upgradeCodexModels } from './drivers/index.js';
 import { gpuMemoryBytes, modelSizes } from './drivers/ollama.js';
-import { beat, isMine, OWNER, ownerAlive, STALE_MS, sweepOwners } from './owner.js';
+import { beat, isMine, OWNER, ownerAlive, ownerMaybeAlive, STALE_MS, sweepOwners } from './owner.js';
 import { claimFile, releaseClaim } from './claim.js';
 import { reachable } from './init.js';
 import { budgetBlocks, budgetFor, estimateCost, loadTeam, periodStart, personSpend, readShared, shareRecord, type Reserved, type TeamSummary } from './team.js';
@@ -225,11 +225,11 @@ export class Engine {
   private testControllers = new Map<string, AbortController>();
   /** other processes' jobs this one left a cancel note for; ended here if their owner turns out gone */
   private notesLeft = new Set<string>();
+  /** other processes' unfinished jobs whose owner's pid runs but whose heartbeat was old when this one looked */
+  private suspects = new Set<string>();
   private compactedAt = Date.now();
-  /** when tick() last ran, and since when it has run every second without a gap (0: since the start) */
+  /** when tick() last ran, and since when it has run every second without a gap, from this process's start */
   private lastTick = Date.now();
-  private steadySince = 0;
-  /** the same, but from this process's start: a process started right after a wake has not seen the owners beat */
   private awakeSince = Date.now();
   private timer: NodeJS.Timeout;
   private closed = false;
@@ -288,11 +288,15 @@ export class Engine {
       if (!job) continue;
       // However old, a job whose owner is gone must end, or `omnitrix clean` never removes it or its worktree.
       // updatedAt is left alone so an old crashed job still counts as old for `clean`.
-      if ((job.status === 'queued' || job.status === 'running') && !ownerAlive(job.owner, job.pid)) {
+      if ((job.status === 'queued' || job.status === 'running') && this.ownerGone(job.owner, job.pid)) {
         const note = this.cancelNote(job.id);
         job = this.endOrphan(job, () => fs.existsSync(note));
         // the owner that would have read it is gone
         if (job.status !== 'queued' && job.status !== 'running') fs.rmSync(note, { force: true });
+      } else if ((job.status === 'queued' || job.status === 'running') && !ownerAlive(job.owner, job.pid)) {
+        // An owner whose pid runs but whose heartbeat is old is judged later, every second, as this process may have
+        // started right after a wake. Old jobs too, or nothing would end them.
+        this.suspects.add(job.id);
       }
       if (job.updatedAt < cutoff) continue;
       this.jobs.set(job.id, job);
@@ -312,7 +316,7 @@ export class Engine {
       this.withJobLock(job.id, () => {
         const disk = readJson<Job | null>(path.join(files.jobs(), `${job.id}.json`), null);
         if (disk && disk.id === job.id) latest = disk;
-        if ((latest.status !== 'queued' && latest.status !== 'running') || ownerAlive(latest.owner, latest.pid)) return;
+        if ((latest.status !== 'queued' && latest.status !== 'running') || !this.ownerGone(latest.owner, latest.pid)) return;
         const cancel = cancelled();
         // a crashed job keeps its age for `omnitrix clean`; a cancel is news
         const end: Job = { ...latest, status: cancel ? 'cancelled' : 'failed', error: cancel ? 'cancelled' : 'interrupted: the omnitrix server stopped before this job finished', updatedAt: cancel ? Date.now() : latest.updatedAt };
@@ -458,7 +462,7 @@ export class Engine {
       // requests still running, in this process and in others, with what each may cost
       const reserved: Reserved = {};
       for (const a of state.team.accounts) {
-        const usd = seatCosts(a.id, this.judgesSeats());
+        const usd = seatCosts(a.id, this.judgesHeartbeats());
         if (usd > 0) reserved[a.id] = usd;
       }
       return budgetBlocks(state.team, user, own, everyone, Date.now(), reserved);
@@ -535,7 +539,7 @@ export class Engine {
    */
   private seatFor(acc: Account, cfg: Config, job: Job, modelId: string): string | undefined {
     const room = this.requestRoom(acc);
-    if (!acc.team) return takeSeat(acc.id, acc.concurrency, job.id, room, this.judgesSeats());
+    if (!acc.team) return takeSeat(acc.id, acc.concurrency, job.id, room, this.judgesHeartbeats());
     // what this request may cost at most, from its prompt and its output limit, until its record exists
     const model = acc.models.find((m) => m.id === modelId);
     const out = job.task.size === 'small' ? 4000 : job.task.size === 'large' ? 32000 : 16000;
@@ -546,7 +550,7 @@ export class Engine {
         this.usageCache = undefined;
         const blocked = this.teamBlocks(cfg, this.records());
         if (blocked?.[acc.id]) return undefined;
-        return takeSeat(acc.id, acc.concurrency, job.id, room, this.judgesSeats(), price);
+        return takeSeat(acc.id, acc.concurrency, job.id, room, this.judgesHeartbeats(), price);
       });
     } catch {
       return undefined;
@@ -555,7 +559,7 @@ export class Engine {
 
   /** One account's usage, with its requests still running when it has a limit of requests to count them against. */
   private usageOf(a: Account, records: Map<string, UsageRecord[]>, quotas = loadQuotas()): UsageSummary {
-    const running = limitsRequests(a) ? seatsTaken(a.id, this.judgesSeats()) : 0;
+    const running = limitsRequests(a) ? seatsTaken(a.id, this.judgesHeartbeats()) : 0;
     return summarize(a, records.get(a.id) ?? [], this.health[a.id], Date.now(), quotas[a.id], running);
   }
 
@@ -1190,7 +1194,7 @@ export class Engine {
     }
     if (!job) return false;
     if (!isMine(job)) {
-      if (ownerAlive(job.owner, job.pid)) {
+      if (!this.ownerGone(job.owner, job.pid)) {
         // The owner cannot be reached directly, so leave a note it looks for every second.
         try {
           fs.writeFileSync(this.cancelNote(id), '');
@@ -1229,7 +1233,7 @@ export class Engine {
       // a test whose process is gone is marked interrupted
       // right after a wake every runner looks gone, and resolveVerify waits until owners can be judged; a note
       // reaches a runner that is alive after all, and a gone one's test is marked interrupted later
-      if (!testRunnerAlive(job) && this.steady()) {
+      if (this.runnerGone(job)) {
         this.resolveVerify(job.id);
         stopped = true;
       } else {
@@ -1341,7 +1345,7 @@ export class Engine {
    */
   private endIfOrphaned(id: string): void {
     const job = this.getJob(id);
-    if (!job || (job.status !== 'queued' && job.status !== 'running') || !this.steady() || ownerAlive(job.owner, job.pid)) return;
+    if (!job || (job.status !== 'queued' && job.status !== 'running') || !this.ownerGone(job.owner, job.pid)) return;
     const end = this.endOrphan(job, () => fs.existsSync(this.cancelNote(id)));
     if (end.status === 'queued' || end.status === 'running') return;
     // the owner that would have read it is gone
@@ -1350,22 +1354,30 @@ export class Engine {
   }
 
   /**
-   * After the computer sleeps every heartbeat is old, and on waking this process can look before the owners
-   * have beaten again. Owners are judged only once this process's own beat has run on time for a few seconds.
+   * Whether a job's owner, or a test's runner, can be taken for gone. A pid that no longer runs settles it. A live
+   * pid with an old heartbeat is judged only as judgesHeartbeats says: after the computer sleeps every heartbeat is
+   * old until its process beats again, a process started right after a wake cannot tell that from a crash whose
+   * pid went to another program, and ending a live owner's job aborts its work.
    */
-  private steady(): boolean {
-    const now = Date.now();
-    return now - this.lastTick < 3000 && now - this.steadySince >= 3000;
+  private ownerGone(owner: string | undefined, pid: number | undefined): boolean {
+    if (ownerAlive(owner, pid)) return false;
+    return !ownerMaybeAlive(owner, pid) || this.judgesHeartbeats();
+  }
+
+  /** Whether the process that runs a job's test is gone; see ownerGone. */
+  private runnerGone(job: Job): boolean {
+    const runner = job.verify?.test?.runner;
+    return runner ? this.ownerGone(runner, undefined) : !isMine(job) && this.ownerGone(job.owner, job.pid);
   }
 
   /**
-   * Whether a seat whose process is alive may be freed because its owner's heartbeat is old. That happens to a live
-   * owner after a wake that this process saw, or one it started just after, when the owner is held up longer than a
-   * few seconds (a slow git call stops its beat for minutes). Freeing a seat lets a second request run on the account,
-   * so the heartbeat is trusted only once this process has itself been awake for as long as a heartbeat may be old.
-   * Until then a seat counts while its pid is alive and its job is unfinished.
+   * Whether a process that is alive may be taken for gone because its heartbeat is old, which frees its seats and
+   * ends its jobs. That happens to a live owner after a wake that this process saw, or one it started just after,
+   * when the owner is held up longer than a few seconds (a slow git call stops its beat for minutes). So the
+   * heartbeat is trusted only once this process has itself been awake for as long as a heartbeat may be old.
+   * Until then a seat counts while its pid is alive and its job is unfinished, and the job is left running.
    */
-  private judgesSeats(): boolean {
+  private judgesHeartbeats(): boolean {
     const now = Date.now();
     return now - this.lastTick < 3000 && now - this.awakeSince >= STALE_MS;
   }
@@ -1373,7 +1385,9 @@ export class Engine {
   /** Every second: retry saves that failed, and act on cancel notes left by other processes. */
   private tick(): void {
     const now = Date.now();
-    if (now - this.lastTick > 3000) this.steadySince = this.awakeSince = now;
+    // Only a sleep long enough to age other processes' heartbeats counts as a wake. A git call that holds up this
+    // process for seconds does not, or a server busy with git would never come to judge a crashed owner.
+    if (now - this.lastTick > 60_000) this.awakeSince = now;
     this.lastTick = now;
     beat();
     // a server that runs for weeks would otherwise keep a growing ledger, which the status line reads whole
@@ -1413,7 +1427,7 @@ export class Engine {
       if (ended(job) && !this.testControllers.has(job.id)) {
         const runner = this.getJob(job.id)?.verify?.test?.runner;
         // right after a wake a live runner looks gone until it beats again, and only it can stop its test
-        if (runner && runner !== OWNER && (!this.steady() || ownerAlive(runner, undefined))) continue;
+        if (runner && runner !== OWNER && !this.ownerGone(runner, undefined)) continue;
       }
       // A note can arrive just as the job finishes; then there is nothing left to cancel.
       fs.rmSync(note, { force: true });
@@ -1425,6 +1439,11 @@ export class Engine {
       if (!fs.existsSync(note)) continue;
       fs.rmSync(note, { force: true });
       stop.abort();
+    }
+    for (const id of [...this.suspects]) {
+      this.endIfOrphaned(id);
+      const job = this.getJob(id);
+      if (!job || (job.status !== 'queued' && job.status !== 'running') || ownerAlive(job.owner, job.pid)) this.suspects.delete(id);
     }
     for (const id of [...this.notesLeft]) {
       this.endIfOrphaned(id);
@@ -1574,7 +1593,7 @@ export class Engine {
     if (!job || !ended(job) || job.check?.status !== 'pending') return;
     const check = job.check.jobId ? this.getJob(job.check.jobId) : undefined;
     if (check && ended(check)) this.settleCheck(check);
-    else if (check ? !ownerAlive(check.owner, check.pid) : !ownerAlive(job.owner, job.pid) || job.check.jobId) {
+    else if (check ? this.ownerGone(check.owner, check.pid) : this.ownerGone(job.owner, job.pid) || job.check.jobId) {
       this.setCheck(job, { status: 'unavailable', jobId: job.check.jobId, note: 'the check was interrupted' });
     }
   }
@@ -2125,12 +2144,12 @@ export class Engine {
   /** A test whose process died never reports; it is marked interrupted so nobody waits for it. */
   private resolveVerify(id: string): void {
     const first = this.getJob(id);
-    if (first?.verify?.test?.status !== 'running' || !this.steady() || testRunnerAlive(first)) return;
+    if (first?.verify?.test?.status !== 'running' || !this.runnerGone(first)) return;
     try {
       this.withJobLock(id, () => {
         // the runner may have saved its result since the first look
         const j = this.getJob(id);
-        if (j?.verify?.test?.status !== 'running' || testRunnerAlive(j)) return;
+        if (j?.verify?.test?.status !== 'running' || !this.runnerGone(j)) return;
         j.verify.test = { ...j.verify.test, status: 'interrupted' };
         j.updatedAt = Date.now();
         this.saveJob(j, false);
