@@ -8,6 +8,7 @@ import { apiAgentInstalled, runsAsAgent } from './drivers/cli.js';
 import { runDriver, upgradeCodexModels } from './drivers/index.js';
 import { gpuMemoryBytes, modelSizes } from './drivers/ollama.js';
 import { beat, isMine, OWNER, ownerAlive, STALE_MS, sweepOwners } from './owner.js';
+import { claimFile, releaseClaim } from './claim.js';
 import { reachable } from './init.js';
 import { budgetBlocks, budgetFor, estimateCost, loadTeam, periodStart, personSpend, readShared, shareRecord, type Reserved, type TeamSummary } from './team.js';
 import { loadQuotas, refreshQuotas } from './quota.js';
@@ -897,7 +898,7 @@ export class Engine {
     // would then save its result over the second's. One runs at a time. The job is read only once the claim is
     // held: a rebase in another process that ended just before may have moved its checkout.
     const claim = path.join(files.jobs(), `${id}.rebasing`);
-    if (!claimFile(claim)) return { status: 'not_possible', reason: 'another rebase of this job is running' };
+    if (!claimFile(claim)) return { status: 'not_possible', reason: 'another rebase of this job is running, or omnitrix clean is removing it' };
     try {
       return await this.rebaseChecked(id);
     } finally {
@@ -2170,46 +2171,6 @@ export function readVerdict(text: string): Pick<JobCheck, 'status' | 'note'> {
   const first = (lines[0] ?? '').replace(/[*_`#>]/g, '').trim().toUpperCase().replace(/[.!:]$/, '');
   const status = first === 'PASS' ? 'pass' : first === 'FAIL' ? 'fail' : 'unclear';
   return { status, note: (status === 'unclear' ? lines[0] : lines[1])?.slice(0, 300) };
-}
-
-/** Takes a claim file for this process. A claim left by a process that is gone is taken over. */
-function claimFile(file: string): boolean {
-  // Under the claim's lock, so two processes that both find a stale claim never both take it over, and
-  // one never removes the claim the other has just written.
-  try {
-    return withLock(file, () => {
-      for (let i = 0; i < 2; i++) {
-        try {
-          fs.writeFileSync(file, JSON.stringify({ owner: OWNER, pid: process.pid }), { flag: 'wx' });
-          return true;
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return false;
-          const held = readJson<{ owner?: string; pid?: number } | null>(file, null);
-          let stale: boolean;
-          if (held) stale = !ownerAlive(held.owner, held.pid);
-          else {
-            // empty while its process writes it; empty for a minute when that process died in between
-            try {
-              stale = Date.now() - fs.statSync(file).mtimeMs > 60_000;
-            } catch {
-              stale = true;
-            }
-          }
-          if (!stale) return false;
-          fs.rmSync(file, { force: true });
-        }
-      }
-      return false;
-    });
-  } catch {
-    return false;
-  }
-}
-
-/** Removes a claim file only while it is still this process's, never one another process took over. */
-function releaseClaim(file: string): void {
-  const held = readJson<{ owner?: string } | null>(file, null);
-  if (held?.owner === OWNER) fs.rmSync(file, { force: true });
 }
 
 /** A request limit counts the requests still running, so only then are the seats counted for it. */

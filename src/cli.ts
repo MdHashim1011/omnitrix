@@ -12,7 +12,7 @@ import { serveDashboard } from './dashboard.js';
 import { DEFAULT_PORT, dashboardOpening, ensureDashboard, paneHint, stopDashboard } from './dashboard-launch.js';
 import { discoverModels, runDriver, upgradeCodexModels } from './drivers/index.js';
 import { ADVISOR_NAME, CLI_TOOLS, launch, loginCli, providerTool, resolveCommand } from './drivers/cli.js';
-import { Engine, testRunnerAlive } from './engine.js';
+import { Engine } from './engine.js';
 import { verifySummary } from './verify.js';
 import { checkLabel, cleanName } from './label.js';
 import { FREE_ENDING, capped, freeIds, mergeModels, modelsFor, skipped, wanted } from './refresh.js';
@@ -22,13 +22,12 @@ import { PROVIDERS, getProvider } from './providers.js';
 import { renderStatusLine } from './statusline.js';
 import { routeDef, routeList, subscriptionClaude } from './router.js';
 import { deleteSecret, dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, loadHealth, updateConfig, readJson, redact, resolveKey, sayNames, saveConfig, saveHealth, setSecret, uniqueAccountId } from './store.js';
-import { branchExists, branchMerged, deleteBranch, pruneWorktree } from './worktree.js';
+import { cleanOld } from './clean.js';
 import { EFFORTS, DriverError, TASK_TYPES, type Account, type Config, type Job, type Limits, type RouteDef, type TaskType, type UsageRecord } from './types.js';
 import { refreshQuotas } from './quota.js';
 import { amount, formatTokens, readLedger, recordUsage, typicalLatency } from './usage.js';
 import { describeDelegated } from './value.js';
 import { checkLockfiles, describeLock } from './lockfile.js';
-import { ownerAlive } from './owner.js';
 import { addNudgeHook, installSkill } from './skill.js';
 import { claudeProjectsDir, countNudges, formatOverhead, measureOverhead, resultTokens } from './overhead.js';
 import { canTakeOver, findSessions, gitState, installed, interactiveArgs, openJobs, readSession, saveBrief, startWorker, writeBrief, type SessionBrief } from './handover.js';
@@ -1304,88 +1303,7 @@ program
   .option('--branches', 'also delete the branches of rejected, failed or cancelled jobs, and of other jobs once merged')
   .option('--dry-run', 'only report what would be deleted')
   .action((o) => {
-    const cutoff = Date.now() - o.days * 24 * 3600_000;
-    let jobs = 0;
-    let trees = 0;
-    let branches = 0;
-    const kept: string[] = [];
-    let stuck = 0;
-    for (const name of fs.existsSync(files.jobs()) ? fs.readdirSync(files.jobs()) : []) {
-      const file = path.join(files.jobs(), name);
-      // cancel notes are empty files; one left from a cancel that raced a finishing job is just litter
-      if (name.endsWith('.cancel')) {
-        if (!o.dryRun && fs.statSync(file).mtimeMs < cutoff) fs.rmSync(file, { force: true });
-        continue;
-      }
-      // a rebase claim left by a process that is gone is litter too; a live one is handled with its job
-      if (name.endsWith('.rebasing')) {
-        if (!o.dryRun && fs.statSync(file).mtimeMs < cutoff && !rebasing(file)) fs.rmSync(file, { force: true });
-        continue;
-      }
-      const job = readJson<Job | null>(file, null);
-      // a record that is not omnitrix's own for this file name could point anywhere, so it is left alone
-      if (!job || `${job.id}.json` !== name || !JOB_ID.test(job.id)) continue;
-      if (job.updatedAt > cutoff || job.status === 'queued' || job.status === 'running') continue;
-      // a finished job whose test or check is still running is in use: its process saves the record again later
-      // a rebase runs the test in its own process, named as the test's runner
-      if (job.verify?.test?.status === 'running' && testRunnerAlive(job)) continue;
-      if (job.check?.status === 'pending' && ownerAlive(job.owner, job.pid)) continue;
-      // a rebase runs for up to an hour on a job last changed long ago, replaces its checkout and saves it again
-      if (rebasing(path.join(files.jobs(), `${job.id}.rebasing`))) continue;
-      jobs++;
-      // only a worktree inside omnitrix's own folder is ever deleted
-      const tree = job.worktree && path.resolve(job.worktree.path) !== path.resolve(files.worktrees()) && inside(job.worktree.path, files.worktrees()) ? job.worktree.path : undefined;
-      if (o.dryRun) {
-        if (tree) trees++;
-      } else {
-        if (tree && pruneWorktree(tree)) trees++;
-      }
-      const repo = job.task.repo;
-      // only the branch omnitrix made for this job, in a repository given by absolute path, is ever touched
-      const branch = job.worktree?.branch === `omnitrix/${job.id}` ? job.worktree.branch : undefined;
-      let keepRecord = false;
-      if (o.branches && repo && branch && path.isAbsolute(repo) && fs.existsSync(repo) && branchExists(repo, branch)) {
-        // rejected or broken work is not wanted; anything else goes only once it is in the repo's history
-        const unwanted = job.verdict === 'rejected' || job.status === 'failed' || job.status === 'cancelled';
-        if (!unwanted && !branchMerged(repo, branch)) {
-          kept.push(branch);
-          keepRecord = true;
-        } else if (o.dryRun || deleteBranch(repo, branch)) {
-          branches++;
-        } else {
-          // for example, the branch is checked out somewhere
-          stuck++;
-          keepRecord = true;
-        }
-      }
-      // a kept branch keeps its record, so a later clean can still decide about it once it is merged or rejected
-      if (o.dryRun || keepRecord) continue;
-      fs.rmSync(path.join(files.outputs(), `${job.id}.md`), { force: true });
-      fs.rmSync(file, { force: true });
-    }
-    // read-only copies are not on any job record; one left by a process that died is removed once it is old
-    for (const name of fs.existsSync(files.worktrees()) ? fs.readdirSync(files.worktrees()) : []) {
-      const dir = path.join(files.worktrees(), name);
-      if (!/^j[0-9a-z]{4,40}-ro(-[0-9a-z]+)?$/.test(name) || fs.statSync(dir).mtimeMs >= cutoff) continue;
-      trees++;
-      if (!o.dryRun) pruneWorktree(dir);
-    }
-    // temp files of a save that a crash interrupted; a young one may belong to a save happening right now
-    let temps = 0;
-    const tempCutoff = Math.min(cutoff, Date.now() - 10 * 60_000);
-    for (const dir of [homeDir(), files.jobs()]) {
-      for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
-        if (!/\.\d+\.\d+\.tmp$/.test(name)) continue;
-        const file = path.join(dir, name);
-        try {
-          if (!fs.statSync(file).isFile() || fs.statSync(file).mtimeMs >= tempCutoff) continue;
-          if (!o.dryRun) fs.rmSync(file);
-          temps++;
-        } catch {
-          // gone already, or held open by another program
-        }
-      }
-    }
+    const { jobs, trees, branches, kept, stuck, temps } = cleanOld(o);
     const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
     console.log(`${o.dryRun ? 'would remove' : 'removed'} ${count(jobs, 'old job', 'old jobs')} and ${count(trees, 'worktree', 'worktrees')}${temps ? `, and ${count(temps, 'leftover temp file', 'leftover temp files')}` : ''}`);
     if (o.branches) {
@@ -1436,19 +1354,5 @@ program
       console.log('note  Claude Code passes on only the key variables that existed when it started; restart it after setting one');
     }
   });
-
-/** Whether a live process holds this rebase claim; read as the rebase itself reads it (claimFile in engine.ts). */
-function rebasing(claim: string): boolean {
-  let stat: fs.Stats;
-  try {
-    stat = fs.statSync(claim);
-  } catch {
-    return false;
-  }
-  const held = readJson<{ owner?: string; pid?: number } | null>(claim, null);
-  // empty while its process writes it
-  if (!held) return Date.now() - stat.mtimeMs <= 60_000;
-  return ownerAlive(held.owner, held.pid);
-}
 
 program.parseAsync().catch((err) => fail(err instanceof Error ? err.message : String(err)));

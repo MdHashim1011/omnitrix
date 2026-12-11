@@ -145,7 +145,7 @@ export function changedFiles(dir: string, gitDir?: string): string[] {
 }
 
 export function removeWorktree(repoRoot: string, dir: string): void {
-  gitSync(['worktree', 'remove', '--force', dir], { cwd: repoRoot, windowsHide: true });
+  gitSync(['worktree', 'remove', '--force', dir], { cwd: repoRoot, windowsHide: true, timeout: GIT_TIMEOUT_MS });
 }
 
 /** Throw away a worker's copy and its branch (used before retrying a job on another account). */
@@ -189,25 +189,28 @@ export function objectIds(repo: string, names: string[]): Map<string, string> {
 
 /** True when everything on the branch is already in the repo's current HEAD. */
 export function branchMerged(repo: string, branch: string): boolean {
-  return gitSync(['merge-base', '--is-ancestor', `refs/heads/${branch}`, 'HEAD'], { cwd: repo, windowsHide: true }).status === 0;
+  return gitSync(['merge-base', '--is-ancestor', `refs/heads/${branch}`, 'HEAD'], { cwd: repo, windowsHide: true, timeout: GIT_TIMEOUT_MS }).status === 0;
 }
 
 export function branchExists(repo: string, branch: string): boolean {
-  return gitSync(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: repo, windowsHide: true }).status === 0;
+  return gitSync(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: repo, windowsHide: true, timeout: GIT_TIMEOUT_MS }).status === 0;
 }
 
 export function deleteBranch(repo: string, branch: string): boolean {
-  return gitSync(['branch', '-D', branch], { cwd: repo, windowsHide: true }).status === 0;
+  return gitSync(['branch', '-D', branch], { cwd: repo, windowsHide: true, timeout: GIT_TIMEOUT_MS }).status === 0;
 }
 
-/** Remove a finished job's checkout but keep its branch, so accepted work can still be merged later. */
-export function pruneWorktree(dir: string): boolean {
+/**
+ * Remove a finished job's checkout but keep its branch, so accepted work can still be merged later. git is asked
+ * in the repository the job record names, never through the checkout's own .git file: the worker could have
+ * pointed that at any other repository. Without a repository the folder is only deleted, and git forgets the
+ * missing checkout at the next prune in its repository.
+ */
+export function pruneWorktree(dir: string, repo?: string): boolean {
   if (!fs.existsSync(dir)) return false;
-  const common = gitSync(['rev-parse', '--git-common-dir'], { cwd: dir, encoding: 'utf8', windowsHide: true });
-  if (common.status === 0) {
-    const root = path.dirname(path.resolve(dir, common.stdout.trim()));
-    removeWorktree(root, dir);
-    gitSync(['worktree', 'prune'], { cwd: root, windowsHide: true });
+  if (repo && fs.existsSync(repo)) {
+    removeWorktree(repo, dir);
+    gitSync(['worktree', 'prune'], { cwd: repo, windowsHide: true, timeout: GIT_TIMEOUT_MS });
   }
   fs.rmSync(dir, { recursive: true, force: true });
   return true;

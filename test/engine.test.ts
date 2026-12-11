@@ -277,7 +277,7 @@ describe('agent CLI accounts and code tasks', () => {
 
       // cleaning up removes the checkout but keeps the branch, so the work can still be merged
       const { pruneWorktree } = await import('../src/worktree.js');
-      expect(pruneWorktree(done!.worktree!.path)).toBe(true);
+      expect(pruneWorktree(done!.worktree!.path, repo)).toBe(true);
       expect(fs.existsSync(done!.worktree!.path)).toBe(false);
       expect(git('branch', '--list', `omnitrix/${job!.id}`).stdout).toMatch(job!.id);
       expect(git('worktree', 'list').stdout).not.toMatch(job!.id);
