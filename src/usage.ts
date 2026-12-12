@@ -95,7 +95,16 @@ export class LedgerTail {
       // looked for after the open: a compaction that started before it holds lines that the open file lacks
       try {
         const base = path.basename(live);
-        if (fs.readdirSync(path.dirname(live)).some((n) => n.startsWith(`${base}.compacting.`))) return everything();
+        // An empty one holds no lines: a compaction that could not remove its file empties it, and it may stay for an
+        // hour. One that vanishes between the listing and the look counts, as its lines may be anywhere.
+        const holdsLines = (n: string) => {
+          try {
+            return fs.statSync(path.join(path.dirname(live), n)).size > 0;
+          } catch {
+            return true;
+          }
+        };
+        if (fs.readdirSync(path.dirname(live)).some((n) => n.startsWith(`${base}.compacting.`) && holdsLines(n))) return everything();
       } catch {
         return [];
       }
