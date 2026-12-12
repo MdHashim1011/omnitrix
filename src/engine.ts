@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { apiAgentInstalled, runsAsAgent } from './drivers/cli.js';
+import { apiAgentInstalled, clipQuoted, runsAsAgent } from './drivers/cli.js';
 import { notPulled } from './drivers/http.js';
 import { runDriver, upgradeCodexModels } from './drivers/index.js';
 import { gpuMemoryBytes, modelSizes } from './drivers/ollama.js';
@@ -2207,14 +2207,14 @@ export class Engine {
       case 'model_quota':
       case 'paid_model':
         // the provider rarely says when quota comes back; check again in an hour unless told otherwise
-        if (e.kind === 'quota' && e.status === 402) this.restAccount(account.id, { state: 'exhausted', until: now + PLAN_REST_MS, reason: `needs a paid plan or a payment method at the provider; after adding one, run "omnitrix test ${account.id}": ${e.message.slice(0, 120)}`, measured: prev?.measured });
-        else this.restAccount(account.id, { state: 'exhausted', until: now + Math.max(e.retryAfterMs ?? 3600_000, MIN_REST_MS), reason: e.message.slice(0, 160), measured: prev?.measured });
+        if (e.kind === 'quota' && e.status === 402) this.restAccount(account.id, { state: 'exhausted', until: now + PLAN_REST_MS, reason: `needs a paid plan or a payment method at the provider; after adding one, run "omnitrix test ${account.id}": ${clipQuoted(e.message, 120)}`, measured: prev?.measured });
+        else this.restAccount(account.id, { state: 'exhausted', until: now + Math.max(e.retryAfterMs ?? 3600_000, MIN_REST_MS), reason: clipQuoted(e.message, 160), measured: prev?.measured });
         break;
       case 'auth':
-        this.restAccount(account.id, { state: 'auth_error', reason: e.message.slice(0, 160) });
+        this.restAccount(account.id, { state: 'auth_error', reason: clipQuoted(e.message, 160) });
         break;
       case 'network':
-        this.restAccount(account.id, { state: 'offline', until: now + (account.local ? 30_000 : 60_000), reason: e.message.slice(0, 160) });
+        this.restAccount(account.id, { state: 'offline', until: now + (account.local ? 30_000 : 60_000), reason: clipQuoted(e.message, 160) });
         break;
       case 'server':
         this.restAccount(account.id, { state: 'cooling', until: now + 30_000, reason: 'provider error', measured: prev?.measured });

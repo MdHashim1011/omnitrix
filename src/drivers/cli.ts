@@ -509,6 +509,38 @@ function killTree(pid: number | undefined): void {
   }
 }
 
+// what an error message quotes of a program's output, so the whole message stays under the 600 characters a job keeps
+const QUOTED_CHARS = 500;
+
+/** Text as one JSON string of at most max characters; a longer text keeps its start and ends in an ellipsis. */
+export function quoteCut(text: string, max: number): string {
+  let quoted = JSON.stringify(text);
+  for (let keep = text.length; quoted.length > max && keep > 0; ) {
+    keep = Math.min(keep - 1, Math.floor((keep * max) / quoted.length));
+    quoted = JSON.stringify(text.slice(0, keep) + '\u2026');
+  }
+  return quoted;
+}
+
+/**
+ * A message cut to at most max characters. When it ends in one quoted string, as a failed program's error does, the
+ * string is cut and quoted again, so its closing quote is never lost: text after an open quote would read as part
+ * of what the program printed, and the program's text as part of the message.
+ */
+export function clipQuoted(message: string, max: number): string {
+  if (message.length <= max) return message;
+  const at = message.indexOf(': "');
+  if (at >= 0 && at + 2 < max && message.endsWith('"')) {
+    try {
+      const body: unknown = JSON.parse(message.slice(at + 2));
+      if (typeof body === 'string') return message.slice(0, at + 2) + quoteCut(body, max - at - 2);
+    } catch {
+      // not one quoted string
+    }
+  }
+  return message.slice(0, max);
+}
+
 export function classifyCliError(text: string): ErrorKind {
   // A count in JSON output ("output_tokens":403, "duration_ms":429) is no status: only a number under a status or code
   // key ("code", "error_code", "statusCode", "httpStatusCode"), also as escaped JSON inside a message, is left for the
@@ -876,8 +908,13 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
         // tool's own failure in them is already in said.
         const said = [parsed.error, parsed.failure].find((s): s is string => typeof s === 'string' && s !== '') ?? '';
         const plain = !lines(stdout).length && !answerJson(stdout);
-        const detail = redact(stripTerminalCodes(said + '\n' + stderr.slice(-1500) + (plain ? '\n' + stdout.slice(-500) : ''))).trim();
-        reject(new DriverError(`${tool.command} exited with code ${code}: ${detail || 'no output'}`, classifyCliError(detail)));
+        // Invisible format characters go before redact, so one inside a key cannot hide it; line separators and 8-bit
+        // control codes become spaces.
+        const printed = stripTerminalCodes(said + '\n' + stderr.slice(-1500) + (plain ? '\n' + stdout.slice(-500) : ''));
+        const detail = redact(printed.replace(/\p{Cf}/gu, '').replace(/[\p{Zl}\p{Zp}\x80-\x9f]/gu, ' ')).trim();
+        // What the program printed can hold text its worker wrote, so it goes to Claude as one quoted string: no line
+        // of it can pass for omnitrix's own words.
+        reject(new DriverError(`${tool.command} exited with code ${code}: ${detail ? quoteCut(detail, QUOTED_CHARS) : 'no output'}`, classifyCliError(detail)));
       });
     });
     child.stdin.on('error', () => {
