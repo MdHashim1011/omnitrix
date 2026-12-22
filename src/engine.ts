@@ -430,16 +430,18 @@ export class Engine {
   private sharedCache?: { dir: string; at: number; records: UsageRecord[]; readable: boolean };
 
   /** Everyone's team records from the shared folder, read at most once a minute. */
-  private sharedRecords(dir: string): UsageRecord[] {
+  private sharedRecords(dir: string, maxAgeMs = 60_000): UsageRecord[] {
     const now = Date.now();
-    if (this.sharedCache?.dir !== dir || now - this.sharedCache.at > 60_000) {
+    if (this.sharedCache?.dir !== dir || now - this.sharedCache.at > maxAgeMs) {
       let readable = true;
       try {
         fs.readdirSync(dir);
       } catch {
         readable = false;
       }
-      this.sharedCache = { dir, at: now, records: readShared(dir, periodStart(now, 'month')), readable };
+      const records = readShared(dir, periodStart(now, 'month'));
+      // aged from the end of the read, or one that took a minute would be read again at once
+      this.sharedCache = { dir, at: Date.now(), records, readable };
     }
     return this.sharedCache.records;
   }
@@ -448,8 +450,7 @@ export class Engine {
    * Which team accounts are out of budget. If budgets cannot be worked out, the team's accounts are held back
    * rather than let through: they spend the company's money. The developer's own accounts are never affected.
    */
-  private teamBlocks(cfg: Config, records: Map<string, UsageRecord[]>): Record<string, string> | undefined {
-    const state = this.team(cfg);
+  private teamBlocks(cfg: Config, records: Map<string, UsageRecord[]>, state = this.team(cfg)): Record<string, string> | undefined {
     if (!state?.team) return undefined;
     try {
       const { user } = state.membership;
@@ -548,10 +549,17 @@ export class Engine {
     const out = job.task.size === 'small' ? 4000 : job.task.size === 'large' ? 32000 : 16000;
     const price = estimateCost(model, Math.ceil(job.task.prompt.length / 4), out) ?? 0;
     try {
+      // Read before the lock when it would soon be due: a slow network folder read under it would hold up every
+      // process, and one that holds the lock for 10 seconds loses it to another.
+      const audit = this.team(cfg)?.team?.auditDir;
+      if (audit) this.sharedRecords(audit, 30_000);
+      const state = this.team(cfg);
+      // the team file went out of reach just now: without its budgets nothing is spent on the team's accounts
+      if (!state?.team) return undefined;
       return withTeamSeats(() => {
         // a request another process finished meanwhile has left its seat; only a fresh read of the ledger counts it
         this.usageCache = undefined;
-        const blocked = this.teamBlocks(cfg, this.records());
+        const blocked = this.teamBlocks(cfg, this.records(), state);
         if (blocked?.[acc.id]) return undefined;
         return takeSeat(acc.id, acc.concurrency, job.id, room, this.judgesHeartbeats(), price);
       });
@@ -1026,42 +1034,13 @@ export class Engine {
     const gitDir = job.worktree.gitDir && path.basename(path.dirname(path.resolve(job.worktree.gitDir))) === 'worktrees' ? job.worktree.gitDir : undefined;
     // only through the git folder omnitrix made for the checkout; without it the checkout cannot be looked at safely
     if (!gitDir && fs.existsSync(where)) return { status: 'not_possible', reason: 'its checkout cannot be checked for changes that are not committed, because its record does not name the git folder omnitrix made for it' };
-    let since: ReturnType<typeof sinceCheck>;
-    try {
-      since = sinceCheck(repo, branch, job.verify?.commit ?? '', where, gitDir);
-    } catch (err) {
-      return { status: 'not_possible', reason: `its checkout could not be checked for changes that are not committed (${err instanceof Error ? err.message : err})` };
-    }
-    const edits = since?.uncommitted ?? [];
-    if (edits.length) return { status: 'not_possible', reason: `its checkout has changes that are not committed (${sayNames(edits)}); commit or discard them first` };
-    // The old checkout goes with every file git does not track there. What the job's last test left there is
-    // its build output; anything else may be a file the user put there.
-    if (gitDir && fs.existsSync(where)) {
-      let strays: string[];
-      try {
-        const left = new Set(job.verify?.test?.left ?? []);
-        strays = untrackedFiles(where, gitDir).filter((f) => !left.has(f));
-        // and whatever came after the test, or after the worker when there was none, ignored files included
-        const since = job.verify?.test?.leftAt ?? Math.max(job.rebased?.at ?? 0, job.attempts.at(-1)?.endedAt ?? 0);
-        if (since) strays = [...new Set([...strays, ...newerThan(where, gitDir, since)])];
-      } catch (err) {
-        return { status: 'not_possible', reason: `its checkout could not be checked for files git does not track (${err instanceof Error ? err.message : err})` };
-      }
-      if (strays.length) return { status: 'not_possible', reason: `its checkout holds files git does not track that its test did not leave (${sayNames(strays)}), and the rebase would remove them; move or delete them first` };
-    }
+    const first = this.wouldLose(job, repo, branch, where, gitDir);
+    if (first.reason) return { status: 'not_possible', reason: first.reason };
+    const { since } = first;
     let out: RebaseOutcome;
     try {
-      out = rebaseBranch(repo, job.id, branch, where, () => {
-        if (!gitDir || !fs.existsSync(where)) return undefined;
-        // sinceCheck does not look inside a submodule
-        let filled: string[];
-        try {
-          filled = filledSubmodules(where, gitDir);
-        } catch (err) {
-          return `its checkout could not be checked for files in submodules (${err instanceof Error ? err.message : err})`;
-        }
-        return filled.length ? `its checkout holds files in the folder of a submodule (${sayNames(filled)}), and the rebase would remove them with any commits made there; move them out and leave the folder empty` : undefined;
-      });
+      // asked again right before the old checkout goes, since the rebase takes seconds in which a file can be put there
+      out = rebaseBranch(repo, job.id, branch, where, () => this.wouldLose(job, repo, branch, where, gitDir).reason ?? this.inSubmodules(where, gitDir));
     } catch (err) {
       return { status: 'not_possible', reason: err instanceof Error ? err.message : String(err) };
     }
@@ -1090,6 +1069,46 @@ export class Engine {
     // a cancel that came as the test ended; `omnitrix rebase` exits now and would not read it
     if (job.task.test) fs.rmSync(this.cancelNote(job.id), { force: true });
     return { status: 'rebased', onto: out.onto, verify };
+  }
+
+  /** Why a rebase, which replaces the job's checkout, would lose something in it; and what changed since the check. */
+  private wouldLose(job: Job, repo: string, branch: string, where: string, gitDir: string | undefined): { reason?: string; since?: ReturnType<typeof sinceCheck> } {
+    let since: ReturnType<typeof sinceCheck>;
+    try {
+      since = sinceCheck(repo, branch, job.verify?.commit ?? '', where, gitDir);
+    } catch (err) {
+      return { reason: `its checkout could not be checked for changes that are not committed (${err instanceof Error ? err.message : err})` };
+    }
+    const edits = since?.uncommitted ?? [];
+    if (edits.length) return { reason: `its checkout has changes that are not committed (${sayNames(edits)}); commit or discard them first` };
+    // The old checkout goes with every file git does not track there. What the job's last test left there is
+    // its build output; anything else may be a file the user put there.
+    if (gitDir && fs.existsSync(where)) {
+      let strays: string[];
+      try {
+        const left = new Set(job.verify?.test?.left ?? []);
+        strays = untrackedFiles(where, gitDir).filter((f) => !left.has(f));
+        // and whatever came after the test, or after the worker when there was none, ignored files included
+        const from = job.verify?.test?.leftAt ?? Math.max(job.rebased?.at ?? 0, job.attempts.at(-1)?.endedAt ?? 0);
+        if (from) strays = [...new Set([...strays, ...newerThan(where, gitDir, from)])];
+      } catch (err) {
+        return { reason: `its checkout could not be checked for files git does not track (${err instanceof Error ? err.message : err})` };
+      }
+      if (strays.length) return { reason: `its checkout holds files git does not track that its test did not leave (${sayNames(strays)}), and the rebase would remove them; move or delete them first` };
+    }
+    return { since };
+  }
+
+  /** Why a rebase would lose files in a submodule's folder, where sinceCheck does not look. */
+  private inSubmodules(where: string, gitDir: string | undefined): string | undefined {
+    if (!gitDir || !fs.existsSync(where)) return undefined;
+    let filled: string[];
+    try {
+      filled = filledSubmodules(where, gitDir);
+    } catch (err) {
+      return `its checkout could not be checked for files in submodules (${err instanceof Error ? err.message : err})`;
+    }
+    return filled.length ? `its checkout holds files in the folder of a submodule (${sayNames(filled)}), and the rebase would remove them with any commits made there; move them out and leave the folder empty` : undefined;
   }
 
   /** Runs a job's test for a rebase, where cancel_job can stop it. */
@@ -1125,33 +1144,58 @@ export class Engine {
 
   /** Saves a test result on the latest copy of the job from disk, as saveRebase does, and changes nothing else. */
   private saveTest(job: Job, test: NonNullable<JobVerify['test']>): JobVerify {
-    const disk = readJson<Job | null>(path.join(files.jobs(), `${job.id}.json`), null);
-    const latest = disk && disk.id === job.id ? disk : job;
-    // later than the save it replaces even if the clock went back
-    latest.verify = { ...(latest.verify ?? job.verify ?? { files: [] }), test: { ...test, at: Math.max(Date.now(), (latest.verify?.test?.at ?? 0) + 1) } };
-    latest.updatedAt = Date.now();
-    this.jobs.set(job.id, latest);
-    this.saveJob(latest);
+    return this.changeLatest(job, (latest) => {
+      // later than the save it replaces even if the clock went back
+      latest.verify = { ...(latest.verify ?? job.verify ?? { files: [] }), test: { ...test, at: Math.max(Date.now(), (latest.verify?.test?.at ?? 0) + 1) } };
+    }).verify!;
+  }
+
+  /**
+   * Makes a change on the latest copy of the job from disk and saves it. Both happen under the job's lock, so
+   * what another process saves meanwhile, such as Claude's rating, is not written over.
+   */
+  private changeLatest(job: Job, change: (latest: Job) => void): Job {
+    let latest = job;
+    const run = () => {
+      const disk = readJson<Job | null>(path.join(files.jobs(), `${job.id}.json`), null);
+      latest = disk && disk.id === job.id ? disk : job;
+      change(latest);
+      latest.updatedAt = Date.now();
+      this.jobs.set(job.id, latest);
+      this.saveJob(latest);
+    };
+    let state = 'waiting' as 'waiting' | 'changing' | 'saved';
+    try {
+      this.withJobLock(job.id, () => {
+        state = 'changing';
+        run();
+        state = 'saved';
+      });
+    } catch (err) {
+      if (state === 'changing') throw err;
+      // the lock could not be taken off again, for example while a virus scanner holds it; it goes stale by itself
+      if (state === 'saved') return latest;
+      // The branch has moved or the test has ended already, so the copy in memory must say so; saveJob reports
+      // a save that fails and tries it again.
+      run();
+    }
     this.notify();
-    return latest.verify;
+    return latest;
   }
 
   private saveRebase(job: Job, out: Extract<RebaseOutcome, { status: 'rebased' }>, verify: JobVerify): void {
     if (!job.worktree) return;
     // The test can take up to an hour, and meanwhile Claude may have rated or retried the job in the MCP
     // server. The rebase therefore changes only its own fields, on the latest copy from disk.
-    const disk = readJson<Job | null>(path.join(files.jobs(), `${job.id}.json`), null);
-    const latest = disk && disk.id === job.id ? disk : job;
-    latest.verify = verify;
-    latest.worktree = { ...job.worktree, path: out.path, diffStat: out.diffStat, gitDir: out.gitDir };
-    // later than the rebase it replaces even if the clock went back, because saving keeps the newer rebase
-    latest.rebased = { at: Math.max(Date.now(), (latest.rebased?.at ?? 0) + 1), onto: out.onto };
-    // a check looked at the code before the rebase
-    delete latest.check;
-    latest.updatedAt = Date.now();
-    this.jobs.set(job.id, latest);
-    this.saveJob(latest);
-    this.notify();
+    const worktree = { ...job.worktree, path: out.path, diffStat: out.diffStat, gitDir: out.gitDir };
+    this.changeLatest(job, (latest) => {
+      latest.verify = verify;
+      latest.worktree = worktree;
+      // later than the rebase it replaces even if the clock went back, because saving keeps the newer rebase
+      latest.rebased = { at: Math.max(Date.now(), (latest.rebased?.at ?? 0) + 1), onto: out.onto };
+      // a check looked at the code before the rebase
+      delete latest.check;
+    });
   }
 
   /** Newest first. Other processes' jobs come from disk, since our copies are startup snapshots and miss new ones. */
@@ -1282,7 +1326,12 @@ export class Engine {
       }
     }
     if (job.check?.status === 'pending') {
-      if (!job.check.jobId || !this.cancel(job.check.jobId)) this.setCheck(job, { status: 'unavailable', jobId: job.check.jobId, note: 'cancelled' });
+      const { jobId } = job.check;
+      const told = !!jobId && this.cancel(jobId);
+      const checker = told || !jobId ? undefined : this.getJob(jobId);
+      // still going in another process, which could not be told: the check is not cancelled
+      if (checker && !ended(checker)) return stopped;
+      if (!told) this.setCheck(job, { status: 'unavailable', jobId, note: 'cancelled' });
       stopped = true;
     }
     return stopped;
