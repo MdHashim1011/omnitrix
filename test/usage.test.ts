@@ -106,6 +106,15 @@ describe('model guesses', () => {
     expect(guessSkills('llama3.2:3b').vision).toBe(0);
   });
 
+  it('rates a Lite model below the full model of its family', () => {
+    for (const [lite, full] of [['models/gemini-3.5-flash-lite', 'models/gemini-3.5-flash'], ['models/gemini-flash-lite-latest', 'models/gemini-flash-latest']] as const) {
+      const [l, f] = [guessSkills(lite), guessSkills(full)];
+      for (const s of ['coding', 'reasoning', 'writing'] as const) expect(l[s], `${lite} ${s}`).toBeLessThan(f[s]);
+      expect(l.speed).toBe(9);
+      expect(l.longContext).toBe(9);
+    }
+  });
+
   it('filters out non-chat models', () => {
     expect(isChatModel('text-embedding-3-large')).toBe(false);
     expect(isChatModel('whisper-large-v3')).toBe(false);
@@ -115,7 +124,7 @@ describe('model guesses', () => {
   it('filters out Gemini music, image, live and agent models', () => {
     for (const id of ['models/lyria-3.5', 'models/lyria-realtime-exp', 'models/gemini-3.1-flash-image', 'models/gemini-2.5-flash-image', 'models/gemini-nano-banana-2.1',
       'models/gemini-3.8-live', 'models/gemini-3.8-live-extended-thinking', 'models/gemini-3.5-live-translate-preview', 'models/deep-research-pro-preview-12-2025',
-      'models/gemini-2.5-computer-use-preview-10-2025', 'models/aqa']) expect(isChatModel(id), id).toBe(false);
+      'models/gemini-2.5-computer-use-preview-10-2025', 'models/aqa', 'models/genie-4', 'models/gemini-robotics-er-2-preview', 'models/gemini-robotics-er-2-streaming-preview']) expect(isChatModel(id), id).toBe(false);
     // chat models with similar names stay, including ones that read images
     for (const id of ['models/gemini-3-flash-preview', 'models/gemini-3.1-flash-lite', 'models/gemini-omni-1.2-flash', 'models/gemma-4-31b-it', 'qwen2.5vl:3b', 'gpt-5.2-image-reader'])
       expect(isChatModel(id), id).toBe(true);
