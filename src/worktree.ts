@@ -1,4 +1,4 @@
-import { gitSync } from './programs.js';
+import { gitAsync, gitSync } from './programs.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { files, homeDir, sayName } from './store.js';
@@ -266,6 +266,10 @@ export class GitFacts {
   private readonly ids = new Map<string, string>();
   private merged?: Set<string>;
   private readonly moved = new Map<string, Moved | undefined>();
+  /** `git status` of checkouts read ahead by readCheckouts; undefined for one git could not read */
+  readonly checkouts = new Map<string, string | undefined>();
+  /** the job record each of those was read for, as recordOf in engine.ts writes it */
+  readonly readFor = new Map<string, string>();
   // A git that failed once in this look is not asked again: each call can wait the whole time limit, and a
   // get_results for many jobs asks many questions.
   private failed?: Error;
@@ -360,15 +364,42 @@ export function sinceCheck(repo: string, branch: string, commit: string, dir: st
   let uncommitted: string[] = [];
   // only with the git folder recorded when the checkout was made, never through the worker's own .git file
   if (gitDir && fs.existsSync(dir)) {
-    const r = gitSync(['--no-optional-locks', ...workerGit(dir, gitDir), 'status', '--porcelain=v1', '-z', '--untracked-files=no', '--no-renames'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: GIT_TIMEOUT_MS });
+    let out: string | undefined;
+    if (facts.checkouts.has(dir)) out = facts.checkouts.get(dir);
+    else {
+      const r = gitSync(statusArgs(dir, gitDir), { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: GIT_TIMEOUT_MS });
+      if (r.status === 0 && !r.error) out = r.stdout;
+    }
     // no answer is not "no edits": a rebase would replace the checkout and lose them
     // what git prints there comes from the worker's checkout, so it is left out
-    if (r.status !== 0 || r.error) throw new Error('git could not read the state of the checkout');
-    uncommitted = r.stdout.split('\0').filter(Boolean).map((line) => line.slice(3))
+    if (out === undefined) throw new Error('git could not read the state of the checkout');
+    uncommitted = out.split('\0').filter(Boolean).map((line) => line.slice(3))
       // omnitrix removed these before the worker ran; their absence is not a change
       .filter((f) => !AGENT_CONFIG.some((name) => f === name || f.startsWith(`${name}/`)));
   }
   return { branchMoved: tip !== commit, uncommitted };
+}
+
+const statusArgs = (dir: string, gitDir: string) => ['--no-optional-locks', ...workerGit(dir, gitDir), 'status', '--porcelain=v1', '-z', '--untracked-files=no', '--no-renames'];
+
+/**
+ * Reads the state of several checkouts for sinceCheck, a few at a time and without holding up this process:
+ * each `git status` reads a whole checkout, and get_results may name fifty jobs.
+ */
+export async function readCheckouts(list: { dir: string; gitDir: string; facts: GitFacts }[], atOnce = 4): Promise<void> {
+  const left = list.filter((c) => fs.existsSync(c.dir));
+  const next = async (): Promise<void> => {
+    for (let c = left.shift(); c; c = left.shift()) {
+      let out: string | undefined;
+      try {
+        out = await gitAsync(statusArgs(c.dir, c.gitDir), { cwd: c.dir, timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
+      } catch {
+        // kept as unread, which sinceCheck reports
+      }
+      c.facts.checkouts.set(c.dir, out);
+    }
+  };
+  await Promise.all(Array.from({ length: atOnce }, next));
 }
 
 /** At most this many names are kept of what a test left; a rebase refuses over any further ones. */

@@ -384,7 +384,7 @@ function movedLine(j: Job): string {
   return `${m.use} could not take it (${m.reason}), so omnitrix ${where}`;
 }
 
-export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, room?: FullRoom) {
+export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, room?: FullRoom, recent?: () => Job[]) {
   const out: Record<string, unknown> = {
     job_id: j.id,
     title: j.task.title,
@@ -441,7 +441,7 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, r
         return none;
       }
     };
-    const also = ask(() => engine.overlaps(j, git), []);
+    const also = ask(() => engine.overlaps(j, git, recent), []);
     const clash = clashNote(also);
     const moved = ask(() => engine.behind(j, git), undefined);
     const late = moved?.commits ? behindNote(moved, j.id, t?.status === 'running' || j.check?.status === 'pending') : '';
@@ -659,16 +659,21 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     async ({ job_ids: named, wait_seconds, full }) => {
       // a job named twice is one job: counted twice, it would be reported and rated twice
       const job_ids = [...new Set(named)];
-      const asked = await engine.wait(job_ids, wait_seconds ?? 45);
       // a job that escalated brings its stronger attempt along, so one call returns both
-      const extra = asked.flatMap((j) => (j.escalatedTo && !job_ids.includes(j.escalatedTo) ? [engine.getJob(j.escalatedTo)] : [])).filter((j): j is Job => !!j);
-      const jobs = [...asked, ...extra];
+      const withStronger = (asked: Job[]) => [...asked, ...asked.flatMap((j) => (j.escalatedTo && !job_ids.includes(j.escalatedTo) ? [engine.getJob(j.escalatedTo)] : [])).filter((j): j is Job => !!j)];
+      const git: GitCache = new Map();
+      await engine.readCheckouts(withStronger(await engine.wait(job_ids, wait_seconds ?? 45)), git);
+      // a check or test can end, and escalate its job, while git reads, so the jobs are looked up again
+      const jobs = withStronger(job_ids.map((id) => engine.getJob(id)).filter((j): j is Job => !!j));
       const missing = job_ids.filter((id) => !jobs.some((j) => j.id === id));
       // one set of git answers for the whole call: the jobs ask git mostly the same questions about each other
-      const git = engine.gitFacts(jobs);
+      engine.gitFacts(jobs, git);
+      // the jobs each code job is compared with, read from disk once for the call and only when one needs them
+      let list: Job[] | undefined;
+      const recent = () => (list ??= engine.listJobs(50));
       // the stronger attempt of an escalation is the answer Claude needs, so it is given the room first
       const room: FullRoom = { left: FULL_BUDGET };
-      const viewed = new Map([...jobs].sort((a, b) => Number(!!b.escalatedFrom) - Number(!!a.escalatedFrom)).map((j) => [j.id, jobView(j, !!full, engine, git, room)]));
+      const viewed = new Map([...jobs].sort((a, b) => Number(!!b.escalatedFrom) - Number(!!a.escalatedFrom)).map((j) => [j.id, jobView(j, !!full, engine, git, room, recent)]));
       const views = jobs.map((j) => viewed.get(j.id)!);
       const agree = copyAgreements(jobs, (id) => engine.readOutput(id));
       const sharedCount = agree.reduce((n, g) => n + g.shared, 0);
