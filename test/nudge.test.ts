@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { advice, readsOnly, isReading, handle, contextSize, resultLines, tidy, STEPS, WINDOW_MS, SMALL_CONTEXT, LONG_FILE, LONG_OUTPUT } from '../hooks/nudge.mjs';
+import { advice, readsOnly, isReading, handle, contextSize, resultLines, tidy, IGNORED, STEPS, WINDOW_MS, SMALL_CONTEXT, LONG_FILE, LONG_OUTPUT } from '../hooks/nudge.mjs';
+import { reminderKind } from '../src/overhead.js';
 import { countNudges, formatOverhead, measureOverhead } from '../src/overhead.js';
 import { addNudgeHook } from '../src/skill.js';
 
@@ -143,6 +144,48 @@ it('reminds after six reads and can remind again in the next window', () => {
   quietSteps(STEPS - 1, READ, nextWindow);
   expect(step(READ, nextWindow)?.hookSpecificOutput.additionalContext).toContain('6 reading steps');
   expect(loggedNudges()).toEqual([{ at: NOW, kind: 'steps' }, { at: nextWindow, kind: 'steps' }]);
+});
+
+// In 45 days of real use Claude started 258 subagents of its own against 73 dispatches, and they took about 9% of its
+// work, while reminders about reading were followed 5 times out of 115.
+it('reminds after a subagent whose work the pool could have done', () => {
+  const agent = { ...READ, tool_name: 'Agent', tool_input: { subagent_type: 'general-purpose', prompt: 'Review a.ts' } };
+  const said = step(agent)?.hookSpecificOutput.additionalContext;
+  expect(said).toMatch(/^omnitrix: that subagent runs on your own Claude limit/);
+  expect(said).toContain('wait true');
+  // the overhead report counts it under its own name
+  expect(reminderKind(said!)).toBe('agent');
+  expect(loggedNudges()).toEqual([{ at: NOW, kind: 'agent' }]);
+  // one line per window, whatever it is about
+  expect(step(LONG_READ)).toBeUndefined();
+  // no kind named is the general one, and the project's own reviewers only read as well
+  expect(step({ ...agent, session_id: 'b', tool_input: { prompt: 'p' } })).toBeDefined();
+  expect(step({ ...agent, session_id: 'c', tool_input: { subagent_type: 'security-boundary-auditor' } })).toBeDefined();
+  expect(step({ ...agent, session_id: 'd', tool_name: 'Task' })).toBeDefined();
+});
+
+it('stays silent after a subagent that needs this conversation, Claude itself or the web', () => {
+  for (const subagent_type of ['fork', 'claude-code-guide', 'statusline-setup', 'web-fetch']) {
+    expect(step({ ...READ, session_id: subagent_type, tool_name: 'Agent', tool_input: { subagent_type } }), subagent_type).toBeUndefined();
+  }
+});
+
+// A subagent has the session id of the conversation that started it, and often no omnitrix tool of its own.
+it('neither speaks nor counts inside a subagent', () => {
+  for (let i = 0; i < 3; i++) expect(step({ ...LONG_READ, agent_id: 'a1' }, NOW + i * WINDOW_MS)).toBeUndefined();
+  for (let i = 0; i < STEPS - 1; i++) step({ ...READ, agent_id: 'a1', tool_use_id: `sub${i}` }, NOW);
+  expect(step(READ, NOW)).toBeUndefined();
+  expect(step(LONG_READ, NOW)).toBeDefined();
+});
+
+it('gives up in a session that passed over its reminders, until Claude uses omnitrix again', () => {
+  expect(IGNORED).toBe(2);
+  for (let i = 0; i < IGNORED; i++) expect(step(LONG_READ, NOW + i * WINDOW_MS), String(i)).toBeDefined();
+  expect(step(LONG_READ, NOW + 5 * WINDOW_MS)).toBeUndefined();
+  // another session is not affected
+  expect(step({ ...LONG_READ, session_id: 'other' }, NOW + 5 * WINDOW_MS)).toBeDefined();
+  expect(step({ ...READ, tool_name: 'mcp__omnitrix__dispatch' }, NOW + 6 * WINDOW_MS)).toBeUndefined();
+  expect(step(LONG_READ, NOW + 7 * WINDOW_MS)).toBeDefined();
 });
 
 it('counts a tool call once when two installed copies of the hook both see it', () => {

@@ -5,8 +5,9 @@
 // again, so a run of reading steps (open a file, search, open the next one) costs far more than the files
 // themselves: ten steps in a 150k-token session read 1.5M tokens. omnitrix can do such reading in one dispatch.
 // The MCP instructions and the skill tell Claude this at the start of a session; this hook says it at the moment
-// it applies. It never blocks a tool, says at most one line in each 10-minute window of a session, and stays
-// silent when omnitrix has no enabled account or OMNITRIX_NUDGE=off.
+// it applies, also after a subagent, which spends Claude's own limit. It never blocks a tool, says at most one line in
+// each 10-minute window of a session, gives up in a session that passed over its last lines, and stays silent inside
+// subagents and when omnitrix has no enabled account or OMNITRIX_NUDGE=off.
 // Plain JavaScript without dependencies, because the plugin runs it straight from its folder, where there is no
 // build, and it runs after every tool call, so it must start fast and never hold Claude up.
 import crypto from 'node:crypto';
@@ -23,6 +24,10 @@ export const LONG_OUTPUT = 200;
 /** Below this much conversation a step is cheap, so a run of reading steps is not worth a reminder. */
 export const SMALL_CONTEXT = 30_000;
 export const WINDOW_MS = 10 * 60_000;
+/** Reminders in a row that a session may pass over before the hook gives up on it: every line stays in Claude's context. */
+export const IGNORED = 2;
+/** Subagents whose work no worker can do: they need this conversation, Claude Code itself or web pages. */
+const CLAUDE_ONLY = ['fork', 'claude-code-guide', 'statusline-setup', 'web-fetch'];
 
 /** Claude Code's tools that only look at the project. */
 export const READING = ['Read', 'Grep', 'Glob'];
@@ -142,9 +147,15 @@ const thousands = (n) => `${Math.round(n / 1000)}k`;
  * included; `context` is how many tokens the conversation had at Claude's last step, when known; `files` are the
  * newest files the run looked at; `reading` says whether this step only looked at the project.
  * @param {{ tool: string, lines: number, steps: number, context?: number, files?: string[], reading?: boolean }} c
- * @returns {{ kind: 'file' | 'output' | 'steps', text: string } | undefined}
+ * @returns {{ kind: 'file' | 'output' | 'steps' | 'agent', text: string } | undefined}
  */
 export function advice(c) {
+  if (c.tool === 'Agent' || c.tool === 'Task') {
+    return {
+      kind: 'agent',
+      text: 'omnitrix: that subagent runs on your own Claude limit. The next review, search or summary that needs neither this conversation nor a tool only you have can go to omnitrix instead: dispatch it with wait true, and it runs on the user\'s other accounts.',
+    };
+  }
   if (c.tool === 'Read' && c.lines > LONG_FILE) {
     return {
       kind: 'file',
@@ -243,15 +254,21 @@ export function handle(input, o = {}) {
   if (off()) return undefined;
   const tool = typeof input?.tool_name === 'string' ? input.tool_name : '';
   if (!tool || typeof input?.session_id !== 'string' || !input.session_id) return undefined;
+  // a subagent has its parent's session id but often no omnitrix tool; its steps are not the conversation's
+  if (input.agent_id) return undefined;
   // a hash keeps any session id a plain file name, also on Windows, where case and names such as CON matter
   const session = crypto.createHash('sha256').update(input.session_id).digest('hex').slice(0, 32);
   const dir = o.stateDir ?? stateDir();
   const stepsFile = path.join(dir, `${session}.steps`);
+  // one byte for each reminder since Claude last used omnitrix
+  const saidFile = path.join(dir, `${session}.said`);
+  if (OWN_TOOL.test(tool)) fs.rmSync(saidFile, { force: true });
+  const agent = (tool === 'Agent' || tool === 'Task') && !CLAUDE_ONLY.includes(input.tool_input?.subagent_type);
   const reading = isReading(tool, input.tool_input);
   if (!reading) {
     // any other step (an edit, a program run, a web search, a call to omnitrix) ends the run of reading steps
     fs.rmSync(stepsFile, { force: true });
-    if (OWN_TOOL.test(tool) || !['Bash', 'PowerShell', 'Grep', 'Glob'].includes(tool)) return undefined;
+    if (OWN_TOOL.test(tool) || (!agent && !['Bash', 'PowerShell', 'Grep', 'Glob'].includes(tool))) return undefined;
   }
   if (!hasAccounts()) return undefined;
   fs.mkdirSync(dir, { recursive: true });
@@ -284,13 +301,14 @@ export function handle(input, o = {}) {
   // reading the session file costs a little, so only when a run is long enough to matter
   const context = steps >= STEPS && lineCount <= LONG_FILE ? contextSize(input.transcript_path) : undefined;
   const say = advice({ tool, lines: lineCount, steps, context, files, reading });
-  if (!say) return undefined;
+  if (!say || (fs.statSync(saidFile, { throwIfNoEntry: false })?.size ?? 0) >= IGNORED) return undefined;
   // one line per session in each fixed 10-minute window: only the call that creates the window's file speaks
   try {
     fs.writeFileSync(windowFile, '', { flag: 'wx' });
   } catch {
     return undefined;
   }
+  fs.appendFileSync(saidFile, '.');
   if (say.kind === 'steps') fs.rmSync(stepsFile, { force: true });
   try {
     fs.appendFileSync(path.join(homeDir(), 'nudges.jsonl'), `${JSON.stringify({ at: now, kind: say.kind })}\n`);

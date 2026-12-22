@@ -147,7 +147,7 @@ describe("Claude's own work on omnitrix", () => {
 
   it('puts the two sides next to each other without converting one into the other', () => {
     const text = formatOverhead(
-      { found: true, files: 3, unreadable: 1, sessions: 2, calls: 12, byTool: { dispatch: 4, get_results: 6, rate_result: 2 }, outputTokens: 45_000, resultChars: 480_000, omnitrixRequests: 10, all: { requests: 4_000, sessions: 9, outputTokens: 2_900_000, inputTokens: 1_270_000_000, cacheWriteTokens: 9_000_000, cacheReadTokens: 1_260_000_000, readingRequests: 1_000, readingInputTokens: 300_000_000 }, nudges: 3, reminders: { seen: 4, followed: 1, edited: 2, kinds: { steps: { seen: 2, followed: 0, edited: 2 }, file: { seen: 2, followed: 1, edited: 0 } } } },
+      { found: true, files: 3, unreadable: 1, sessions: 2, calls: 12, byTool: { dispatch: 4, get_results: 6, rate_result: 2 }, outputTokens: 45_000, resultChars: 480_000, omnitrixRequests: 10, all: { requests: 4_000, sessions: 9, outputTokens: 2_900_000, inputTokens: 1_270_000_000, cacheWriteTokens: 9_000_000, cacheReadTokens: 1_260_000_000, readingRequests: 1_000, readingInputTokens: 300_000_000 }, nudges: 3, reminders: { seen: 4, followed: 1, edited: 2, kinds: { steps: { seen: 2, followed: 0, edited: 2 }, file: { seen: 2, followed: 1, edited: 0 }, agent: { seen: 1, followed: 1, edited: 0 } } } },
       { tokens: 3_000_000, acceptedTokens: 2_700_000 },
       30,
     );
@@ -157,9 +157,9 @@ describe("Claude's own work on omnitrix", () => {
     expect(text).toMatch(/not converted/);
     expect(text).toMatch(/1 session file could not be read/);
     expect(text).toContain('1,000 requests (25%) only read files or searched the project, and they read 300.0M tokens of conversation (24% of all).');
-    expect(text).toContain('The omnitrix hook reminded Claude 3 times to hand such reading over.');
+    expect(text).toContain('The omnitrix hook reminded Claude 3 times to hand such work over.');
     expect(text).toContain('Claude called omnitrix within 5 steps after 1 of the 4 reminders found in the session files (25%), and edited a file within 5 steps after 2 of them (50%).');
-    expect(text).toContain('By kind of reminder: a run of reading steps, omnitrix after 0 of 2 and an edit after 2; a long file, omnitrix after 1 of 2 and an edit after 0.');
+    expect(text).toContain('By kind of reminder: a run of reading steps, omnitrix after 0 of 2 and an edit after 2; a long file, omnitrix after 1 of 2 and an edit after 0; a subagent, omnitrix after 1 of 1 and an edit after 0.');
     // the omnitrix part set against all of Claude's work, which is what the plan limit counts
     expect(text).toContain("All of Claude's work in the last 30 days: Claude Code sent Claude 4,000 requests in 9 sessions, and 10 replies of them (under 1%) called omnitrix.");
     expect(text).toContain('Claude wrote 2.9M output tokens and read 1.27B tokens of conversation, 1.26B of them again from the cache.');

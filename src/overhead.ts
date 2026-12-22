@@ -41,17 +41,18 @@ export interface ReminderCounts {
   edited: number;
 }
 
-/** The hook's three reminders: after a run of reading steps, after a long file, after a long output. */
-export type ReminderKind = 'steps' | 'file' | 'output';
+/** The hook's reminders: after a run of reading steps, a long file, a long output, or a subagent of Claude's own. */
+export type ReminderKind = 'steps' | 'file' | 'output' | 'agent';
 
 /** Which reminder a line is, from the hook's wording (hooks/nudge.mjs, advice), which tests keep in step. */
 export function reminderKind(text: string): ReminderKind {
   if (/ reading steps in a row/.test(text)) return 'steps';
   if (/ lines of (?:that file|files) yourself/.test(text)) return 'file';
+  if (/^omnitrix: that subagent /.test(text)) return 'agent';
   return 'output';
 }
 
-const KIND_NAMES: Record<ReminderKind, string> = { steps: 'a run of reading steps', file: 'a long file', output: 'a long output' };
+const KIND_NAMES: Record<ReminderKind, string> = { steps: 'a run of reading steps', file: 'a long file', output: 'a long output', agent: 'a subagent' };
 
 /** How many of Claude's next steps after a reminder still count as following it. */
 export const FOLLOW_STEPS = 5;
@@ -323,13 +324,13 @@ function allWork(o: Overhead, days: number): string[] {
     `Claude wrote ${formatTokens(a.outputTokens)} output tokens and read ${formatTokens(a.inputTokens)} tokens of conversation, ${formatTokens(a.cacheReadTokens)} of them again from the cache.`,
     `Each request read about ${formatTokens(Math.round(a.inputTokens / a.requests))} tokens on average: every step of a session reads the whole conversation again, so a long session costs more with each step.`,
     `${a.readingRequests.toLocaleString('en-US')} request${a.readingRequests === 1 ? '' : 's'} (${percent(a.readingRequests, a.requests)}) only read files or searched the project, and they read ${formatTokens(a.readingInputTokens)} tokens of conversation (${percent(a.readingInputTokens, a.inputTokens)} of all). A run of such steps is the kind of work omnitrix can take in one dispatch.`,
-    ...(o.nudges ? [`The omnitrix hook reminded Claude ${plural(o.nudges, 'time')} to hand such reading over.`] : []),
+    ...(o.nudges ? [`The omnitrix hook reminded Claude ${plural(o.nudges, 'time')} to hand such work over.`] : []),
     ...(o.reminders
       ? [`Claude called omnitrix within ${FOLLOW_STEPS} steps after ${o.reminders.followed} of the ${plural(o.reminders.seen, 'reminder')} found in the session files (${percent(o.reminders.followed, o.reminders.seen)}), and edited a file within ${FOLLOW_STEPS} steps after ${o.reminders.edited} of them (${percent(o.reminders.edited, o.reminders.seen)}).`]
       : []),
     ...(o.reminders && Object.keys(o.reminders.kinds).length
       ? [
-          `By kind of reminder: ${(['steps', 'file', 'output'] as const)
+          `By kind of reminder: ${(['steps', 'file', 'output', 'agent'] as const)
             .filter((k) => o.reminders!.kinds[k])
             .map((k) => {
               const c = o.reminders!.kinds[k]!;
