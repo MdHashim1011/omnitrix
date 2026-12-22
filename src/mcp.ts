@@ -340,9 +340,22 @@ const MAX_NESTING = 200;
 export const FULL_CAP = 40_000;
 export const FULL_BUDGET = 100_000;
 
-/** What is left of one get_results call's room for full outputs and values. */
+/** The room for full outputs and values in one get_results call. Each job not looked at yet keeps its share of it. */
 export interface FullRoom {
   left: number;
+  waiting: number;
+  share: number;
+}
+
+const FULL_SHARE = 2000;
+
+export function fullRoom(jobs: number): FullRoom {
+  return { left: FULL_BUDGET, waiting: jobs, share: Math.min(FULL_SHARE, Math.floor(FULL_BUDGET / Math.max(1, jobs))) };
+}
+
+/** How many characters the current job may still add. */
+function fitsIn(room: FullRoom | undefined): number {
+  return room ? Math.max(0, Math.min(FULL_CAP, room.left - room.waiting * room.share)) : FULL_CAP;
 }
 
 /** True when arrays and objects inside `value` go more than `max` levels deep; found without recursion. */
@@ -368,7 +381,7 @@ function structuredView(j: Job, full: boolean, engine: Engine, room?: FullRoom):
   if (nestedDeeper(found.value, MAX_NESTING)) return { status: s.status, note: 'the value is nested too deeply to send here; call read_output for the answer' };
   const size = JSON.stringify(found.value).length;
   if (!full && size > engine.config().settings.resultPreviewChars) return { status: s.status, note: `the value is ${size} characters; call get_results with full true for it` };
-  if (full && size > Math.min(FULL_CAP, room?.left ?? FULL_CAP)) return { status: s.status, note: `the value is ${size} characters, more than this answer can hold; call read_output for the answer` };
+  if (full && size > fitsIn(room)) return { status: s.status, note: `the value is ${size} characters, more than this answer can hold; call read_output for the answer` };
   if (full && room) room.left -= size;
   return { status: s.status, value: found.value };
 }
@@ -385,6 +398,7 @@ function movedLine(j: Job): string {
 }
 
 export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, room?: FullRoom, recent?: () => Job[]) {
+  if (room) room.waiting--;
   const out: Record<string, unknown> = {
     job_id: j.id,
     title: j.task.title,
@@ -394,30 +408,19 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, r
   };
   if (j.status === 'done') {
     const whole = full ? engine.readOutput(j.id) : undefined;
-    out.result = whole ?? j.preview;
-    if (whole === undefined && (j.outputChars ?? 0) > (j.preview?.length ?? 0)) {
-      out.truncated = full ? `${j.outputChars} chars in total, but the full output is no longer saved; this is the preview` : `${j.outputChars} chars in total; call read_output for the rest`;
-    }
+    // the user can set previews longer than a page, so with full true they are held to the same room
+    // a job file can be edited by hand, and one bad field must not fail the whole reply
+    const said = whole ?? (typeof j.preview === 'string' ? j.preview : undefined);
+    const total = Math.max(amount(j.outputChars), said?.length ?? 0);
+    const end = full && said !== undefined ? pageOf(said, 0, fitsIn(room)).end : said?.length ?? 0;
+    out.result = said?.slice(0, end);
     if (whole !== undefined) {
-      const fits = Math.min(FULL_CAP, room?.left ?? FULL_CAP);
-      const preview = j.preview ?? '';
-      // an output no longer than its preview is sent whole, whatever room is left
-      if (whole.length > fits && whole.length > preview.length) {
-        if (fits === FULL_CAP || fits > preview.length) {
-          const end = pageOf(whole, 0, fits).end;
-          out.result = whole.slice(0, end);
-          out.truncated = `${whole.length} characters in total; this is the first ${end} characters; call read_output with offset ${end} for the rest`;
-        } else {
-          // once the call's room is nearly used up, the preview says as much as a few characters more would
-          out.result = preview;
-          const rest = whole.startsWith(preview) ? `call read_output with offset ${preview.length} for the rest` : 'call read_output for the whole output';
-          out.truncated = `${whole.length} characters in total; this answer already holds as much full output as it can, so this is the preview; ${rest}`;
-        }
-      }
-      if (room) room.left -= (out.result as string | undefined)?.length ?? 0;
+      if (end < whole.length) out.truncated = `${whole.length} characters in total; this is the first ${end} characters; call read_output with offset ${end} for the rest`;
+    } else if (total > end) {
+      out.truncated = full ? `${total} chars in total, but the full output is no longer saved; this is ${end < (said?.length ?? 0) ? 'the start of ' : ''}the preview` : `${total} chars in total; call read_output for the rest`;
     }
+    if (full && room) room.left -= end;
     if (j.worktree) out.branch = j.worktree.branch;
-    // a job file can be edited by hand, and a missing count must not fail the whole reply
     if (j.usage) out.tokens = amount(j.usage.inputTokens) + amount(j.usage.outputTokens);
   }
   if (j.error && j.status !== 'done') out.error = j.error;
@@ -672,7 +675,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       let list: Job[] | undefined;
       const recent = () => (list ??= engine.listJobs(50));
       // the stronger attempt of an escalation is the answer Claude needs, so it is given the room first
-      const room: FullRoom = { left: FULL_BUDGET };
+      const room = fullRoom(jobs.length);
       const viewed = new Map([...jobs].sort((a, b) => Number(!!b.escalatedFrom) - Number(!!a.escalatedFrom)).map((j) => [j.id, jobView(j, !!full, engine, git, room, recent)]));
       const views = jobs.map((j) => viewed.get(j.id)!);
       const agree = copyAgreements(jobs, (id) => engine.readOutput(id));
@@ -691,7 +694,8 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       const miss = missing.length ? `\nunknown job ids: ${missing.join(', ')}` : '';
       const ask = await askNote();
       const next = ((ask ? ask + ' ' : '') + head + agreeNote).replace(/\s+/g, ' ').trim();
-      const body = JSON.stringify(views, null, 2) + (agree.length ? `\n\n"agreement": ${JSON.stringify(agree, null, 2)}` : '');
+      // not indented: with a line for each number of a nested value, the text would be many times the size counted above
+      const body = JSON.stringify(views) + (agree.length ? `\n\n"agreement": ${JSON.stringify(agree, null, 2)}` : '');
       return text((ask ? ask + '\n\n' : '') + head + agreeNote + body + miss, { jobs: views, pending, unknown: missing, ...(agree.length ? { agreement: agree } : {}), ...(next ? { next } : {}) });
     },
   );

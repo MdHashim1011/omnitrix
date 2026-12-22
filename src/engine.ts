@@ -875,7 +875,7 @@ export class Engine {
     const branch = `refs/heads/${job.worktree.branch}`;
     const pairs: { jobId: string; theirs: string; shared: string[] }[] = [];
     for (const other of recent()) {
-      if (other.id === job.id || other.status !== 'done' || other.verdict === 'rejected' || !other.worktree || !other.task.repo) continue;
+      if (other.id === job.id || other.status !== 'done' || other.verdict === 'rejected' || !other.worktree || typeof other.task.repo !== 'string' || !other.task.repo) continue;
       if (path.resolve(other.task.repo) !== repo) continue;
       const shared = (other.verify?.files ?? []).filter((f) => mine.includes(f));
       if (shared.length) pairs.push({ jobId: other.id, theirs: `refs/heads/${other.worktree.branch}`, shared });
@@ -954,7 +954,8 @@ export class Engine {
   gitFacts(jobs: Job[], cache: GitCache = new Map()): GitCache {
     const names = new Map<string, string[]>();
     for (const j of jobs) {
-      if (j.status !== 'done' || !j.worktree || !j.task.repo) continue;
+      // a job record damaged by hand can hold anything; its own view then says that git could not be asked
+      if (j.status !== 'done' || !j.worktree || typeof j.task.repo !== 'string' || !j.task.repo) continue;
       const repo = path.resolve(j.task.repo);
       const ref = `refs/heads/${j.worktree.branch}`;
       names.set(repo, [...(names.get(repo) ?? []), ref, `${ref}~1`]);

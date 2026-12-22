@@ -161,6 +161,18 @@ describe('get_results for several code jobs', () => {
     expect(jobs.map((j) => /git could not be asked/.test(j.verify.summary))).toEqual([true, false]);
   }, 120_000);
 
+  it('still answers for the other jobs when the repo in one job record is not text', async () => {
+    const { ids } = repoWithJobs(3);
+    const file = path.join(files.jobs(), `${ids[0]}.json`);
+    const job = JSON.parse(fs.readFileSync(file, 'utf8'));
+    job.task.repo = 42;
+    writeJson(file, job);
+    const jobs = await results(ids);
+    expect(jobs.map((j) => /git could not be asked/.test(j.verify.summary))).toEqual([true, false, false]);
+    // the good jobs are still compared with each other
+    expect(jobs[1].verify.also_changed.map((o: any) => o.job_id)).toEqual([ids[2]]);
+  }, 120_000);
+
   it('lists the job folder once, however many jobs are compared', async () => {
     const { ids } = repoWithJobs(4);
     const list = vi.spyOn(fs, 'readdirSync');
