@@ -231,6 +231,10 @@ export interface TaskSpec {
   followUpOf?: string;
   /** prefer models that answered quickly before, for tasks where waiting matters more than depth */
   fast?: boolean;
+  /** the name of one of the user's Claude skills, whose instructions the worker gets with the prompt */
+  skill?: string;
+  /** the task needs web pages: only accounts whose program can search the web and open pages (not for code) */
+  web?: boolean;
   /** a named route: fast, deep, cheap, local, or one the user defined in settings.routes */
   route?: string;
   /** try the cheap route first; when the check fails, or the test of a code task fails, run the task once more on the deep route */
@@ -371,6 +375,8 @@ export interface DriverRequest {
   effort?: Effort;
   /** leave out Codex's tools that a worker never needs; see settings.codexTools */
   lean?: boolean;
+  /** the worker may search the web and open pages */
+  web?: boolean;
   /** Claude Code only: the model to consult as the advisor during this run */
   advisor?: string;
   /** pictures sent with the prompt, for drivers that can send them */

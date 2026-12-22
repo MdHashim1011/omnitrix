@@ -22,7 +22,8 @@ Delegate a step when it means:
 - reading a log, a stack trace or test output longer than about 200 lines;
 - writing a first draft longer than about 100 lines: code, tests, documentation, translations;
 - making the same change in many files;
-- a review, or a second opinion on a plan, a diff or a decision.
+- a review, or a second opinion on a plan, a diff or a decision;
+- web research that takes more than about three searches or pages.
 
 Keep it yourself when:
 
@@ -72,6 +73,8 @@ Prompt templates for common jobs are in [templates.md](templates.md). Read only 
 | An important review or a risky decision (not code) | `copies` 2 to 5: different models answer independently, each on its own quota; fewer copies come back when fewer models qualify |
 | A result that must meet its acceptance line | `check` true with `acceptance`: another account checks it, on its quota. For code it reads the worker's report, not the diff |
 | Cheap first, strong only if needed | `escalate` true with `check`, or with `test` for code. It makes one stronger attempt when the check or test fails. Not with `route`, `use`, `copies` or `follow_up_of` |
+| Work that must follow one of the user's own skills | `skill` with its folder name, such as a writing style or a review checklist. The worker gets the text of `SKILL.md`, not its other files, so it does not fit a skill that runs scripts |
+| Facts from the web (not code, not secret) | `web` true: only accounts that can search and open pages get the task, and the answer names the page behind each fact. Open the pages that matter yourself before you rely on them |
 | Data you will process (not code) | `output_schema` with a small JSON Schema, local `$ref` only |
 | A question about a finished worker answer (not code) | `follow_up_of` with that job id and only the new question; the same model gets its earlier task and answer, and privacy stays at least as strict |
 | Quick lookup where speed matters | `route` "fast" |

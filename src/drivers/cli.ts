@@ -21,7 +21,7 @@ export interface CliTool {
   /** env var that points the tool at a config folder; "HOME" means override the home folder */
   profileEnv: string;
   /** args for a run; edit=true when the task may change files */
-  args(opts: { model?: string; edit: boolean; cwd: string; outFile: string; effort?: Effort; off?: string[]; advisor?: string }): string[];
+  args(opts: { model?: string; edit: boolean; cwd: string; outFile: string; effort?: Effort; off?: string[]; advisor?: string; web?: boolean }): string[];
   /** `failure` is a failure the tool reported even though it also wrote an answer; it explains a bad exit */
   parse(stdout: string, outFile: string): { text: string; inputTokens: number; outputTokens: number; costUsd?: number; error?: string; failure?: string };
   loginArgs: string[];
@@ -112,11 +112,14 @@ export const CLI_TOOLS: Record<string, CliTool> = {
     reportsStart: true,
     command: 'codex',
     profileEnv: 'CODEX_HOME',
-    args: ({ model, edit, cwd, outFile, effort, off }) => [
+    args: ({ model, edit, cwd, outFile, effort, off, web }) => [
       'exec', '--json', '--skip-git-repo-check', '--ephemeral',
       ...(effort ? ['-c', `model_reasoning_effort=${effort}`] : []),
       // as config settings rather than --disable, which refuses the whole run over a name it does not know
       ...(off ?? []).flatMap((f) => ['-c', `features.${f}=false`]),
+      // indexed rather than live: a page opens only when the search index knows its address, so text on a page
+      // cannot make the worker send what it read to an address made up for that
+      ...(web ? ['-c', 'web_search=indexed'] : []),
       // plain workspace-write still refuses file writes on Windows; --approve-for-me keeps that
       // sandbox but lets Codex's own reviewer approve the edits instead of a human
       ...(edit ? ['--approve-for-me'] : ['--sandbox', 'read-only']),
@@ -160,12 +163,13 @@ export const CLI_TOOLS: Record<string, CliTool> = {
     id: 'claude',
     command: 'claude',
     profileEnv: 'CLAUDE_CONFIG_DIR',
-    args: ({ model, edit, advisor }) => [
+    args: ({ model, edit, advisor, web }) => [
       // documented as `cat file | claude -p '...'`: the short prompt here, the task on standard input
       '-p', 'Follow the instructions given on standard input.',
       '--output-format', 'json', '--permission-prompts', 'none',
       '--permission-mode', edit ? 'acceptEdits' : 'dontAsk',
-      '--allowedTools', edit ? 'Read,Edit,Write,Glob,Grep' : 'Read,Glob,Grep',
+      '--allowedTools', // it opens any address, so a web task gets no tool that reads local files; the task's files are in the prompt
+      edit ? 'Read,Edit,Write,Glob,Grep' : web ? 'WebSearch,WebFetch' : 'Read,Glob,Grep',
       ...(model && model !== 'default' ? ['--model', model] : []),
       // experimental in Claude Code: the main model consults this one at decision points (2.1.330 has the flag)
       ...(advisor ? ['--advisor', advisor] : []),
@@ -795,7 +799,7 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
     throw new DriverError('cancelled', 'cancelled');
   }
   // on Windows through the helper that stops what the tool leaves running (see contain.ts)
-  const start = contained(launch(resolved, tool.args({ model: req.model, edit, cwd, outFile, effort: req.effort, off, advisor: req.advisor })));
+  const start = contained(launch(resolved, tool.args({ model: req.model, edit, cwd, outFile, effort: req.effort, off, advisor: req.advisor, web: req.web })));
   if (start.error) {
     if (tempCwd) fs.rmSync(tempCwd, { recursive: true, force: true });
     throw new DriverError(`cannot start ${tool.command} safely: ${start.error}`, 'bad_request');

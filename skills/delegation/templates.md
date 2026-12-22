@@ -118,6 +118,18 @@ Check every finding against the code before you act on it, and rate each copy.
 
 `get_results` reports in `structured` whether the answer matched the schema (`status`, `errors`) and gives the parsed `value`. A match means the shape is right, not that the entries are: spot-check some against the files. When its `note` says the value was left out of the preview, call `get_results` with `full` true for that job.
 
+## Research on the web
+
+```json
+{
+  "title": "Research <question>",
+  "type": "reasoning",
+  "web": true,
+  "prompt": "Answer this question from web pages: <question>. Prefer the official source over articles about it, and pages from after <date>. For each finding give one sentence, the page address and the date of the page when it shows one. Where sources disagree, give both. End with what you could not find. At most 40 lines.",
+  "acceptance": "Every finding has a page address that supports it, official sources come first, and the gaps are named."
+}
+```
+
 ## First draft of documentation or text
 
 ```json

@@ -114,6 +114,11 @@ export function subscriptionClaude(account: Pick<Account, 'provider' | 'driver' 
   return account.provider === 'claude-code' && account.driver === 'cli' && !account.baseUrl;
 }
 
+/** Whether the account's program can search the web and open pages: Codex, and Claude Code on Anthropic's own servers. */
+export function opensPages(account: Pick<Account, 'provider' | 'driver' | 'baseUrl'>): boolean {
+  return subscriptionClaude(account) || (account.provider === 'codex' && account.driver === 'cli');
+}
+
 /**
  * Priority only orders accounts whose scores tie. Team accounts start at 1000, and a plain multiple of the
  * number took 0.1 off their score, enough to send work to a clearly weaker model of the developer's own.
@@ -203,6 +208,7 @@ export function route(task: TaskSpec, ctx: RouteContext, fastest?: number): { ca
     if (account.team && ctx.blocked && Object.hasOwn(ctx.blocked, account.id)) { reject(ctx.blocked[account.id]!); continue; }
     if (task.textOnly && account.driver === 'cli') { reject('this task runs without tools, so agent CLIs are not used'); continue; }
     if (!account.enabled) { reject('disabled'); continue; }
+    if (task.web && !opensPages(account)) { reject('this account cannot open web pages'); continue; }
     if (via?.use && !via.use.some((u) => u === account.id || u.startsWith(`${account.id}/`))) { reject(`not in route "${routeName}"`); continue; }
     if (via?.local && !(account.local && loopback(account.baseUrl))) { reject(`route "${routeName}": models on this computer only`); continue; }
     if (via?.claude && !subscriptionClaude(account)) { reject(`route "${routeName}": the Claude subscription account only`); continue; }
