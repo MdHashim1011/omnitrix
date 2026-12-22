@@ -781,7 +781,8 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       // the test ran the worker's code as this user, which could rewrite the job file, so only a known state is shown
       const known = (states: Set<string>, s: unknown) => (typeof s === 'string' && states.has(s) ? s : 'unknown');
       const state = (j: (typeof jobs)[number]) => `${j.verify?.test ? `  test ${known(TEST_STATES, j.verify.test.status)}` : ''}${j.check ? `  check ${known(CHECK_STATES, j.check.status)}` : ''}`;
-      return text(jobs.map((j) => `${j.id}  ${j.status.padEnd(9)} ${j.accountId ?? '-'}/${j.model ?? '-'}${state(j)}  ${j.task.title}${j.verdict ? `  [${j.verdict}]` : ''}`).join('\n'));
+      const link = (what: string, id?: string) => (typeof id === 'string' && JOB_ID.test(id) ? `  [${what} of ${id}]` : '');
+      return text(jobs.map((j) => `${j.id}  ${j.status.padEnd(9)} ${j.accountId ?? '-'}/${j.model ?? '-'}${state(j)}  ${j.task.title}${j.verdict ? `  [${j.verdict}]` : ''}${link('check', j.checkOf)}${link('retry', j.retryOf)}`).join('\n'));
     },
   );
 
