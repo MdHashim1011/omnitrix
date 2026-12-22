@@ -83,20 +83,29 @@ function load(): Saved | undefined {
   return windows.length ? { seenAt: s.seenAt, windows, source: s.source === 'app' ? 'app' : 'statusline' } : undefined;
 }
 
-/** Saves a reading. Skipped when nothing was read, or when the same reading was saved less than a minute ago. */
-export function saveLeadQuota(windows: LeadWindow[], now = Date.now(), source: LeadSource = 'statusline'): void {
-  if (!windows.length) return;
+/**
+ * Saves a reading. Skipped when nothing was read, or when the same reading was saved less than a minute ago.
+ * False when the reading could not be saved.
+ */
+export function saveLeadQuota(windows: LeadWindow[], now = Date.now(), source: LeadSource = 'statusline'): boolean {
+  if (!windows.length) return true;
   const old = load();
-  if (old && now - old.seenAt < RESAVE_MS && old.source === source && JSON.stringify(old.windows) === JSON.stringify(windows)) return;
+  if (old && now - old.seenAt < RESAVE_MS && old.source === source && JSON.stringify(old.windows) === JSON.stringify(windows)) return true;
   // One quick try: the status line must stay fast, and the next run saves again if this one is refused.
   const file = files.lead();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${now}.tmp`;
   try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(tmp, JSON.stringify({ seenAt: now, windows, source } satisfies Saved) + '\n');
     fs.renameSync(tmp, file);
+    return true;
   } catch {
-    fs.rmSync(tmp, { force: true });
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      // a leftover temporary file is harmless
+    }
+    return false;
   }
 }
 

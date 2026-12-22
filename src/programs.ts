@@ -1,4 +1,4 @@
-import { spawnSync, type SpawnSyncOptions, type SpawnSyncOptionsWithStringEncoding, type SpawnSyncReturns } from 'node:child_process';
+import { execFile, spawnSync, type SpawnSyncOptions, type SpawnSyncOptionsWithStringEncoding, type SpawnSyncReturns } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { networkPath } from './netpath.js';
@@ -148,4 +148,20 @@ export function gitSync(args: string[], options: SpawnSyncOptions = {}): SpawnSy
   const stderr = text ? message : Buffer.from(message);
   const error = Object.assign(new Error(message), { code: 'ENOENT' });
   return { pid: 0, output: [null, stdout, stderr], stdout, stderr, status: null, signal: null, error };
+}
+
+/**
+ * git without holding up this process: while it runs, heartbeats and other tool calls go on. It follows the same
+ * rules as gitSync, and answers undefined when git could not be started, failed or ran out of time.
+ */
+export function gitAsync(args: string[], options: { cwd: string; timeout: number; maxBuffer: number }): Promise<string | undefined> {
+  const git = networkPath(options.cwd) ? undefined : gitProgram();
+  if (!git) return Promise.resolve(undefined);
+  return new Promise((resolve) => {
+    try {
+      execFile(git, args, { ...options, encoding: 'utf8', windowsHide: true, env: withoutGitLocation(process.env) }, (err, stdout) => resolve(err ? undefined : stdout));
+    } catch {
+      resolve(undefined);
+    }
+  });
 }

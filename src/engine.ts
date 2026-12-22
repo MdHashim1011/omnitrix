@@ -25,7 +25,7 @@ import { diffLock, isLockfile } from './lockfile.js';
 import { findProgram, outsideFiles, runTest } from './verify.js';
 import { answerFormat, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
-import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, fileText, filledSubmodules, finishWorktree, factsFor, isGitRepo, rebaseBranch, removeScratch, type GitCache, type RebaseOutcome } from './worktree.js';
+import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, fileText, filledSubmodules, finishWorktree, factsFor, isGitRepo, readCheckouts, rebaseBranch, removeScratch, type GitCache, type RebaseOutcome } from './worktree.js';
 
 const MAX_ATTEMPTS = 3;
 // A model the provider no longer serves (or gives this plan no allowance for) is dropped from the account,
@@ -207,6 +207,9 @@ export function waitsForStronger(t: TaskSpec, settings: Config['settings']): boo
 function knownRoute(t: TaskSpec, settings: Config['settings']): void {
   if (t.route !== undefined && !routeDef(t.route, settings)) throw new Error(`task "${t.title}": route "${t.route}" is not known; the routes are ${routeList(settings).map((r) => r.name).join(', ')}`);
 }
+
+/** What a job's record says of its checkout and its check. */
+const recordOf = (job: Job) => JSON.stringify([job.worktree, job.verify]);
 
 export class Engine {
   private jobs = new Map<string, Job>();
@@ -865,14 +868,14 @@ export class Engine {
    * files would silently drop one of the changes, so Claude has to combine them. Rejected work does not
    * count, and neither does a job whose branch is gone.
    */
-  overlaps(job: Job, cache?: GitCache): { jobId: string; files: string[] }[] {
+  overlaps(job: Job, cache?: GitCache, recent: () => Job[] = () => this.listJobs(50)): { jobId: string; files: string[] }[] {
     const mine = job.verify?.files ?? [];
     if (job.status !== 'done' || !job.worktree || !job.task.repo || !mine.length) return [];
     const repo = path.resolve(job.task.repo);
     const branch = `refs/heads/${job.worktree.branch}`;
     const pairs: { jobId: string; theirs: string; shared: string[] }[] = [];
-    for (const other of this.listJobs(50)) {
-      if (other.id === job.id || other.status !== 'done' || other.verdict === 'rejected' || !other.worktree || !other.task.repo) continue;
+    for (const other of recent()) {
+      if (other.id === job.id || other.status !== 'done' || other.verdict === 'rejected' || !other.worktree || typeof other.task.repo !== 'string' || !other.task.repo) continue;
       if (path.resolve(other.task.repo) !== repo) continue;
       const shared = (other.verify?.files ?? []).filter((f) => mine.includes(f));
       if (shared.length) pairs.push({ jobId: other.id, theirs: `refs/heads/${other.worktree.branch}`, shared });
@@ -913,11 +916,34 @@ export class Engine {
    */
   changedSinceCheck(job: Job, cache?: GitCache): { branchMoved: boolean; uncommitted: string[] } | undefined {
     if (job.status !== 'done' || !job.worktree || !job.task.repo || !job.verify?.commit) return undefined;
-    // the job file is read back from disk, so the checkout and its git folder must be the ones omnitrix made
-    const own = this.ownCheckout(job);
-    const gitDir = own && job.worktree.gitDir && path.basename(path.dirname(path.resolve(job.worktree.gitDir))) === 'worktrees' ? job.worktree.gitDir : undefined;
     const repo = path.resolve(job.task.repo);
-    return sinceCheck(repo, job.worktree.branch, job.verify.commit, path.resolve(job.worktree.path), gitDir, factsFor(cache, repo));
+    const dir = path.resolve(job.worktree.path);
+    const facts = factsFor(cache, repo);
+    // A test that ended or a rebase that finished after the checkout was read ahead may have changed it, so it is
+    // read again unless it was read for this very record.
+    if (facts.readFor.get(dir) !== recordOf(job)) facts.checkouts.delete(dir);
+    return sinceCheck(repo, job.worktree.branch, job.verify.commit, dir, this.ownGitDir(job), facts);
+  }
+
+  /** The git folder of a job's checkout. The job file is read back from disk, so both must be the ones omnitrix made. */
+  private ownGitDir(job: Job): string | undefined {
+    const gitDir = job.worktree?.gitDir;
+    return gitDir && this.ownCheckout(job) && path.basename(path.dirname(path.resolve(gitDir))) === 'worktrees' ? gitDir : undefined;
+  }
+
+  /** Reads the checkouts that changedSinceCheck will ask about into the cache, without holding up this process. */
+  async readCheckouts(jobs: Job[], cache: GitCache): Promise<void> {
+    const list = jobs.flatMap((job) => {
+      try {
+        const gitDir = job.status === 'done' && job.task.repo && job.verify?.commit ? this.ownGitDir(job) : undefined;
+        return gitDir ? [{ was: recordOf(job), dir: path.resolve(job.worktree!.path), gitDir, facts: factsFor(cache, path.resolve(job.task.repo!)) }] : [];
+      } catch {
+        // a damaged job record; changedSinceCheck meets the same problem, and only that job's view says so
+        return [];
+      }
+    });
+    for (const c of list) c.facts.readFor.set(c.dir, c.was);
+    await readCheckouts(list);
   }
 
   /**
@@ -925,11 +951,11 @@ export class Engine {
    * its starting commit point, asked in one git call per repository. Pass the result to overlaps, behind and
    * changedSinceCheck.
    */
-  gitFacts(jobs: Job[]): GitCache {
-    const cache: GitCache = new Map();
+  gitFacts(jobs: Job[], cache: GitCache = new Map()): GitCache {
     const names = new Map<string, string[]>();
     for (const j of jobs) {
-      if (j.status !== 'done' || !j.worktree || !j.task.repo) continue;
+      // a job record damaged by hand can hold anything; its own view then says that git could not be asked
+      if (j.status !== 'done' || !j.worktree || typeof j.task.repo !== 'string' || !j.task.repo) continue;
       const repo = path.resolve(j.task.repo);
       const ref = `refs/heads/${j.worktree.branch}`;
       names.set(repo, [...(names.get(repo) ?? []), ref, `${ref}~1`]);

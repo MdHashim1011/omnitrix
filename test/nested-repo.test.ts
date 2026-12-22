@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Engine } from '../src/engine.js';
 import { files, writeJson } from '../src/store.js';
-import { branchTip, createWorktree, filledSubmodules, finishWorktree, objectIds, sinceCheck } from '../src/worktree.js';
+import { branchTip, createWorktree, filledSubmodules, finishWorktree, GitFacts, objectIds, readCheckouts, sinceCheck } from '../src/worktree.js';
 import { tempHome, writeConfig } from './helpers.js';
 
 const cleanups: (() => unknown)[] = [];
@@ -159,6 +159,18 @@ describe('a repository a worker makes inside its checkout', () => {
     fs.writeFileSync(path.join(wt.path, 'vendor'), 'a file now');
     finishWorktree(wt.path, 'work', wt.gitDir, { base: wt.base, branch: wt.branch });
     expect(git(repo, 'diff', '--name-status', '--no-renames', `${wt.branch}~1`, wt.branch).split('\n')).toEqual(['M\tsub', 'A\tvendor', 'D\tvendor/lib']);
+  }, 60_000);
+
+  it('runs none of its commands when get_results reads the checkout ahead', async () => {
+    const repo = makeRepo(false);
+    const wt = createWorktree(repo, 'jnest5');
+    const mark = plantRepo(wt.path);
+    finishWorktree(wt.path, 'work', wt.gitDir, { base: wt.base, branch: wt.branch });
+    touch(path.join(wt.path, 'sub'));
+    const facts = new GitFacts(repo);
+    await readCheckouts([{ dir: wt.path, gitDir: wt.gitDir!, facts }]);
+    expect(facts.checkouts.get(wt.path)).toBe('');
+    expect(fs.existsSync(mark)).toBe(false);
   }, 60_000);
 
   it('still reports a new commit made in it after the check', () => {

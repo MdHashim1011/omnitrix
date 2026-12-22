@@ -30,7 +30,7 @@ export function delegated(records: UsageRecord[], verdicts: Map<string, 'accepte
   for (const r of records) {
     if (!r.ok || !r.jobId || r.ts < since) continue;
     jobs.add(r.jobId);
-    tokens += r.inputTokens + r.outputTokens;
+    tokens += amount(r.inputTokens) + amount(r.outputTokens);
   }
   let accepted = 0;
   let rejected = 0;
