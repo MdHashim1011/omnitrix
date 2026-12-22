@@ -94,9 +94,7 @@ export function createScratch(repo: string, jobId: string): { path: string; root
 
 /** Remove a throwaway copy made by createScratch. */
 export function removeScratch(root: string, dir: string): void {
-  removeWorktree(root, dir);
-  fs.rmSync(dir, { recursive: true, force: true });
-  gitSync(['worktree', 'prune'], { cwd: root, windowsHide: true });
+  removeCheckout(root, dir);
 }
 
 /** Agent settings a repository can carry: hooks, MCP servers, plugins and permission overrides. */
@@ -240,19 +238,27 @@ export function changedFiles(dir: string, gitDir?: string): string[] {
   return out.stdout.split('\0').filter(Boolean);
 }
 
-export function removeWorktree(repoRoot: string, dir: string): void {
-  gitSync(['worktree', 'remove', '--force', dir], { cwd: repoRoot, windowsHide: true, timeout: GIT_TIMEOUT_MS });
+/**
+ * Delete a checkout omnitrix made and have git forget it. "git worktree prune" is never used for that: it also
+ * forgets every worktree of the user whose folder is out of reach just now, for example on an unplugged drive.
+ */
+function removeCheckout(root: string, dir: string): void {
+  // from the repository, never from inside the checkout, whose .git the worker could have changed
+  const remove = () => gitSync(['worktree', 'remove', '--force', dir], { cwd: root, windowsHide: true, timeout: GIT_TIMEOUT_MS }).status === 0;
+  const removed = remove();
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  // git refuses a checkout whose .git file is damaged, but forgets one that is not there
+  if (!removed) remove();
 }
 
 /** Throw away a worker's copy and its branch (used before retrying a job on another account). */
 export function discardWorktree(repoRoot: string, dir: string, branch: string): void {
-  removeWorktree(repoRoot, dir);
-  gitSync(['branch', '-D', branch], { cwd: repoRoot, windowsHide: true });
   try {
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    removeCheckout(repoRoot, dir);
   } catch {
     // a process the worker left behind can still hold a file on Windows; `omnitrix clean` removes it later
   }
+  gitSync(['branch', '-D', branch], { cwd: repoRoot, windowsHide: true });
 }
 
 /** A file's text at a revision of the worker's branch, or undefined when it does not exist there. */
@@ -302,17 +308,14 @@ export function deleteBranch(repo: string, branch: string): boolean {
 /**
  * Remove a finished job's checkout but keep its branch, so accepted work can still be merged later. git is asked
  * in the repository the job record names, never through the checkout's own .git file: the worker could have
- * pointed that at any other repository. Without a repository the folder is only deleted, and git forgets the
- * missing checkout at the next prune in its repository.
+ * pointed that at any other repository. Without a repository the folder is only deleted, and git's own
+ * maintenance forgets it later. A checkout deleted by hand is forgotten here, so that its branch can be deleted.
  */
 export function pruneWorktree(dir: string, repo?: string): boolean {
-  if (!fs.existsSync(dir)) return false;
-  if (repo && fs.existsSync(repo)) {
-    removeWorktree(repo, dir);
-    gitSync(['worktree', 'prune'], { cwd: repo, windowsHide: true, timeout: GIT_TIMEOUT_MS });
-  }
-  fs.rmSync(dir, { recursive: true, force: true });
-  return true;
+  const there = fs.existsSync(dir);
+  if (repo && fs.existsSync(repo)) removeCheckout(repo, dir);
+  else fs.rmSync(dir, { recursive: true, force: true });
+  return there;
 }
 
 // a git call that hangs (a lock, a network file system) must not hold up get_results or a rebase for ever
@@ -521,14 +524,11 @@ export type RebaseOutcome =
   | { status: 'not_possible'; reason: string };
 
 function dropCheckout(root: string, dir: string): boolean {
-  // from the repository, never from inside the checkout, whose .git the worker could have changed
-  gitSync(['worktree', 'remove', '--force', dir], { cwd: root, windowsHide: true });
   try {
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    removeCheckout(root, dir);
   } catch {
     // reported below
   }
-  gitSync(['worktree', 'prune'], { cwd: root, windowsHide: true });
   return !fs.existsSync(dir);
 }
 
