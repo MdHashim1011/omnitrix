@@ -455,7 +455,7 @@ omnitrix overhead               Claude's own tokens spent on omnitrix tool calls
 omnitrix handover               when Claude's limit is used up, open Codex, Gemini or Qwen in this terminal on a brief of the current Claude Code session (--print, --use, --session)
 omnitrix bench                  run 20 fixed tasks on routes or accounts and score each result by code; uses quota (--route, --use, --only, --list, --preview)
 omnitrix clean                  delete finished jobs and worktrees older than 14 days (--days, --dry-run, --branches)
-omnitrix doctor                 check the setup, including whether each account's last request worked; it sends nothing
+omnitrix doctor                 check the setup, including whether each account's last request worked and whether its key is there; it sends nothing, and exits with 1 when any check fails
 omnitrix mcp                    run the MCP server (Claude Code starts this itself)
 omnitrix statusline             print the status line (Claude Code runs this itself)
 ```

@@ -22,7 +22,7 @@ import { loadStats } from './stats.js';
 import { PROVIDERS, getProvider } from './providers.js';
 import { renderStatusLine } from './statusline.js';
 import { routeDef, routeList, subscriptionClaude } from './router.js';
-import { deleteSecret, dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, loadHealth, updateConfig, readJson, redact, resolveKey, sayNames, saveConfig, saveHealth, setSecret, uniqueAccountId } from './store.js';
+import { deleteSecret, dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, loadHealth, updateConfig, readJson, redact, readSecrets, resolveKey, sayNames, saveConfig, saveHealth, setSecret, uniqueAccountId } from './store.js';
 import { cleanOld } from './clean.js';
 import { EFFORTS, DriverError, TASK_TYPES, type Account, type Config, type Job, type Limits, type RouteDef, type TaskType, type UsageRecord } from './types.js';
 import { refreshQuotas } from './quota.js';
@@ -1325,13 +1325,33 @@ program
   .command('doctor')
   .description('check the setup and every account')
   .action(() => {
-    const ok = (b: boolean, msg: string) => console.log(`${b ? ' ok ' : 'FAIL'}  ${msg}`);
+    // a failed check sets the exit code, so a scheduled doctor run can report it
+    const ok = (b: boolean, msg: string) => {
+      console.log(`${b ? ' ok ' : 'FAIL'}  ${msg}`);
+      if (!b) process.exitCode = 1;
+    };
+    // Reads the key itself: the config only says where a key should be, and a secrets.json left behind on another
+    // computer, or a damaged one, still leaves apiKey "secret". The key is never printed.
+    const keyCheck = (a: Account) => {
+      const found = !!resolveKey(a);
+      if (a.apiKey?.startsWith('env:')) ok(found, `${a.id}: API key from ${a.apiKey.slice(4)}`);
+      else if (a.apiKey === 'secret') ok(found, found ? `${a.id}: API key saved` : `${a.id}: no key saved for ${a.id} in secrets.json`);
+      else ok(a.local, `${a.id}: API key ${a.local ? 'not needed' : 'missing'}`);
+    };
     const major = Number(process.versions.node.split('.')[0]);
     ok(major >= 20, `node ${process.versions.node} (needs 20+)`);
     ensureHome();
     ok(fs.existsSync(homeDir()), `data folder ${homeDir()}`);
     const cfg = loadConfig();
     ok(cfg.accounts.length > 0, cfg.accounts.length ? `${cfg.accounts.length} account${cfg.accounts.length === 1 ? '' : 's'}` : `0 accounts: ${NO_ACCOUNTS.replace('no accounts yet. Run', 'run')}`);
+    // resolveKey reads a damaged secrets file as "no key", so its own error is shown once here
+    if (cfg.accounts.some((a) => a.apiKey === 'secret')) {
+      try {
+        readSecrets();
+      } catch (err) {
+        ok(false, (err as Error).message);
+      }
+    }
     const health = loadHealth();
     const ledger = readLedger(Date.now() - 32 * 24 * 3600_000);
     const answered = new Set(ledger.filter((r) => r.ok).map((r) => r.accountId));
@@ -1339,16 +1359,21 @@ program
       if (a.driver === 'cli') {
         const tool = CLI_TOOLS[providerTool(a.provider)];
         ok(!!tool && !!resolveCommand(tool.command), `${a.id}: ${tool?.command ?? a.provider} installed`);
-      } else {
-        const keyOk = a.local || (a.apiKey?.startsWith('env:') ? !!process.env[a.apiKey.slice(4)] : a.apiKey === 'secret');
-        ok(keyOk, `${a.id}: API key ${a.apiKey?.startsWith('env:') ? `from ${a.apiKey.slice(4)}` : a.local ? 'not needed' : 'saved'}`);
-      }
+        // add records a key variable that happened to be set, but most agent CLIs can sign in instead, so a missing one is a note
+        if (a.apiKey?.startsWith('env:') && !resolveKey(a)) console.log(`note  ${a.id}: ${a.apiKey.slice(4)} is not set; this is fine if ${a.id} signs in instead`);
+        else if (a.apiKey) keyCheck(a);
+      } else keyCheck(a);
       ok(a.models.length > 0, `${a.id}: ${a.models.length} models`);
       // A key and a model list do not prove that requests work, so the last real request counts too.
       // doctor itself sends nothing, so it never spends anyone's quota.
       const h = health[a.id];
-      const broken = h && (h.state === 'auth_error' || h.state === 'disabled' || ((h.state === 'offline' || h.state === 'exhausted') && (h.until ?? Infinity) > Date.now()));
-      if (broken) ok(false, `${a.id}: last request failed: ${(h.reason ?? h.state).slice(0, 160)}`);
+      // A used-up quota or a short network rest ends by itself, so it is a note and leaves the exit code alone;
+      // a rest with no end needs a person, like a refused sign-in.
+      const resting = h && (h.state === 'offline' || h.state === 'exhausted') && h.until !== undefined && h.until > Date.now();
+      const broken = h && (h.state === 'auth_error' || h.state === 'disabled' || ((h.state === 'offline' || h.state === 'exhausted') && h.until === undefined));
+      const why = h ? redact(h.reason ?? h.state).slice(0, 160) : '';
+      if (resting) console.log(`note  ${a.id}: resting until ${new Date(h.until!).toLocaleString()}: ${why}`);
+      else if (broken) ok(false, `${a.id}: last request failed: ${why}`);
       const drift = driftHint(a.id, ledger.filter((r) => r.accountId === a.id));
       if (drift) console.log(`note  ${drift}`);
       else if (!answered.has(a.id)) console.log(`note  ${a.id}: no request has been sent yet; "omnitrix test ${a.id}" sends one`);

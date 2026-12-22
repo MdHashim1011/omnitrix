@@ -363,7 +363,7 @@ type Secrets = Record<string, string>;
  * is an ordinary entry. A missing file is empty; a file that exists but cannot be read or parsed is an
  * error, because writing over it would erase every key in it.
  */
-function readSecrets(): Secrets {
+export function readSecrets(): Secrets {
   let text: string;
   try {
     text = fs.readFileSync(files.secrets(), 'utf8');
