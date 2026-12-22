@@ -111,6 +111,33 @@ function int(v: string): number {
   return n;
 }
 
+// The address receives the API key with every request. Plain http is kept for providers on this computer or the local
+// network (Ollama, LM Studio); anywhere else it would send the key in clear text. Team files already require https.
+function baseUrl(v: string): string {
+  let u: URL;
+  try {
+    u = new URL(v);
+  } catch {
+    throw new Error(`"${v}" is not a web address; give the whole address, such as https://api.example.com/v1`);
+  }
+  if (u.protocol === 'https:' && u.hostname) return v;
+  if (u.protocol === 'http:' && nearHost(u.hostname)) return v;
+  if (u.protocol === 'http:') throw new Error('use an https:// address; a key sent over http can be read on the way');
+  throw new Error(`"${v}" is not an http or https address; give one such as https://api.example.com/v1`);
+}
+
+/** A host on this computer or a private network: loopback, *.localhost, *.local, a name without dots, or a private IPv4 or IPv6 address. */
+function nearHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '');
+  // a name without dots (gpu-box) is normally a computer on the local network
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || /^[a-z0-9_-]+$/.test(h)) return true;
+  if (h === '::1' || /^f[cd][0-9a-f]{2}:/.test(h)) return true;
+  const ip = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(h)?.slice(1).map(Number);
+  if (!ip) return false;
+  const [a, b] = ip as [number, number];
+  return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+}
+
 // parseFloat("abc") is NaN, which config.json saves as null, and a negative price lowered the team's spending
 function price(v: string): number {
   const n = v.trim() ? Number(v) : NaN;
@@ -172,7 +199,7 @@ limitOptions(
     .option('--id <id>', 'account id (default: made from the label)')
     .option('--key <value>', 'API key, saved in the omnitrix secrets file')
     .option('--key-env <NAME>', 'read the API key from this environment variable instead of saving it')
-    .option('--base-url <url>', 'API base URL (needed for custom providers)')
+    .option('--base-url <url>', 'API base URL (needed for custom providers); https, or http on this computer or the local network', baseUrl)
     .option('--anthropic', 'use the provider\'s Anthropic-compatible endpoint')
     .option('--model <ids>', 'comma separated model ids (skips auto-discovery)')
     .option('--concurrency <n>', 'jobs at the same time on this account', int)
@@ -365,7 +392,7 @@ limitOptions(
     .option('--no-free-only', 'use the paid models again; run "omnitrix models <id> --refresh" to get them back')
     .option('--key <value>')
     .option('--key-env <NAME>')
-    .option('--base-url <url>')
+    .option('--base-url <url>', 'API base URL; https, or http on this computer or the local network', baseUrl)
     .addOption(new Option('--effort <level>', 'how hard reasoning models think when a task does not say; "auto" lets omnitrix choose from the kind of task on Codex accounts and leaves it to the model elsewhere ("model" means the same)').choices([...EFFORTS, 'auto', 'model']))
     .option('--advisor <model>', 'Claude subscription accounts: the model Claude Code consults as its advisor on review and reasoning tasks, such as opus; "off" turns it off'),
 ).action((id: string, o: Record<string, any>) => {
