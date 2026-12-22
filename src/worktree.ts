@@ -261,9 +261,10 @@ export function discardWorktree(repoRoot: string, dir: string, branch: string): 
   gitSync(['branch', '-D', branch], { cwd: repoRoot, windowsHide: true });
 }
 
-/** A file's text at a revision of the worker's branch, or undefined when it does not exist there. */
-export function fileText(dir: string, rev: string, file: string, gitDir?: string): string | undefined {
-  const out = gitSync([...workerGit(dir, gitDir), 'cat-file', 'blob', `${rev}:${file}`], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
+/** A file's text at a revision of the worker's branch, undefined when it does not exist there, null when it is larger than max bytes. */
+export function fileText(dir: string, rev: string, file: string, gitDir: string | undefined, max: number): string | undefined | null {
+  const out = gitSync([...workerGit(dir, gitDir), 'cat-file', 'blob', `${rev}:${file}`], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: max });
+  if ((out.error as NodeJS.ErrnoException | undefined)?.code === 'ENOBUFS') return null;
   return out.status === 0 ? out.stdout : undefined;
 }
 
