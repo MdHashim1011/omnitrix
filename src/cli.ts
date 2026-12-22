@@ -145,6 +145,22 @@ function price(v: string): number {
   return n;
 }
 
+/** A list such as "codex-main,groq/llama-3.3" for a pin or a route; every account and model in it must exist. */
+function targetsOrDie(accounts: Account[], list: string): string[] {
+  const targets = list.split(',').map((x) => x.trim()).filter(Boolean);
+  for (const t of targets) {
+    const [acc, model] = [t.split('/')[0]!, t.split('/').slice(1).join('/')];
+    const a = accounts.find((x) => x.id === acc) ?? die(`no account "${acc}"`);
+    if (model && !a.models.some((m) => m.id === model)) die(`account "${acc}" has no model "${model}"`);
+  }
+  return targets;
+}
+
+/** A misspelled provider in a ban would ban nothing, and its accounts would keep getting work. */
+function knownProvider(id: string): void {
+  if (!getProvider(id)) die(`unknown provider "${id}". Run "omnitrix providers".`);
+}
+
 function limitOptions(cmd: Command): Command {
   return cmd
     .option('--rpm <n>', 'requests per minute limit', int)
@@ -396,6 +412,7 @@ limitOptions(
     .addOption(new Option('--effort <level>', 'how hard reasoning models think when a task does not say; "auto" lets omnitrix choose from the kind of task on Codex accounts and leaves it to the model elsewhere ("model" means the same)').choices([...EFFORTS, 'auto', 'model']))
     .option('--advisor <model>', 'Claude subscription accounts: the model Claude Code consults as its advisor on review and reasoning tasks, such as opus; "off" turns it off'),
 ).action((id: string, o: Record<string, any>) => {
+  if (o.key && o.keyEnv) die('use either --key or --key-env, not both');
   updateConfig((cfg) => {
     const acc = ownAccount(cfg, id);
     if (o.label !== undefined) acc.label = nameOrDie(o.label);
@@ -762,16 +779,34 @@ program
       const s = cfg.settings;
       if (o.mode) s.mode = o.mode;
       if (o.protectPrivate) s.protectPrivate = o.protectPrivate === 'on';
-      if (o.ban && !s.bannedProviders.includes(o.ban)) s.bannedProviders.push(o.ban);
-      if (o.unban) s.bannedProviders = s.bannedProviders.filter((p) => p !== o.unban);
+      if (o.ban) {
+        knownProvider(o.ban);
+        if (!s.bannedProviders.includes(o.ban)) s.bannedProviders.push(o.ban);
+      }
+      if (o.unban) {
+        // a wrong name that an earlier version saved can still be taken out
+        if (!s.bannedProviders.includes(o.unban)) knownProvider(o.unban);
+        s.bannedProviders = s.bannedProviders.filter((p) => p !== o.unban);
+      }
       if (o.pin) {
         const [type, list] = String(o.pin).split('=');
         if (!type || !list || !(TASK_TYPES as readonly string[]).includes(type)) die('use --pin type=account[/model],... with a valid task type');
-        s.pins[type as TaskType] = list.split(',').map((x) => x.trim()).filter(Boolean);
+        const targets = targetsOrDie(cfg.accounts, list);
+        if (!targets.length) die('use --pin type=account[/model],... with at least one account');
+        s.pins[type as TaskType] = targets;
       }
-      if (o.unpin) delete s.pins[o.unpin as TaskType];
-      if (o.timeout) s.jobTimeoutSec = o.timeout;
-      if (o.previewChars) s.resultPreviewChars = o.previewChars;
+      if (o.unpin) {
+        if (!Object.hasOwn(s.pins, o.unpin) && !(TASK_TYPES as readonly string[]).includes(o.unpin)) die(`unknown task type "${o.unpin}"; the types are ${TASK_TYPES.join(', ')}`);
+        delete s.pins[o.unpin as TaskType];
+      }
+      if (o.timeout !== undefined) {
+        if (o.timeout < 1) die('--timeout must be at least 1 second');
+        s.jobTimeoutSec = o.timeout;
+      }
+      if (o.previewChars !== undefined) {
+        if (o.previewChars < 100) die('--preview-chars must be at least 100');
+        s.resultPreviewChars = o.previewChars;
+      }
       if (o.apiCodeAgent) s.apiCodeAgent = o.apiCodeAgent;
       if (o.openDashboard) s.openDashboard = o.openDashboard;
       if (o.autoEffort) s.autoEffort = o.autoEffort;
@@ -806,14 +841,7 @@ routes
   .option('--local', 'only models on this computer')
   .action((name: string, o) => {
     if (!/^[a-z][a-z0-9-]{0,30}$/.test(name)) die('a route name uses lowercase letters, digits and dashes, and starts with a letter');
-    const use = o.use ? String(o.use).split(',').map((x) => x.trim()).filter(Boolean) : undefined;
-    const accounts = loadConfig().accounts;
-    for (const u of use ?? []) {
-      const [acc, model] = [u.split('/')[0]!, u.split('/').slice(1).join('/')];
-      const a = accounts.find((x) => x.id === acc);
-      if (!a) die(`no account "${acc}"`);
-      if (model && !a.models.some((m) => m.id === model)) die(`account "${acc}" has no model "${model}"`);
-    }
+    const use = o.use ? targetsOrDie(loadConfig().accounts, String(o.use)) : undefined;
     const def: RouteDef = { description: String(o.description).trim() };
     if (!def.description) die('give the route a description');
     if (use?.length) def.use = use;
