@@ -1,14 +1,23 @@
 import { gitAsync, gitSync } from './programs.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { files, homeDir, sayName } from './store.js';
+import { files, homeDir, redact, sayName } from './store.js';
 
 // a worker can change tens of thousands of files; a list cut short by the default 1 MiB buffer would read as no list
 const MAX_GIT_OUTPUT = 256 * 1024 * 1024;
 
+/**
+ * What git printed, on one line and without keys: it repeats file names and filter output the worker chose. Of a
+ * long text the end is kept, where git names the reason, after its warnings and without its advice.
+ */
+function quoted(said: string): string {
+  const s = redact(said.replace(/^hint:.*(\r?\n|$)/gm, '').trim());
+  return sayName(s.length > 300 ? `...${s.slice(-290)}` : s);
+}
+
 function git(cwd: string, args: string[]) {
   const r = gitSync(args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT });
-  if (r.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${(r.stderr || r.stdout || '').trim()}`);
+  if (r.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${quoted(r.stderr || r.stdout || '')}`);
   return r.stdout.trim();
 }
 
@@ -147,7 +156,7 @@ function stageAll(dir: string, gitDir: string, safe: string[]): void {
   const index = (args: string[], lines: string[]) => {
     if (!lines.length) return undefined;
     const r = gitSync([...safe, 'update-index', '-z', ...args], { cwd: dir, encoding: 'latin1', windowsHide: true, input: Buffer.from(lines.join('\0') + '\0', 'latin1') });
-    return r.status === 0 && !r.error ? undefined : new Error(`git update-index ${args.join(' ')} failed: ${(r.stderr || '').trim()}`);
+    return r.status === 0 && !r.error ? undefined : new Error(`git update-index ${args.join(' ')} failed: ${quoted(r.stderr || '')}`);
   };
   const must = (failed: Error | undefined) => {
     if (failed) throw failed;
@@ -207,7 +216,7 @@ export function finishWorktree(dir: string, message: string, gitDir?: string, st
     for (const [flag, files] of marks) {
       if (!files.length) continue;
       const r = gitSync([...safe, 'update-index', flag, '-z', '--stdin'], { cwd: dir, encoding: 'utf8', windowsHide: true, input: files.join('\0') + '\0' });
-      if (r.status !== 0) throw new Error(`git update-index ${flag} failed: ${(r.stderr || '').trim()}`);
+      if (r.status !== 0) throw new Error(`git update-index ${flag} failed: ${quoted(r.stderr || '')}`);
     }
   }
   if (gitDir) stageAll(dir, gitDir, safe);
@@ -234,7 +243,7 @@ export function changedFiles(dir: string, gitDir?: string): string[] {
   // a submodule set to be ignored still counts: its pointer is a change like any other
   const out = gitSync([...workerGit(dir, gitDir), 'diff', '--name-only', '--no-renames', '--ignore-submodules=none', '-z', 'HEAD~1', 'HEAD', '--'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT });
   // an empty list would read as "changed nothing outside the task", so a list that cannot be made is an error
-  if (out.status !== 0 || out.error) throw new Error(`the changed files could not be listed: ${(out.error?.message ?? out.stderr ?? '').trim().slice(0, 300)}`);
+  if (out.status !== 0 || out.error) throw new Error(`the changed files could not be listed: ${quoted(out.error?.message ?? out.stderr ?? '')}`);
   return out.stdout.split('\0').filter(Boolean);
 }
 
@@ -322,9 +331,9 @@ export function pruneWorktree(dir: string, repo?: string): boolean {
 // a git call that hangs (a lock, a network file system) must not hold up get_results or a rebase for ever
 const GIT_TIMEOUT_MS = 60_000;
 
-function gitFailed(what: string, r: { error?: Error; stderr?: string | Buffer }): Error {
-  const said = (r.error?.message ?? String(r.stderr ?? '')).trim();
-  return new Error(`git could not ${what}${said ? ` (git said ${sayName(said.slice(0, 200))})` : ''}`);
+function gitFailed(what: string, r: { error?: Error; stderr?: string | Buffer; stdout?: string | Buffer }): Error {
+  const said = (r.error?.message ?? String(r.stderr || r.stdout || '')).trim();
+  return new Error(`git could not ${what}${said ? ` (git said ${quoted(said)})` : ''}`);
 }
 
 function tryGit(cwd: string, args: string[], timeout: number | undefined = GIT_TIMEOUT_MS): { ok: boolean; out: string } {
@@ -556,7 +565,7 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
   const add = run(root, [...workerGit(root, undefined), 'worktree', 'add', '--detach', tmp, tip]);
   if (add.status !== 0) {
     dropCheckout(root, tmp);
-    return { status: 'not_possible', reason: `a checkout for the rebase could not be made: ${(add.stderr || '').trim().slice(0, 300)}` };
+    return { status: 'not_possible', reason: gitFailed('make a checkout for the rebase', add).message };
   }
   const safe = workerGit(tmp, undefined);
   const hasIdentity = tryGit(tmp, ['config', 'user.email']).out !== '';
@@ -568,7 +577,7 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
     const conflicts = tryGit(tmp, ['diff', '--name-only', '--diff-filter=U', '-z']).out.split('\0').filter(Boolean);
     // removing the temporary checkout also drops the stopped rebase, which lives in that checkout's own git folder
     dropCheckout(root, tmp);
-    if (!conflicts.length) return { status: 'not_possible', reason: `git rebase failed: ${(r.stderr || r.stdout || '').trim().slice(0, 300)}` };
+    if (!conflicts.length) return { status: 'not_possible', reason: gitFailed('rebase the branch', r).message };
     return { status: 'conflict', files: conflicts };
   }
   const newTip = git(tmp, ['rev-parse', 'HEAD']);
