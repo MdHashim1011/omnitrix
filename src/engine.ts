@@ -544,10 +544,10 @@ export class Engine {
   private seatFor(acc: Account, cfg: Config, job: Job, modelId: string): string | undefined {
     const room = this.requestRoom(acc);
     if (!acc.team) return takeSeat(acc.id, acc.concurrency, job.id, room, this.judgesHeartbeats());
-    // what this request may cost at most, from its prompt and its output limit, until its record exists
+    // what this request may cost at most, from its prompt with the attached files and its output limit, until its
+    // record exists
     const model = acc.models.find((m) => m.id === modelId);
-    const out = job.task.size === 'small' ? 4000 : job.task.size === 'large' ? 32000 : 16000;
-    const price = estimateCost(model, Math.ceil(job.task.prompt.length / 4), out) ?? 0;
+    const price = estimateCost(model, Math.ceil((job.task.prompt.length + attachedSize(job.task)) / 4), answerTokens(job.task.size)) ?? 0;
     try {
       // Read before the lock when it would soon be due: a slow network folder read under it would hold up every
       // process, and one that holds the lock for 10 seconds loses it to another.
@@ -2087,10 +2087,13 @@ export class Engine {
         },
         edit,
       );
+      // the provider's own figure when it gives one, otherwise the model's price per million tokens
+      const costUsd = result.costUsd ?? estimateCost(account.models.find((m) => m.id === cand.model), result.inputTokens, result.outputTokens);
+      const cost = { costUsd, ...(result.costUsd === undefined && costUsd !== undefined ? { costEstimated: true } : {}) };
       // a blank answer is the model's failure, so another account gets the task
       if (!edit && !result.text.trim()) {
         // the provider charged for it all the same
-        this.record(account, { ts: Date.now(), accountId: account.id, model: cand.model, jobId: job.id, inputTokens: result.inputTokens, outputTokens: result.outputTokens, ok: false, errorKind: 'server', latencyMs: Date.now() - t0, costUsd: result.costUsd }, cfg);
+        this.record(account, { ts: Date.now(), accountId: account.id, model: cand.model, jobId: job.id, inputTokens: result.inputTokens, outputTokens: result.outputTokens, ok: false, errorKind: 'server', latencyMs: Date.now() - t0, ...cost }, cfg);
         recorded = true;
         throw new DriverError('the model returned an empty answer', 'server');
       }
@@ -2098,9 +2101,7 @@ export class Engine {
       calling = false;
       answered = true;
 
-      // the provider's own figure when it gives one, otherwise the model's price per million tokens
-      const costUsd = result.costUsd ?? estimateCost(account.models.find((m) => m.id === cand.model), result.inputTokens, result.outputTokens);
-      this.record(account, { ts: Date.now(), accountId: account.id, model: cand.model, jobId: job.id, inputTokens: result.inputTokens, outputTokens: result.outputTokens, ok: true, latencyMs: Date.now() - t0, costUsd, ...(result.costUsd === undefined && costUsd !== undefined ? { costEstimated: true } : {}) }, cfg);
+      this.record(account, { ts: Date.now(), accountId: account.id, model: cand.model, jobId: job.id, inputTokens: result.inputTokens, outputTokens: result.outputTokens, ok: true, latencyMs: Date.now() - t0, ...cost }, cfg);
       // Codex saves its model list on its first run, so the next task can choose among the real models
       if (cand.model === 'default' && account.provider === 'codex') {
         try {
