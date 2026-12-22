@@ -112,8 +112,8 @@ describe('the live dashboard', () => {
     await new Promise((r) => setTimeout(r, 6000));
     expect((await ping(port))?.version).toBe(VERSION);
     const status = await fetch(`${url}/api/status`);
-    expect(status.status).toBe(500);
-    expect(await status.text()).toBe('unavailable');
+    expect(status.status).toBe(503);
+    expect(await status.text()).toBe('{"unreadable":true}');
     // the order route reads the config after the body has arrived, outside the request handler
     const order = await fetch(`${url}/api/order`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-omnitrix-token': token }, body: JSON.stringify({ order: [] }) });
     expect(order.status).toBe(500);
@@ -274,6 +274,8 @@ describe('after review', () => {
     const start = Date.now();
     await expect(ensureDashboard({ port, cli, open: false })).rejects.toThrow(/did not start/);
     expect(Date.now() - start).toBeLessThan(20_000);
+    // looking for the reason leaves no record behind, which would name a dashboard that never ran
+    expect(fs.existsSync(path.join(home, `dashboard-${port}.json`))).toBe(false);
   }, 60_000);
 
   it('brings back a dashboard whose process ended without being stopped, such as when Claude Code closed', async () => {

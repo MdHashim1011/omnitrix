@@ -138,6 +138,13 @@ function nearHost(host: string): boolean {
   return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
 }
 
+// port 0 would run on a random port that nobody finds again, and one above 65535 cannot be opened at all
+function port(v: string): number {
+  const n = int(v);
+  if (n < 1 || n > 65535) throw new Error(`not a port from 1 to 65535: ${v}`);
+  return n;
+}
+
 // parseFloat("abc") is NaN, which config.json saves as null, and a negative price lowered the team's spending
 function price(v: string): number {
   const n = v.trim() ? Number(v) : NaN;
@@ -890,7 +897,7 @@ program
 program
   .command('dashboard')
   .description('open the live dashboard; it keeps running in the background')
-  .option('--port <n>', 'port', int, DEFAULT_PORT)
+  .option('--port <n>', 'port', port, DEFAULT_PORT)
   .option('--no-open', 'do not open a browser tab')
   .option('--stop', 'stop the background dashboard')
   .option('--serve', 'run the dashboard in this terminal until Ctrl+C')

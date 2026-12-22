@@ -143,6 +143,8 @@ export function dashboardFile(port: number): string {
 const LOOK_MS = 1000;
 const SLOW_MS = 5000;
 const ALIVE_MS = 5000;
+// no reason is given: an error text would name the user's folders
+const UNREADABLE_EVENT = 'event: unreadable\ndata: 1\n\n';
 // After a tab is opened, it takes a moment to connect; a second setup in that time must not open another.
 const OPEN_GRACE_MS = 20_000;
 // More pages than anyone keeps open; a program opening streams without end is turned away.
@@ -195,6 +197,9 @@ export function startDashboard(port: number): { url: string; server: http.Server
   const engine = new Engine();
   const viewers = new Set<http.ServerResponse>();
   let latest = '';
+  // set while the state cannot be read, for example because config.json is damaged; the pages say so instead of "Live"
+  let unreadable = false;
+  let misses = 0;
   let slowAt = 0;
   let openedAt = 0;
   // a page that cannot hold a live stream asks for the state every few seconds; it is an open page too
@@ -209,7 +214,10 @@ export function startDashboard(port: number): { url: string; server: http.Server
   const overheadOf = overheadReader();
   const state = () => {
     const order = loadCardOrder();
-    return { version: VERSION, installed: installedVersion(), order, accounts: inCardOrder(engine.pool(), order) };
+    // an agent CLI that was given an API key has no sign-in to repeat, so its card names the key, as for an API account
+    const keyed = new Set(engine.config().accounts.filter((a) => a.driver !== 'cli' || a.apiKey).map((a) => a.id));
+    const accounts = inCardOrder(engine.pool(), order).map((a) => (keyed.has(a.id) ? { ...a, keyed: true } : a));
+    return { version: VERSION, installed: installedVersion(), order, accounts };
   };
   // what the page shows, the same in the live stream and in /api/status
   const live = () => ({ ...state(), jobs: recentJobs(engine, 30, behindOf, sinceOf), delegated: engine.delegated(7), daily: engine.dailyWork(), overhead: overheadOf(), lead: leadOut(loadLeadQuota()) });
@@ -251,15 +259,23 @@ export function startDashboard(port: number): { url: string; server: http.Server
     try {
       body = snapshot();
     } catch {
-      return; // a file half-written by another process; the next look reads it whole
+      // once can be a file half-written by another process, which the next look reads whole
+      if (++misses >= 2 && !unreadable) {
+        unreadable = true;
+        for (const res of viewers) send(res, UNREADABLE_EVENT);
+      }
+      return;
     }
-    if (body === latest) return;
+    misses = 0;
+    // after a gap the pages get the state even when it did not change, so that they say "Live" again
+    if (body === latest && !unreadable) return;
+    unreadable = false;
     latest = body;
     for (const res of viewers) send(res, `data: ${body}\n\n`);
   };
   const lookTimer = setInterval(look, LOOK_MS);
   const aliveTimer = setInterval(() => {
-    for (const res of viewers) send(res, `event: alive\ndata: ${Date.now()}\n\n`);
+    for (const res of viewers) send(res, unreadable ? UNREADABLE_EVENT : `event: alive\ndata: ${Date.now()}\n\n`);
   }, ALIVE_MS);
   lookTimer.unref();
   aliveTimer.unref();
@@ -306,11 +322,17 @@ export function startDashboard(port: number): { url: string; server: http.Server
       if (!viewers.size || !latest) {
         try {
           latest = snapshot();
+          unreadable = false;
+          misses = 0;
+          // the pages already open need it too: the next look sees no change and sends nothing
+          for (const other of viewers) send(other, `data: ${latest}\n\n`);
         } catch {
-          latest = latest || '';
+          unreadable = true;
         }
       }
-      if (latest) res.write(`data: ${latest}\n\n`);
+      // an old state is not sent: the page would show it as read just now
+      if (unreadable) res.write(UNREADABLE_EVENT);
+      else res.write(`data: ${latest}\n\n`);
       viewers.add(res);
       slowChecks();
       res.on('close', () => viewers.delete(res));
@@ -319,7 +341,14 @@ export function startDashboard(port: number): { url: string; server: http.Server
     if (req.url === '/api/status') {
       polledAt = Date.now();
       slowChecks();
-      json(res, { ...live(), now: Date.now() });
+      let now: ReturnType<typeof live>;
+      try {
+        now = live();
+      } catch {
+        res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end('{"unreadable":true}');
+        return;
+      }
+      json(res, { ...now, now: Date.now() });
       return;
     }
     // The page's two actions: removing finished jobs from its list, and keeping the order the owner dragged the
@@ -440,8 +469,11 @@ export function serveDashboard(port: number): void {
       ensureHome();
       writeJson(dashboardFile(port), { pid: process.pid, port, version: VERSION, startedAt: Date.now(), background });
       isRecorded = true;
-    } catch {
-      // the dashboard works without it; `omnitrix dashboard --stop` then cannot find it
+    } catch (err) {
+      // In a terminal the dashboard works without it, and Ctrl+C stops it. In the background nothing could stop it
+      // again, so it ends; the command that started it says why (ensureDashboard).
+      process.stderr.write(`could not write ${dashboardFile(port)}: ${(err as Error).message}\n`);
+      if (background) process.exit(1);
     }
     console.log(`dashboard: ${d.url}`);
   });
@@ -487,7 +519,7 @@ export const PAGE = /* html */ `<!doctype html>
   --focus:#6ea3f2;color-scheme:dark;
 }}
 *{box-sizing:border-box}
-html{scroll-padding-top:72px}
+html{scroll-padding-top:96px}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--font);-webkit-font-smoothing:antialiased}
 a{color:var(--accent)}
 :focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:4px}
@@ -607,7 +639,7 @@ footer{font-size:12.5px;letter-spacing:.005em;color:var(--ink-3);margin-top:28px
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .kpi-sub span{text-wrap:balance}
 @media (max-width:900px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:720px){.wrap{padding:6px 16px 40px}header{margin:0 -16px 16px;padding:12px 16px}html{scroll-padding-top:112px}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi b{font-size:22px}.job{grid-template-columns:auto minmax(0,1fr)}.job .r{grid-column:2;text-align:left;white-space:normal}.job details{grid-column:1/3}.job .vf{grid-column:2/3}.kpi:has(.days){grid-column:1/-1}}
+@media (max-width:720px){.wrap{padding:6px 16px 40px}header{margin:0 -16px 16px;padding:12px 16px}html{scroll-padding-top:132px}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi b{font-size:22px}.job{grid-template-columns:auto minmax(0,1fr)}.job .r{grid-column:2;text-align:left;white-space:normal}.job details{grid-column:1/3}.job .vf{grid-column:2/3}.kpi:has(.days){grid-column:1/-1}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 @media (max-height:500px){header{position:static}html{scroll-padding-top:0}}
 @media (prefers-reduced-transparency:reduce),(prefers-contrast:more){header{background:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none;border-bottom:1px solid var(--line)}}
@@ -686,18 +718,19 @@ var GRIP='<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" ar
 var DOTS='<svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="9" r="1.6"/><circle cx="9" cy="9" r="1.6"/><circle cx="14.5" cy="9" r="1.6"/></svg>';
 function cardHtml(a,open,movable){
   var u=a.usage, st=STATES[a.state]||['Unknown','s-idle'];
+  if(a.state==='auth_error'&&a.keyed)st=['Access refused','s-bad'];
   var ico=a.local?'chip':a.driver==='cli'?'terminal':'cloud';
   var facts=[a.owner?'<span class="who">Owned by '+esc(a.owner)+'</span>':'','<code>'+esc(a.id)+'</code>',u.plan?esc(u.plan)+' plan':'',a.local?'Runs on this PC':'',a.trainsOnData?'Public tasks only':'',a.claudeLimit?'Uses your Claude limit, so last in line':'',a.advisor?'Advisor '+esc(a.advisor):'',a.running?a.running+' job'+(a.running>1?'s':'')+' running':''];
   var sub=facts.filter(Boolean).join(' · ');
   var notes='';
   if(a.state!=='ready'&&a.state!=='busy'){
-    var DEFAULT={exhausted:'No quota left in the current window',offline:'omnitrix cannot reach this account',cooling:'Taking a short break after errors',auth_error:'Not signed in',disabled:'Turned off in omnitrix'};
+    var DEFAULT={exhausted:'No quota left in the current window',offline:'omnitrix cannot reach this account',cooling:'Taking a short break after errors',auth_error:a.keyed?'The provider refused access':'Not signed in',disabled:'Turned off in omnitrix'};
     // the engine's own reasons are lower case ("rate limited"); here they start a sentence. Provider
     // messages pass through untouched, since they may begin with a name like "openai".
     var why=String(a.reason||DEFAULT[a.state]||'').replace(/[.]+$/,'');
     if(/^(rate limited|provider error|no answer|every model is paused)/.test(why))why=why.charAt(0).toUpperCase()+why.slice(1);
     var back=a.until?' Back in '+esc(span(a.until-Date.now()))+', '+esc(clock(a.until))+'.':'';
-    var fix=a.state==='auth_error'?' Run <code>omnitrix login '+esc(a.id)+'</code> to sign in again.':a.state==='disabled'?' Run <code>omnitrix enable '+esc(a.id)+'</code> to turn it on.':'';
+    var fix=a.state==='auth_error'&&a.keyed?' Check its API key, then run <code>omnitrix test '+esc(a.id)+'</code> to use it again.':a.state==='auth_error'?' Run <code>omnitrix login '+esc(a.id)+'</code> to sign in again.':a.state==='disabled'?' Run <code>omnitrix enable '+esc(a.id)+'</code> to turn it on.':'';
     var text=(why?esc(why)+'.':'')+back+fix;
     if(text)notes+='<div class="note '+(st[1]==='s-bad'?'bad':st[1]==='s-warn'?'warn':'')+'">'+text+'</div>';
     // bars counted by omnitrix can show room while the provider refuses with a limit of its own; when one of
@@ -793,18 +826,22 @@ function checkHtml(c){
     :'Second check not run:'+note;
   return '<div class="vf'+(c.status==='fail'||c.status==='unclear'?' warn':'')+'">'+text+'</div>';
 }
-var last=0, wasStale=null, lastRaw='', drawnMinute=-1, started=Date.now(), connected=false, savedAt=0, down=false;
+var last=0, wasStale=null, lastRaw='', drawnMinute=-1, started=Date.now(), connected=false, savedAt=0, down=false, unread=0;
 var localOrder=null, localUntil=0, saving=false, wanted=null, sorting=null, held=null, heldLive=false, heldTimer=0, settleUntil=0, drawnCards='', drawnKpis='', drawnJobs='';
 function tick(){
   var el=document.getElementById('fresh'), t=document.getElementById('fresh-text');
   // a stream that dropped counts as lost at once; a quiet one only after it missed its signs of life
-  var stale=connected?(down||Date.now()-last>15000):Date.now()-started>8000;
+  // the server answers but cannot read its files; it says so again every few seconds, so a silence means that it is gone
+  var blind=!!unread&&Date.now()-unread<=15000;
+  var stale=blind||(connected?(down||Date.now()-last>15000):Date.now()-started>8000);
   el.className='fresh'+(stale?' stale':'');
-  t.textContent=!connected&&!last?(stale?'Cannot reach omnitrix. Trying again. If this stays, run omnitrix dashboard in a terminal.':'Connecting')
-    :!connected?(stale?'Cannot reach omnitrix. Trying again. Showing data from '+new Date(savedAt).toLocaleTimeString()+'.':'Connecting. Showing data from '+new Date(savedAt).toLocaleTimeString()+'.')
+  t.textContent=blind?'omnitrix cannot read its data. Run omnitrix doctor in a terminal to see why.'+(last||savedAt?' Showing data from '+clock(last||savedAt)+'.':'')
+    :!connected&&!last?(stale?'Cannot reach omnitrix. Trying again. If this stays, run omnitrix dashboard in a terminal.':'Connecting')
+    :!connected?(stale?'Cannot reach omnitrix. Trying again. Showing data from '+clock(savedAt)+'.':'Connecting. Showing data from '+clock(savedAt)+'.')
     :stale?'Connection lost. Trying again. Showing data from '+new Date(last).toLocaleTimeString()+'.':'Live, updated '+ago(last);
-  // screen readers hear only a change between live and unreachable, not every second of the clock
-  if(stale!==wasStale){document.getElementById('announce').textContent=stale?'omnitrix cannot be reached':(last?'omnitrix is live':'');wasStale=stale}
+  // screen readers hear only a change between live, unreadable and unreachable, not every second of the clock
+  var now=blind?'blind':stale;
+  if(now!==wasStale){document.getElementById('announce').textContent=blind?'omnitrix cannot read its data':stale?'omnitrix cannot be reached':(last?'omnitrix is live':'');wasStale=now}
 }
 function draw(d){
   var focused=document.activeElement&&document.activeElement.closest?document.activeElement.closest('details[data-key]'):null;
@@ -852,20 +889,25 @@ function draw(d){
 // Draws a new state, and the same state again once a minute so times such as "5 min ago" stay right.
 function show(raw,live){
   var minute=Math.floor(Date.now()/60000);
-  if(live){last=Date.now();connected=true}
+  var d=null;
+  // an answer that is no state, such as an error page, proves nothing about the data
+  if(raw!==lastRaw){try{d=JSON.parse(raw)}catch(e){tick();return}}
+  if(live){last=Date.now();connected=true;unread=0}
   // While a card is being moved, or is still sliding into place, the newest state waits and is drawn after.
   // This comes first, so a state that returns to the one on screen also replaces an older one that waits.
   if(sorting||renaming||menu||Date.now()<settleUntil){held=raw;heldLive=heldLive||live;tick();if(!sorting&&!renaming&&!menu)release();return}
   // drawn now, so a state held back earlier is older and must not be drawn over this one later
   held=null;heldLive=false;clearTimeout(heldTimer);
   if(raw===lastRaw&&minute===drawnMinute){tick();return}
-  var d;try{d=JSON.parse(raw)}catch(e){return}
+  if(!d)d=JSON.parse(raw);
   lastRaw=raw;drawnMinute=minute;
   if(live){try{localStorage.setItem('omnitrix-state',raw);localStorage.setItem('omnitrix-state-at',String(Date.now()))}catch(e){}}
   draw(d);
 }
 // The last state this browser saw is drawn at once, then the live stream takes over.
 try{var saved=localStorage.getItem('omnitrix-state');savedAt=Number(localStorage.getItem('omnitrix-state-at'))||0;if(saved)show(saved,false)}catch(e){}
+// The server cannot read its data. A state that waits for a card to settle is older than this, so it is not live either.
+function cannotRead(){unread=Date.now();down=false;heldLive=false;tick()}
 var stream=null;
 var polling=false;
 function connect(){
@@ -880,11 +922,17 @@ function connect(){
   // a sign of life redraws what is on screen, for times such as 5 min ago; a newer state that waits is kept, not
   // replaced by the older one on screen
   stream.addEventListener('alive',function(){down=false;last=Date.now();connected=true;if(lastRaw&&!held)show(lastRaw,false);tick()});
-  stream.onerror=function(){down=true;tick()};
+  stream.addEventListener('unreadable',function(){got=true;cannotRead()});
+  stream.onerror=function(){down=true;unread=0;tick()};
 }
 async function poll(){
   polling=true;
-  try{show(await (await fetch('/api/status',{cache:'no-store'})).text(),true)}catch(e){tick()}
+  try{
+    var r=await fetch('/api/status',{cache:'no-store'});
+    if(r.ok)show(await r.text(),true);
+    else if((await r.json()).unreadable)cannotRead();
+    else tick();
+  }catch(e){tick()}
   setTimeout(poll,4000);
 }
 // The browser retries a dropped stream by itself; if it gives up, for example while the server restarts, start a new one.

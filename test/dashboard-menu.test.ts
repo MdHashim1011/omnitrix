@@ -22,6 +22,18 @@ const page = new Function(`${vars.join('\n')}\n${consts.join('\n')}\n${['icon', 
 const usage = { windows: [], source: 'untracked', requestsToday: 0, failedToday: 0, tokensToday: 0, costToday: 0 };
 const acc = (extra: Record<string, unknown> = {}) => ({ id: 'my-gemini', label: 'My <Gemini>', state: 'ready', driver: 'openai', models: ['m'], usage, ...extra });
 
+describe('an account that the provider refuses', () => {
+  it('is told to sign in again when it signs in, and to check its key when it has one', () => {
+    const cli = page.cardHtml(acc({ driver: 'cli', state: 'auth_error' }), {}, true);
+    expect(cli).toContain('Needs sign-in');
+    expect(cli).toContain('Not signed in. Run <code>omnitrix login my-gemini</code> to sign in again.');
+    const api = page.cardHtml(acc({ state: 'auth_error', keyed: true }), {}, true);
+    expect(api).toContain('Access refused');
+    expect(api).toContain('The provider refused access. Check its API key, then run <code>omnitrix test my-gemini</code> to use it again.');
+    expect(api).not.toMatch(/omnitrix login|sign-in|signed in/);
+  });
+});
+
 describe('the menu on an account card', () => {
   it('has a menu button in the card head, named for the account, closed until opened', () => {
     const html = page.cardHtml(acc(), {}, true);
