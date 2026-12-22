@@ -321,6 +321,17 @@ export function describeAccount(a: PoolAccountView): string {
 
 const MAX_NESTING = 200;
 
+// With full true, get_results gives each job at most one page of read_output, and the whole call at most this
+// much: the reply carries every view twice (text and structured), and several outputs of a few hundred
+// thousand characters would fill Claude's context or pass the client's limit for one answer.
+export const FULL_CAP = 40_000;
+export const FULL_BUDGET = 100_000;
+
+/** What is left of one get_results call's room for full outputs and values. */
+export interface FullRoom {
+  left: number;
+}
+
 /** True when arrays and objects inside `value` go more than `max` levels deep; found without recursion. */
 function nestedDeeper(value: unknown, max: number): boolean {
   const stack: [unknown, number][] = [[value, 0]];
@@ -334,7 +345,7 @@ function nestedDeeper(value: unknown, max: number): boolean {
 }
 
 /** The format check for get_results, with the parsed value when it is small enough for a preview. */
-function structuredView(j: Job, full: boolean, engine: Engine): Record<string, unknown> {
+function structuredView(j: Job, full: boolean, engine: Engine, room?: FullRoom): Record<string, unknown> {
   const s = j.structured!;
   if (s.status !== 'valid') return { status: s.status, errors: s.errors };
   const found = extractJson(engine.readOutput(j.id) ?? '');
@@ -344,6 +355,8 @@ function structuredView(j: Job, full: boolean, engine: Engine): Record<string, u
   if (nestedDeeper(found.value, MAX_NESTING)) return { status: s.status, note: 'the value is nested too deeply to send here; call read_output for the answer' };
   const size = JSON.stringify(found.value).length;
   if (!full && size > engine.config().settings.resultPreviewChars) return { status: s.status, note: `the value is ${size} characters; call get_results with full true for it` };
+  if (full && size > Math.min(FULL_CAP, room?.left ?? FULL_CAP)) return { status: s.status, note: `the value is ${size} characters, more than this answer can hold; call read_output for the answer` };
+  if (full && room) room.left -= size;
   return { status: s.status, value: found.value };
 }
 
@@ -358,7 +371,7 @@ function movedLine(j: Job): string {
   return `${m.use} could not take it (${m.reason}), so omnitrix ${where}`;
 }
 
-export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache) {
+export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, room?: FullRoom) {
   const out: Record<string, unknown> = {
     job_id: j.id,
     title: j.task.title,
@@ -372,6 +385,24 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache) {
     if (whole === undefined && (j.outputChars ?? 0) > (j.preview?.length ?? 0)) {
       out.truncated = full ? `${j.outputChars} chars in total, but the full output is no longer saved; this is the preview` : `${j.outputChars} chars in total; call read_output for the rest`;
     }
+    if (whole !== undefined) {
+      const fits = Math.min(FULL_CAP, room?.left ?? FULL_CAP);
+      const preview = j.preview ?? '';
+      // an output no longer than its preview is sent whole, whatever room is left
+      if (whole.length > fits && whole.length > preview.length) {
+        if (fits === FULL_CAP || fits > preview.length) {
+          const end = pageOf(whole, 0, fits).end;
+          out.result = whole.slice(0, end);
+          out.truncated = `${whole.length} characters in total; this is the first ${end} characters; call read_output with offset ${end} for the rest`;
+        } else {
+          // once the call's room is nearly used up, the preview says as much as a few characters more would
+          out.result = preview;
+          const rest = whole.startsWith(preview) ? `call read_output with offset ${preview.length} for the rest` : 'call read_output for the whole output';
+          out.truncated = `${whole.length} characters in total; this answer already holds as much full output as it can, so this is the preview; ${rest}`;
+        }
+      }
+      if (room) room.left -= (out.result as string | undefined)?.length ?? 0;
+    }
     if (j.worktree) out.branch = j.worktree.branch;
     // a job file can be edited by hand, and a missing count must not fail the whole reply
     if (j.usage) out.tokens = amount(j.usage.inputTokens) + amount(j.usage.outputTokens);
@@ -381,7 +412,7 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache) {
   if (j.status === 'queued' && j.waitingUntil && j.waitingUntil > Date.now()) out.waiting = `every account that can take this task is resting; omnitrix tries again at ${new Date(j.waitingUntil).toLocaleTimeString()}`;
   else if (j.status === 'queued' && j.waitingFor) out.waiting = `waiting for ${j.waitingFor}`;
   if (j.attempts.length > 1) out.attempts = j.attempts.map((a) => `${a.accountId}/${a.model}: ${a.ok ? 'ok' : a.errorKind ?? 'failed'}`);
-  if (j.structured) out.structured = structuredView(j, full, engine);
+  if (j.structured) out.structured = structuredView(j, full, engine, room);
   if (j.escalatedTo) out.escalated_to = j.escalatedTo;
   if (j.escalatedFrom) out.escalated_from = j.escalatedFrom;
   if (j.check) out.check = { status: j.check.status, job_id: j.check.jobId, by: j.check.by, note: j.check.note };
@@ -599,7 +630,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
         job_ids: z.array(JOB_ID_ARG).min(1).max(50),
         // Claude Code moves tool calls that run past two minutes into the background
         wait_seconds: z.number().int().min(0).max(110).optional(),
-        full: z.boolean().optional().describe('return complete outputs instead of previews (uses more context)'),
+        full: z.boolean().optional().describe(`return complete outputs instead of previews (uses more context): up to ${FULL_CAP.toLocaleString('en-US')} characters of each, and ${FULL_BUDGET.toLocaleString('en-US')} in all; "truncated" then says where read_output goes on`),
       }),
       outputSchema: resultsOut,
       annotations: { readOnlyHint: true },
@@ -614,7 +645,10 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       const missing = job_ids.filter((id) => !jobs.some((j) => j.id === id));
       // one set of git answers for the whole call: the jobs ask git mostly the same questions about each other
       const git = engine.gitFacts(jobs);
-      const views = jobs.map((j) => jobView(j, !!full, engine, git));
+      // the stronger attempt of an escalation is the answer Claude needs, so it is given the room first
+      const room: FullRoom = { left: FULL_BUDGET };
+      const viewed = new Map([...jobs].sort((a, b) => Number(!!b.escalatedFrom) - Number(!!a.escalatedFrom)).map((j) => [j.id, jobView(j, !!full, engine, git, room)]));
+      const views = jobs.map((j) => viewed.get(j.id)!);
       const agree = copyAgreements(jobs, (id) => engine.readOutput(id));
       const sharedCount = agree.reduce((n, g) => n + g.shared, 0);
       const agreeNote = agree.length
