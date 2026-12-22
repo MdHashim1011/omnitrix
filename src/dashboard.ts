@@ -23,28 +23,31 @@ type Behind = { commits: number; files: string[] };
  * How far the repository moved past each finished code job, read with git at most once per `ttlMs` for each
  * job, because the page is rebuilt every second. Rejected jobs are left out: nobody will merge them.
  */
-export function behindReader(engine: Engine, ttlMs = 30_000): (j: Job) => Behind | undefined {
+export function behindReader(engine: Engine, ttlMs = 30_000): (j: Job) => Behind | Unread | undefined {
   return gitReader((j) => engine.behind(j), ttlMs);
 }
 
 type SinceCheck = { branchMoved: boolean; uncommitted: string[] };
 
 /** Whether each finished code job's branch or checkout changed after omnitrix checked it, read like behindReader. */
-export function sinceCheckReader(engine: Engine, ttlMs = 30_000): (j: Job) => SinceCheck | undefined {
+export function sinceCheckReader(engine: Engine, ttlMs = 30_000): (j: Job) => SinceCheck | Unread | undefined {
   return gitReader((j) => engine.changedSinceCheck(j), ttlMs);
 }
 
-function gitReader<T>(read: (j: Job) => T | undefined, ttlMs: number): (j: Job) => T | undefined {
-  const cache = new Map<string, { at: number; value: T | undefined }>();
+/** Git could not answer, which must not look like an answer with nothing to report. */
+type Unread = 'unread';
+
+function gitReader<T>(read: (j: Job) => T | undefined, ttlMs: number): (j: Job) => T | Unread | undefined {
+  const cache = new Map<string, { at: number; value: T | Unread | undefined }>();
   return (j) => {
     if (j.status !== 'done' || !j.worktree || !j.task.repo || j.verdict === 'rejected') return undefined;
     const hit = cache.get(j.id);
     if (hit && Date.now() - hit.at < ttlMs) return hit.value;
-    let value: T | undefined;
+    let value: T | Unread | undefined;
     try {
       value = read(j);
     } catch {
-      value = undefined;
+      value = 'unread';
     }
     cache.set(j.id, { at: Date.now(), value });
     // jobs fall off the page; their readings go too
@@ -95,7 +98,7 @@ export function overheadReader(ttlMs = 10 * 60_000, measure: (dir: string, since
 }
 
 /** The newest jobs for the page. A second check is shown on the job it checks, not as a job of its own. */
-export function recentJobs(engine: Engine, limit = 30, behindOf?: (j: Job) => Behind | undefined, sinceOf?: (j: Job) => SinceCheck | undefined): Record<string, unknown>[] {
+export function recentJobs(engine: Engine, limit = 30, behindOf?: (j: Job) => Behind | Unread | undefined, sinceOf?: (j: Job) => SinceCheck | Unread | undefined): Record<string, unknown>[] {
   const jobs = engine.listJobs(limit * 2).filter((j) => !j.checkOf && !j.hidden).slice(0, limit);
   const spend = engine.jobSpend(jobs);
   return jobs.map((j) => ({
@@ -117,11 +120,14 @@ export function recentJobs(engine: Engine, limit = 30, behindOf?: (j: Job) => Be
     // omnitrix's own check of a code job, as one line; a failed test or files outside the task stand out
     verify: j.verify ? { summary: verifySummary(j.verify), warn: !!j.verify.outside?.length || (!!j.verify.test && j.verify.test.status !== 'passed' && j.verify.test.status !== 'running') } : undefined,
     check: j.check ? { status: j.check.status, by: j.check.by, note: j.check.note?.slice(0, 400) } : undefined,
-    behind: moved(behindOf?.(j)),
-    sinceCheck: changed(sinceOf?.(j)),
+    behind: moved(known(behindOf?.(j))),
+    sinceCheck: changed(known(sinceOf?.(j))),
+    gitUnread: behindOf?.(j) === 'unread' || sinceOf?.(j) === 'unread' || undefined,
     rebased: !!j.rebased,
   }));
 }
+
+const known = <T>(answer: T | Unread | undefined): T | undefined => (answer === 'unread' ? undefined : answer);
 
 function moved(b: Behind | undefined): { commits: number; files: string[]; more: number } | undefined {
   if (!b?.commits) return undefined;
@@ -764,7 +770,7 @@ function jobHtml(j,open){
   return '<li class="job"><span class="state '+st[1]+'"><i aria-hidden="true"></i>'+st[0]+'</span>'
     +'<div><div class="t">'+esc(j.task.title)+'</div><div class="m">'+esc(j.task.type)+(j.accountId?' · '+esc(j.accountId)+(j.model?' / '+esc(j.model):''):'')+(j.effort?' · <span'+(j.effortAuto?' title="omnitrix chose this effort from the kind of task"':'')+'>'+esc(j.effort)+' effort'+(j.effortAuto?' (auto)':'')+'</span>':'')+(j.escalatedTo?' · sent on to a stronger model':'')+'</div></div>'
     +'<div class="r">'+[tokens,ago(j.createdAt)].filter(Boolean).join(' · ')+(verdict?'<div>'+verdict+'</div>':'')+(j.status==='done'||j.status==='failed'||j.status==='cancelled'?'<div><button type="button" class="hide" data-hide="'+esc(j.id)+'" aria-label="Remove '+esc(j.task.title)+' from this list">Remove</button></div>':'')+'</div>'+err
-    +(j.verify?'<div class="vf'+(j.verify.warn?' warn':'')+'">Checked by omnitrix'+(j.rebased?' after a rebase':'')+': '+esc(j.verify.summary)+'</div>':'')+sinceHtml(j)+behindHtml(j)+checkHtml(j.check)+'</li>';
+    +(j.verify?'<div class="vf'+(j.verify.warn?' warn':'')+'">Checked by omnitrix'+(j.rebased?' after a rebase':'')+': '+esc(j.verify.summary)+'</div>':'')+sinceHtml(j)+behindHtml(j)+(j.gitUnread?'<div class="vf warn">Git could not be asked about this branch, so newer commits and edits made after the check are not known.</div>':'')+checkHtml(j.check)+'</li>';
 }
 // the branch or the checkout changed after omnitrix checked the job, so its check may not cover the code a merge takes
 function sinceHtml(j){

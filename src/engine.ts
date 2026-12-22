@@ -25,7 +25,7 @@ import { diffLock, isLockfile } from './lockfile.js';
 import { findProgram, outsideFiles, runTest } from './verify.js';
 import { answerFormat, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
-import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, fileText, finishWorktree, factsFor, isGitRepo, rebaseBranch, removeScratch, type GitCache, type RebaseOutcome } from './worktree.js';
+import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, fileText, filledSubmodules, finishWorktree, factsFor, isGitRepo, rebaseBranch, removeScratch, type GitCache, type RebaseOutcome } from './worktree.js';
 
 const MAX_ATTEMPTS = 3;
 // A model the provider no longer serves (or gives this plan no allowance for) is dropped from the account,
@@ -1025,7 +1025,17 @@ export class Engine {
     }
     let out: RebaseOutcome;
     try {
-      out = rebaseBranch(repo, job.id, branch, where);
+      out = rebaseBranch(repo, job.id, branch, where, () => {
+        if (!gitDir || !fs.existsSync(where)) return undefined;
+        // sinceCheck does not look inside a submodule
+        let filled: string[];
+        try {
+          filled = filledSubmodules(where, gitDir);
+        } catch (err) {
+          return `its checkout could not be checked for files in submodules (${err instanceof Error ? err.message : err})`;
+        }
+        return filled.length ? `its checkout holds files in the folder of a submodule (${sayNames(filled)}), and the rebase would remove them with any commits made there; move them out and leave the folder empty` : undefined;
+      });
     } catch (err) {
       return { status: 'not_possible', reason: err instanceof Error ? err.message : String(err) };
     }

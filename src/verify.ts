@@ -159,6 +159,8 @@ export function verifySummary(v: JobVerify): string {
   const locks = v.lockfiles ?? [];
   for (const lock of locks.slice(0, 5)) parts.push(describeLock(lock));
   if (locks.length > 5) parts.push(`${locks.length - 5} more lockfiles changed`);
+  // the branch's commit could not be read then, and changedSinceCheck has nothing to compare with
+  if (n && !v.commit) parts.push('omnitrix has no record of which commit it checked, so commits or edits made since are not reported; compare the branch yourself before merging');
   const t = v.test;
   if (t) {
     const took = t.durationMs !== undefined ? `, ${testSeconds(t.durationMs)} s` : '';
