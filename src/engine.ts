@@ -876,22 +876,24 @@ export class Engine {
    * files would silently drop one of the changes, so Claude has to combine them. Rejected work does not
    * count, and neither does a job whose branch is gone.
    */
-  overlaps(job: Job, cache?: GitCache, recent: () => Job[] = () => this.listJobs(50)): { jobId: string; files: string[] }[] {
+  overlaps(job: Job, cache?: GitCache): { jobId: string; files: string[] }[] {
     const mine = job.verify?.files ?? [];
     if (job.status !== 'done' || !job.worktree || !job.task.repo || !mine.length) return [];
     const repo = path.resolve(job.task.repo);
     const branch = `refs/heads/${job.worktree.branch}`;
     const pairs: { jobId: string; theirs: string; shared: string[] }[] = [];
-    for (const other of recent()) {
-      if (other.id === job.id || other.status !== 'done' || other.verdict === 'rejected' || !other.worktree || typeof other.task.repo !== 'string' || !other.task.repo) continue;
-      if (path.resolve(other.task.repo) !== repo) continue;
+    const facts = factsFor(cache, repo);
+    const others = this.codeJobs.get(facts) ?? this.finishedCodeJobs(repo);
+    this.codeJobs.set(facts, others);
+    for (const other of others) {
+      if (other.id === job.id || !other.worktree) continue;
       const shared = (other.verify?.files ?? []).filter((f) => mine.includes(f));
       if (shared.length) pairs.push({ jobId: other.id, theirs: `refs/heads/${other.worktree.branch}`, shared });
     }
     if (!pairs.length) return [];
     // Every version needed below, looked up in one git call. The cache holds the answers already found for the
     // other jobs of the same get_results call, which ask mostly the same questions.
-    const get = factsFor(cache, repo).idsOf([branch, ...pairs.flatMap((p) => [p.theirs, ...p.shared.flatMap((f) => [`${p.theirs}:${f}`, `${branch}:${f}`, `${branch}~1:${f}`, `${p.theirs}~1:${f}`])])]);
+    const get = facts.idsOf([branch, ...pairs.flatMap((p) => [p.theirs, ...p.shared.flatMap((f) => [`${p.theirs}:${f}`, `${branch}:${f}`, `${branch}~1:${f}`, `${p.theirs}~1:${f}`])])]);
     const id = { get };
     const found: { jobId: string; files: string[] }[] = [];
     for (const p of pairs) {
@@ -1199,19 +1201,45 @@ export class Engine {
   }
 
   /** Newest first. Other processes' jobs come from disk, since our copies are startup snapshots and miss new ones. */
+  /** The finished code jobs of a repository, as read for one look at several jobs. */
+  private readonly codeJobs = new WeakMap<ReturnType<typeof factsFor>, Job[]>();
+
+  /**
+   * The newest 50 finished code jobs of a repository that were not rejected. Jobs of other kinds do not use up
+   * the 50, but past the newest 50 records only those of the last week are read.
+   */
+  private finishedCodeJobs(repo: string): Job[] {
+    const own = [...this.jobs.values()].filter(isMine).map((j) => j.id);
+    const ids = [...new Set([...own, ...this.jobIds()])].sort().reverse();
+    const weekAgo = Date.now() - 7 * 24 * 3600_000;
+    const found: Job[] = [];
+    for (const [n, id] of ids.entries()) {
+      const mine = this.jobs.get(id);
+      const j = mine && isMine(mine) ? this.getJob(id) : readJson<Job | null>(path.join(files.jobs(), `${id}.json`), null);
+      // a damaged record, or one a job's test wrote over, must not stop the look at the others or name another job
+      if (!j || j.id !== id || !JOB_ID.test(id)) continue;
+      if (n >= 50 && j.createdAt < weekAgo) break;
+      if (j.status !== 'done' || j.verdict === 'rejected' || typeof j.worktree?.branch !== 'string' || !Array.isArray(j.verify?.files)) continue;
+      if (typeof j.task?.repo !== 'string' || path.resolve(j.task.repo) !== repo) continue;
+      if (found.push(j) === 50) break;
+    }
+    return found;
+  }
+
+  private jobIds(): string[] {
+    try {
+      return fs.readdirSync(files.jobs()).filter((n) => n.endsWith('.json')).map((n) => n.slice(0, -5));
+    } catch {
+      return []; // no jobs folder yet
+    }
+  }
+
   listJobs(limit = 50): Job[] {
     const all = new Map<string, Job>();
     for (const j of this.jobs.values()) if (isMine(j)) all.set(j.id, j);
-    let ids: string[] = [];
-    try {
-      ids = fs.readdirSync(files.jobs()).filter((n) => n.endsWith('.json')).map((n) => n.slice(0, -5));
-    } catch {
-      // no jobs folder yet
-    }
     // Job ids begin with their creation time in base 36, so sorting the names finds the newest jobs
     // without opening or stat-ing every file.
-    ids.sort().reverse();
-    for (const id of ids.slice(0, limit)) {
+    for (const id of this.jobIds().sort().reverse().slice(0, limit)) {
       if (all.has(id)) continue;
       const job = readJson<Job | null>(path.join(files.jobs(), `${id}.json`), null);
       if (job) all.set(id, job);

@@ -397,7 +397,7 @@ function movedLine(j: Job): string {
   return `${m.use} could not take it (${m.reason}), so omnitrix ${where}`;
 }
 
-export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, room?: FullRoom, recent?: () => Job[]) {
+export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, room?: FullRoom) {
   if (room) room.waiting--;
   const out: Record<string, unknown> = {
     job_id: j.id,
@@ -444,7 +444,7 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, r
         return none;
       }
     };
-    const also = ask(() => engine.overlaps(j, git, recent), []);
+    const also = ask(() => engine.overlaps(j, git), []);
     const clash = clashNote(also);
     const moved = ask(() => engine.behind(j, git), undefined);
     const late = moved?.commits ? behindNote(moved, j.id, t?.status === 'running' || j.check?.status === 'pending') : '';
@@ -671,12 +671,9 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       const missing = job_ids.filter((id) => !jobs.some((j) => j.id === id));
       // one set of git answers for the whole call: the jobs ask git mostly the same questions about each other
       engine.gitFacts(jobs, git);
-      // the jobs each code job is compared with, read from disk once for the call and only when one needs them
-      let list: Job[] | undefined;
-      const recent = () => (list ??= engine.listJobs(50));
       // the stronger attempt of an escalation is the answer Claude needs, so it is given the room first
       const room = fullRoom(jobs.length);
-      const viewed = new Map([...jobs].sort((a, b) => Number(!!b.escalatedFrom) - Number(!!a.escalatedFrom)).map((j) => [j.id, jobView(j, !!full, engine, git, room, recent)]));
+      const viewed = new Map([...jobs].sort((a, b) => Number(!!b.escalatedFrom) - Number(!!a.escalatedFrom)).map((j) => [j.id, jobView(j, !!full, engine, git, room)]));
       const views = jobs.map((j) => viewed.get(j.id)!);
       const agree = copyAgreements(jobs, (id) => engine.readOutput(id));
       const sharedCount = agree.reduce((n, g) => n + g.shared, 0);
