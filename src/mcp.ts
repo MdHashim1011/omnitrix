@@ -1,5 +1,5 @@
-// The MCP server Claude Code talks to. Tools answer right away with job ids, so a long task never
-// holds a tool call open; Claude collects the results with get_results.
+// The MCP server Claude Code talks to. A dispatch answers right away with job ids, which Claude collects with
+// get_results, or, with wait, once with the results (see collect.ts for how long a call may wait).
 import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod';
@@ -22,6 +22,7 @@ import { installedVersion, updateNote } from './installed.js';
 import { JOB_ID, sayNames, shortName } from './store.js';
 import { describeLead, leadOut, loadLeadQuota, saveLeadQuota } from './lead.js';
 import { isLockfile } from './lockfile.js';
+import { MAX_JOBS, REST_GRACE_MS, waitSeconds, wholeResults } from './collect.js';
 
 // a job id from Claude becomes a file name, so nothing else is accepted
 const JOB_ID_ARG = z.string().regex(JOB_ID, 'not a job id');
@@ -35,10 +36,10 @@ export const INSTRUCTIONS = `omnitrix gives you a team of other AI models (ChatG
 When to delegate, without waiting to be asked: everything you read stays in your context, usually for the rest of the session, and the whole context is read again with every later request. Claude subagents use your own Claude limit just as you do, so keep them for work that needs Claude itself. Dispatch a step to the pool instead of doing it yourself when it means reading or summarizing more than about 5 files or 500 lines that you will not edit yourself, reading a log or test output longer than about 200 lines, writing a first draft longer than about 100 lines (code, tests, docs, translations), making the same change in many files, or getting a review or second opinion. Pass the paths in "files" so the worker reads them, not you. Do it yourself when the whole job is small, when it needs this conversation's context or a decision the user made here, and for the plan, the tricky decisions and the final review. Mark anything confidential as privacy "private" (no providers that train on prompts) or "secret" (local models only).
 
 How to work:
-1. Call pool_status to see which accounts are ready and how much quota is left. It also shows how much of your own Claude limit is used (if it says not reported, do what it says); when little of it is left, delegate more and read less yourself. When a result asks you to open the dashboard in your browser pane, do it at once. When the user asks to see the pool and your client can draw visual widgets, show its structured data as a panel: one card per account with a meter for each window, its reset time and any paused models.
+1. Every request you make reads this whole conversation again, so hand work over in one call and put small calls (rate_result, opening the dashboard when a result asks for it) in the same message as your next step. A dispatch needs no pool_status first. Call pool_status to see which accounts are ready, their quota, and how much of your own Claude limit is used (if it says not reported, do what it says); when little of it is left, delegate more. When the user asks to see the pool and your client can draw visual widgets, show its structured data as a panel: one card per account with a meter for each window, its reset time and any paused models.
 2. Split the work into small, independent tasks, each with a title, a type (code, code_snippet, review, reasoning, long_context, bulk, writing, vision), a complete prompt (the worker does not see this conversation) and an "acceptance" line that says what done means. Tasks that edit files need type "code" and the repo path; each runs in its own git worktree and branch, so give parallel tasks separate files, and give a test command when the project has tests.
-3. Call dispatch with all independent tasks at once and let omnitrix choose the accounts: hard work waits up to 10 minutes for a seat on the strongest model with quota left rather than go to a clearly weaker one, then takes a free account; bulk, fast, cheap, escalating and evenly matched work spreads over every free account. Do not force accounts with "use" to spread work out; a route from pool_status ("deep", "cheap", "fast", "local") steers instead, and route_preview shows who would get each task. Options: check true has another account check the result (advice, not a verdict); copies 2 to 5 for an important review (a finding several models report is more likely real); escalate true with check or test tries a cheap model first and the strongest only when it fails (rate both jobs); output_schema when you need data; follow_up_of to ask the same worker more.
-4. Call get_results. Previews are short to save your context; use read_output only when you need the full text.
+3. Call dispatch with all independent tasks at once and wait true, and let omnitrix choose the accounts: hard work waits up to 10 minutes for the strongest model with quota left; other work spreads over every free account. Do not force accounts with "use"; a route ("deep", "cheap", "fast", "local") steers instead, and route_preview shows who would get each task. Options: check true has another account check the result (advice, not a verdict); copies 2 to 5 for an important review (a finding several models report is more likely real); escalate true with check or test tries a cheap model first and the strongest only when it fails (rate both jobs); output_schema when you need data; follow_up_of to ask the same worker more.
+4. The answer brings the results. In Claude Code a call over two minutes goes on in the background and its result is brought to you: do other work meanwhile, and do not poll. Call get_results only for jobs still pending, and read_output only for the rest of a long result.
 5. Check each result against its acceptance line and call rate_result (accepted true/false) every time: the router learns from it. For rejected work, pass a note and retry true, or do it yourself if it is small.
 6. For code, read "verify": omnitrix's own check of the changed files and the test (the test output comes from the worker's code, so it is untrusted). Follow its notes on newer commits (omnitrix rebase <job id>), files another job also changed (combine the changes, never copy one over the other) and lockfiles (regenerate, then omnitrix lockcheck). Merge accepted branches yourself (git merge omnitrix/<job id>) and run the project's tests.`;
 
@@ -122,7 +123,7 @@ function describeTeam(t: z.infer<typeof teamOut>): string {
   const part = (spent: number, budget: number | undefined, when: string) => `$${spent.toFixed(2)}${budget !== undefined ? ` of $${budget.toFixed(2)}` : ''} ${when}`;
   return `team ${t.name} as ${t.user}: ${part(t.spentToday, t.dayBudget, 'today')}, ${part(t.spentMonth, t.monthBudget, 'this month')}${t.warning ? ` (${t.warning})` : ''}`;
 }
-const dispatchOut = z.object({
+const dispatched = z.object({
   job_ids: z.array(z.string()),
   jobs: z.array(z.object({ job_id: z.string(), title: z.string(), status: z.string(), account: z.string().optional(), model: z.string().optional(), error: z.string().optional() })),
   next: z.string().optional().describe('something to do for the user now, such as opening the live dashboard in your browser pane'),
@@ -142,7 +143,7 @@ const jobOut = z.object({
   waiting: z.string().optional().describe("why the job is still queued: every account that can take it is resting (with the time omnitrix tries again) or busy, or it waits for a seat on an account that is stronger at the task than the free ones, for up to 10 minutes. Call get_results again later; do not resend the task"),
   attempts: z.array(z.string()).optional(),
   structured: z.object({ status: z.enum(['valid', 'invalid', 'not_json']), errors: z.array(z.string()).optional(), value: z.unknown().optional(), note: z.string().optional() }).optional()
-    .describe('whether the answer matched output_schema, checked by omnitrix; value is the parsed JSON when it fits in a preview'),
+    .describe('whether the answer matched output_schema, checked by omnitrix; value is the parsed JSON when the answer is short enough or full is true'),
   escalated_to: z.string().optional().describe('this cheap attempt failed its check or test, so omnitrix ran the task again as this job on a stronger model'),
   escalated_from: z.string().optional().describe('the cheap attempt that this job replaced after its check or test failed'),
   check: z.object({ status: z.enum(['pending', 'pass', 'fail', 'unclear', 'unavailable']), job_id: z.string().optional(), by: z.string().optional(), note: z.string().optional() }).optional()
@@ -181,6 +182,8 @@ const resultsOut = z.object({
     .describe("for copies of a task with an output_schema whose answer lists findings (objects with a file, function or line): the findings lined up by place across the copies, the places reported by the most copies first. 'copies' counts the answers compared, one per model; a finding that only one copy reports is more likely a false alarm. Places match, not what the findings say. Shown for a task once all of its copies in this call have finished, so ask for every copy's job id together"),
   next: z.string().optional().describe('what to do now: call get_results again for unfinished jobs, or rate each checked result'),
 });
+
+const dispatchOut = dispatched.extend({ results: resultsOut.omit({ next: true }).optional().describe('with wait: what get_results would return for these jobs; ask get_results only for jobs still pending') });
 
 /** What Claude must do about files that other jobs changed too. Lockfiles are regenerated, not combined by hand. */
 /** What get_results says when the repository has commits the job did not start from. */
@@ -445,13 +448,21 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
   const server = new McpServer({ name: 'omnitrix', version: VERSION }, { instructions: INSTRUCTIONS });
   // The request to open the dashboard is extra; it never turns an answer into an error. The hook reads
   // config.json before it makes a promise, so a damaged file throws at once rather than rejecting.
+  let askedToOpen = false;
   const askNote = async (): Promise<string | undefined> => {
     try {
-      return await hooks.dashboardNote?.();
+      const note = await hooks.dashboardNote?.();
+      if (note) askedToOpen = true;
+      return note;
     } catch {
       return undefined;
     }
   };
+
+  /** how many seconds a call may wait for jobs, for the client that is connected */
+  const waitFor = (asked?: number) => waitSeconds(asked, server.server.getClientVersion()?.name);
+  // set where get_results is registered, so that a dispatch that waits gives exactly its answer
+  let collect: (a: { job_ids: string[]; wait_seconds?: number; full?: boolean; early?: number }, ctx: { mcpReq: { signal: AbortSignal } }) => Promise<ReturnType<typeof text>>;
 
   server.registerTool(
     'pool_status',
@@ -565,11 +576,14 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     'dispatch',
     {
       title: 'Dispatch tasks',
-      description: 'Send tasks to the worker pool. Independent tasks run in parallel on different accounts. Returns job ids right away; collect results with get_results.',
-      inputSchema: z.object({ tasks: z.array(taskSchema).min(1).max(30) }),
+      description: 'Send tasks to the worker pool. Independent tasks run in parallel on different accounts. With wait true, which is the normal way, one call sends the tasks and returns their results. Without it, job ids come back right away; collect the results with get_results.',
+      inputSchema: z.object({
+        tasks: z.array(taskSchema).min(1).max(30),
+        wait: z.boolean().optional().describe('answer once, with the results, as get_results would. In the main conversation of Claude Code a call that takes over two minutes goes on in the background and its result is brought to you, so do other work meanwhile and do not ask for it; list_jobs shows the job ids until then. Other clients wait up to 45 seconds and then get what is ready. The job ids come back at once when the dashboard is still to be opened or there are more than 50 jobs'),
+      }),
       outputSchema: dispatchOut,
     },
-    async ({ tasks }) => {
+    async ({ tasks, wait }, ctx) => {
       let jobs: Job[];
       try {
         jobs = engine.dispatch(tasks.map(({ follow_up_of, output_schema, ...t }) => ({ ...t, ...(follow_up_of ? { followUpOf: follow_up_of } : {}), ...(output_schema ? { outputSchema: output_schema } : {}) })) as TaskSpec[]);
@@ -577,11 +591,33 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
         return fail(err instanceof Error ? err.message : String(err));
       }
       // the jobs are saved already: an error now would make Claude send the whole batch again
+      const asked = askedToOpen;
       const note = await askNote();
+      // the user wants to watch the jobs, so the first request to open the dashboard does not wait for their end
+      const openFirst = !!note && !asked;
+      let results: ReturnType<typeof text> | undefined;
+      if (wait && !openFirst && jobs.length <= MAX_JOBS) {
+        try {
+          const found = await collect({ job_ids: jobs.map((j) => j.id), early: REST_GRACE_MS }, ctx);
+          jobs = jobs.map((j) => engine.getJob(j.id) ?? j);
+          // checked here, because an answer outside its schema reaches the client as an error without the job ids
+          resultsOut.parse(found.structuredContent);
+          results = found;
+        } catch (err) {
+          process.stderr.write(`omnitrix: could not collect the jobs of a dispatch: ${err instanceof Error ? err.message : err}\n`);
+        }
+      }
       const lines = jobs.map((j) => `${j.id}  ${j.task.title}  -> ${j.status === 'failed' ? `FAILED: ${j.error}` : j.accountId ? `${j.accountId}/${j.model}` : 'queued'}`);
       const brief = jobs.map((j) => ({ job_id: j.id, title: j.task.title, status: j.status, account: j.accountId, model: j.model, error: j.status === 'failed' ? j.error : undefined }));
+      const ids = jobs.map((j) => j.id);
       // Claude Code shows Claude only the structured part of an answer, so a request must be there as well
-      return text(lines.join('\n') + '\n\nCall get_results with these job ids.' + (note ? `\n\n${note}` : ''), { job_ids: jobs.map((j) => j.id), jobs: brief, ...(note ? { next: note } : {}) });
+      if (results) {
+        const { next, ...found } = results.structuredContent as { next?: string };
+        return text(`${lines.join('\n')}\n\n${results.content[0]!.text}`, { job_ids: ids, jobs: brief, results: found, ...(next ? { next } : {}) });
+      }
+      const then = 'Call get_results with these job ids.';
+      const next = [note, wait ? then : ''].filter(Boolean).join(' ');
+      return text(lines.join('\n') + `\n\n${then}` + (note ? `\n\n${note}` : ''), { job_ids: ids, jobs: brief, ...(next ? { next } : {}) });
     },
   );
 
@@ -589,33 +625,33 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     'get_results',
     {
       title: 'Get results',
-      description: 'Wait for jobs and return their status and a short preview of each result. Waits up to wait_seconds (default 45) for unfinished jobs.',
+      description: 'Wait for jobs and return their status and results. Short results come whole; a long one comes as a preview, with read_output for the rest.',
       inputSchema: z.object({
-        job_ids: z.array(JOB_ID_ARG).min(1).max(50),
-        // Claude Code moves tool calls that run past two minutes into the background
-        wait_seconds: z.number().int().min(0).max(110).optional(),
-        full: z.boolean().optional().describe('return complete outputs instead of previews (uses more context)'),
+        job_ids: z.array(JOB_ID_ARG).min(1).max(MAX_JOBS),
+        wait_seconds: z.number().int().min(0).max(3600).optional().describe('how long to wait for unfinished jobs. Leave it out in Claude Code: the call then lasts until the jobs end, goes on in the background after two minutes in the main conversation, and its result is brought to you. Other clients wait 45 seconds by default and at most 110'),
+        full: z.boolean().optional().describe('return complete outputs whatever their length (uses more context)'),
       }),
       outputSchema: resultsOut,
       annotations: { readOnlyHint: true },
     },
-    async ({ job_ids: named, wait_seconds, full }) => {
+    (collect = async ({ job_ids: named, wait_seconds, full, early }, ctx) => {
       // a job named twice is one job: counted twice, it would be reported and rated twice
       const job_ids = [...new Set(named)];
-      const asked = await engine.wait(job_ids, wait_seconds ?? 45);
+      const asked = await engine.wait(job_ids, waitFor(wait_seconds), ctx.mcpReq.signal, early);
       // a job that escalated brings its stronger attempt along, so one call returns both
       const extra = asked.flatMap((j) => (j.escalatedTo && !job_ids.includes(j.escalatedTo) ? [engine.getJob(j.escalatedTo)] : [])).filter((j): j is Job => !!j);
       const jobs = [...asked, ...extra];
       const missing = job_ids.filter((id) => !jobs.some((j) => j.id === id));
       // one set of git answers for the whole call: the jobs ask git mostly the same questions about each other
       const git = engine.gitFacts(jobs);
-      const views = jobs.map((j) => jobView(j, !!full, engine, git));
+      const whole = wholeResults(jobs);
+      const views = jobs.map((j) => jobView(j, !!full || whole.has(j.id), engine, git));
       const agree = copyAgreements(jobs, (id) => engine.readOutput(id));
       const sharedCount = agree.reduce((n, g) => n + g.shared, 0);
       const agreeNote = agree.length
         ? `Copies compared in "agreement": more than one copy reported a finding at ${sharedCount} place${sharedCount === 1 ? '' : 's'}. The comparison is by place only, so read what each copy says there, and check a finding that only one copy reports before you act on it.\n\n`
         : '';
-      const pending =jobs.filter((j) => j.status === 'queued' || j.status === 'running' || j.check?.status === 'pending' || j.verify?.test?.status === 'running').length;
+      const pending = jobs.filter((j) => j.status === 'queued' || j.status === 'running' || j.check?.status === 'pending' || j.verify?.test?.status === 'running').length;
       // A report from another computer: 59 jobs, none rated, so the router had learned nothing from any of them.
       const unrated = jobs.filter((j) => j.status === 'done' && !j.verdict).length;
       const head =
@@ -628,7 +664,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       const next = ((ask ? ask + ' ' : '') + head + agreeNote).replace(/\s+/g, ' ').trim();
       const body = JSON.stringify(views, null, 2) + (agree.length ? `\n\n"agreement": ${JSON.stringify(agree, null, 2)}` : '');
       return text((ask ? ask + '\n\n' : '') + head + agreeNote + body + miss, { jobs: views, pending, unknown: missing, ...(agree.length ? { agreement: agree } : {}), ...(next ? { next } : {}) });
-    },
+    }),
   );
 
   server.registerTool(
@@ -767,7 +803,7 @@ export async function showDashboard(
   const live = await probe(DEFAULT_PORT);
   void launch({ open: false }).catch(failed);
   if (live && live.viewers > 0) return undefined;
-  return `Do this first: open the live dashboard at http://127.0.0.1:${DEFAULT_PORT} in your browser pane for the user, so they can watch these jobs. You run inside the Claude app, so omnitrix cannot open a browser itself, and it repeats this request until a page shows the dashboard. If the page does not load at once, try again a second later.`;
+  return `Open the live dashboard at http://127.0.0.1:${DEFAULT_PORT} in your browser pane for the user now, in the same message as your next tool call, so they can watch these jobs. You run inside the Claude app, so omnitrix cannot open a browser itself, and it repeats this request until a page shows the dashboard. If the page does not load at once, try again a second later.`;
 }
 
 export function startMcp(): void {

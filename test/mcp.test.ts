@@ -170,7 +170,7 @@ describe('what the MCP instructions tell Claude', () => {
   });
 
   it('keep the workflow steps after the rule', () => {
-    for (const step of ['1. Call pool_status', '3. Call dispatch', '5. Check each result', '6. For code, read "verify"', 'route_preview', 'omnitrix lockcheck', 'git merge omnitrix/<job id>']) {
+    for (const step of ['1. Every request you make reads this whole conversation again', 'A dispatch needs no pool_status first', '3. Call dispatch with all independent tasks at once and wait true', 'do not poll', '5. Check each result', '6. For code, read "verify"', 'route_preview', 'omnitrix lockcheck', 'git merge omnitrix/<job id>']) {
       expect(INSTRUCTIONS.indexOf(step)).toBeGreaterThan(how);
     }
   });

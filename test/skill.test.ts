@@ -48,6 +48,8 @@ describe('the delegation skill as Claude Code loads it', () => {
       'public', 'private', 'secret',
       // pool_status input, rate_result and read_output arguments
       'claude_usage', 'window', 'used_percent', 'resets_at', 'accepted', 'retry', 'note', 'offset', 'length', 'full',
+      // dispatch and get_results arguments, and the results of a dispatch that waits
+      'wait', 'wait_seconds', 'results',
       // what pool_status, dispatch and get_results report
       'claude_limit', 'lead', 'stale', 'next', 'dashboard_open', 'jobs', 'job_ids', 'pending', 'unknown',
       'status', 'error', 'attempts', 'branch', 'escalated_to', 'escalated_from', 'errors', 'value',

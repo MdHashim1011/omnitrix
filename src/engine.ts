@@ -1156,8 +1156,11 @@ export class Engine {
     return !this.unsaved.size;
   }
 
-  /** Wait until all given jobs are finished or the time is up. */
-  async wait(ids: string[], waitSec: number): Promise<Job[]> {
+  /**
+   * Wait until all given jobs are finished, the time is up or the caller has gone. With `early`, also until some are
+   * finished and every other one has only waited for resting accounts for that many milliseconds.
+   */
+  async wait(ids: string[], waitSec: number, signal?: AbortSignal, early?: number): Promise<Job[]> {
     const deadline = Date.now() + Math.max(0, waitSec) * 1000;
     const settled = (id: string, follow: boolean): boolean => {
       this.endIfOrphaned(id);
@@ -1169,8 +1172,21 @@ export class Engine {
       // a job that escalated is finished only when the stronger attempt is
       return !follow || !j.escalatedTo || settled(j.escalatedTo, false);
     };
-    const done = () => ids.every((id) => settled(id, true));
-    while (!done() && Date.now() < deadline) {
+    const rests = (id: string): boolean => {
+      const j = this.getJob(id);
+      const later = j && ended(j) ? j.escalatedTo : undefined;
+      // a job that waits for a busy account can keep the time of an earlier rest
+      return later ? rests(later) : j?.status === 'queued' && j.waitingUntil !== undefined && !j.waitingFor;
+    };
+    let restingSince: number | undefined;
+    const done = () => {
+      const open = ids.filter((id) => !settled(id, true));
+      if (!open.length) return true;
+      if (early === undefined || open.length === ids.length || !open.every(rests)) restingSince = undefined;
+      else restingSince ??= Date.now();
+      return restingSince !== undefined && Date.now() - restingSince >= early!;
+    };
+    while (!done() && Date.now() < deadline && !signal?.aborted) {
       await new Promise<void>((resolve) => {
         const t = setTimeout(finish, Math.min(1000, Math.max(10, deadline - Date.now())));
         function finish() {

@@ -24,6 +24,8 @@ export interface Overhead {
   resultChars: number;
   /** requests to Claude whose reply called omnitrix */
   omnitrixRequests: number;
+  /** those of them that called nothing else, so omnitrix alone caused them, and the conversation they read */
+  omnitrixOnly?: { requests: number; inputTokens: number };
   /** all of Claude's work in the period, with or without omnitrix, to set the figures above against */
   all: ClaudeTotals;
   /** reminders to delegate that the hook gave Claude in the period, when the caller counted them */
@@ -138,6 +140,8 @@ export async function measureOverhead(dir: string, since: number): Promise<Overh
   const isReading = await readingRule();
   const read = new Set<string>();
   const other = new Set<string>();
+  // replies that used a tool of anyone else
+  const elsewhere = new Set<string>();
   // reminders by the id of their line, which a forked session copies unchanged, so each is counted once
   const reminders = new Map<string, ReminderKind>();
   const followed = new Set<string>();
@@ -187,6 +191,7 @@ export async function measureOverhead(dir: string, since: number): Promise<Overh
             if (c?.type === 'tool_use' && typeof j.message.id === 'string') (isReading(c.name, c.input) ? read : other).add(j.message.id);
             if (c?.type === 'tool_use' && EDITING.has(c.name)) edits = true;
             const m = c?.type === 'tool_use' && typeof c.name === 'string' && typeof c.id === 'string' ? TOOL.exec(c.name) : null;
+            if (c?.type === 'tool_use' && !m && typeof j.message.id === 'string') elsewhere.add(j.message.id);
             if (!m) continue;
             ours = true;
             if (calls.has(c.id)) continue;
@@ -226,6 +231,8 @@ export async function measureOverhead(dir: string, since: number): Promise<Overh
   out.sessions = sessions.size;
   for (const n of replies.values()) out.outputTokens += n;
   out.omnitrixRequests = replies.size;
+  const only = [...replies.keys()].filter((id) => !elsewhere.has(id)).map((id) => requests.get(id));
+  out.omnitrixOnly = { requests: only.length, inputTokens: only.reduce((n, r) => n + (r ? r.input + r.cacheWrite + r.cacheRead : 0), 0) };
   all.requests = requests.size;
   all.sessions = allSessions.size;
   for (const [id, r] of requests) {
@@ -286,6 +293,11 @@ export function formatOverhead(o: Overhead, workers: { tokens: number; acceptedT
     `Last ${days} days, in ${plural(o.sessions, 'Claude Code session')}: Claude made ${plural(o.calls, 'omnitrix tool call')} (${tools}).`,
     `Claude wrote ${formatTokens(o.outputTokens)} output tokens in those replies, thinking included, and read about ${formatTokens(resultTokens(o))} tokens of omnitrix results.`,
   ];
+  const sent = o.byTool.dispatch ?? 0;
+  if (sent && o.omnitrixOnly) {
+    const each = (n: number) => String(Math.round((10 * n) / sent) / 10);
+    lines.push(`Each dispatch took ${each(o.omnitrixRequests)} requests to Claude, ${each(o.omnitrixOnly.requests)} of them for omnitrix alone; those read ${formatTokens(Math.round(o.omnitrixOnly.inputTokens / sent))} tokens of conversation per dispatch.`);
+  }
   if (workers) lines.push(`In the same period the workers used ${formatTokens(workers.acceptedTokens)} tokens on work Claude accepted, ${formatTokens(workers.tokens)} in all.`);
   lines.push(
     '',
