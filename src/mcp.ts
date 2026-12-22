@@ -13,7 +13,7 @@ import { extractJson } from './schema.js';
 import { copyAgreements } from './agreement.js';
 import { upgradeCodexModels } from './drivers/index.js';
 import { EFFORTS, TASK_TYPES, type Job, type TaskSpec } from './types.js';
-import { formatTokens, roughSpan, type WindowUse } from './usage.js';
+import { amount, formatTokens, roughSpan, type WindowUse } from './usage.js';
 import { testSeconds, verifySummary } from './verify.js';
 import { describeDelegated } from './value.js';
 import { VERSION } from './version.js';
@@ -114,6 +114,7 @@ const poolOut = z.object({
     stale: z.boolean(),
     source: z.enum(['statusline', 'app']).describe('statusline: the Claude Code status line in the terminal; app: figures Claude passed on from the Claude app'),
   }).nullable().optional().describe("Claude's own plan usage as the Claude Code status line last saw it; null when it has not reported any"),
+  lead_unsaved: z.boolean().optional().describe('true when the claude_usage figures of this call could not be saved, so "lead" may hold older ones'),
 });
 
 
@@ -372,7 +373,8 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache) {
       out.truncated = full ? `${j.outputChars} chars in total, but the full output is no longer saved; this is the preview` : `${j.outputChars} chars in total; call read_output for the rest`;
     }
     if (j.worktree) out.branch = j.worktree.branch;
-    if (j.usage) out.tokens = j.usage.inputTokens + j.usage.outputTokens;
+    // a job file can be edited by hand, and a missing count must not fail the whole reply
+    if (j.usage) out.tokens = amount(j.usage.inputTokens) + amount(j.usage.outputTokens);
   }
   if (j.error && j.status !== 'done') out.error = j.error;
   if (j.movedFrom) out.moved = movedLine(j);
@@ -463,7 +465,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
           window: z.enum(['5 hours', '7 days']).describe('"5 hours" for the 5-hour limit, "7 days" for the weekly limit of all models'),
           used_percent: z.number().min(0).max(100),
           resets_at: z.string().max(40).optional().describe('when the window resets, as an ISO date and time'),
-        })).min(1).max(2).optional()
+        })).min(1).max(2).refine((ws) => new Set(ws.map((w) => w.window)).size === ws.length, 'give each window at most once').optional()
           .describe("your own Claude plan usage, copied from a tool of the Claude app that reads it (such as get_usage), where the status line does not run. omnitrix saves it so that you, the user and the dashboard see it. Only pass figures that tool just gave you"),
       }),
       outputSchema: poolOut,
@@ -471,12 +473,15 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
     async ({ claude_usage }) => {
+      let unsaved = false;
       if (claude_usage) {
         const now = Date.now();
         // a window whose reset time has passed was read before it reset, so its figure no longer holds
         const current = claude_usage.filter((w) => !(w.resets_at && Date.parse(w.resets_at) <= now));
-        saveLeadQuota(current.map((w) => ({ name: w.window, usedPercent: w.used_percent, resetsAt: appTime(w.resets_at, now) })), now, 'app');
+        // the figures are extra: a home folder that cannot be written must not cost Claude the pool
+        unsaved = !saveLeadQuota(current.map((w) => ({ name: w.window, usedPercent: w.used_percent, resetsAt: appTime(w.resets_at, now) })), now, 'app');
       }
+      const unsavedLine = unsaved ? 'The Claude usage you passed in claude_usage could not be saved, so the line above does not show it.' : '';
       // Wait briefly for fresh quota; a slow Codex keeps reading in the background and the saved numbers are used meanwhile.
       await Promise.all([refreshQuotas(engine.config().accounts, 60_000, 5_000), engine.checkLocal()]);
       const pool = engine.pool();
@@ -484,9 +489,9 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       const dashboard = await runningDashboard();
       const leadQuota = loadLeadQuota();
       const lead = leadOut(leadQuota);
-      if (!pool.length) return text(`No accounts yet. The user can add some with: omnitrix init --apply, or omnitrix add <provider> (run "omnitrix providers" for the list).\n${describeLead(leadQuota)}`, { ready: 0, total: 0, accounts: [], dashboard, lead });
+      if (!pool.length) return text(`No accounts yet. The user can add some with: omnitrix init --apply, or omnitrix add <provider> (run "omnitrix providers" for the list).\n${describeLead(leadQuota)}${unsavedLine ? `\n${unsavedLine}` : ''}`, { ready: 0, total: 0, accounts: [], dashboard, lead, ...(unsaved ? { lead_unsaved: true } : {}) });
       const ready = pool.filter((a) => a.state === 'ready' || a.state === 'busy').length;
-      const lines = [`${ready}/${pool.length} accounts available`, describeLead(leadQuota), ...(team ? [describeTeam(team)] : []), ...pool.map(describeAccount)];
+      const lines = [`${ready}/${pool.length} accounts available`, describeLead(leadQuota), ...(unsavedLine ? [unsavedLine] : []), ...(team ? [describeTeam(team)] : []), ...pool.map(describeAccount)];
       const accounts = pool.map((a) => ({
         id: a.id,
         label: a.label,
@@ -528,7 +533,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       // Elsewhere the dashboard still opens at the first dispatch, as before.
       const next = process.env.CLAUDE_CODE_ENTRYPOINT === 'claude-desktop' ? await askNote() : undefined;
       if (next) lines.unshift(next);
-      return text(lines.join('\n'), { ready, total: pool.length, accounts, ...(team ? { team } : {}), dashboard, ...(dashboard ? { dashboard_open: pages > 0 } : {}), ...(update ? { update } : {}), delegated, lead, routes, ...(next ? { next } : {}) });
+      return text(lines.join('\n'), { ready, total: pool.length, accounts, ...(team ? { team } : {}), dashboard, ...(dashboard ? { dashboard_open: pages > 0 } : {}), ...(update ? { update } : {}), delegated, lead, ...(unsaved ? { lead_unsaved: true } : {}), routes, ...(next ? { next } : {}) });
     },
   );
 
