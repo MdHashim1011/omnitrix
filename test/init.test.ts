@@ -92,6 +92,23 @@ describe('omnitrix init command', () => {
     expect(r.stdout + r.stderr).not.toContain('initsecret');
     expect(fs.existsSync(path.join(home, 'config.json'))).toBe(false);
   }, 30_000);
+
+  it('does not say that everything is connected when it left something out', async () => {
+    const { spawnSync } = await import('node:child_process');
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { tempHome } = await import('./helpers.js');
+    const home = tempHome();
+    const cli = path.resolve(__dirname, '..', 'dist', 'cli.js');
+    // the local model servers this computer may run are connected already, so only the skipped token is new
+    const local = PROVIDERS.filter((p) => p.local).map((p) => ({ id: p.id, provider: p.id, label: p.id, owner: 'me', driver: p.driver, baseUrl: p.baseUrl, models: [], local: true, concurrency: 1, priority: 0, enabled: true, createdAt: 1 }));
+    fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ version: 1, accounts: local, settings: {} }));
+    const r = spawnSync(process.execPath, [cli, 'init'], { env: { SystemRoot: process.env.SystemRoot, PATH: '', OMNITRIX_HOME: home, GITHUB_TOKEN: 'ghp_not_a_real_token' }, encoding: 'utf8', timeout: 20_000 });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toMatch(/- GitHub Models .*not added: GITHUB_TOKEN/);
+    expect(r.stdout).not.toContain('Everything found is already connected');
+    expect(r.stdout).toContain('Nothing was changed. The lines marked with -');
+  }, 30_000);
 });
 
 describe('omnitrix init: CLIs that need a key or a login', () => {

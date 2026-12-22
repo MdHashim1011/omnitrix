@@ -4,10 +4,10 @@
 import type { UsageRecord } from './types.js';
 import { amount, formatTokens } from './usage.js';
 
-/** One line on the work other accounts did instead of Claude, such as "last 7 days: other accounts answered 29 jobs ...". */
+/** One line on the work other accounts did instead of Claude, such as "last 7 days: the connected accounts answered 29 jobs ...". */
 export function describeDelegated(d: { days: number; jobs: number; accepted: number; rejected: number; tokens: number }): string {
   const rated = d.accepted || d.rejected ? ` (${d.accepted} accepted, ${d.rejected} rejected by Claude)` : '';
-  return `last ${d.days} days: other accounts answered ${d.jobs} job${d.jobs === 1 ? '' : 's'}${rated} and processed ${formatTokens(d.tokens)} tokens that Claude did not have to`;
+  return `last ${d.days} days: the connected accounts answered ${d.jobs} job${d.jobs === 1 ? '' : 's'}${rated} and processed ${formatTokens(d.tokens)} tokens; each check by a second model counts as a job`;
 }
 
 export interface Delegated {

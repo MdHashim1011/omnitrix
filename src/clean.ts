@@ -7,7 +7,8 @@ import { files, homeDir, inside, JOB_ID, networkPath, readJson, withLock } from 
 import type { Job } from './types.js';
 import { branchExists, branchMerged, deleteBranch, pruneWorktree } from './worktree.js';
 
-export type CleanResult = { jobs: number; trees: number; branches: number; kept: string[]; stuck: number; temps: number };
+export type Branch = { repo: string; name: string };
+export type CleanResult = { jobs: number; trees: number; deleted: Branch[]; kept: Branch[]; stuck: number; temps: number };
 
 /** Whether a finished job is old enough and no longer in use, so that clean may remove it. */
 function removable(job: Job, cutoff: number): boolean {
@@ -32,7 +33,7 @@ function changedAt(file: string): number {
 
 export function cleanOld(o: { days: number; branches?: boolean; dryRun?: boolean }): CleanResult {
   const cutoff = Date.now() - o.days * 24 * 3600_000;
-  const out: CleanResult = { jobs: 0, trees: 0, branches: 0, kept: [], stuck: 0, temps: 0 };
+  const out: CleanResult = { jobs: 0, trees: 0, deleted: [], kept: [], stuck: 0, temps: 0 };
   for (const name of fs.existsSync(files.jobs()) ? fs.readdirSync(files.jobs()) : []) {
     const file = path.join(files.jobs(), name);
     // cancel notes are empty files; one left from a cancel that raced a finishing job is just litter
@@ -106,10 +107,10 @@ function removeJob(job: Job, file: string, o: { branches?: boolean; dryRun?: boo
     // rejected or broken work is not wanted; anything else goes only once it is in the repo's history
     const unwanted = job.verdict === 'rejected' || job.status === 'failed' || job.status === 'cancelled';
     if (!unwanted && !branchMerged(repo, branch)) {
-      out.kept.push(branch);
+      out.kept.push({ repo, name: branch });
       keepRecord = true;
     } else if (o.dryRun || deleteBranch(repo, branch)) {
-      out.branches++;
+      out.deleted.push({ repo, name: branch });
     } else {
       // for example, the branch is checked out somewhere
       out.stuck++;

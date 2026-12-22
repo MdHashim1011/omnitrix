@@ -69,17 +69,17 @@ Prompt templates for common jobs are in [templates.md](templates.md). Read only 
 |---|---|
 | Independent tasks | up to 30 tasks in one `dispatch` call; they run in parallel as seats free up. Dispatch a task that needs another task's result only after that result exists |
 | Changing files | `type` "code" and the absolute `repo` path; name in the prompt the files it may change, and list reference files in `files`. Give parallel code tasks separate files to change. Add `test` only for a repository whose tests the user would run, because omnitrix runs it on this computer without a sandbox |
-| An important review or a risky decision (not code) | `copies` 2 to 5: different models answer independently, each on its own quota; fewer copies come back when fewer models qualify |
+| An important review or a risky decision (not code) | `copies` 2 to 5: different combinations of account and model answer independently, each on the quota of its account; fewer copies come back when fewer models qualify |
 | A result that must meet its acceptance line | `check` true with `acceptance`: another account checks it, on its quota. For code it reads the worker's report, not the diff |
-| Cheap first, strong only if needed | `escalate` true with `check`, or with `test` for code. It makes one stronger attempt when the check or test fails. Not with `route`, `use`, `copies` or `follow_up_of` |
+| Cheap first, strong only if needed | `escalate` true with `check`, with `output_schema`, or with `test` for code. It makes one stronger attempt when the check or test fails or the answer does not match the schema. Not with `route`, `use`, `copies` or `follow_up_of` |
 | Data you will process (not code) | `output_schema` with a small JSON Schema, local `$ref` only |
-| A question about a finished worker answer (not code) | `follow_up_of` with that job id and only the new question; the same model gets its earlier task and answer, and privacy stays at least as strict |
+| A question about a finished worker answer (not code) | `follow_up_of` with that job id and only the new question; the same model gets its earlier task and answer (when it cannot serve, the job moves once to another model, unless `strict` is true), and privacy stays at least as strict |
 | Quick lookup where speed matters | `route` "fast" |
 | The strongest eligible models | `route` "deep" |
-| A preference for models on this computer | `route` "local" (use `privacy` "secret" when it is a requirement) |
+| Only models on this computer | `route` "local", or `privacy` "secret" for confidential work, which also holds for follow-ups |
 | The user requires one exact account or model | `use`, with `strict` true when no other account may take it |
 
-Otherwise let omnitrix choose the accounts. Do not force accounts with `use` to spread work: the router already spreads evenly matched work and keeps hard work for the strongest model with quota left. `route_preview` shows the current top candidates and, when none qualifies, why each account was rejected; it reserves nothing.
+Otherwise let omnitrix choose the accounts. Do not force accounts with `use` to spread work: the router already spreads evenly matched work and keeps hard work for the strongest model with quota left. `route_preview` shows the current top candidates and, when none qualifies, up to six reasons why accounts were rejected; it reserves nothing.
 
 ## Collect, check and rate
 

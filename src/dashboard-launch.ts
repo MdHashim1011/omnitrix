@@ -2,7 +2,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { dashboardFile } from './dashboard.js';
-import { homeDir, processAlive } from './store.js';
+import { homeDir, processAlive, writeJson } from './store.js';
 import { cmdProgram, pathMatches } from './programs.js';
 import { VERSION } from './version.js';
 
@@ -68,6 +68,19 @@ function recorded(port: number): { pid?: number; port?: number; background?: boo
     return rec && typeof rec === 'object' ? rec : {};
   } catch {
     return {};
+  }
+}
+
+/** Whether a dashboard on this port could write its record; what the record says stays as it is. */
+function canRecord(port: number): boolean {
+  const file = dashboardFile(port);
+  const before = recorded(port);
+  try {
+    writeJson(file, before);
+    if (before.pid === undefined) fs.rmSync(file, { force: true });
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -202,7 +215,7 @@ export async function ensureDashboard(opts: EnsureOptions = {}): Promise<{ url: 
   // omnitrix home; a newer one is a dashboard of another omnitrix home
   if (running && !(await ours(port))) {
     if (running.version !== VERSION) throw new Error(`port ${port} is used by an omnitrix dashboard (${running.version}) of another omnitrix data folder; stop it from there, or choose another port with --port`);
-    throw new Error(`port ${port} is used by another program; choose another with --port`);
+    throw new Error(`port ${port} is used by an omnitrix dashboard (process ${running.pid}) that has no record in this data folder: it belongs to another data folder or another program, or its record could not be written. Stop it where it was started, or choose another port with --port`);
   }
   let started = false;
   if (!running) {
@@ -217,6 +230,7 @@ export async function ensureDashboard(opts: EnsureOptions = {}): Promise<{ url: 
       await new Promise((r) => setTimeout(r, 100));
       running = await ours(port);
     }
+    if (!running && !canRecord(port)) throw new Error(`the dashboard stopped, because it could not write its record, dashboard-${port}.json, in the data folder ${homeDir()}; check that the folder can be written and that its disk is not full, then try again`);
     if (!running) throw new Error(`the dashboard did not start; port ${port} may be used by another program, such as an older dashboard still running in a terminal (choose another with --port)`);
     started = true;
     // Pages that were open before a restart come back on their own within about two seconds; give them

@@ -86,7 +86,7 @@ describe('work done by other accounts, day by day', () => {
 describe('the line Claude reads in pool_status', () => {
   it('says how much work other accounts did, in plain words', async () => {
     const { describeDelegated } = await import('../src/value.js');
-    expect(describeDelegated({ days: 7, jobs: 29, accepted: 13, rejected: 9, tokens: 1_543_008 })).toBe('last 7 days: other accounts answered 29 jobs (13 accepted, 9 rejected by Claude) and processed 1.5M tokens that Claude did not have to');
-    expect(describeDelegated({ days: 7, jobs: 1, accepted: 0, rejected: 0, tokens: 900 })).toBe('last 7 days: other accounts answered 1 job and processed 900 tokens that Claude did not have to');
+    expect(describeDelegated({ days: 7, jobs: 29, accepted: 13, rejected: 9, tokens: 1_543_008 })).toBe('last 7 days: the connected accounts answered 29 jobs (13 accepted, 9 rejected by Claude) and processed 1.5M tokens; each check by a second model counts as a job');
+    expect(describeDelegated({ days: 7, jobs: 1, accepted: 0, rejected: 0, tokens: 900 })).toBe('last 7 days: the connected accounts answered 1 job and processed 900 tokens; each check by a second model counts as a job');
   });
 });

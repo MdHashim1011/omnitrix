@@ -88,7 +88,7 @@ const provider = { name: '5 hours', unit: 'percent', used: 40, limit: 100, remai
 
 describe('the figures on an account card', () => {
   it('names one source under the bars when they share it', () => {
-    expect(card({ windows: [counted] })).toContain('<span class="prov">Counted by omnitrix on this PC against the limits you set</span>');
+    expect(card({ windows: [counted] })).toContain('<span class="prov">Counted by omnitrix on this PC against the limits set in omnitrix</span>');
     expect(card({ windows: [provider] })).toContain('<span class="prov">Read from the provider, 2 min ago</span>');
     // an old reading leaves out the age here; the warning below the bars gives its time
     expect(card({ windows: [provider], stale: true, updatedAt: Date.now() - 3600_000 })).toContain('<span class="prov">Read from the provider</span>');
@@ -125,8 +125,8 @@ describe('the figures on an account card', () => {
 
   it('does not say a plan publishes no limits when its last reading has only passed its reset', () => {
     const html = card({ updatedAt: Date.now() - 3600_000 }, { driver: 'cli' });
-    expect(html).toContain('has passed its reset time. omnitrix reads them again when the account is next used.');
-    expect(html).not.toContain('does not publish its limits');
-    expect(card({}, { driver: 'cli' })).toContain('does not publish its limits');
+    expect(html).toContain('has passed its reset time. omnitrix keeps trying to read them while this page is open.');
+    expect(html).not.toContain('has no reading of the limits of this plan');
+    expect(card({}, { driver: 'cli' })).toContain('has no reading of the limits of this plan');
   });
 });

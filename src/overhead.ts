@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import { dayCount } from './report.js';
 import { formatTokens } from './usage.js';
 
 export interface Overhead {
@@ -280,13 +281,13 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /** The measurement as text, next to the workers' tokens when the job records give them. */
 export function formatOverhead(o: Overhead, workers: { tokens: number; acceptedTokens: number } | undefined, days: number): string {
   if (!o.found) return 'No Claude Code session files found on this computer.';
-  if (!o.calls) return [`Claude made no omnitrix tool calls in the last ${days} days (${plural(o.files, 'session file')} read).`, ...allWork(o, days)].join('\n');
+  if (!o.calls) return [`Claude made no omnitrix tool calls in the last ${dayCount(days)} (${plural(o.files, 'session file')} read).`, ...allWork(o, days)].join('\n');
   const tools = Object.entries(o.byTool).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, n]) => `${n} ${k}`).join(', ');
   const lines = [
-    `Last ${days} days, in ${plural(o.sessions, 'Claude Code session')}: Claude made ${plural(o.calls, 'omnitrix tool call')} (${tools}).`,
+    `Last ${dayCount(days)}, in ${plural(o.sessions, 'Claude Code session')}: Claude made ${plural(o.calls, 'omnitrix tool call')} (${tools}).`,
     `Claude wrote ${formatTokens(o.outputTokens)} output tokens in those replies, thinking included, and read about ${formatTokens(resultTokens(o))} tokens of omnitrix results.`,
   ];
-  if (workers) lines.push(`In the same period the workers used ${formatTokens(workers.acceptedTokens)} tokens on work Claude accepted, ${formatTokens(workers.tokens)} in all.`);
+  if (workers) lines.push(`In the same period the workers used ${formatTokens(workers.acceptedTokens)} tokens on work Claude accepted, ${formatTokens(workers.tokens)} in all answers.`);
   lines.push(
     '',
     "Claude's tokens come out of your Claude limit and the workers' out of your other accounts, and the two are not the same cost, so they are shown side by side, not converted.",
@@ -307,13 +308,13 @@ function allWork(o: Overhead, days: number): string[] {
   if (!a.requests) return [];
   const share = percent(o.omnitrixRequests, a.requests);
   return [
-    `All of Claude's work in the last ${days} days: Claude Code sent Claude ${a.requests.toLocaleString('en-US')} request${a.requests === 1 ? '' : 's'} in ${plural(a.sessions, 'session')}, and ${plural(o.omnitrixRequests, 'reply', 'replies')} of them (${share}) called omnitrix.`,
+    `All of Claude's work in the last ${dayCount(days)}: Claude Code sent Claude ${a.requests.toLocaleString('en-US')} request${a.requests === 1 ? '' : 's'} in ${plural(a.sessions, 'session')}, and ${plural(o.omnitrixRequests, 'reply', 'replies')} of them (${share}) called omnitrix.`,
     `Claude wrote ${formatTokens(a.outputTokens)} output tokens and read ${formatTokens(a.inputTokens)} tokens of conversation, ${formatTokens(a.cacheReadTokens)} of them again from the cache.`,
     `Each request read about ${formatTokens(Math.round(a.inputTokens / a.requests))} tokens on average: every step of a session reads the whole conversation again, so a long session costs more with each step.`,
     `${a.readingRequests.toLocaleString('en-US')} request${a.readingRequests === 1 ? '' : 's'} (${percent(a.readingRequests, a.requests)}) only read files or searched the project, and they read ${formatTokens(a.readingInputTokens)} tokens of conversation (${percent(a.readingInputTokens, a.inputTokens)} of all). A run of such steps is the kind of work omnitrix can take in one dispatch.`,
     ...(o.nudges ? [`The omnitrix hook reminded Claude ${plural(o.nudges, 'time')} to hand such reading over.`] : []),
     ...(o.reminders
-      ? [`Claude called omnitrix within ${FOLLOW_STEPS} steps after ${o.reminders.followed} of the ${plural(o.reminders.seen, 'reminder')} found in the session files (${percent(o.reminders.followed, o.reminders.seen)}), and edited a file within ${FOLLOW_STEPS} steps after ${o.reminders.edited} of them (${percent(o.reminders.edited, o.reminders.seen)}).`]
+      ? [`Claude called omnitrix within ${FOLLOW_STEPS} steps after ${o.reminders.followed} of the ${plural(o.reminders.seen, 'reminder')} found in the session files (${percent(o.reminders.followed, o.reminders.seen)}), and edited a file within ${FOLLOW_STEPS} steps, before any omnitrix call, after ${o.reminders.edited} of them (${percent(o.reminders.edited, o.reminders.seen)}).`]
       : []),
     ...(o.reminders && Object.keys(o.reminders.kinds).length
       ? [

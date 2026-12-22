@@ -122,7 +122,7 @@ describe('omnitrix clean --branches', () => {
     const dry = spawnSync(process.execPath, [cli, 'clean', '--branches', '--dry-run'], { env: { ...process.env, OMNITRIX_HOME: home }, encoding: 'utf8' });
     expect(dry.stdout).toMatch(/would delete 3 branches/);
     // a dry run changes nothing, so it says what it would keep, and names the branches
-    expect(dry.stdout).toMatch(/would keep 2 that are not merged: omnitrix\/junmerged, omnitrix\/junrated/);
+    expect(dry.stdout).toMatch(/would keep 2 that are not merged\n.*\n.*\n {4}would keep omnitrix\/junmerged, omnitrix\/junrated/);
     expect(git(repo, 'branch', '--list', 'omnitrix/*').stdout.match(/omnitrix\//g)).toHaveLength(5);
 
     const r = spawnSync(process.execPath, [cli, 'clean', '--branches'], { env: { ...process.env, OMNITRIX_HOME: home }, encoding: 'utf8' });
@@ -133,7 +133,7 @@ describe('omnitrix clean --branches', () => {
     expect(left).not.toContain('omnitrix/jrejected');
     expect(left).not.toContain('omnitrix/jfailed');
     expect(left).not.toContain('omnitrix/jmerged');
-    expect(r.stdout).toMatch(/deleted 3 branches, kept 2 that are not merged: omnitrix\/junmerged, omnitrix\/junrated/);
+    expect(r.stdout).toMatch(/deleted 3 branches, kept 2 that are not merged\n.*\n.*\n {4}kept omnitrix\/junmerged, omnitrix\/junrated/);
     expect(r.stdout).toMatch(/git branch -D/);
     expect(fs.existsSync(path.join(files.jobs(), 'junmerged.json'))).toBe(true);
   }, 60_000);
@@ -390,7 +390,7 @@ describe('omnitrix doctor (field report)', () => {
     writeJson(files.health(), { nv: { state: 'auth_error', reason: 'HTTP 404: Function not found for account', at: Date.now() } });
     const out = spawnSync(process.execPath, [cli, 'doctor'], { env: { ...process.env }, encoding: 'utf8' }).stdout;
     expect(out).toMatch(/FAIL\s+nv: last request failed: HTTP 404: Function not found for account/);
-    expect(out).toMatch(/fresh: no request has been sent yet; "omnitrix test fresh" sends one/);
+    expect(out).toMatch(/fresh: no answered request is recorded in the last 32 days; "omnitrix test fresh" sends one/);
   }, 30_000);
 });
 

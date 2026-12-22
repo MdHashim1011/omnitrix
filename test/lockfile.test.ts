@@ -135,7 +135,7 @@ describe('comparing two versions of a lockfile', () => {
   });
 
   it('describes the change in one line', () => {
-    expect(describeLock(diffLock('package-lock.json', npm3({ a: '1.0.0' }), npm3({ a: '1.0.0', b: '1.0.0' })))).toBe('package-lock.json: 1 added, nothing changed or removed');
+    expect(describeLock(diffLock('package-lock.json', npm3({ a: '1.0.0' }), npm3({ a: '1.0.0', b: '1.0.0' })))).toBe('package-lock.json: 1 added (b@1.0.0), nothing changed or removed');
     expect(describeLock(diffLock('package-lock.json', npm3({ a: '1.0.0', c: '1.0.0' }), npm3({ a: '2.0.0' })))).toBe('package-lock.json: 0 added, 1 changed (a 1.0.0 -> 2.0.0), 1 removed (c@1.0.0)');
     expect(describeLock(diffLock('package-lock.json', npm3({ a: '1.0.0' }), npm3({ a: '1.0.0' })))).toBe('package-lock.json: no package changes');
   });
@@ -281,7 +281,7 @@ describe('the lockcheck command', () => {
     const dir = repo();
     fs.writeFileSync(path.join(dir, 'package-lock.json'), npm3({ a: '1.0.0', b: '1.0.0' }));
     const r = await run(['--repo', dir]);
-    expect(r).toEqual({ code: 0, out: 'package-lock.json: 1 added, nothing changed or removed\n' });
+    expect(r).toEqual({ code: 0, out: 'package-lock.json: 1 added (b@1.0.0), nothing changed or removed\n' });
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
