@@ -71,7 +71,7 @@ Prompt templates for common jobs are in [templates.md](templates.md). Read only 
 | Changing files | `type` "code" and the absolute `repo` path; name in the prompt the files it may change, and list reference files in `files`. Give parallel code tasks separate files to change. Add `test` only for a repository whose tests the user would run, because omnitrix runs it on this computer without a sandbox |
 | An important review or a risky decision (not code) | `copies` 2 to 5: different models answer independently, each on its own quota; fewer copies come back when fewer models qualify |
 | A result that must meet its acceptance line | `check` true with `acceptance`: another account checks it, on its quota. For code it reads the worker's report, not the diff |
-| Cheap first, strong only if needed | `escalate` true with `check`, or with `test` for code. It makes one stronger attempt when the check or test fails. Not with `route`, `use`, `copies` or `follow_up_of` |
+| Cheap first, strong only if needed | `escalate` true with `check`, with `output_schema`, or with `test` for code. It makes one stronger attempt when the check fails, the answer does not match the schema, or the test fails. Not with `route`, `use`, `copies` or `follow_up_of` |
 | Data you will process (not code) | `output_schema` with a small JSON Schema, local `$ref` only |
 | A question about a finished worker answer (not code) | `follow_up_of` with that job id and only the new question; the same model gets its earlier task and answer, and privacy stays at least as strict |
 | Quick lookup where speed matters | `route` "fast" |
