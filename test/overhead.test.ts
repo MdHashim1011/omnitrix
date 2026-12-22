@@ -134,12 +134,12 @@ describe("Claude's own work on omnitrix", () => {
     );
     expect(text).toContain('Last 30 days, in 2 Claude Code sessions: Claude made 12 omnitrix tool calls (6 get_results, 4 dispatch, 2 rate_result).');
     expect(text).toContain('Claude wrote 45.0k output tokens in those replies, thinking included, and read about 120.0k tokens of omnitrix results.');
-    expect(text).toContain('In the same period the workers used 2.7M tokens on work Claude accepted, 3.0M in all.');
+    expect(text).toContain('In the same period the workers used 2.7M tokens on work Claude accepted, 3.0M in all answers.');
     expect(text).toMatch(/not converted/);
     expect(text).toMatch(/1 session file could not be read/);
     expect(text).toContain('1,000 requests (25%) only read files or searched the project, and they read 300.0M tokens of conversation (24% of all).');
     expect(text).toContain('The omnitrix hook reminded Claude 3 times to hand such reading over.');
-    expect(text).toContain('Claude called omnitrix within 5 steps after 1 of the 4 reminders found in the session files (25%), and edited a file within 5 steps after 2 of them (50%).');
+    expect(text).toContain('Claude called omnitrix within 5 steps after 1 of the 4 reminders found in the session files (25%), and edited a file within 5 steps, before any omnitrix call, after 2 of them (50%).');
     expect(text).toContain('By kind of reminder: a run of reading steps, omnitrix after 0 of 2 and an edit after 2; a long file, omnitrix after 1 of 2 and an edit after 0.');
     // the omnitrix part set against all of Claude's work, which is what the plan limit counts
     expect(text).toContain("All of Claude's work in the last 30 days: Claude Code sent Claude 4,000 requests in 9 sessions, and 10 replies of them (under 1%) called omnitrix.");
@@ -232,7 +232,7 @@ describe("Claude's own work on omnitrix", () => {
     const env = { ...process.env, CLAUDE_CONFIG_DIR: claude };
     const r = spawnSync(process.execPath, [cli, 'overhead'], { env, encoding: 'utf8' });
     expect(r.stdout).toContain('Claude made 1 omnitrix tool call (1 dispatch)');
-    expect(r.stdout).toContain('the workers used 10.0k tokens on work Claude accepted, 15.0k in all');
+    expect(r.stdout).toContain('the workers used 10.0k tokens on work Claude accepted, 15.0k in all answers');
     expect(r.stdout).toContain('Claude Code sent Claude 1 request in 1 session, and 1 reply of them (100%) called omnitrix.');
     const j = JSON.parse(spawnSync(process.execPath, [cli, 'overhead', '--json'], { env, encoding: 'utf8' }).stdout);
     expect(j).toMatchObject({ days: 30, claude: { calls: 1, outputTokens: 300, resultTokens: 1000, all: { requests: 1, outputTokens: 300 } }, workers: { acceptedTokens: 10000, tokens: 15000 } });

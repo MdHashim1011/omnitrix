@@ -16,7 +16,7 @@ describe('omnitrix dashboard --port', () => {
     }
     // the highest port is one; nothing runs there, so there is nothing to stop
     const r = run('--port', '65535', '--stop');
-    expect(r.stdout).toMatch(/no dashboard was running/);
+    expect(r.stdout).toMatch(/no dashboard of this data folder was stopped/);
     expect(r.status).toBe(0);
   });
 });

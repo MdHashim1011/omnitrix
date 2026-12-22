@@ -209,7 +209,7 @@ program
         console.log(`  ${p.id.padEnd(17)} ${p.name}${p.tested ? ` (tested with a real account, ${p.tested})` : ''}${p.signup ? `${pad}${p.signup}` : ''}${p.note ? `${pad}${p.note}` : ''}`);
       }
     }
-    console.log('\nOnly the providers marked as tested were run with a real account; the others are covered by the automated tests.');
+    console.log('\nOnly the providers marked as tested were run with a real account; the automated tests cover the drivers that the others share.');
     console.log('Add one with: omnitrix add <provider> --key-env NAME   (or --key, --base-url, --model)');
   });
 
@@ -219,10 +219,10 @@ limitOptions(
     .description('connect an account (API key, subscription CLI or local model)')
     .option('--label <text>', 'display name, e.g. "Hashim ChatGPT Plus"')
     .option('--owner <name>', 'who owns this account', 'me')
-    .option('--id <id>', 'account id (default: made from the label)')
+    .option('--id <id>', 'account id (default: made from the label, or from the provider id)')
     .option('--key <value>', 'API key, saved in the omnitrix secrets file')
     .option('--key-env <NAME>', 'read the API key from this environment variable instead of saving it')
-    .option('--base-url <url>', 'API base URL (needed for custom providers); https, or http on this computer or the local network', baseUrl)
+    .option('--base-url <url>', 'API base URL (needed for custom providers and Cloudflare); https, or http on this computer or the local network', baseUrl)
     .option('--anthropic', 'use the provider\'s Anthropic-compatible endpoint')
     .option('--model <ids>', 'comma separated model ids (skips auto-discovery)')
     .option('--concurrency <n>', 'jobs at the same time on this account', int)
@@ -542,7 +542,7 @@ program
 
 program
   .command('model <id> <model>')
-  .description('set skill scores (0-10) or prices for one model, or add/remove it')
+  .description('set skill scores (whole numbers from 0 to 10) or prices for one model, or add/remove it')
   .option('--coding <n>', '', int)
   .option('--reasoning <n>', '', int)
   .option('--writing <n>', '', int)
@@ -675,13 +675,13 @@ program
   .description('send one task through the router and print the answer')
   .addOption(new Option('--type <type>', 'task type').choices([...TASK_TYPES]).default('writing'))
   .addOption(new Option('--privacy <level>').choices(['public', 'private', 'secret']))
-  .option('--use <account[/model]>', 'force an account or model; when it cannot serve, the task goes to another one and says so')
+  .option('--use <account[/model]>', 'force an account or model; when it cannot serve, the task moves once to another one and says so')
   .option('--strict', 'with --use: run only on that account or model, never on another')
   .addOption(new Option('--effort <level>', 'how hard a reasoning model should think').choices([...EFFORTS]))
   .option('--repo <path>', 'git repo for code tasks')
   .option('--fast', 'prefer models that answered quickly before')
   .option('--route <name>', 'use a named route (see omnitrix routes)')
-  .option('--quiet', 'print only the answer, without the account and token lines on stderr')
+  .option('--quiet', 'leave out the account and token lines on stderr; a task that moved still says so')
   .action(async (words: string[], o) => {
     const engine = new Engine();
     const prompt = words.join(' ');
@@ -769,18 +769,18 @@ program
 program
   .command('settings')
   .description('show or change global settings')
-  .addOption(new Option('--mode <mode>', 'balanced, quality (best model) or saver (cheapest)').choices(['balanced', 'quality', 'saver']))
+  .addOption(new Option('--mode <mode>', 'balanced, quality (ranks by strength, whatever the price) or saver (prefers free and cheap models)').choices(['balanced', 'quality', 'saver']))
   .addOption(new Option('--protect-private <on|off>', 'keep private tasks away from providers that train on data').choices(['on', 'off']))
-  .option('--ban <provider>', 'never use this provider')
+  .option('--ban <provider>', 'never send tasks to this provider')
   .option('--unban <provider>')
-  .option('--pin <type=account[/model],...>', 'always try these first for a task type, e.g. code=codex-main')
+  .option('--pin <type=account[/model],...>', 'try these first for a task type whenever they can take it, e.g. code=codex-main')
   .option('--unpin <type>')
-  .option('--timeout <seconds>', 'job timeout', int)
-  .option('--preview-chars <n>', 'how much of each result Claude sees', int)
-  .addOption(new Option('--api-code-agent <opencode|off>', 'let API accounts do code tasks through OpenCode when it is installed, or not').choices(['opencode', 'off']))
+  .option('--timeout <seconds>', 'time limit for each attempt of a job, 900 unless changed; API requests have shorter limits by task size', int)
+  .option('--preview-chars <n>', 'how many characters of each result the preview shows, at least 100', int)
+  .addOption(new Option('--api-code-agent <opencode|off>', 'let accounts with an OpenAI-compatible API do code tasks through OpenCode when it is installed, or not').choices(['opencode', 'off']))
   .addOption(new Option('--open-dashboard <on|off|browser>', 'show the dashboard at the first task of each Claude session, unless a page already shows it: in the browser pane of the Claude app when Claude runs there, else in your browser; "browser" always uses your browser').choices(['on', 'off', 'browser']))
   .addOption(new Option('--auto-effort <on|off>', 'let omnitrix pick the reasoning effort of Codex tasks from their kind when neither Claude nor the account sets one; off leaves it to Codex').choices(['on', 'off']))
-  .addOption(new Option('--codex-tools <lean|all>', 'leave out the Codex tools a worker never needs, such as browser and computer use, which saves about 11,000 input tokens per request; all keeps them').choices(['lean', 'all']))
+  .addOption(new Option('--codex-tools <lean|all>', 'leave out the Codex tools a worker never needs, such as browser and computer use, which saved about 11,000 input tokens on a one-word request when it was measured; all keeps them').choices(['lean', 'all']))
   .action((o) => {
     const s = updateConfig((cfg) => {
       const s = cfg.settings;
@@ -902,7 +902,7 @@ program
   .option('--stop', 'stop the background dashboard')
   .option('--serve', 'run the dashboard in this terminal until Ctrl+C')
   .action(async (o) => {
-    if (o.stop) return console.log((await stopDashboard(o.port)) ? 'dashboard stopped' : 'no dashboard was running');
+    if (o.stop) return console.log((await stopDashboard(o.port)) ? 'dashboard stopped' : 'no dashboard of this data folder was stopped');
     if (o.serve) return serveDashboard(o.port);
     await showDashboard(o.port, o.open);
   });
@@ -912,7 +912,7 @@ async function showDashboard(port: number, open: boolean, onlyToLook = false): P
   const how = dashboardOpening(open, onlyToLook);
   if (!how.start) return console.log('See everything live with "omnitrix dashboard".');
   const d = await ensureDashboard({ port, open: how.browser ? undefined : false });
-  console.log(`dashboard: ${d.url}${d.started ? ' (started in the background; stop it with "omnitrix dashboard --stop")' : ''}${how.browser && !d.opened ? ' (already open in a browser tab)' : ''}`);
+  console.log(`dashboard: ${d.url}${d.started ? ' (started in the background; stop it with "omnitrix dashboard --stop")' : ''}${how.browser && !d.opened ? ' (no new browser tab was opened)' : ''}`);
   if (how.paneHint) console.log(paneHint(d.url));
 }
 
@@ -927,7 +927,7 @@ program
 program
   .command('init')
   .description('find AI tools, API keys and local models on this computer and connect them')
-  .option('--apply', 'connect what was found; without it, nothing is changed')
+  .option('--apply', 'connect what was found, except tools listed with a reason; without it, nothing is changed')
   .option('--no-open', 'do not open the dashboard afterwards')
   .action(async (o) => {
     const startedAt = Date.now();
@@ -953,7 +953,7 @@ program
     }
     const todo = found.filter((f) => f.action === 'add');
     if (!o.apply) {
-      console.log(todo.length ? `\nNothing was changed. Run "omnitrix init --apply" to connect the ${todo.length} marked with +.` : '\nEverything found is already connected.');
+      console.log(todo.length ? `\nNothing was changed. Run "omnitrix init --apply" to connect the ${todo.length} marked with +.` : found.every((f) => f.action === 'connected') ? '\nEverything found is already connected.' : '\nNothing was changed. The lines marked with - say why init leaves those out.');
     } else {
       for (const f of todo) {
         console.log(`\n${f.name}:`);
@@ -986,7 +986,7 @@ const team = program.command('team').description('share company API accounts, pr
 team
   .command('join <file>')
   .description('review a team file, then join it with --yes')
-  .option('--as <name>', 'who you are in the team (default: your git email)')
+  .option('--as <name>', 'who you are in the team (default: your global git email, or else your login name)')
   .option('--yes <code>', 'join, giving the review code shown when you reviewed the file')
   .action((file: string, o) => {
     const full = path.resolve(file);
@@ -1020,14 +1020,14 @@ team
       const where = official === undefined ? `${host} (a custom address)` : host === official ? host : `${host} (not the provider's own address, ${official})`;
       const set = process.env[spec.keyEnv] ? 'set' : 'not set on this computer';
       const limit = [spec.usdPerDay !== undefined ? `${money(spec.usdPerDay)} a day` : '', spec.usdPerMonth !== undefined ? `${money(spec.usdPerMonth)} a month` : ''].filter(Boolean).join(', ');
-      console.log(`  ${a.id.padEnd(18)} ${a.provider.padEnd(14)} ${where.padEnd(30)} key from ${spec.keyEnv} (${set})${limit ? `; team limit ${limit}` : ''}${a.trainsOnData ? '; may train on prompts, so public tasks only' : ''}`);
+      console.log(`  ${a.id.padEnd(18)} ${a.provider.padEnd(14)} ${where.padEnd(30)} key from ${spec.keyEnv} (${set})${limit ? `; team limit ${limit}` : ''}${a.trainsOnData ? '; may train on prompts, so no private tasks while private protection is on' : ''}`);
       if (PROVIDERS.some((p) => p.keyEnv === spec.keyEnv)) warnings.push(`${spec.keyEnv} usually holds a personal key; ask the team to use a variable of its own, such as ACME_${spec.keyEnv}`);
     }
     for (const m of unpricedModels(parsed)) warnings.push(`no price for ${m}, so its requests count as costing nothing against budgets`);
     const b = budgetFor(parsed, user);
     console.log(`Your budget as ${user}: ${b.day !== undefined ? `${money(b.day)} a day` : 'no daily limit'}, ${b.month !== undefined ? `${money(b.month)} a month` : 'no monthly limit'}`);
-    if (o.as && o.as !== defaultUser()) console.log(`  (your git email is ${defaultUser()})`);
-    if (parsed.auditDir) console.log(`Your name and your requests on team accounts (account, model, tokens, cost; never prompts or results) are also copied to ${parsed.auditDir}`);
+    if (o.as && o.as !== defaultUser()) console.log(`  (your default name is ${defaultUser()})`);
+    if (parsed.auditDir) console.log(`Your name and your requests on team accounts (account, model, tokens, cost, time, job id and errors by kind; never prompts or results) are also copied to ${parsed.auditDir}`);
     for (const w of warnings) console.log(`warning: ${w}`);
     if (o.yes === undefined) {
       console.log(`\nreview code: ${code}`);
@@ -1192,7 +1192,7 @@ program
   .command('handover')
   .description("when Claude's limit is used up, carry the current Claude Code task on in Codex, Gemini or Qwen, from a brief of the session")
   .option('--print', 'print the brief and start nothing')
-  .option('--use <account>', 'the worker account to start (default: the strongest Codex, Gemini or Qwen account with quota)')
+  .option('--use <account>', 'the worker account to start (default: the installed Codex, Gemini or Qwen account that ranks first for private code work)')
   .option('--session <id>', 'a Claude Code session id or .jsonl file (default: the newest session of this folder or a folder above it)')
   .action(async (o: { print?: boolean; use?: string; session?: string }) => {
     const cwd = process.cwd();
@@ -1256,7 +1256,7 @@ program
 
 program
   .command('mcp-config')
-  .description('print the MCP server entry for other apps, such as Cursor or VS Code, with the paths on this computer')
+  .description('print the MCP server entry for other apps that run local MCP servers, with the paths on this computer')
   .action(() => {
     // the full paths of node and of this file, so the app needs neither PATH nor the npm shim
     const entry = { type: 'stdio', command: process.execPath, args: [fileURLToPath(import.meta.url), 'mcp'] };
@@ -1328,7 +1328,7 @@ program
     if (changed) {
       fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
       fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2) + '\n');
-      console.log(`   settings saved (a copy of the old ones, if any, is next to them).`);
+      console.log(`   settings saved (a copy from before the first setup, if there were any, is next to them).`);
     }
     if (o.skill) {
       let dir = '';
@@ -1344,7 +1344,7 @@ program
 
 program
   .command('lockcheck [files...]')
-  .description('after regenerating a lockfile, show which packages were added, changed or removed compared with a git revision')
+  .description('after regenerating a lockfile, show which packages were added, changed or removed compared with a git revision; formats it cannot read are flagged')
   .option('--base <rev>', 'the revision to compare with', 'HEAD')
   .option('--repo <dir>', 'the repository folder', '.')
   .option('--json', 'print the full result as JSON')
@@ -1442,7 +1442,7 @@ program
       else if (broken) ok(false, `${a.id}: last request failed: ${why}`);
       const drift = driftHint(a.id, ledger.filter((r) => r.accountId === a.id));
       if (drift) console.log(`note  ${drift}`);
-      else if (!answered.has(a.id)) console.log(`note  ${a.id}: no request has been sent yet; "omnitrix test ${a.id}" sends one`);
+      else if (!answered.has(a.id)) console.log(`note  ${a.id}: no answered request is recorded in the last 32 days; "omnitrix test ${a.id}" sends one`);
     }
     const setup = describeSetup(readSetup());
     if (setup) console.log(`note  ${setup}`);

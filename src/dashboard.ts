@@ -655,11 +655,11 @@ footer{font-size:12.5px;letter-spacing:.005em;color:var(--ink-3);margin-top:28px
   <div class="sr" id="announce" role="status"></div>
 </header>
 <main>
-  <section class="kpis" id="kpis" aria-label="Summary for the last 24 hours"></section>
+  <section class="kpis" id="kpis" aria-label="Summary"></section>
   <section aria-labelledby="acc-h"><h2 id="acc-h">Accounts <small id="acc-sub"></small></h2><p id="order-msg" class="note warn"></p><div class="grid" id="accounts"></div></section>
   <section aria-labelledby="job-h"><div class="jobs-h"><h2 id="job-h" tabindex="-1">Recent jobs <small>newest first</small></h2><button type="button" class="hide" id="clear-failed" hidden>Remove failed jobs</button></div><p id="hide-msg" class="note" role="status"></p><div id="jobs"></div></section>
 </main>
-<footer>This page shows status and keeps the order you give the accounts; that order does not change which account omnitrix picks. Change accounts and settings with the omnitrix command.</footer>
+<footer>On this page you can order and rename the accounts and remove jobs from the list. The order does not change which account omnitrix picks. Change accounts and settings with the omnitrix command.</footer>
 </div>
 <script>
 var esc=function(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
@@ -690,7 +690,7 @@ function icon(name){
   return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+p+'</svg>';
 }
 var STATES={ready:['Ready','s-ok'],busy:['Working','s-busy'],cooling:['Resting','s-warn'],exhausted:['Out of quota','s-bad'],offline:['Offline','s-warn'],auth_error:['Needs sign-in','s-bad'],disabled:['Turned off','s-idle']};
-var SOURCES={provider:'Read from the provider',counted:'Counted by omnitrix on this PC against the limits you set'};
+var SOURCES={provider:'Read from the provider',counted:'Counted by omnitrix on this PC against the limits set in omnitrix'};
 function sourceOf(w,stale){return w.source==='provider'?SOURCES.provider+(w.readAt&&!stale?', '+ago(w.readAt):''):SOURCES.counted}
 function leftOf(w){return w.unit==='percent'?Math.max(0,Math.min(100,w.remaining)):(w.limit>0?Math.max(0,Math.min(100,w.remaining/w.limit*100)):0)}
 // held: an empty window of the same account, or the provider's own limit, that stops this one being used.
@@ -720,7 +720,7 @@ function cardHtml(a,open,movable){
   var u=a.usage, st=STATES[a.state]||['Unknown','s-idle'];
   if(a.state==='auth_error'&&a.keyed)st=['Access refused','s-bad'];
   var ico=a.local?'chip':a.driver==='cli'?'terminal':'cloud';
-  var facts=[a.owner?'<span class="who">Owned by '+esc(a.owner)+'</span>':'','<code>'+esc(a.id)+'</code>',u.plan?esc(u.plan)+' plan':'',a.local?'Runs on this PC':'',a.trainsOnData?'Public tasks only':'',a.claudeLimit?'Uses your Claude limit, so last in line':'',a.advisor?'Advisor '+esc(a.advisor):'',a.running?a.running+' job'+(a.running>1?'s':'')+' running':''];
+  var facts=[a.owner?'<span class="who">Owned by '+esc(a.owner)+'</span>':'','<code>'+esc(a.id)+'</code>',u.plan?esc(u.plan)+' plan':'',a.local?'Runs on this PC':'',a.trainsOnData?'May train on prompts':'',a.claudeLimit?'Uses your Claude limit, so last in line':'',a.advisor?'Advisor '+esc(a.advisor):'',a.running?a.running+' job'+(a.running>1?'s':'')+' running':''];
   var sub=facts.filter(Boolean).join(' · ');
   var notes='';
   if(a.state!=='ready'&&a.state!=='busy'){
@@ -736,7 +736,7 @@ function cardHtml(a,open,movable){
     // bars counted by omnitrix can show room while the provider refuses with a limit of its own; when one of
     // them is empty, that limit of omnitrix's own is the reason, and the provider has not said anything
     if((a.state==='exhausted'||a.state==='cooling')&&u.source==='estimated'&&u.windows.length&&u.windows.every(function(w){return w.remaining>0}))
-      notes+='<div class="note">The bars count only the limits set in omnitrix. The provider stopped this account with a limit of its own, given above.</div>';
+      notes+='<div class="note">The bars count only the limits set in omnitrix. They do not show why this account is resting; the reason is given above.</div>';
   }
   var paused=a.pausedModels||[];
   if(paused.length)notes+='<div class="note warn">Resting after errors: '+esc(paused.join(', '))+'.'+(paused.length<(a.models||[]).length?' omnitrix uses the other models meanwhile.':'')+'</div>';
@@ -752,8 +752,8 @@ function cardHtml(a,open,movable){
     :a.local?'<div class="note">No usage limit. It runs on this PC.</div>'
     :a.state==='auth_error'||a.state==='disabled'?''
     // a reading drops out once its window resets; until the next one, say so rather than that there is none
-    :a.driver==='cli'&&u.updatedAt?'<div class="note">The last reading of this plan&#39;s limits, from '+esc(clock(u.updatedAt))+', has passed its reset time. omnitrix reads them again when the account is next used.</div>'
-    :a.driver==='cli'?'<div class="note">This plan does not publish its limits, so omnitrix shows what it has sent below.</div>'
+    :a.driver==='cli'&&u.updatedAt?'<div class="note">The last reading of this plan&#39;s limits, from '+esc(clock(u.updatedAt))+', has passed its reset time. omnitrix keeps trying to read them while this page is open.</div>'
+    :a.driver==='cli'?'<div class="note">omnitrix has no reading of the limits of this plan, so it shows what it has sent below.</div>'
     :said?''
     :'<div class="note">No limit is known for this account, so omnitrix cannot show what is left. To track one, run <code>omnitrix set '+esc(a.id)+' --rpd 1000</code> with your real daily limit.</div>';
   notes+=said;
@@ -769,7 +769,7 @@ function cardHtml(a,open,movable){
     +'<div class="head"><div class="title">'+grip+icon(ico)+'<div><div class="name"><h3>'+esc(a.label)+'</h3></div><div class="sub">'+sub+'</div></div></div>'
     +'<div class="side"><span class="state '+st[1]+'"><i aria-hidden="true"></i>'+st[0]+'</span><button type="button" class="more" data-menu="'+esc(a.id)+'" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for '+esc(a.label)+'" title="Actions">'+DOTS+'</button></div></div>'
     +(quota?'<div>'+quota+'</div>':'')+notes
-    +'<div class="stats"><span class="lbl" title="Every request to this account in the last 24 hours: jobs, failed attempts, second-model checks and omnitrix test, including jobs no longer in the list below">Last 24 h, all requests</span><span><b>'+u.requestsToday+'</b> answered</span>'+(u.failedToday?'<span class="warn"><b>'+u.failedToday+'</b> failed</span>':'')+tokens+cost
+    +'<div class="stats"><span class="lbl" title="Requests to this account that omnitrix recorded in the last 24 hours: jobs, failed attempts, second-model checks and answered tests, including jobs no longer in the list below">Last 24 h, all requests</span><span><b>'+u.requestsToday+'</b> answered</span>'+(u.failedToday?'<span class="warn"><b>'+u.failedToday+'</b> failed</span>':'')+tokens+cost
     +(u.windows.length&&!mixed?'<span class="prov">'+esc(sourceOf(u.windows[0],u.stale))+'</span>':'')+'</div>'
     +(u.stale&&u.updatedAt?'<div class="note warn">omnitrix could not read these numbers again. They are from '+esc(clock(u.updatedAt))+' and may be out of date.</div>':'')
     +modelHtml+'</article>';
@@ -782,7 +782,7 @@ function leadHtml(l){
   var notes=l.stale?'<div class="note warn">These figures are from '+esc(clock(l.seen_at))+'. '+(l.source==='app'?'They update when Claude checks the pool in the Claude app':'They update only while a Claude Code session is open in the terminal')+', so they may be out of date.</div>':'';
   if(high)notes+='<div class="note warn">'+(l.stale?'Claude was running low when last seen.':'Claude is running low.')+' omnitrix asks it to hand more work to the other accounts.</div>';
   return '<article class="card" aria-label="Claude, the lead">'
-    +'<div class="head"><div class="title">'+icon('lead')+'<div><h3>Claude</h3><div class="sub">The lead: plans the work and checks every result</div></div></div><span class="state s-busy"><i aria-hidden="true"></i>Lead</span></div>'
+    +'<div class="head"><div class="title">'+icon('lead')+'<div><h3>Claude</h3><div class="sub">The lead: plans the work and reviews the results</div></div></div><span class="state s-busy"><i aria-hidden="true"></i>Lead</span></div>'
     +'<div>'+wins+'</div>'+notes
     +'<div class="stats"><span class="prov">'+(l.source==='app'?'From the Claude app, passed on by Claude':'From the Claude Code status line')+(l.stale?'':', updated '+esc(ago(l.seen_at)))+'</span></div></article>';
 }
@@ -847,7 +847,7 @@ function draw(d){
   var focused=document.activeElement&&document.activeElement.closest?document.activeElement.closest('details[data-key]'):null;
   var focusKey=focused?focused.getAttribute('data-key'):null;
   var open={};document.querySelectorAll('details[data-key]').forEach(function(x){if(x.open)open[x.getAttribute('data-key')]=true});
-  document.getElementById('ver').textContent='v'+d.version+(d.installed&&d.installed!==d.version?' · '+d.installed+' is installed: run omnitrix dashboard to switch':'');
+  document.getElementById('ver').textContent='v'+d.version+(d.installed&&d.installed!==d.version?' · '+d.installed+' is installed: to switch, run omnitrix dashboard --stop and then omnitrix dashboard':'');
   var acc=d.accounts, ready=acc.filter(function(a){return a.state==='ready'||a.state==='busy'}).length;
   var sum=function(k){return acc.reduce(function(s,a){return s+(a.usage[k]||0)},0)};
   var attention=acc.filter(function(a){return a.enabled&&a.state!=='ready'&&a.state!=='busy'}).length;
@@ -855,11 +855,11 @@ function draw(d){
     +[['Requests, last 24 h',String(sum('requestsToday'))]]
     .map(function(k){return '<div class="kpi"><span>'+k[0]+'</span><b>'+esc(k[1])+'</b></div>'}).join('')
     // the work other accounts did instead of Claude, counted from the usage log
-    +(function(g,o,w){g=g||{jobs:0,tokens:0,accepted:0};return '<div class="kpi"><span>Done by other accounts, 7 days</span><b>'+g.jobs+' job'+(g.jobs===1?'':'s')+'</b><small>'+esc(fmt(g.tokens))+' tokens'+(g.accepted?', '+g.accepted+' accepted':'')+'</small>'+dayChart(w)
+    +(function(g,o,w){g=g||{jobs:0,tokens:0,accepted:0};return '<div class="kpi"><span>Done by connected accounts, 7 days</span><b>'+g.jobs+' job'+(g.jobs===1?'':'s')+'</b><small>'+esc(fmt(g.tokens))+' tokens'+(g.accepted?', '+g.accepted+' accepted':'')+'</small>'+dayChart(w)
       // Claude's own part, from Claude Code's session files (omnitrix overhead); absent until measured
       +(o&&o.calls?'<div class="kpi-sub" title="Output tokens of Claude&#39;s replies that called omnitrix, and an estimate of the omnitrix results it read, over the same 7 days. Claude&#39;s plan limit also counts all its other work, so it is much higher"><span>Claude, omnitrix calls only</span><span><b>'+esc(fmt(o.outputTokens))+'</b> written &middot; about <b>'+esc(fmt(o.resultTokens))+'</b> read</span></div>':'')
       // all of Claude's work in the same days, which is what its plan limit counts
-      +(o&&o.requests?'<div class="kpi-sub" title="Every request Claude Code sent Claude in the same 7 days, with or without omnitrix. Each step of a session reads the whole conversation again, which is most of what it reads"><span>Claude, all work</span><span><b>'+esc(fmt(o.allOutputTokens))+'</b> written &middot; <b>'+esc(fmt(o.allInputTokens))+'</b> read</span><span>'+esc(o.requests.toLocaleString('en-US'))+' requests, '+esc(o.omnitrixRequests?Math.max(1,Math.round(100*o.omnitrixRequests/o.requests))+'%':'none')+' with omnitrix</span></div>':'')
+      +(o&&o.requests?'<div class="kpi-sub" title="Every request Claude Code sent Claude in the same 7 days, with or without omnitrix. Each step of a session reads the whole conversation again"><span>Claude, all work</span><span><b>'+esc(fmt(o.allOutputTokens))+'</b> written &middot; <b>'+esc(fmt(o.allInputTokens))+'</b> read</span><span>'+esc(o.requests.toLocaleString('en-US'))+' requests, '+esc(o.omnitrixRequests?Math.max(1,Math.round(100*o.omnitrixRequests/o.requests))+'%':'none')+' with omnitrix</span></div>':'')
       +'</div>'})(d.delegated,d.overhead,d.daily)
     +'<div class="kpi"><span>Known cost, last 24 h</span><b>'+esc(about(sum('costToday'),acc.some(function(a){return a.usage.costEstimated})))+'</b></div>';
   // written only when it changed, as the cards are, so a screen reader reading it keeps its place
@@ -873,7 +873,7 @@ function draw(d){
   var activeBtn=document.activeElement&&document.activeElement.closest?document.activeElement.closest('.grip,.more'):null;
   var btnKey=activeBtn?btnKeyOf(activeBtn):null, quiet=!!activeBtn&&activeBtn.classList.contains('quiet');
   var cardsHtml=leadHtml(d.lead)+(acc.length?cards.map(function(a){return cardHtml(a,open,acc.length>1)}).join('')
-    :'<div class="empty"><h3>Connect your first account</h3>omnitrix has no accounts yet. In a terminal:<ol><li><code>omnitrix init --apply</code> connects the AI tools, API keys and local models it finds on this PC</li><li><code>omnitrix providers</code> lists what you can connect</li><li><code>omnitrix add ollama</code> adds models on this PC</li><li><code>omnitrix setup-claude</code> connects omnitrix to Claude Code</li></ol></div>');
+    :'<div class="empty"><h3>Connect your first account</h3>omnitrix has no accounts yet. In a terminal:<ol><li><code>omnitrix init --apply</code> connects most AI tools, API keys and local models it finds on this PC</li><li><code>omnitrix providers</code> lists what you can connect</li><li><code>omnitrix add ollama</code> adds models on this PC</li><li><code>omnitrix setup-claude</code> connects omnitrix to Claude Code</li></ol></div>');
   // rebuilt only when something on the cards changed, so a card the owner just moved is not redrawn mid-motion
   if(cardsHtml!==drawnCards){
     document.getElementById('accounts').innerHTML=cardsHtml;drawnCards=cardsHtml;
@@ -946,7 +946,7 @@ async function hide(body){
     if(r.status===403){msg.textContent='omnitrix restarted since this page loaded. Reload the page, then try again.';return}
     if(!r.ok)throw new Error(String(r.status));
     var n=(await r.json()).hidden;msg.textContent=n?'Removed '+n+' job'+(n===1?'':'s')+' from the list.':'Nothing to remove.';fadeLater(msg);
-  }catch(e){msg.textContent='Could not remove: omnitrix did not answer.'
+  }catch(e){msg.textContent='Could not remove: omnitrix did not answer or reported an error.'
   // an answer that removed nothing changes no job and so no list, so the Remove buttons are given back here
   }finally{drawnJobs='';document.querySelectorAll('button[data-hide]').forEach(function(x){x.disabled=false})}
 }
@@ -1003,7 +1003,7 @@ async function flush(){
     if(r.status===403){undo('omnitrix restarted since this page loaded. Reload the page, then arrange the accounts again.');return}
     if(!r.ok)throw new Error(String(r.status));
     msg.textContent='';localUntil=Date.now()+2000;
-  }catch(e){undo('Could not save the new order, because omnitrix did not answer. The accounts are back in their saved order.');return}
+  }catch(e){undo('Could not save the new order, because omnitrix did not answer or reported an error. The accounts are back in their saved order.');return}
   flush();
 }
 function undo(text){

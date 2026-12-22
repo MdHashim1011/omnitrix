@@ -287,7 +287,7 @@ export function formatOverhead(o: Overhead, workers: { tokens: number; acceptedT
     `Last ${dayCount(days)}, in ${plural(o.sessions, 'Claude Code session')}: Claude made ${plural(o.calls, 'omnitrix tool call')} (${tools}).`,
     `Claude wrote ${formatTokens(o.outputTokens)} output tokens in those replies, thinking included, and read about ${formatTokens(resultTokens(o))} tokens of omnitrix results.`,
   ];
-  if (workers) lines.push(`In the same period the workers used ${formatTokens(workers.acceptedTokens)} tokens on work Claude accepted, ${formatTokens(workers.tokens)} in all.`);
+  if (workers) lines.push(`In the same period the workers used ${formatTokens(workers.acceptedTokens)} tokens on work Claude accepted, ${formatTokens(workers.tokens)} in all answers.`);
   lines.push(
     '',
     "Claude's tokens come out of your Claude limit and the workers' out of your other accounts, and the two are not the same cost, so they are shown side by side, not converted.",
@@ -314,7 +314,7 @@ function allWork(o: Overhead, days: number): string[] {
     `${a.readingRequests.toLocaleString('en-US')} request${a.readingRequests === 1 ? '' : 's'} (${percent(a.readingRequests, a.requests)}) only read files or searched the project, and they read ${formatTokens(a.readingInputTokens)} tokens of conversation (${percent(a.readingInputTokens, a.inputTokens)} of all). A run of such steps is the kind of work omnitrix can take in one dispatch.`,
     ...(o.nudges ? [`The omnitrix hook reminded Claude ${plural(o.nudges, 'time')} to hand such reading over.`] : []),
     ...(o.reminders
-      ? [`Claude called omnitrix within ${FOLLOW_STEPS} steps after ${o.reminders.followed} of the ${plural(o.reminders.seen, 'reminder')} found in the session files (${percent(o.reminders.followed, o.reminders.seen)}), and edited a file within ${FOLLOW_STEPS} steps after ${o.reminders.edited} of them (${percent(o.reminders.edited, o.reminders.seen)}).`]
+      ? [`Claude called omnitrix within ${FOLLOW_STEPS} steps after ${o.reminders.followed} of the ${plural(o.reminders.seen, 'reminder')} found in the session files (${percent(o.reminders.followed, o.reminders.seen)}), and edited a file within ${FOLLOW_STEPS} steps, before any omnitrix call, after ${o.reminders.edited} of them (${percent(o.reminders.edited, o.reminders.seen)}).`]
       : []),
     ...(o.reminders && Object.keys(o.reminders.kinds).length
       ? [

@@ -390,7 +390,7 @@ describe('omnitrix doctor (field report)', () => {
     writeJson(files.health(), { nv: { state: 'auth_error', reason: 'HTTP 404: Function not found for account', at: Date.now() } });
     const out = spawnSync(process.execPath, [cli, 'doctor'], { env: { ...process.env }, encoding: 'utf8' }).stdout;
     expect(out).toMatch(/FAIL\s+nv: last request failed: HTTP 404: Function not found for account/);
-    expect(out).toMatch(/fresh: no request has been sent yet; "omnitrix test fresh" sends one/);
+    expect(out).toMatch(/fresh: no answered request is recorded in the last 32 days; "omnitrix test fresh" sends one/);
   }, 30_000);
 });
 
