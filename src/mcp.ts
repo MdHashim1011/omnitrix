@@ -258,6 +258,14 @@ function pageOf(out: string, offset: number, length: number): { text: string; st
   return { text: out.slice(start, end), start, end };
 }
 
+/** Why a job has no answer to rate or read, or undefined when it has finished with one. */
+function noAnswer(job: Job | undefined, id: string, what: string): string | undefined {
+  if (!job) return `no job with id ${id}`;
+  if (job.status === 'queued' || job.status === 'running') return `job ${id} has not finished yet (it is ${job.status}); call get_results to wait for it`;
+  if (job.status !== 'done') return `job ${id} ended as ${job.status}, so it has no ${what}`;
+  return undefined;
+}
+
 // the states list_jobs shows; anything else in a job file is shown as unknown
 const TEST_STATES = new Set(['running', 'passed', 'failed', 'error', 'interrupted', 'cancelled']);
 const CHECK_STATES = new Set(['pending', 'pass', 'fail', 'unclear', 'unavailable']);
@@ -589,7 +597,15 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
           lines.push(`  dispatch would refuse it: ${refused}`);
           continue;
         }
-        const { candidates, rejected } = engine.previewTask(t);
+        // one task that cannot be routed, for example because a file it reads is damaged, leaves the others' previews
+        let preview: ReturnType<Engine['previewTask']>;
+        try {
+          preview = engine.previewTask(t);
+        } catch (err) {
+          lines.push(`  could not be previewed: ${err instanceof Error ? err.message : String(err)}`);
+          continue;
+        }
+        const { candidates, rejected } = preview;
         if (!candidates.length) lines.push('  nobody can take it: ' + rejected.slice(0, 6).map((r) => `${r.accountId}: ${r.reason}`).join('; '));
         candidates.slice(0, 3).forEach((c, i) => lines.push(`  ${i + 1}. ${c.accountId}/${c.model}  score ${c.score.toFixed(2)}  (${c.why.join(', ')})`));
       }
@@ -656,7 +672,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
         : '';
       const pending =jobs.filter((j) => j.status === 'queued' || j.status === 'running' || j.check?.status === 'pending' || j.verify?.test?.status === 'running').length;
       // A report from another computer: 59 jobs, none rated, so the router had learned nothing from any of them.
-      const unrated = jobs.filter((j) => j.status === 'done' && !j.verdict).length;
+      const unrated = jobs.filter((j) => j.status === 'done' && !j.verdict && !j.checkOf).length;
       const head =
         (pending
           ? `${pending} still working; call get_results again for them${jobs.some((j) => j.task.copyGroup && j.task.outputSchema) ? ', together with the finished copies of the same task, so that their findings can be compared' : ''}.\n\n`
@@ -680,7 +696,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     },
     async ({ job_id, offset, length }) => {
       const out = engine.readOutput(job_id);
-      if (out === undefined) return fail(`no output for job ${job_id}`);
+      if (out === undefined) return fail(noAnswer(engine.getJob(job_id), job_id, 'output') ?? `the output of job ${job_id} is no longer saved; get_results shows its preview`);
       // an empty page would read as an empty answer
       if (offset && offset >= out.length) return fail(`offset ${offset} is past the end of the output of job ${job_id} (${out.length} characters)`);
       return readPage(job_id, out, offset ?? 0, length ?? 12000);
@@ -702,10 +718,14 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     async ({ job_id, accepted, note, retry }) => {
       if (retry && accepted) return fail('retry only applies to a rejected result');
       if (retry && !note?.trim()) return fail('a retry needs a note saying what was wrong, so the next worker can avoid it');
-      const job = retry ? engine.getJob(job_id) : engine.verdict(job_id, accepted, note);
-      if (!job || job.status !== 'done' || !job.model) return fail(`job ${job_id} is not a finished job`);
+      const found = engine.getJob(job_id);
+      const why = noAnswer(found, job_id, 'result to rate') ?? (found!.model ? undefined : `job ${job_id} does not say which model answered, so it cannot be rated`);
+      if (why) return fail(why);
+      // a verdict on a check would count for the checker's model, not for the work Claude meant to rate
+      if (found!.checkOf) return fail(`job ${job_id} is a check of job ${found!.checkOf}; rate job ${found!.checkOf} instead`);
+      const job = retry ? found! : engine.verdict(job_id, accepted, note);
+      if (!job) return fail(`job ${job_id} changed while it was being rated, so nothing was recorded; call get_results and try again`);
       if (!retry) return text(`recorded: ${job.model} ${accepted ? 'accepted' : 'rejected'} for ${job.task.type}`);
-      if (job.checkOf) return fail(`job ${job_id} is a check of another job; retry that job instead`);
       if (job.retriedAs) return fail(`job ${job_id} was already retried as ${job.retriedAs}; rate that job instead`);
       if (job.escalatedTo) return fail(`job ${job_id} was already sent to a stronger model as ${job.escalatedTo}; rate that job instead`);
       const again = engine.retry(job_id, note!.trim());
@@ -722,7 +742,18 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       description: 'Stop a queued or running job, or the test or check still running for a job that has finished; get_results then reports the job as finished.',
       inputSchema: z.object({ job_id: JOB_ID_ARG }),
     },
-    async ({ job_id }) => (engine.cancel(job_id) ? text(`cancelling ${job_id}`) : fail(`job ${job_id} is not running`)),
+    async ({ job_id }) => {
+      const job = engine.getJob(job_id);
+      if (!job) return fail(`no job with id ${job_id}`);
+      if (engine.cancel(job_id)) return text(`cancelling ${job_id}`);
+      // the job may have ended meanwhile, so its state is read again
+      const now = engine.getJob(job_id) ?? job;
+      const stronger = now.escalatedTo ? engine.getJob(now.escalatedTo) : undefined;
+      const going = [now, stronger].find((j) => j && (j.status === 'queued' || j.status === 'running' || j.verify?.test?.status === 'running'));
+      return fail(going
+        ? `the cancel request for job ${going.id}${going === now ? '' : `, the stronger attempt of job ${job_id},`} could not be saved, so it has not been stopped; try again`
+        : `job ${job_id} has already finished (${now.status}), and no test or check of it is running`);
+    },
   );
 
   server.registerTool(
