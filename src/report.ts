@@ -96,12 +96,15 @@ function time(s: number | null): string {
   return s < 60 ? `${Math.round(s)} s` : `${Math.round(s / 6) / 10} min`;
 }
 
+/** For a phrase such as "the last 7 days"; one day reads "the last day". */
+export const dayCount = (days: number): string => (days === 1 ? 'day' : `${days} days`);
+
 /** The report as a table for the terminal. */
 export function formatReport(r: Report, days: number): string {
   const t = r.totals;
-  if (!t.jobs) return `No finished jobs in the last ${days} days.`;
+  if (!t.jobs) return `No finished jobs in the last ${dayCount(days)}.`;
   const unrated = t.jobs - t.failed - t.accepted - t.rejected;
-  const lines = [`Last ${days} days: ${t.jobs} jobs, ${t.accepted} accepted, ${t.rejected} rejected, ${Math.max(0, unrated)} not rated, ${t.failed} failed; ${tokens(t.tokens)} tokens on the workers' accounts`];
+  const lines = [`Last ${dayCount(days)}: ${t.jobs} job${t.jobs === 1 ? '' : 's'}, ${t.accepted} accepted, ${t.rejected} rejected, ${Math.max(0, unrated)} not rated, ${t.failed} failed; ${tokens(t.tokens)} tokens on the workers' accounts`];
   // where the workers' tokens went: work Claude kept, and work it threw away or that failed
   if (t.tokens) {
     const unratedTokens = t.tokens - t.acceptedTokens - t.rejectedTokens - t.failedTokens;

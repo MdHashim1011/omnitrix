@@ -59,7 +59,7 @@ import { describeSetup, readSetup, recordSetup } from './setup-time.js';
 import { benchFile, benchSpec, benchTable, benchTasks, laneProblem, runBench } from './bench.js';
 import type { BenchTask } from './bench-tasks.js';
 import { budgetFor, estimateCost, fingerprint, loadTeam, officialHost, parseTeam, periodStart, personSpend, readShared, reviewCode, shareRecord, teamAccounts, unpricedModels, validUser, type TeamFile } from './team.js';
-import { buildReport, formatReport } from './report.js';
+import { buildReport, dayCount, formatReport } from './report.js';
 import { driftHint } from './drift.js';
 import { VERSION } from './version.js';
 
@@ -404,7 +404,7 @@ program
 limitOptions(
   program
     .command('set <id>')
-    .description('change an account: label, owner, limits, concurrency, priority')
+    .description('change an account: label, owner, limits, concurrency, priority, key, base URL, effort, advisor, free models only, and whether it trains on prompts')
     .option('--label <text>')
     .option('--owner <name>')
     .option('--concurrency <n>', 'jobs at the same time', int)
@@ -692,7 +692,7 @@ program
     while (done[0] && (done[0].status === 'queued' || done[0].status === 'running')) done = await engine.wait([job!.id], 30);
     const j = done[0]!;
     // shown even with --quiet: someone who forced an account may be testing that very account
-    if (j.movedFrom) process.stderr.write(`${j.movedFrom.use} could not take it (${j.movedFrom.reason}), so it went to another account\n`);
+    if (j.movedFrom) process.stderr.write(`${j.movedFrom.use} could not take it (${j.movedFrom.reason}), so it went to another account or model\n`);
     if (j.status !== 'done') {
       fail(j.error ?? j.status);
       return;
@@ -1122,7 +1122,7 @@ program
       groups.set(key, g);
     }
     if (!groups.size) {
-      console.log(`no requests in the last ${o.days} days`);
+      console.log(`no requests in the last ${dayCount(o.days)}`);
       return;
     }
     const rows = [...groups.entries()].sort((a, b) => (o.by === 'day' ? a[0].localeCompare(b[0]) : b[1].cost - a[1].cost || b[1].n - a[1].n));
@@ -1370,16 +1370,20 @@ program
   .option('--branches', 'also delete the branches of rejected, failed or cancelled jobs, and of other jobs once merged')
   .option('--dry-run', 'only report what would be deleted')
   .action((o) => {
-    const { jobs, trees, branches, kept, stuck, temps } = cleanOld(o);
+    const { jobs, trees, deleted, kept, stuck, temps } = cleanOld(o);
     const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
     console.log(`${o.dryRun ? 'would remove' : 'removed'} ${count(jobs, 'old job', 'old jobs')} and ${count(trees, 'worktree', 'worktrees')}${temps ? `, and ${count(temps, 'leftover temp file', 'leftover temp files')}` : ''}`);
     if (o.branches) {
-      // Work copied with "git checkout <branch> -- <file>" never counts as merged, so a kept branch is named:
-      // only the user knows whether it is still needed.
-      const names = kept.sort();
-      const shown = names.length ? `: ${names.slice(0, 10).join(', ')}${names.length > 10 ? ', ...' : ''}` : '';
-      console.log(`${o.dryRun ? 'would delete' : 'deleted'} ${count(branches, 'branch', 'branches')}, ${o.dryRun ? 'would keep' : 'kept'} ${kept.length} that are not merged${shown}${stuck ? `, could not delete ${stuck}` : ''}`);
-      if (names.length) console.log('Once a kept branch is no longer needed, delete it with "git branch -D <name>" in its repository.');
+      console.log(`${o.dryRun ? 'would delete' : 'deleted'} ${count(deleted.length, 'branch', 'branches')}, ${o.dryRun ? 'would keep' : 'kept'} ${kept.length} that are not merged${stuck ? `, could not delete ${stuck}` : ''}`);
+      // Work copied with "git checkout <branch> -- <file>" never counts as merged, so a kept branch is named, under its
+      // repository: only the user knows whether it is still needed.
+      for (const repo of [...new Set([...deleted, ...kept].map((b) => b.repo))].sort()) {
+        const names = (list: typeof kept) => list.filter((b) => b.repo === repo).map((b) => b.name).sort().join(', ');
+        console.log(`  ${repo}`);
+        if (names(deleted)) console.log(`    ${o.dryRun ? 'would delete' : 'deleted'} ${names(deleted)}`);
+        if (names(kept)) console.log(`    ${o.dryRun ? 'would keep' : 'kept'} ${names(kept)}`);
+      }
+      if (kept.length) console.log('Once a kept branch is no longer needed, delete it with "git branch -D <name>" in its repository.');
     }
   });
 

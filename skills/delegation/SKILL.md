@@ -73,7 +73,7 @@ Prompt templates for common jobs are in [templates.md](templates.md). Read only 
 | A result that must meet its acceptance line | `check` true with `acceptance`: another account checks it, on its quota. For code it reads the worker's report, not the diff |
 | Cheap first, strong only if needed | `escalate` true with `check`, or with `test` for code. It makes one stronger attempt when the check or test fails. Not with `route`, `use`, `copies` or `follow_up_of` |
 | Data you will process (not code) | `output_schema` with a small JSON Schema, local `$ref` only |
-| A question about a finished worker answer (not code) | `follow_up_of` with that job id and only the new question; the same model gets its earlier task and answer, and privacy stays at least as strict |
+| A question about a finished worker answer (not code) | `follow_up_of` with that job id and only the new question; the same model gets its earlier task and answer (when it cannot serve, the job moves once to another model, unless `strict` is true), and privacy stays at least as strict |
 | Quick lookup where speed matters | `route` "fast" |
 | The strongest eligible models | `route` "deep" |
 | A preference for models on this computer | `route` "local" (use `privacy` "secret" when it is a requirement) |

@@ -56,8 +56,8 @@ describe('omnitrix clean', () => {
     git(r, 'checkout', '-q', 'main');
     const record = path.join(files.jobs(), 'jkeep1.json');
     writeJson(record, { id: 'jkeep1', task: { title: 't', type: 'code', prompt: 'p', repo: r }, status: 'done', verdict: 'accepted', createdAt: old, updatedAt: old, attempts: [], worktree: { path: path.join(files.worktrees(), 'jkeep1'), branch: 'omnitrix/jkeep1' } });
-    expect(cleanOld({ days: 14, branches: true, dryRun: true })).toMatchObject({ jobs: 0, kept: ['omnitrix/jkeep1'] });
-    expect(cleanOld({ days: 14, branches: true })).toMatchObject({ jobs: 0, kept: ['omnitrix/jkeep1'] });
+    expect(cleanOld({ days: 14, branches: true, dryRun: true })).toMatchObject({ jobs: 0, kept: [{ name: 'omnitrix/jkeep1' }] });
+    expect(cleanOld({ days: 14, branches: true })).toMatchObject({ jobs: 0, kept: [{ name: 'omnitrix/jkeep1' }] });
     expect(fs.existsSync(record)).toBe(true);
     // without --branches the record goes, and is counted
     expect(cleanOld({ days: 14, dryRun: true }).jobs).toBe(1);

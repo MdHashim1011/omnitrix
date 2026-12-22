@@ -188,6 +188,8 @@ export interface LockDiff {
   supported: boolean;
   /** true when one of the two versions could not be read, for example because of merge conflict markers */
   unreadable?: boolean;
+  /** true when the lockfile was in the revision and is gone now */
+  deleted?: boolean;
   /** new packages, or new versions next to versions that stay, as name@version */
   added: string[];
   /** packages where a version that was there before is gone, replaced by another */
@@ -250,13 +252,15 @@ function list(items: string[], max = 3): string {
 /** One line, such as "package-lock.json: 2 added, 1 changed (a 1.0.0 -> 2.0.0), 0 removed". */
 export function describeLock(d: LockDiff): string {
   const file = sayName(d.file);
+  if (d.deleted) return `${file} was deleted${d.removed.length ? `; it listed ${d.removed.length} package${d.removed.length === 1 ? '' : 's'} (${list(d.removed.map(sayName))})` : ''}`;
   if (!d.supported) return `${file} changed; omnitrix cannot read this format, so review it by hand`;
   if (d.unreadable) return `${file} could not be read as a lockfile (it may hold merge conflict markers); review it by hand`;
   if (!d.added.length && d.additiveOnly) return `${file}: no package changes`;
-  if (d.additiveOnly) return `${file}: ${d.added.length} added, nothing changed or removed`;
+  const added = d.added.length ? ` (${list(d.added.map(sayName))})` : '';
+  if (d.additiveOnly) return `${file}: ${d.added.length} added${added}, nothing changed or removed`;
   const changed = d.changed.length ? ` (${list(d.changed.map((c) => `${sayName(c.name)} ${sayName(c.from)} -> ${sayName(c.to)}`))})` : '';
   const removed = d.removed.length ? ` (${list(d.removed.map(sayName))})` : '';
-  return `${file}: ${d.added.length} added, ${d.changed.length} changed${changed}, ${d.removed.length} removed${removed}`;
+  return `${file}: ${d.added.length} added${added}, ${d.changed.length} changed${changed}, ${d.removed.length} removed${removed}`;
 }
 
 function git(cwd: string, args: string[]): { ok: boolean; out: string } {
@@ -313,7 +317,10 @@ export function checkLockfiles(repo: string, rev = 'HEAD', named?: string[]): Lo
     }
     // a link, here or in a parent folder, can lead outside the repository, and a folder cannot be read
     if (stat && (!stat.isFile() || !inside(file, root))) return { file: f, supported: !!readerOf(f), unreadable: true, added: [], changed: [], removed: [] };
-    const after = stat ? fs.readFileSync(file, 'utf8') : undefined;
-    return diffLock(f, before.ok ? before.out : undefined, after);
+    if (!stat) {
+      if (!before.ok) throw new Error(`there is no ${f} in ${root}, on disk or in ${rev}`);
+      return { ...diffLock(f, before.out, undefined), deleted: true, additiveOnly: false };
+    }
+    return diffLock(f, before.ok ? before.out : undefined, fs.readFileSync(file, 'utf8'));
   });
 }
