@@ -131,6 +131,10 @@ describe('the figures on an account card', () => {
     expect(card({ requestsToday: 5, answeredToday: 2, failedToday: 3, untokenedToday: 2 })).toMatch(/<b>2<\/b> answered<\/span><span class="warn"><b>3<\/b> failed<\/span><span>tokens not reported/);
   });
 
+  it('adds up the same requests in the total as on the cards', () => {
+    expect(PAGE).toContain("[['Requests, last 24 h',String(sum('answeredToday')+sum('failedToday'))]]");
+  });
+
   it('marks an estimated cost as an estimate', () => {
     expect(card({ costToday: 0.25, costEstimated: true })).toContain('<span title="Estimated from the prices set in omnitrix"><b>about $0.25</b></span>');
     expect(card({ costToday: 0.25 })).toContain('<span><b>$0.25</b></span>');

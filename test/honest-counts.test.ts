@@ -180,6 +180,9 @@ describe('the command line', () => {
     fs.rmSync(files.health(), { force: true });
     const ran = await runAsync('run', 'say hello');
     expect(ran.err).toMatch(/^-> cloud\//);
+    // the stopped server was never asked: the job has one attempt, on the other account
+    const [saved] = fs.readdirSync(files.jobs()).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(fs.readFileSync(path.join(files.jobs(), f), 'utf8')));
+    expect(saved.attempts.map((a: { accountId: string }) => a.accountId)).toEqual(['cloud']);
     expect(readLedger().map((r) => r.accountId)).toEqual(['cloud']);
   });
 });
