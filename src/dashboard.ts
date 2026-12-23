@@ -707,10 +707,12 @@ function windowHtml(w,held,from){
   // providers report whole percents, so a little use shows as 100% left; say so instead of looking unused
   var amount=pct?(left>=100&&w.used===0?'under 1% used':Math.round(left)+'% left'):fmt(w.remaining)+' of '+fmt(w.limit)+' '+esc(w.unit)+' left';
   var label=esc(w.name)+(pct?'':' ('+esc(w.unit)+')');
-  var reset=w.resetsAt?'<div class="when">Resets in '+esc(span(w.resetsAt-Date.now()))+', '+esc(clock(w.resetsAt))+'</div>':'';
+  var reset=w.resetsAt?'<div class="when">Resets in '+esc(span(w.resetsAt-Date.now()))+', '+esc(clock(w.resetsAt))+'</div>'
+    // a count over a rolling window has no reset; its oldest request leaves it
+    :left<=0&&w.opensAt>Date.now()?'<div class="when">Has room again in '+esc(span(w.opensAt-Date.now()))+', '+esc(clock(w.opensAt))+'</div>':'';
   var spoken=amount;
   if(cls==='held'){
-    var until=held.name?'the '+held.name+' limit resets'+(held.resetsAt?', '+clock(held.resetsAt):''):'the provider lets this account work again';
+    var until=held.name?'the '+held.name+' limit '+(held.resetsAt?'resets, '+clock(held.resetsAt):held.opensAt?'has room again, '+clock(held.opensAt):'resets'):'the provider lets this account work again';
     spoken+=', not usable until '+until;
     reset='<div class="when">Not usable until '+esc(until)+'</div>';
   }
@@ -726,7 +728,7 @@ function cardHtml(a,open,movable){
   var u=a.usage, st=STATES[a.state]||['Unknown','s-idle'];
   if(a.state==='auth_error'&&a.keyed)st=['Access refused','s-bad'];
   var ico=a.local?'chip':a.driver==='cli'?'terminal':'cloud';
-  var facts=[a.owner?'<span class="who">Owned by '+esc(a.owner)+'</span>':'','<code>'+esc(a.id)+'</code>',u.plan?esc(u.plan)+' plan':'',a.local?'Runs on this PC':'',a.trainsOnData?'May train on prompts':'',a.claudeLimit?'Uses your Claude limit, so last in line':'',a.advisor?'Advisor '+esc(a.advisor):'',a.running?a.running+' job'+(a.running>1?'s':'')+' running':''];
+  var facts=[a.owner?'<span class="who">Owned by '+esc(a.owner)+'</span>':'','<code>'+esc(a.id)+'</code>',u.plan?esc(u.plan)+' plan':'',a.local?(a.onThisPc?'Runs on this PC':'Runs on a local server'):'',a.trainsOnData?'May train on prompts':'',a.claudeLimit?'Uses your Claude limit, so last in line':'',a.advisor?'Advisor '+esc(a.advisor):'',a.running?a.running+' job'+(a.running>1?'s':'')+' running':''];
   var sub=facts.filter(Boolean).join(' · ');
   var notes='';
   if(a.state!=='ready'&&a.state!=='busy'){
@@ -755,7 +757,7 @@ function cardHtml(a,open,movable){
   var empty=u.windows.filter(function(w){return leftOf(w)<=0});
   var mixed=u.windows.some(function(w){return w.source!==u.windows[0].source});
   var quota=u.windows.length?u.windows.map(function(w){return windowHtml(w,empty.filter(function(o){return o!==w})[0]||(a.state==='exhausted'?{}:null),mixed?sourceOf(w,u.stale):'')}).join('')
-    :a.local?'<div class="note">No usage limit. It runs on this PC.</div>'
+    :a.local?'<div class="note">No usage limit. It runs on '+(a.onThisPc?'this PC':'a local server')+'.</div>'
     :a.state==='auth_error'||a.state==='disabled'?''
     // a reading drops out once its window resets; until the next one, say so rather than that there is none
     :a.driver==='cli'&&u.updatedAt?'<div class="note">The last reading of this plan&#39;s limits, from '+esc(clock(u.updatedAt))+', has passed its reset time. omnitrix keeps trying to read them while this page is open.</div>'

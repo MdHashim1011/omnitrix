@@ -13,7 +13,7 @@ import { claimFile, releaseClaim } from './claim.js';
 import { reachable } from './init.js';
 import { budgetBlocks, budgetFor, estimateCost, loadTeam, periodStart, personSpend, readShared, shareRecord, type Reserved, type TeamSummary } from './team.js';
 import { loadQuotas, refreshQuotas } from './quota.js';
-import { route, splitUse, subscriptionClaude, routeDef, routeList, effectivePrivacy, fit, contextLimitKey, minuteLimitKey, modelHealthKey, answerRoom, answerTokens, type Candidate, type Rejected, type RouteContext } from './router.js';
+import { route, splitUse, subscriptionClaude, routeDef, routeList, effectivePrivacy, fit, contextLimitKey, minuteLimitKey, modelHealthKey, answerRoom, answerTokens, loopback, type Candidate, type Rejected, type RouteContext } from './router.js';
 import { freeSeat, seatCosts, seatsTaken, takeSeat, withTeamSeats } from './seats.js';
 import { loadStats, recordVerdict } from './stats.js';
 import { recordAccepted } from './setup-time.js';
@@ -171,6 +171,8 @@ export interface PoolAccountView {
   models: string[];
   usage: UsageSummary;
   local: boolean;
+  /** a local server at an address of this computer; another local server may run elsewhere in the network */
+  onThisPc?: boolean;
   /** models paused after a timeout or server error, until their break ends */
   pausedModels: string[];
   /** the provider may train on prompts, so only public tasks go here */
@@ -663,6 +665,7 @@ export class Engine {
         models: a.models.map((m) => m.id),
         usage: ctx.usage[a.id]!,
         local: a.local,
+        ...(a.local && loopback(a.baseUrl) ? { onThisPc: true } : {}),
         pausedModels,
         trainsOnData: a.trainsOnData,
         team: a.team || undefined,

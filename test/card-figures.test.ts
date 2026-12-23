@@ -106,6 +106,28 @@ describe('the figures on an account card', () => {
     expect(card({})).toContain('<span><b>900</b> tokens</span>');
   });
 
+  it('says that a model runs on this PC only when its server does', () => {
+    expect(card({}, { local: true, onThisPc: true })).toMatch(/Runs on this PC.*No usage limit\. It runs on this PC\./s);
+    const other = card({}, { local: true });
+    expect(other).toMatch(/Runs on a local server.*No usage limit\. It runs on a local server\./s);
+    expect(other).not.toContain('this PC');
+    writeConfig([account({ id: 'here', local: true }), account({ id: 'there', local: true, baseUrl: 'http://192.168.1.20:11434/v1' }), account({ id: 'cloud' })]);
+    expect(new Engine().pool().map((a) => [a.id, !!a.onThisPc])).toEqual([['here', true], ['there', false], ['cloud', false]]);
+  });
+
+  it('says when a full counted window has room again, on its own bar and on the bars it sets aside', () => {
+    const opensAt = Date.now() + 90 * 60_000;
+    const html = card({ windows: [{ ...counted, used: 100, remaining: 0, opensAt }, { ...counted, name: 'minute' }] });
+    expect(html).toMatch(/0 of 100 requests left.*Has room again in [^<]*, [^<]+</s);
+    expect(html).toMatch(/Not usable until the 24 hours limit has room again, [^<]+</);
+    // a time that has passed says nothing
+    expect(card({ windows: [{ ...counted, remaining: 0, opensAt: Date.now() - 1000 }] })).not.toContain('Has room again');
+  });
+
+  it('shows how many requests were answered, not how many a limit refused', () => {
+    expect(card({ requestsToday: 5, answeredToday: 2, failedToday: 3, untokenedToday: 2 })).toMatch(/<b>2<\/b> answered<\/span><span class="warn"><b>3<\/b> failed<\/span><span>tokens not reported/);
+  });
+
   it('marks an estimated cost as an estimate', () => {
     expect(card({ costToday: 0.25, costEstimated: true })).toContain('<span title="Estimated from the prices set in omnitrix"><b>about $0.25</b></span>');
     expect(card({ costToday: 0.25 })).toContain('<span><b>$0.25</b></span>');

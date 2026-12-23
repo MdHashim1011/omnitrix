@@ -2,10 +2,11 @@ import { execFile, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { canRun, score, benchTasks } from '../src/bench.js';
 import { Engine } from '../src/engine.js';
-import { describeAccount } from '../src/mcp.js';
+import { buildServer, describeAccount } from '../src/mcp.js';
 import { makeModel } from '../src/models.js';
 import { files, loadConfig, saveConfig, setSecret, writeJson } from '../src/store.js';
 import { fingerprint } from '../src/team.js';
@@ -46,6 +47,7 @@ describe('omnitrix report', () => {
     // a finished job counts its answer
     job('jreport0002', { usage: { inputTokens: 10, outputTokens: 5 } });
     recordUsage(rec({ jobId: 'jreport0002', inputTokens: 10, outputTokens: 5 }));
+    recordUsage(rec({ jobId: 'jreport0002', ok: false, errorKind: 'server' }));
     const { totals } = JSON.parse(run('report', '--json').stdout);
     expect(totals).toMatchObject({ jobs: 2, failed: 1, tokens: 3015, failedTokens: 3000 });
     expect(run('report').stdout).toMatch(/1 failed; 3k tokens\n/);
@@ -88,6 +90,24 @@ describe('answered requests', () => {
     expect([s.requestsToday, s.answeredToday, s.failedToday]).toEqual([3, 1, 3]);
     const line = describeAccount({ id: 'a', state: 'ready', provider: 'p', owner: 'me', models: [], pausedModels: [], seats: 1, running: 0, usage: s } as never);
     expect(line).toContain('last 24 h: 1 answered, 3 failed');
+  });
+});
+
+describe('the data of pool_status', () => {
+  it('carries the figures that its text shows', async () => {
+    writeConfig([account({ id: 'a' }), account({ id: 'quiet' })]);
+    recordUsage(rec({ costUsd: 0.5, costEstimated: true }));
+    recordUsage(rec({ inputTokens: 0, outputTokens: 0 }));
+    const server = buildServer(new Engine());
+    const [one, two] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test', version: '1.0.0' });
+    await Promise.all([server.connect(one), client.connect(two)]);
+    const r: any = await client.callTool({ name: 'pool_status', arguments: {} });
+    await client.close();
+    expect(r.content[0].text).toContain('last 24 h: 2 answered, 1.5k tokens (1 answers reported none), about $0.500');
+    expect(r.structuredContent.accounts[0]).toMatchObject({ answeredToday: 2, untokenedToday: 1, costEstimated: true });
+    expect(r.structuredContent.accounts[1]).not.toHaveProperty('untokenedToday');
+    expect(r.structuredContent.accounts[1]).not.toHaveProperty('costEstimated');
   });
 });
 

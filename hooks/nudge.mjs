@@ -64,10 +64,11 @@ export function readsOnly(command) {
     const args = words.slice(1);
     if (program === 'cd') return true;
     // sed writes with -i, and with the w and e commands inside its script
-    if (program === 'sed') return !args.some((w) => /^-[a-z]*i|^--in-place/.test(w)) && !/(^|[\s;'"{}/\d,$])[wWe] +\S/.test(command);
+    if (program === 'sed') return !args.some((w) => /^-[a-z]*i|^--in-place/i.test(w)) && !/(^|[\s;'"{}/\d,$])[wWe] +\S/.test(command);
     if (program === 'git') return gitReads(args);
     if (program === 'find') return !args.some((w) => FIND_ACTS.test(w));
-    if (program === 'sort') return !args.some((w) => /^-[a-z]*o|^--output/.test(w));
+    if (program === 'sort') return !args.some((w) => /^-[a-z]*o|^--output/i.test(w));
+    if (program === 'tree') return !args.some((w) => /^-[a-z]*o/i.test(w));
     if (program === 'uniq') return args.filter((w) => !w.startsWith('-')).length < 2;
     return LOOKERS.has(program);
   });
