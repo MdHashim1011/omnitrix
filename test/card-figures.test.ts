@@ -120,6 +120,9 @@ describe('the figures on an account card', () => {
     const html = card({ windows: [{ ...counted, used: 100, remaining: 0, opensAt }, { ...counted, name: 'minute' }] });
     expect(html).toMatch(/0 of 100 requests left.*Has room again in [^<]*, [^<]+</s);
     expect(html).toMatch(/Not usable until the 24 hours limit has room again, [^<]+</);
+    // with two full windows, the one that opens last is what holds the others up
+    const two = card({ windows: [{ ...counted, name: '1 minute', remaining: 0, opensAt: Date.now() + 30_000 }, { ...counted, remaining: 0, opensAt }, { ...counted, name: '7 days' }] });
+    expect(two).toMatch(/7 days[\s\S]*Not usable until the 24 hours limit has room again/);
     // a time that has passed says nothing
     expect(card({ windows: [{ ...counted, remaining: 0, opensAt: Date.now() - 1000 }] })).not.toContain('Has room again');
   });

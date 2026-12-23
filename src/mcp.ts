@@ -80,7 +80,7 @@ const accountOut = z.object({
   percentUsed: z.number().nullable(),
   source: z.enum(['measured', 'estimated', 'untracked']),
   quota: z.array(z.string()).describe('each tracked window, for example "5 hours: 94% left (resets Wed, 5:02 am)"'),
-  requestsToday: z.number().describe('requests in the last 24 hours that count against a limit: the answered ones, and those that a limit refused'),
+  requestsToday: z.number().describe('requests in the last 24 hours that count against a limit: the answered ones, those that a limit refused, and those the provider billed without an answer'),
   answeredToday: z.number().describe('requests in the last 24 hours that were answered'),
   failedToday: z.number().optional().describe('requests in the last 24 hours that failed; left out when none did'),
   tokensToday: z.number(),

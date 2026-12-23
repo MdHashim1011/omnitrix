@@ -67,7 +67,8 @@ export function readsOnly(command) {
     if (program === 'sed') return !args.some((w) => /^-[a-z]*i|^--in-place/i.test(w)) && !/(^|[\s;'"{}/\d,$])[wWe] +\S/.test(command);
     if (program === 'git') return gitReads(args);
     if (program === 'find') return !args.some((w) => FIND_ACTS.test(w));
-    if (program === 'sort') return !args.some((w) => /^-[a-z]*o|^--output/i.test(w));
+    // after any of its one-letter options; PowerShell's sort takes -Property
+    if (program === 'sort') return !args.some((w) => /^-[bcCdfghiMmnRrsuVz]*o|^--output/.test(w));
     if (program === 'tree') return !args.some((w) => /^-[a-z]*o/i.test(w));
     if (program === 'uniq') return args.filter((w) => !w.startsWith('-')).length < 2;
     return LOOKERS.has(program);

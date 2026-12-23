@@ -22,6 +22,21 @@ describe('secrets that only their name gives away', () => {
     expect(redact(text)).toContain('***');
   });
 
+  // the example secret key of the AWS documentation, which has the length and the characters of a real one
+  const aws = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY';
+  it.each([
+    `aws configure set aws_secret_access_key ${aws}`,
+    `<SecretAccessKey>${aws}</SecretAccessKey>`,
+    `{\\"secret_key\\": \\"${aws}\\"}`,
+    `{\\"SecretAccessKey\\":\\"${aws}\\"}`,
+  ])('masks %s', (text) => {
+    expect(redact(text)).not.toContain('K7MDENG');
+  });
+
+  it.each(['const secretKey = process.env.STRIPE_SECRET_KEY;', 'api_key = os.environ["SERVICE_KEY"]', 'token: process.env.SERVICE_TOKEN,'])('leaves code that names a variable alone: %s', (text) => {
+    expect(redact(text)).toBe(text);
+  });
+
   it('leaves a sentence about such a key alone', () => {
     const text = 'Set aws_secret_access_key in the profile, then read the secret key from there.';
     expect(redact(text)).toBe(text);

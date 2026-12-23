@@ -632,7 +632,7 @@ async function testAccount(id: string, o: { model?: string }): Promise<boolean> 
         return false;
       }
       const costUsd = r.costUsd ?? estimateCost(acc.models.find((m) => m.id === model), r.inputTokens, r.outputTokens);
-      const rec = { ts: Date.now(), accountId: id, model, inputTokens: r.inputTokens, outputTokens: r.outputTokens, ok: true, latencyMs: ms, costUsd };
+      const rec = { ts: Date.now(), accountId: id, model, inputTokens: r.inputTokens, outputTokens: r.outputTokens, ok: true, latencyMs: ms, costUsd, ...(r.costUsd === undefined && costUsd !== undefined ? { costEstimated: true } : {}) };
       // a test on a team account spends the team's money like any other request
       const team = acc.team && cfg.settings.team ? loadTeam(cfg.settings.team) : undefined;
       const tagged = team?.team ? { ...rec, user: team.membership.user, team: team.team.name } : rec;

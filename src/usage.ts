@@ -315,11 +315,7 @@ export function summarize(account: Account, records: UsageRecord[], health: Acco
   let hourTokens = 0;
   const monthFrom = monthStart(now);
   let failed = 0;
-  // the oldest counted request in each window, which is the first to leave it
-  let minuteFrom = Infinity;
-  let fiveFrom = Infinity;
-  let dayFrom = Infinity;
-  let weekFrom = Infinity;
+  const counted: { ts: number; tokens: number }[] = [];
   for (const r of records) {
     if (r.accountId !== account.id) continue;
     // A record dated well ahead was written while the clock ran fast. Counted, it would fill every window
@@ -335,25 +331,16 @@ export function summarize(account: Account, records: UsageRecord[], health: Acco
     const billed = amount(r.inputTokens) + amount(r.outputTokens) > 0 || amount(r.costUsd) > 0;
     if (!(r.ok || billed || r.errorKind === 'rate_limit' || r.errorKind === 'quota' || r.errorKind === 'model_quota')) continue;
     const t = amount(r.inputTokens) + amount(r.outputTokens);
-    if (r.ts >= now - MIN) {
-      minute++;
-      minuteFrom = Math.min(minuteFrom, r.ts);
-    }
+    if (r.ts >= now - 7 * DAY) counted.push({ ts: r.ts, tokens: t });
+    if (r.ts >= now - MIN) minute++;
     if (r.ts >= now - HOUR) {
       hour++;
       hourTokens += t;
     }
-    if (r.ts >= now - 5 * HOUR) {
-      fiveHours++;
-      fiveFrom = Math.min(fiveFrom, r.ts);
-    }
-    if (r.ts >= now - 7 * DAY) {
-      week++;
-      weekFrom = Math.min(weekFrom, r.ts);
-    }
+    if (r.ts >= now - 5 * HOUR) fiveHours++;
+    if (r.ts >= now - 7 * DAY) week++;
     if (r.ts >= now - DAY) {
       day++;
-      dayFrom = Math.min(dayFrom, r.ts);
       dayTokens += t;
       dayCost += amount(r.costUsd);
       if (r.costEstimated && r.costUsd) dayCostEstimated = true;
@@ -364,24 +351,33 @@ export function summarize(account: Account, records: UsageRecord[], health: Acco
   // Counted windows take their pace from the last hour, the best guide to the next few hours. One busy
   // hour says little about a week or a month, so those windows (horizon 0) get no forecast.
   const paced = hour >= MIN_PACE_REQUESTS;
-  // A full window opens when its oldest request leaves it. Filled only by requests still running, it opens one
+  // A full window opens when enough of its oldest use has left it: one request more than the limit, or one large
+  // request among small ones, keeps it full after the oldest has gone. Filled only by requests still running, it opens one
   // window after now at the latest, since each of them ends and is recorded after now.
-  const add = (name: string, used: number, limit: number | undefined, unit: WindowUse['unit'], horizonMs: number, oldest: number, spanMs: number) => {
+  const opens = (used: number, limit: number, unit: WindowUse['unit'], spanMs: number): number => {
+    let left = used;
+    for (const c of counted.filter((x) => x.ts >= now - spanMs).sort((a, b) => a.ts - b.ts)) {
+      left -= unit === 'tokens' ? c.tokens : 1;
+      if (left < limit) return c.ts + spanMs;
+    }
+    return now + spanMs;
+  };
+  const add = (name: string, used: number, limit: number | undefined, unit: WindowUse['unit'], horizonMs: number, spanMs: number, resets?: number) => {
     if (!limit || limit <= 0) return;
     const remaining = Math.max(0, limit - used);
     const perMs = paced ? (unit === 'tokens' ? hourTokens : hour) / HOUR : 0;
-    const opensAt = remaining > 0 ? undefined : Number.isFinite(oldest) ? oldest + spanMs : now + spanMs;
+    const opensAt = remaining > 0 ? undefined : resets ?? opens(used, limit, unit, spanMs);
     windows.push({ name, used, limit, remaining, unit, source: 'counted', runsOutAt: runOut(remaining, perMs, now, horizonMs), ...(opensAt ? { opensAt } : {}) });
   };
   const l = account.limits;
   const running = Math.max(0, Math.floor(inFlight) || 0);
   const nextMonth = new Date(new Date(monthFrom).getFullYear(), new Date(monthFrom).getMonth() + 1, 1).getTime();
-  add('1 minute', minute + running, l.requestsPerMinute, 'requests', 0, minuteFrom, MIN);
-  add('5 hours', fiveHours + running, l.requestsPer5h, 'requests', 5 * HOUR, fiveFrom, 5 * HOUR);
-  add('24 hours', day + running, l.requestsPerDay, 'requests', DAY, dayFrom, DAY);
-  add('7 days', week + running, l.requestsPerWeek, 'requests', 0, weekFrom, 7 * DAY);
-  add('24 hours', dayTokens, l.tokensPerDay, 'tokens', DAY, dayFrom, DAY);
-  add('this month', monthTokens, l.tokensPerMonth, 'tokens', 0, monthFrom, nextMonth - monthFrom);
+  add('1 minute', minute + running, l.requestsPerMinute, 'requests', 0, MIN);
+  add('5 hours', fiveHours + running, l.requestsPer5h, 'requests', 5 * HOUR, 5 * HOUR);
+  add('24 hours', day + running, l.requestsPerDay, 'requests', DAY, DAY);
+  add('7 days', week + running, l.requestsPerWeek, 'requests', 0, 7 * DAY);
+  add('24 hours', dayTokens, l.tokensPerDay, 'tokens', DAY, DAY);
+  add('this month', monthTokens, l.tokensPerMonth, 'tokens', 0, nextMonth - monthFrom, nextMonth);
 
   // Use only climbs inside a window, so an old reading stays a safe lower bound until the window resets.
   // Without a reset time there is no telling when it stopped being true.

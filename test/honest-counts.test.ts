@@ -44,6 +44,8 @@ describe('omnitrix report', () => {
     // an empty answer that the provider billed; two attempts
     recordUsage(rec({ jobId: 'jreport0001', ok: false, errorKind: 'server' }));
     recordUsage(rec({ jobId: 'jreport0001', ok: false, errorKind: 'server' }));
+    // a damaged line adds nothing
+    recordUsage(rec({ jobId: 'jreport0001', ok: false, inputTokens: 'x' as never, outputTokens: undefined as never }));
     // a finished job counts its answer
     job('jreport0002', { usage: { inputTokens: 10, outputTokens: 5 } });
     recordUsage(rec({ jobId: 'jreport0002', inputTokens: 10, outputTokens: 5 }));
@@ -108,6 +110,31 @@ describe('the data of pool_status', () => {
     expect(r.structuredContent.accounts[0]).toMatchObject({ answeredToday: 2, untokenedToday: 1, costEstimated: true });
     expect(r.structuredContent.accounts[1]).not.toHaveProperty('untokenedToday');
     expect(r.structuredContent.accounts[1]).not.toHaveProperty('costEstimated');
+  });
+});
+
+describe('when a full counted window has room again', () => {
+  const H = 3600_000;
+  it('waits until enough use has left it, not only the oldest request', () => {
+    const now = Date.now();
+    const at = (hours: number, tokens: number) => rec({ ts: now - hours * H, inputTokens: tokens, outputTokens: 0 });
+    const records = [at(2, 900), at(20, 10), at(10, 200)];
+    const tokens = summarize(account({ id: 'a', limits: { tokensPerDay: 1000 } }), records, undefined, now).windows[0]!;
+    expect(tokens.remaining).toBe(0);
+    expect(tokens.opensAt).toBe(now - 10 * H + 24 * H);
+    // a request limit lowered below what was already used
+    const requests = summarize(account({ id: 'a', limits: { requestsPerDay: 1 } }), records, undefined, now).windows[0]!;
+    expect(requests.opensAt).toBe(now - 2 * H + 24 * H);
+  });
+});
+
+describe('omnitrix test', () => {
+  it('records a cost worked out from the prices as an estimate', async () => {
+    const api = await mockProvider(() => ({ json: chatReply('OK', { prompt_tokens: 1000, completion_tokens: 1000 }) }));
+    cleanups.push(api.close);
+    writeConfig([account({ id: 'a', baseUrl: api.url, local: true, models: [makeModel('m', { inputPrice: 1, outputPrice: 2 })] })]);
+    expect((await runAsync('test', 'a')).code).toBe(0);
+    expect(readLedger()[0]).toMatchObject({ ok: true, costEstimated: true });
   });
 });
 

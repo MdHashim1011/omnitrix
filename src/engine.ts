@@ -20,7 +20,7 @@ import { recordAccepted } from './setup-time.js';
 import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, networkPath, loadHealth, processAlive, readJson, redact, saveHealth, sayNames, updateHealth, withLock, writeJson } from './store.js';
 import { DriverError, type Account, type AccountHealth, type Config, type Effort, type Job, type JobCheck, type JobVerify, type TaskSpec, type TaskType, type UsageRecord } from './types.js';
 import { statsKey } from './models.js';
-import { compactLedger, headroom, LedgerTail, recordUsage, summarize, typicalLatency, type UsageSummary } from './usage.js';
+import { amount, compactLedger, headroom, LedgerTail, recordUsage, summarize, typicalLatency, type UsageSummary } from './usage.js';
 import { diffLock, isLockfile } from './lockfile.js';
 import { findProgram, outsideFiles, runTest } from './verify.js';
 import { answerFormat, readStructured, schemaProblem } from './schema.js';
@@ -392,7 +392,7 @@ export class Engine {
   jobSpend(jobs: Job[]): Map<string, { tokens: number; check: number }> {
     const own = new Map<string, number>();
     for (const list of this.records().values()) {
-      for (const r of list) if (r.jobId) own.set(r.jobId, (own.get(r.jobId) ?? 0) + r.inputTokens + r.outputTokens);
+      for (const r of list) if (r.jobId) own.set(r.jobId, (own.get(r.jobId) ?? 0) + amount(r.inputTokens) + amount(r.outputTokens));
     }
     const out = new Map<string, { tokens: number; check: number }>();
     for (const j of jobs) {

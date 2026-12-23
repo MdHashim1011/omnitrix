@@ -7,7 +7,7 @@ describe('commands that only look like reading', () => {
     expect(readsOnly(command)).toBe(false);
   });
 
-  it.each(["sed -nE '1,5p' f.txt", 'sort -R in.txt', 'sort -k2 -rn in.txt', 'tree -L 2 src', 'tree --noreport -I node_modules'])('counts %s as reading', (command) => {
+  it.each(["sed -nE '1,5p' f.txt", 'sort -R in.txt', 'sort -k2 -rn in.txt', 'Get-ChildItem | Sort -Property Length', 'tree -L 2 src', 'tree --noreport -I node_modules'])('counts %s as reading', (command) => {
     expect(readsOnly(command)).toBe(true);
   });
 });

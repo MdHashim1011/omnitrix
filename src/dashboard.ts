@@ -754,7 +754,9 @@ function cardHtml(a,open,movable){
     var left=[m.remainingRequests!=null?fmt(m.remainingRequests)+' requests':'',m.remainingTokens!=null?fmt(m.remainingTokens)+' tokens':''].filter(Boolean).join(' and ');
     said='<div class="note">The provider&#39;s last reply, '+esc(ago(m.at))+', said '+esc(left)+' left'+(m.resetAt&&m.resetAt>Date.now()?' until '+esc(clock(m.resetAt)):'')+'.</div>';
   }
-  var empty=u.windows.filter(function(w){return leftOf(w)<=0});
+  // the one that opens last comes first: it is what holds the other windows up
+  var opens=function(w){return w.opensAt||w.resetsAt||Infinity};
+  var empty=u.windows.filter(function(w){return leftOf(w)<=0}).sort(function(a,b){return opens(a)===opens(b)?0:opens(b)>opens(a)?1:-1});
   var mixed=u.windows.some(function(w){return w.source!==u.windows[0].source});
   var quota=u.windows.length?u.windows.map(function(w){return windowHtml(w,empty.filter(function(o){return o!==w})[0]||(a.state==='exhausted'?{}:null),mixed?sourceOf(w,u.stale):'')}).join('')
     :a.local?'<div class="note">No usage limit. It runs on '+(a.onThisPc?'this PC':'a local server')+'.</div>'
@@ -860,7 +862,7 @@ function draw(d){
   var sum=function(k){return acc.reduce(function(s,a){return s+(a.usage[k]||0)},0)};
   var attention=acc.filter(function(a){return a.enabled&&a.state!=='ready'&&a.state!=='busy'}).length;
   var kpisHtml='<div class="kpi"><span>Accounts ready</span><b>'+ready+' of '+acc.length+'</b>'+(attention?'<em>'+attention+' need'+(attention>1?'':'s')+' attention</em>':'')+'</div>'
-    +[['Requests, last 24 h',String(sum('requestsToday'))]]
+    +[['Requests, last 24 h',String(sum('answeredToday')+sum('failedToday'))]]
     .map(function(k){return '<div class="kpi"><span>'+k[0]+'</span><b>'+esc(k[1])+'</b></div>'}).join('')
     // the work other accounts did instead of Claude, counted from the usage log
     +(function(g,o,w){g=g||{jobs:0,tokens:0,accepted:0};return '<div class="kpi"><span>Done by connected accounts, 7 days</span><b>'+g.jobs+' job'+(g.jobs===1?'':'s')+'</b><small>'+esc(fmt(g.tokens))+' tokens'+(g.accepted?', '+g.accepted+' accepted':'')+'</small>'+dayChart(w)
