@@ -4,7 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 import zlib from 'node:zlib';
 import { redact, resolveKey } from '../store.js';
-import { DriverError, type Account, type AccountHealth, type ErrorKind, type SizeLimit } from '../types.js';
+import { DriverError, type Account, type AccountHealth, type ErrorKind } from '../types.js';
 
 const NO_KEY = 'no API key for ';
 
@@ -126,7 +126,7 @@ export function classifyStatus(status: number, body: string): ErrorKind {
   // name the model itself: "parameter X is not supported with this model" is about the request instead.
   // A prompt longer than the model's context is the model's limit, not the task's fault: a model with a larger
   // context can take it. A wrong max_tokens or other parameter stays the request's fault.
-  if (status === 400 && /(context_length_exceeded|maximum context length|prompt is too long|context window)/.test(text)) return 'too_long';
+  if (status === 400 && PAST_CONTEXT.test(text)) return 'too_long';
   if ((status === 404 || status === 400) && retiredModel(text)) return 'model_gone';
   // The request goes to the same path for every task and model, so a 405, or a 404 that is a web page or a bare
   // "not found" (FastAPI's {"detail":"Not Found"}), means the account's address is wrong: it rests as a network
@@ -136,7 +136,12 @@ export function classifyStatus(status: number, body: string): ErrorKind {
   // omnitrix itself sets the answer size and the reasoning effort; a model that refuses either may still serve
   // other jobs, so the job moves on to another model, as for a prompt too long for it, and nothing is paused.
   // Only the message counts: some servers repeat the whole request, max_tokens included, beside another fault.
-  if (status === 400 && /(max_tokens|max_completion_tokens|reasoning_effort)/.test(errorMessage(body).toLowerCase())) return 'too_long';
+  if (status === 400 || status === 422) {
+    const message = errorMessage(body).toLowerCase();
+    if (status === 400 && (SIZE_FIELD.test(message) || /reasoning_effort/.test(message))) return 'too_long';
+    // 422 is the answer to any invalid field, so the same part of the message must say that the size is too large
+    if (status === 422 && (PAST_CONTEXT.test(message) || message.split('; ').some((part) => SIZE_FIELD.test(part) && TOO_LARGE.test(part)))) return 'too_long';
+  }
   if (status >= 400) return 'bad_request';
   return 'unknown';
 }
@@ -160,27 +165,38 @@ export const MIN_ANSWER = 1000;
 /** Asked for after a refusal that names no number: the size of a medium task, which most models write. */
 const USUAL_ANSWER = 16_000;
 
+/** The settings for the size of the answer, as providers name them. */
+const SIZE_FIELD = /max_(completion_|new_|output_)?tokens|maxoutputtokens/;
+const TOO_LARGE = /less than or equal to|at most|no more than|too large|exceed|<=|valid range|supported range/;
+/** A prompt, alone or with its answer, that is more than the model's context. */
+const PAST_CONTEXT = /context_length_exceeded|maximum context length|prompt is too long|context window|exceeded model token limit|current length is \d+ while limit is/;
+
 /**
- * What a refused answer size leaves room for: the number the message names, or 16,000 when it names none. Undefined
- * when a shorter answer would not help: the prompt alone is too long, or the parameter itself is refused.
+ * The answer size, in tokens, to ask for after a refusal: what the prompt leaves of the context when the message
+ * gives both, else the longest answer it names, or 16,000 when it names none. Undefined when a shorter answer would
+ * not help or is not known to: the prompt alone may be too long, or the setting itself is refused.
  */
-export function sizeLimit(body: string): SizeLimit | undefined {
+export function sizeLimit(body: string): number | undefined {
   // bounded, so a long body cannot take seconds; "16,384" and "`8192`" are read as plain numbers
   const text = errorMessage(body).slice(0, 2000).toLowerCase().replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/[`'"*]/g, '');
   // Anthropic: "input length and max_tokens exceed context limit: 190000 + 32000 > 200000"
   const sum = /context limit: (\d+) \+ \d+ > (\d+)/.exec(text);
-  const total = sum?.[2] ?? /context (?:length|window|size)(?: is| of)? (\d+)/.exec(text)?.[1];
+  const total = sum?.[2] ?? /(?:context (?:length|window|size)(?: is| of)?|inputs tokens \+ max_new_tokens must be <=) (\d+)/.exec(text)?.[1];
   if (total !== undefined || /context (length|window|size|limit)/.test(text)) {
-    // only with the size of the prompt is it certain that the prompt itself fits
-    const prompt = sum?.[1] ?? /(\d+) (?:in the messages|of text input|input tokens)/.exec(text)?.[1];
-    return prompt !== undefined && Number(total) - Number(prompt) >= MIN_ANSWER ? { shared: Number(total) } : undefined;
+    const named = sum ? [sum[1]] : [...text.matchAll(/(\d+) (?:in the messages|of (?:text|tool) input|inputs? tokens)/g)].map((m) => m[1]);
+    const left = Number(total) - named.reduce((all, n) => all + Number(n), 0);
+    return named.length && left >= MIN_ANSWER ? left : undefined;
   }
-  if (!/max_(completion_)?tokens/.test(text) || /(not supported|unsupported|unknown|unrecognized|not permitted)/.test(text)) return undefined;
-  const most = /(?:at most|less than or equal to|no more than|up to|<=|maximum (?:value |allowed )?(?:is|of)) (\d+)/.exec(text)?.[1]
+  if (!SIZE_FIELD.test(text) || /(not supported|unsupported|unknown|unrecognized|not permitted)/.test(text)) return undefined;
+  // Gemini: "from 1 (inclusive) to 65536 (exclusive)"
+  const range = /\bto (\d+) \((in|ex)clusive\)/.exec(text);
+  const most = range ? Number(range[1]) - (range[2] === 'ex' ? 1 : 0) : Number(
+    /(?:at most|less than or equal to|no more than|up to|<=|maximum (?:value |allowed )?(?:is|of)) (\d+)/.exec(text)?.[1]
     ?? /> (\d+), which is the maximum/.exec(text)?.[1]
-    ?? /\[\d+, ?(\d+)\]/.exec(text)?.[1];
+    ?? /maximum output tokens \((\d+)\)/.exec(text)?.[1]
+    ?? /\[\d+, ?(\d+)\]/.exec(text)?.[1]);
   // a number this small is about something else in the message
-  return { answer: Number(most) >= MIN_ANSWER ? Number(most) : USUAL_ANSWER };
+  return most >= MIN_ANSWER ? most : USUAL_ANSWER;
 }
 
 /** Gemini gives its wait in the answer (`"retryDelay": "37s"`) rather than in a Retry-After header. */
@@ -389,6 +405,9 @@ export function errorMessage(text: string): string {
     if (Array.isArray(j)) j = j[0];
     const m = j?.error?.message ?? (typeof j?.error === 'string' ? j.error : undefined) ?? j?.message ?? j?.detail;
     if (typeof m === 'string' && m.trim()) return plain(m);
+    // FastAPI servers answer 422 with a list of the invalid fields; Mistral puts that list inside its message
+    const list = Array.isArray(m) ? m : m?.detail;
+    if (Array.isArray(list) && list.length && list.every((d) => typeof d?.msg === 'string')) return plain(list.map((d) => `${Array.isArray(d.loc) ? `${d.loc.join('.')}: ` : ''}${d.msg}`).join('; '));
   } catch {
     // not JSON
   }
@@ -432,7 +451,7 @@ export async function postJson(url: string, headers: Record<string, string>, bod
       // too, and one of them can be a daily counter, hours away
       const ra = res.headers.get('retry-after');
       const wait = kind === 'server' ? (ra ? retryAfterMs(new Headers({ 'retry-after': ra })) : undefined) : ignored ? undefined : given;
-      throw new DriverError(`HTTP ${res.status}: ${clip(errorMessage(text), 400)}`, kind, res.status, wait, undefined, minuteLimit(text), res.status === 400 ? sizeLimit(text) : undefined);
+      throw new DriverError(`HTTP ${res.status}: ${clip(errorMessage(text), 400)}`, kind, res.status, wait, undefined, minuteLimit(text), res.status === 400 || res.status === 422 ? sizeLimit(text) : undefined);
     }
     let json: any;
     try {

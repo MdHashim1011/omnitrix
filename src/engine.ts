@@ -2295,7 +2295,6 @@ export class Engine {
     let calling = false;
     // the longest answer asked for, kept to tell whether a token limit learned from a refusal would change it
     let asked: number | undefined;
-    let promptChars = 0;
     let answered = false;
     let recorded = false;
     let notStarted = false;
@@ -2335,8 +2334,9 @@ export class Engine {
       // files come from the real repo, so a read-only task sees uncommitted work too
       const agent = runsAsAgent(account, edit);
       const prompt = buildPrompt(job.task, account, cwd, scratch ? job.task.repo : cwd);
-      promptChars = prompt.length + WORKER_SYSTEM.length;
-      asked = agent ? undefined : Math.max(1, answerRoom(this.health[minuteLimitKey(account.id, cand.model)], promptChars, answerTokens(job.task.size)));
+      const room = answerRoom(this.health[minuteLimitKey(account.id, cand.model)], prompt.length + WORKER_SYSTEM.length, answerTokens(job.task.size));
+      const fits = job.attempts.filter((a) => a.accountId === account.id && a.model === cand.model).map((a) => a.fits ?? Infinity);
+      asked = agent ? undefined : Math.max(1, Math.min(room, ...fits));
       calling = true;
       let outputSavedAt = 0;
       const result = await runDriver(
@@ -2452,9 +2452,12 @@ export class Engine {
       // A model that broke is paused for five minutes, but one attempt can take that long, so the job itself
       // keeps it out from now on. After a local timeout, the same computer's models that are as big or
       // bigger would most likely time out too.
-      // A first refusal of the request's size taught omnitrix the model's limit, so it may try once more, but only
-      // when that asks for a shorter answer than this attempt did; a second one keeps it out like any other fault.
-      const shorter = (e.minuteLimit || e.sizeLimit) && asked !== undefined && answerRoom(this.health[minuteLimitKey(account.id, cand.model)], promptChars, asked) < asked;
+      // After a first refusal of the request's size the model may try once more, but only when that asks for a
+      // shorter answer than this attempt did; a second one keeps it out like any other fault. A limit for a minute
+      // is remembered (applyFailure). The answer size left by any other refusal counts for this job alone: it
+      // depends on the prompt, or can be the limit of a busy moment.
+      attempt.fits = e.sizeLimit;
+      const shorter = asked !== undefined && (e.sizeLimit ?? (e.minuteLimit ? answerRoom(this.health[minuteLimitKey(account.id, cand.model)], 0, asked) : asked)) < asked;
       const learned = !!shorter && job.attempts.filter((a) => a.accountId === account.id && a.model === cand.model && a.errorKind === 'too_long').length < 2;
       if (MODEL_FAULTS.has(e.kind) && !learned) {
         const out = e.kind === 'timeout' && account.local ? avoidAfterTimeout(account.id, cand.model, this.localSizes) : [`${account.id}/${cand.model}`];
@@ -2565,19 +2568,7 @@ export class Engine {
     const prev = this.health[account.id];
     if (e.kind === 'too_long') {
       if (e.readTokens) this.setHealth(contextLimitKey(account.id, model), { state: 'ready', contextTokens: e.readTokens, until: now + CONTEXT_MEMORY_MS, reason: 'cut a longer prompt' });
-      if (e.minuteLimit || e.sizeLimit) {
-        const key = minuteLimitKey(account.id, model);
-        const old = this.health[key];
-        // a model can have more than one of these limits, so a new one is added to those that still count
-        const { minuteTokens, minuteOutputOnly, answerTokens: answer, sharedTokens } = old && (old.until ?? 0) > now ? old : ({} as Partial<AccountHealth>);
-        const limits = {
-          minuteTokens, minuteOutputOnly, answerTokens: answer, sharedTokens,
-          ...(e.minuteLimit ? { minuteTokens: e.minuteLimit.tokens, minuteOutputOnly: e.minuteLimit.outputOnly } : {}),
-          ...(e.sizeLimit && 'answer' in e.sizeLimit ? { answerTokens: e.sizeLimit.answer } : {}),
-          ...(e.sizeLimit && 'shared' in e.sizeLimit ? { sharedTokens: e.sizeLimit.shared } : {}),
-        };
-        this.setHealth(key, { state: 'ready', ...limits, until: now + CONTEXT_MEMORY_MS, reason: e.minuteLimit ? 'has a small token limit per minute' : 'refused a longer answer' });
-      }
+      if (e.minuteLimit) this.setHealth(minuteLimitKey(account.id, model), { state: 'ready', minuteTokens: e.minuteLimit.tokens, minuteOutputOnly: e.minuteLimit.outputOnly, until: now + CONTEXT_MEMORY_MS, reason: 'has a small token limit per minute' });
       return;
     }
     if (e.kind === 'model_gone') {
