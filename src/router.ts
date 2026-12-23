@@ -1,6 +1,6 @@
 // Picks the account and model for a task. Hard rules go first (privacy, health, quota, what the driver
 // can do); whatever is left gets a score, and the highest score gets the task.
-import { keyArrived } from './drivers/http.js';
+import { keyArrived, MIN_ANSWER } from './drivers/http.js';
 import { basisOf, statsKey } from './models.js';
 import { acceptanceFactor } from './stats.js';
 import { headroom, opensAt, roughSpan, type UsageSummary } from './usage.js';
@@ -268,7 +268,10 @@ export function route(task: TaskSpec, ctx: RouteContext, fastest?: number): { ca
       // a model whose limit for a minute leaves no room for a useful answer cannot take the task
       const minute = ctx.health[minuteLimitKey(account.id, model.id)];
       if (answerRoom(minute, task.prompt.length + (attached ??= ctx.attachedChars?.(task, account) ?? 0) + PROMPT_EXTRA_CHARS, answerTokens(task.size), now) < Math.min(MIN_ANSWER, answerTokens(task.size))) {
-        reject(`this task is too large for this model's per-minute limit of ${minute!.minuteTokens!.toLocaleString('en-US')} tokens on this key`, model.id);
+        const shared = minute!.sharedTokens;
+        // of two limits the smaller one is named
+        const context = shared !== undefined && shared <= (minute!.minuteTokens ?? Infinity);
+        reject(`this task is too large for this model's ${context ? 'context' : 'per-minute limit'} of ${(context ? shared : minute!.minuteTokens!).toLocaleString('en-US')} tokens${context ? '' : ' on this key'}`, model.id);
         continue;
       }
       // Ollama's "-cloud" models run on Ollama's servers, even through a local Ollama
@@ -364,24 +367,22 @@ export function answerTokens(size: TaskSpec['size']): number {
   return size === 'small' ? 4000 : size === 'large' ? 32000 : 16000;
 }
 
-/** Below this, an answer is too short to be worth asking a model for. */
-const MIN_ANSWER = 1000;
-
 /** What omnitrix adds to a task's prompt before sending it, such as its rules and the acceptance line, counted high. */
 const PROMPT_EXTRA_CHARS = 2000;
 
 /**
- * The longest answer that fits a model's token limit for a minute, once one is known: the limit itself when it
- * counts only the answer, else what the prompt leaves of it. Prompt tokens are counted high (three characters
- * each) and a tenth is kept free, so the request stays under the limit. It can be below MIN_ANSWER, or below 1.
+ * The longest answer that fits a model's limits, once they are known: its longest answer, its token limit for a
+ * minute, and what its prompt and answer share. A limit that counts the prompt too leaves what the prompt does not
+ * take; prompt tokens are counted high (three characters each) and a tenth is kept free, so the request stays under
+ * the limit. It can be below MIN_ANSWER, or below 1.
  */
 export function answerRoom(limit: AccountHealth | undefined, promptChars: number, wanted: number, now = Date.now()): number {
-  if (!limit?.minuteTokens || (limit.until ?? 0) <= now) return wanted;
-  const room = limit.minuteOutputOnly ? limit.minuteTokens : limit.minuteTokens - Math.ceil(promptChars / 3);
-  return Math.min(wanted, Math.floor(room * 0.9));
+  if (!limit || (limit.until ?? 0) <= now) return wanted;
+  const under = (tokens: number | undefined, prompt: boolean) => (tokens ? Math.floor((tokens - (prompt ? Math.ceil(promptChars / 3) : 0)) * 0.9) : Infinity);
+  return Math.min(wanted, limit.answerTokens ?? Infinity, under(limit.minuteTokens, !limit.minuteOutputOnly), under(limit.sharedTokens, true));
 }
 
-/** Where the learned token limit for a minute of one model is kept in health.json, apart from its prompt size. */
+/** Where the learned limits on the size of one model's requests are kept in health.json, apart from its prompt size. */
 export function minuteLimitKey(accountId: string, modelId: string): string {
   return `${modelHealthKey(accountId, modelId)}#minute`;
 }

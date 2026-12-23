@@ -172,6 +172,10 @@ export interface AccountHealth {
   minuteTokens?: number;
   /** whether that limit counts only the answer, not the prompt */
   minuteOutputOnly?: boolean;
+  /** the longest answer the model writes, learned when it refused a longer one (same key) */
+  answerTokens?: number;
+  /** what the prompt and the answer may take together, learned when it refused the two (same key) */
+  sharedTokens?: number;
   /** when this entry was written */
   at?: number;
 }
@@ -407,6 +411,9 @@ export interface DriverResult {
   cut?: boolean;
 }
 
+/** `answer` is the longest answer a model writes, `shared` what its prompt and its answer may take together. */
+export type SizeLimit = { answer: number } | { shared: number };
+
 export class DriverError extends Error {
   constructor(
     message: string,
@@ -417,6 +424,8 @@ export class DriverError extends Error {
     public readTokens?: number,
     /** for too_long: the model's token limit for a minute, when one request is bigger than all of it */
     public minuteLimit?: { tokens: number; outputOnly: boolean },
+    /** for too_long: what a refusal of the answer size leaves room for */
+    public sizeLimit?: SizeLimit,
   ) {
     super(message);
     this.name = 'DriverError';

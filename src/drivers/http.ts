@@ -4,7 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 import zlib from 'node:zlib';
 import { redact, resolveKey } from '../store.js';
-import { DriverError, type Account, type AccountHealth, type ErrorKind } from '../types.js';
+import { DriverError, type Account, type AccountHealth, type ErrorKind, type SizeLimit } from '../types.js';
 
 const NO_KEY = 'no API key for ';
 
@@ -153,6 +153,34 @@ export function minuteLimit(body: string): { tokens: number; outputOnly: boolean
   if (!on || Number(on[4]) <= 0) return undefined;
   // a limit on the prompt alone leaves the answer free, which a limit on both covers safely
   return { tokens: Number(on[4]), outputOnly: on[2] === 'output ' };
+}
+
+/** Below this, an answer is too short to be worth asking a model for. */
+export const MIN_ANSWER = 1000;
+/** Asked for after a refusal that names no number: the size of a medium task, which most models write. */
+const USUAL_ANSWER = 16_000;
+
+/**
+ * What a refused answer size leaves room for: the number the message names, or 16,000 when it names none. Undefined
+ * when a shorter answer would not help: the prompt alone is too long, or the parameter itself is refused.
+ */
+export function sizeLimit(body: string): SizeLimit | undefined {
+  // bounded, so a long body cannot take seconds; "16,384" and "`8192`" are read as plain numbers
+  const text = errorMessage(body).slice(0, 2000).toLowerCase().replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/[`'"*]/g, '');
+  // Anthropic: "input length and max_tokens exceed context limit: 190000 + 32000 > 200000"
+  const sum = /context limit: (\d+) \+ \d+ > (\d+)/.exec(text);
+  const total = sum?.[2] ?? /context (?:length|window|size)(?: is| of)? (\d+)/.exec(text)?.[1];
+  if (total !== undefined || /context (length|window|size|limit)/.test(text)) {
+    // only with the size of the prompt is it certain that the prompt itself fits
+    const prompt = sum?.[1] ?? /(\d+) (?:in the messages|of text input|input tokens)/.exec(text)?.[1];
+    return prompt !== undefined && Number(total) - Number(prompt) >= MIN_ANSWER ? { shared: Number(total) } : undefined;
+  }
+  if (!/max_(completion_)?tokens/.test(text) || /(not supported|unsupported|unknown|unrecognized|not permitted)/.test(text)) return undefined;
+  const most = /(?:at most|less than or equal to|no more than|up to|<=|maximum (?:value |allowed )?(?:is|of)) (\d+)/.exec(text)?.[1]
+    ?? /> (\d+), which is the maximum/.exec(text)?.[1]
+    ?? /\[\d+, ?(\d+)\]/.exec(text)?.[1];
+  // a number this small is about something else in the message
+  return { answer: Number(most) >= MIN_ANSWER ? Number(most) : USUAL_ANSWER };
 }
 
 /** Gemini gives its wait in the answer (`"retryDelay": "37s"`) rather than in a Retry-After header. */
@@ -404,7 +432,7 @@ export async function postJson(url: string, headers: Record<string, string>, bod
       // too, and one of them can be a daily counter, hours away
       const ra = res.headers.get('retry-after');
       const wait = kind === 'server' ? (ra ? retryAfterMs(new Headers({ 'retry-after': ra })) : undefined) : ignored ? undefined : given;
-      throw new DriverError(`HTTP ${res.status}: ${clip(errorMessage(text), 400)}`, kind, res.status, wait, undefined, minuteLimit(text));
+      throw new DriverError(`HTTP ${res.status}: ${clip(errorMessage(text), 400)}`, kind, res.status, wait, undefined, minuteLimit(text), res.status === 400 ? sizeLimit(text) : undefined);
     }
     let json: any;
     try {
