@@ -267,6 +267,33 @@ function removeCheckout(root: string, dir: string): void {
   if (!removed) remove();
 }
 
+const pause = new Int32Array(new SharedArrayBuffer(4));
+
+function move(from: string, to: string, tries: number): boolean {
+  for (let i = 0; i < tries; i++) {
+    if (i) Atomics.wait(pause, 0, 0, 100);
+    try {
+      fs.renameSync(from, to);
+      return true;
+    } catch {
+      // a virus scanner or an indexer lets go after a moment
+    }
+  }
+  return false;
+}
+
+/**
+ * Throws, before anything is deleted, when a program uses a checkout. Windows deletes the files of a folder that is
+ * the current folder of a program and only then refuses the folder itself, which would leave it empty. Such a folder
+ * cannot be renamed either, so it is moved aside and back first. Other systems delete it all the same.
+ */
+function mustBeFree(dir: string): void {
+  if (process.platform !== 'win32' || !fs.existsSync(dir)) return;
+  const aside = `${dir}.moving-${Date.now().toString(36)}`;
+  if (!move(dir, aside, 5)) throw new Error('a program uses this folder, for example a terminal that is open in it; close the program first');
+  if (!move(aside, dir, 100)) throw new Error(`the folder is now at ${aside} and could not be moved back to ${dir}; move it back by hand`);
+}
+
 /** Throw away a worker's copy and its branch (used before retrying a job on another account). */
 export function discardWorktree(repoRoot: string, dir: string, branch: string): void {
   try {
@@ -346,6 +373,7 @@ export function deleteBranch(repo: string, branch: string): boolean {
  */
 export function pruneWorktree(dir: string, repo?: string): boolean {
   const there = fs.existsSync(dir);
+  mustBeFree(dir);
   if (repo && fs.existsSync(repo)) removeCheckout(repo, dir);
   else fs.rmSync(dir, { recursive: true, force: true });
   return there;
@@ -673,6 +701,12 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
   if (reason) {
     dropCheckout(root, tmp);
     return { status: 'not_possible', reason };
+  }
+  try {
+    mustBeFree(oldPath);
+  } catch (err) {
+    dropCheckout(root, tmp);
+    return { status: 'not_possible', reason: `the job's checkout ${oldPath} could not be removed: ${err instanceof Error ? err.message : err}` };
   }
   if (!dropCheckout(root, oldPath)) {
     dropCheckout(root, tmp);
