@@ -304,11 +304,15 @@ export function discardWorktree(repoRoot: string, dir: string, branch: string): 
   gitSync(['branch', '-D', branch], { cwd: repoRoot, windowsHide: true });
 }
 
-/** A file's text at a revision of the worker's branch, undefined when it does not exist there, null when it is larger than max bytes. */
+/** A file's text at a revision of the worker's branch, undefined when it does not exist there, null when it is larger than max bytes or git could not read it. */
 export function fileText(dir: string, rev: string, file: string, gitDir: string | undefined, max: number): string | undefined | null {
-  const out = gitSync([...workerGit(dir, gitDir), 'cat-file', 'blob', `${rev}:${file}`], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: max });
-  if ((out.error as NodeJS.ErrnoException | undefined)?.code === 'ENOBUFS') return null;
-  return out.status === 0 ? out.stdout : undefined;
+  const ask = (...args: string[]) => gitSync([...workerGit(dir, gitDir), ...args], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: max });
+  const out = ask('cat-file', 'blob', `${rev}:${file}`);
+  if (out.status === 0 && !out.error) return out.stdout;
+  if (out.error) return null;
+  // cat-file fails in the same way for a file that is not there and for one it cannot read; the list of files tells
+  const listed = ask('ls-tree', '-z', '--full-tree', rev, file);
+  return listed.status === 0 && !listed.error && !listed.stdout ? undefined : null;
 }
 
 

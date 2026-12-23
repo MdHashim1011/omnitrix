@@ -279,7 +279,7 @@ export function describeLock(d: LockDiff): string {
   const n = lockTotals(d);
   if (d.deleted) return `${file} was deleted${n.removed ? `; it listed ${n.removed} package${n.removed === 1 ? '' : 's'} (${list(d.removed.map(sayName))})` : ''}`;
   if (!d.supported) return `${file} changed; omnitrix cannot read this format, so review it by hand`;
-  if (d.unreadable) return `${file} could not be read as a lockfile (it may be too large or hold merge conflict markers); review it by hand`;
+  if (d.unreadable) return `${file} could not be read as a lockfile (it may be too large or hold merge conflict markers, or git may have failed to read it); review it by hand`;
   if (!d.added.length && d.additiveOnly) return `${file}: no package changes`;
   const added = d.added.length ? ` (${list(d.added.map(sayName))})` : '';
   if (d.additiveOnly) return `${file}: ${n.added} added${added}, nothing changed or removed`;
@@ -342,7 +342,12 @@ export function checkLockfiles(repo: string, rev = 'HEAD', named?: string[]): Lo
     }
     // a link, here or in a parent folder, can lead outside the repository, and a folder cannot be read
     if (stat && (!stat.isFile() || !inside(file, root))) return { file: f, supported: !!readerOf(f), unreadable: true, added: [], changed: [], removed: [] };
-    const was = before.cut ? null : before.ok ? before.out : undefined;
+    // cat-file fails in the same way for a file that is not there and for one it cannot read; the list of files tells
+    const absent = () => {
+      const listed = git(root, ['ls-tree', '-z', '--full-tree', rev, f]);
+      return listed.ok && !listed.out;
+    };
+    const was = before.ok ? before.out : !before.cut && absent() ? undefined : null;
     if (!stat) {
       if (was === undefined) throw new Error(`there is no ${f} in ${root}, on disk or in ${rev}`);
       return { ...diffLock(f, was, undefined), deleted: true, additiveOnly: false };
