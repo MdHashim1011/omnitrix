@@ -89,7 +89,7 @@ Each code job runs in its own git worktree and branch, `omnitrix/<job id>`, retu
 - `behind`: the repository has newer commits. When its `files` lists files of this job, run `omnitrix rebase <job id>` and review the new `verify`.
 - `changed_since_check`: the branch or the job's checkout changed after omnitrix checked it. With `branch_moved`, review and test the current branch. Files under `uncommitted` are not part of a merge.
 
-Merge accepted branches yourself (`git merge omnitrix/<job id>`) and run the project's tests on the merged result before you report the work as done.
+Bring all accepted jobs in with one command and test the result in the same step, for example `omnitrix apply <job id> <job id> && npm test`. It stages the combined changes without a commit, prints the command that undoes them, and changes nothing when the jobs conflict or one of them is not fit to use. It does not judge the code, so review the changes first. You can also merge a branch yourself (`git merge omnitrix/<job id>`). Do not report the work as done before the project's tests have run on the combined result.
 
 ## When something goes wrong
 

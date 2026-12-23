@@ -23,6 +23,7 @@ import { PROVIDERS, getProvider } from './providers.js';
 import { renderStatusLine } from './statusline.js';
 import { routeDef, routeList, subscriptionClaude } from './router.js';
 import { deleteSecret, dropHealth, dropModel, ensureHome, files, findAccount, homeDir, homeMayBeShared, inside, JOB_ID, loadConfig, loadHealth, updateConfig, redact, readSecrets, resolveKey, sayNames, saveConfig, saveHealth, setSecret, uniqueAccountId, updateHealth } from './store.js';
+import { applyJobs, describeApply } from './apply.js';
 import { cleanOld } from './clean.js';
 import { loadJob } from './job-file.js';
 import { EFFORTS, DriverError, TASK_TYPES, type Account, type Config, type Job, type Limits, type RouteDef, type TaskType, type UsageRecord } from './types.js';
@@ -1234,6 +1235,19 @@ program
     else console.log(`cannot rebase: ${out.reason}`);
     if (out.status === 'conflict' || out.status === 'not_possible') process.exitCode = 1;
     process.exit();
+  });
+
+program
+  .command('apply <jobs...>')
+  .description('put the changes of finished code jobs into the repository as one staged change, without a commit; changes nothing when they do not fit together')
+  .option('--dry-run', 'only show what would happen')
+  .option('--json', 'machine-readable output')
+  .action((ids: string[], o: { dryRun?: boolean; json?: boolean }) => {
+    const engine = new Engine();
+    const jobs = [...new Set(ids)].map((id) => (JOB_ID.test(id) ? engine.getJob(id) : undefined) ?? die(`no job "${id}"`));
+    const out = applyJobs(jobs, (job) => engine.changedSinceCheck(job), o.dryRun);
+    console.log(o.json ? JSON.stringify(out, null, 2) : describeApply(out));
+    process.exit(out.status === 'conflict' || out.status === 'not_possible' ? 1 : 0);
   });
 
 program

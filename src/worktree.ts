@@ -60,7 +60,7 @@ export function createWorktree(repo: string, jobId: string): { path: string; bra
 // uses the git folder recorded when the worktree was made, and runs no hooks and no file monitor. A commit or
 // rebase would also start git's automatic maintenance, one more git process (about 0.2 s on Windows) per job;
 // the user's own next commit runs it instead.
-function workerGit(dir: string, gitDir: string | undefined): string[] {
+export function workerGit(dir: string, gitDir: string | undefined): string[] {
   const noHooks = emptyHooks();
   const where = gitDir ? ['--git-dir', gitDir, '--work-tree', dir] : [];
   return [...where, '-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${noHooks}`, '-c', 'maintenance.auto=false', '-c', 'gc.auto=0'];
@@ -382,7 +382,7 @@ export function pruneWorktree(dir: string, repo?: string): boolean {
 // a git call that hangs (a lock, a network file system) must not hold up get_results or a rebase for ever
 const GIT_TIMEOUT_MS = 60_000;
 
-function gitFailed(what: string, r: { error?: Error; stderr?: string | Buffer; stdout?: string | Buffer }): Error {
+export function gitFailed(what: string, r: { error?: Error; stderr?: string | Buffer; stdout?: string | Buffer }): Error {
   const said = (r.error?.message ?? String(r.stderr || r.stdout || '')).trim();
   return new Error(`git could not ${what}${said ? ` (git said ${quoted(said)})` : ''}`);
 }
