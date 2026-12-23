@@ -1008,7 +1008,8 @@ program
         await addAccount(f.provider, { owner: 'me' });
       }
     }
-    console.log('\nTo use omnitrix from Claude Code, run "omnitrix setup-claude" once, then restart Claude Code.');
+    // the plugin brings the same server, skill and hook, so setup-claude next to it would add each a second time
+    console.log('\nTo use omnitrix from Claude Code: if you did not install the omnitrix plugin there, run "omnitrix setup-claude" once. Then restart Claude Code.');
     await dashboard();
     // last, because a pool whose accounts nobody signed in looks ready until the first task fails
     const unsigned = o.apply ? needSignIn() : [];

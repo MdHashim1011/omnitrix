@@ -73,6 +73,8 @@ describe('an agent CLI that nobody signed in', () => {
     const PATH = onlyCodex('', 0);
     const last = (out: string) => out.trimEnd().split(/\r?\n/).at(-1);
     expect(last(init(home, PATH).stdout)).toBe('  omnitrix login codex');
+    // the plugin brings what setup-claude adds, so its users are not sent there
+    expect(init(home, PATH).stdout).toContain('if you did not install the omnitrix plugin there, run "omnitrix setup-claude" once');
     // a second look still says so
     expect(last(init(home, PATH).stdout)).toBe('  omnitrix login codex');
     saveHealth({ codex: { state: 'auth_error', reason: 'refused' } });

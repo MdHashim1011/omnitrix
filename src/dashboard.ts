@@ -888,7 +888,7 @@ function draw(d){
   var activeBtn=document.activeElement&&document.activeElement.closest?document.activeElement.closest('.grip,.more'):null;
   var btnKey=activeBtn?btnKeyOf(activeBtn):null, quiet=!!activeBtn&&activeBtn.classList.contains('quiet');
   var cardsHtml=leadHtml(d.lead)+(acc.length?cards.map(function(a){return cardHtml(a,open,acc.length>1)}).join('')
-    :'<div class="empty"><h3>Connect your first account</h3>omnitrix has no accounts yet. In a terminal:<ol><li><code>omnitrix init --apply</code> connects most AI tools, API keys and local models it finds on this PC</li><li><code>omnitrix providers</code> lists what you can connect</li><li><code>omnitrix add ollama</code> adds models on this PC</li><li><code>omnitrix setup-claude</code> connects omnitrix to Claude Code</li></ol></div>');
+    :'<div class="empty"><h3>Connect your first account</h3>omnitrix has no accounts yet. In a terminal:<ol><li><code>omnitrix init --apply</code> connects most AI tools, API keys and local models it finds on this PC</li><li><code>omnitrix providers</code> lists what you can connect</li><li><code>omnitrix add ollama</code> adds models on this PC</li><li><code>omnitrix setup-claude</code> connects omnitrix to Claude Code; leave it out if you installed the omnitrix plugin there</li></ol></div>');
   // rebuilt only when something on the cards changed, so a card the owner just moved is not redrawn mid-motion
   if(cardsHtml!==drawnCards){
     document.getElementById('accounts').innerHTML=cardsHtml;drawnCards=cardsHtml;

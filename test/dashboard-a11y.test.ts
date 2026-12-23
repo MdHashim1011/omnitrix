@@ -3,6 +3,10 @@ import { PAGE } from '../src/dashboard.js';
 
 // The page is one string of HTML, CSS and script; these check the parts a keyboard, a screen reader or a
 // small screen depends on.
+it('the empty dashboard does not send plugin users to setup-claude', () => {
+  expect(PAGE).toContain('<code>omnitrix setup-claude</code> connects omnitrix to Claude Code; leave it out if you installed the omnitrix plugin there');
+});
+
 describe('the dashboard page for keyboard, screen reader and small-screen users', () => {
   it('finds an open details element again without building a selector from its key', () => {
     // an account id with a quote would make querySelector throw on every redraw while it had focus
