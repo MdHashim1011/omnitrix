@@ -770,7 +770,7 @@ export class Engine {
     const privacy = t.privacy ? order[Math.max(order.indexOf(before), order.indexOf(effectivePrivacy(t)))] : before;
     const answer = (this.readOutput(prev.id) ?? prev.preview ?? '').slice(0, FOLLOW_UP_ANSWER_CHARS);
     // a follow-up's own prompt ends with the question its answer replies to, so of a long one the end is kept
-    const earlier = prev.task.followUpOf ? prev.task.prompt.slice(-FOLLOW_UP_TASK_CHARS) : prev.task.prompt.slice(0, FOLLOW_UP_TASK_CHARS);
+    const earlier = hasHistory(prev.task) ? prev.task.prompt.slice(-FOLLOW_UP_TASK_CHARS) : prev.task.prompt.slice(0, FOLLOW_UP_TASK_CHARS);
     const prompt = ['## Earlier task', earlier, '', '## Your earlier answer', answer, '', '## Follow-up', t.prompt].join('\n');
     // the earlier task and answer stay on this computer when their own task did, whatever this one names
     const route = localRoute(prev.task, this.config().settings) ?? t.route;
@@ -1300,6 +1300,7 @@ export class Engine {
       const j = this.getJob(id);
       if (!j) return true;
       if (!ended(j) || j.check?.status === 'pending' || j.verify?.test?.status === 'running') return false;
+      if (follow && escalatesSoon(j)) return false;
       // a job that escalated is finished only when the stronger attempt is
       return !follow || !j.escalatedTo || settled(j.escalatedTo, false);
     };
@@ -1957,6 +1958,7 @@ export class Engine {
       if (fresh.length) endRestWait(job);
       if (reason && job.waitingFor !== reason) {
         job.waitingFor = reason;
+        job.waitingUntil = undefined;
         job.updatedAt = Date.now();
         this.saveJob(job);
         this.notify();
@@ -2180,7 +2182,9 @@ export class Engine {
       attempt.ok = false;
       attempt.error = redact(e.message).slice(0, 600);
       attempt.errorKind = e.kind;
-      if (calling && !recorded && e.kind !== 'bad_request' && e.kind !== 'cancelled') {
+      // an invalid request is recorded when the provider said so, since its API may have changed; a refusal of
+      // the prompt (403) says nothing about that, and neither does a request that never left this computer
+      if (calling && !recorded && e.kind !== 'cancelled' && (e.kind !== 'bad_request' || (e.status !== undefined && e.status !== 403))) {
         this.record(account, { ts: Date.now(), accountId: account.id, model: cand.model, jobId: job.id, inputTokens: 0, outputTokens: 0, ok: false, status: e.status, errorKind: e.kind, latencyMs: Date.now() - t0 }, cfg);
       }
       if (!answered) {
@@ -2670,6 +2674,20 @@ function leftBy<T extends NonNullable<JobVerify['test']>>(test: T, dir: string, 
   } catch {
     return test;
   }
+}
+
+/** How long a job that is to go to a stronger model may take to say so in its record. */
+const ESCALATION_MS = 5000;
+
+/**
+ * Whether another process may be about to send this job to a stronger model: it saves the failed check, test or
+ * answer first and the stronger job just after. Only for a moment, since that job can fail to start.
+ */
+function escalatesSoon(job: Job): boolean {
+  if (!job.task.escalate || job.status !== 'done' || job.escalatedTo || job.retriedAs || job.verdict) return false;
+  const failed = job.check?.status === 'fail' || job.verify?.test?.status === 'failed' || (!!job.structured && job.structured.status !== 'valid');
+  const age = Date.now() - job.updatedAt;
+  return failed && age >= -ESCALATION_MS && age < ESCALATION_MS;
 }
 
 /** Ends a wait for accounts that rest for a short while, adding its time to the job's earlier such waits. */
