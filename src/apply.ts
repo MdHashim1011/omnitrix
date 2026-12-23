@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { networkPath } from './netpath.js';
 import { gitSync } from './programs.js';
-import { sayName, sayNames } from './store.js';
+import { inside, sayName, sayNames } from './store.js';
 import type { Job } from './types.js';
 import { AGENT_CONFIG, branchTip, gitFailed, workerGit } from './worktree.js';
 
@@ -19,15 +19,24 @@ type Since = (job: Job) => { branchMoved: boolean; uncommitted: string[] } | und
 
 // Git and coding agents act on these as soon as they are in the checkout: hooks and MCP servers start programs, and
 // attributes choose the filters that git runs.
-const ACTS = new Set([...AGENT_CONFIG, '.git', '.gitattributes', '.gitmodules', '.lfsconfig'].map((n) => n.toLowerCase()));
+const ACTS = new Set([...AGENT_CONFIG, '.git', '.husky', '.gitattributes', '.gitmodules', '.lfsconfig'].map((n) => n.toLowerCase()));
 // a short name of Windows, such as CLAUDE~1 for .claude, which leads to the folder of the long name
 const SHORT_NAME = /~\d+(\.|$)/;
 /** A name as the disk may read it: Windows drops the end from a colon on, and dots and spaces there; macOS drops characters that do not show. */
 const plainName = (part: string) => part.replace(/\p{Default_Ignorable_Code_Point}/gu, '').replace(/:.*$/s, '').replace(/[. ]+$/, '').toLowerCase();
 const actsAlone = (file: string) => file.split('/').some((part) => SHORT_NAME.test(plainName(part)) || ACTS.has(plainName(part)));
 
+/** The folder that the user's own settings name for git hooks. Asked without workerGit, which sets another one. */
+function hooksFolder(root: string): string | undefined {
+  const r = gitSync(['config', '--type=path', '--get', 'core.hooksPath'], { cwd: root, encoding: 'utf8', windowsHide: true });
+  // 1 is git's answer for a setting that is not there
+  if (r.error || (r.status !== 0 && r.status !== 1)) throw gitFailed('read core.hooksPath', r);
+  const set = r.stdout.replace(/\r?\n$/, '');
+  return set ? path.resolve(root, set) : undefined;
+}
+
 /** Why a job's work must not be applied, or undefined. */
-function refusal(job: Job, since: Since): string | undefined {
+function refusal(job: Job, since: Since, root: string, hooks: string | undefined): string | undefined {
   if (job.status !== 'done' || !job.worktree || !job.verify || !job.task.repo) return 'it is not a finished code job';
   if (job.verdict === 'rejected') return 'it was rejected';
   if (!job.verify.files.length) return 'it changed no files';
@@ -38,7 +47,7 @@ function refusal(job: Job, since: Since): string | undefined {
   if (!now) return 'its branch is gone';
   if (now.branchMoved) return `its branch changed after omnitrix checked it; review it and merge it yourself (git merge ${job.worktree.branch})`;
   if (now.uncommitted.length) return `its checkout holds edits that are on no commit (${sayNames(now.uncommitted)})`;
-  const acts = job.verify.files.filter(actsAlone);
+  const acts = job.verify.files.filter((f) => actsAlone(f) || (hooks !== undefined && inside(path.join(root, f), hooks)));
   if (acts.length) return `it changes files that git or a coding agent acts on by itself, or names that can stand for such a file (${sayNames(acts)}); read them and merge the branch yourself (git merge ${job.worktree.branch})`;
   return undefined;
 }
@@ -69,9 +78,10 @@ function combine(jobs: Job[], since: Since, dryRun: boolean): ApplyOutcome {
   for (const job of jobs) {
     const repo = job.task.repo;
     if (repo && networkPath(repo)) return no(`job ${job.id}: its repository is in a network folder`);
-    const why = refusal(job, since);
+    if (!repo) return no(`job ${job.id}: it is not a finished code job`);
+    const top = path.resolve(git('find the repository', ['rev-parse', '--show-toplevel'], path.resolve(repo)));
+    const why = refusal(job, since, top, hooksFolder(top));
     if (why) return no(`job ${job.id}: ${why}`);
-    const top = path.resolve(git('find the repository', ['rev-parse', '--show-toplevel'], path.resolve(repo!)));
     if (root && top !== root) return no(`jobs ${jobs[0]!.id} and ${job.id} belong to different checkouts; apply them one at a time`);
     root = top;
   }

@@ -104,3 +104,15 @@ describe('omnitrix apply refuses names that Windows reads as another name', () =
     expect(applyJobs([job('jaaaa1', { 'notes~old.txt': 'x\n', 'claude/settings.json': 'x\n', 'a.mcp.json': 'x\n' })], fine).status).toBe('applied');
   });
 });
+
+describe('omnitrix apply refuses git hooks', () => {
+  it('in a folder of the repository that core.hooksPath names', () => {
+    git(['config', 'core.hooksPath', 'tools/hooks']);
+    refused([job('jaaaa1', { 'tools/hooks/pre-commit': 'x\n' })], ACTS);
+    git(['config', 'core.hooksPath', at('tools/hooks')]);
+    refused([job('jaaaa2', { 'tools/hooks/pre-commit': 'x\n' })], ACTS);
+    expect(applyJobs([job('jaaaa3', { 'tools/other.txt': 'x\n' })], fine).status).toBe('applied');
+  });
+
+  it('in .husky, also when git is not set to use it', () => refused([job('jaaaa1', { 'web/.husky/pre-commit': 'x\n' })], ACTS));
+});
