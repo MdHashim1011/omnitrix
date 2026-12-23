@@ -36,6 +36,15 @@ function changedAt(file: string): number {
 export function cleanOld(o: { days: number; branches?: boolean; dryRun?: boolean }): CleanResult {
   const cutoff = Date.now() - o.days * 24 * 3600_000;
   const out: CleanResult = { jobs: 0, trees: 0, held: [], deleted: [], kept: [], stuck: 0, temps: 0 };
+  // Read-only copies are not on any job record; one left by a process that died is removed once it is old. They go
+  // before the records, which name the repository whose git must forget them.
+  for (const name of fs.existsSync(files.worktrees()) ? fs.readdirSync(files.worktrees()) : []) {
+    const dir = path.join(files.worktrees(), name);
+    const id = /^(j[0-9a-z]{4,40})-ro(-[0-9a-z]+)?$/.exec(name)?.[1];
+    if (!id || changedAt(dir) >= cutoff) continue;
+    out.trees++;
+    if (!o.dryRun) pruneWorktree(dir, repoOf(readJson<Job | null>(path.join(files.jobs(), `${id}.json`), null)));
+  }
   for (const name of fs.existsSync(files.jobs()) ? fs.readdirSync(files.jobs()) : []) {
     const file = path.join(files.jobs(), name);
     // cancel notes are empty files; one left from a cancel that raced a finishing job is just litter
@@ -66,13 +75,6 @@ export function cleanOld(o: { days: number; branches?: boolean; dryRun?: boolean
     } finally {
       if (!o.dryRun) releaseClaim(claim);
     }
-  }
-  // read-only copies are not on any job record; one left by a process that died is removed once it is old
-  for (const name of fs.existsSync(files.worktrees()) ? fs.readdirSync(files.worktrees()) : []) {
-    const dir = path.join(files.worktrees(), name);
-    if (!/^j[0-9a-z]{4,40}-ro(-[0-9a-z]+)?$/.test(name) || changedAt(dir) >= cutoff) continue;
-    out.trees++;
-    if (!o.dryRun) pruneWorktree(dir);
   }
   // temp files of a save that a crash interrupted; a young one may belong to a save happening right now
   const tempCutoff = Math.min(cutoff, Date.now() - 10 * 60_000);
@@ -142,9 +144,14 @@ function usersCommit(job: Job, repo: string, branch: string): boolean {
   }
 }
 
+/** The repository a job record names, unless it is on a network share: even a look there sends the user's login hash. */
+function repoOf(job: Job | null): string | undefined {
+  const repo = job?.task?.repo;
+  return typeof repo === 'string' && path.isAbsolute(repo) && !networkPath(repo) ? repo : undefined;
+}
+
 function removeJob(job: Job, file: string, o: { branches?: boolean; dryRun?: boolean }, out: CleanResult): void {
-  // a repository on a network share is never looked at: even a look sends the user's login hash there
-  const repo = job.task.repo && path.isAbsolute(job.task.repo) && !networkPath(job.task.repo) ? job.task.repo : undefined;
+  const repo = repoOf(job);
   // only a worktree inside omnitrix's own folder is ever deleted
   const tree = job.worktree && !networkPath(job.worktree.path) && path.resolve(job.worktree.path) !== path.resolve(files.worktrees()) && inside(job.worktree.path, files.worktrees()) ? job.worktree.path : undefined;
   const work = tree && fs.existsSync(tree) ? userWork(job, tree, repo) : undefined;

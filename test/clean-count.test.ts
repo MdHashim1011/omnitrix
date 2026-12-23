@@ -65,6 +65,26 @@ describe('omnitrix clean', () => {
     expect(fs.existsSync(record)).toBe(false);
   }, 60_000);
 
+  it('has git forget a read-only copy that a crash left behind', () => {
+    const r = repo();
+    const tree = path.join(files.worktrees(), 'jcrash1-ro-abc');
+    fs.mkdirSync(files.worktrees(), { recursive: true });
+    git(r, 'worktree', 'add', '-q', '--detach', tree);
+    fs.utimesSync(tree, old / 1000, old / 1000);
+    writeJson(path.join(files.jobs(), 'jcrash1.json'), { id: 'jcrash1', task: { title: 't', type: 'review', prompt: 'p', repo: r }, status: 'failed', createdAt: old, updatedAt: old, attempts: [] });
+    const listed = () => git(r, 'worktree', 'list', '--porcelain').stdout.includes('jcrash1-ro-abc');
+    expect(cleanOld({ days: 14, dryRun: true })).toMatchObject({ jobs: 1, trees: 1 });
+    expect(listed()).toBe(true);
+    expect(cleanOld({ days: 14 })).toMatchObject({ jobs: 1, trees: 1 });
+    expect(fs.existsSync(tree)).toBe(false);
+    expect(listed()).toBe(false);
+    // one whose job record is gone is only deleted
+    git(r, 'worktree', 'add', '-q', '--detach', tree);
+    fs.utimesSync(tree, old / 1000, old / 1000);
+    expect(cleanOld({ days: 14 }).trees).toBe(1);
+    expect(fs.existsSync(tree)).toBe(false);
+  }, 60_000);
+
   // The worker can rewrite its checkout's .git file to name any other repository on the computer.
   it('asks git in the job\'s own repository, not in the one the checkout\'s .git file names', () => {
     const mine = repo();
