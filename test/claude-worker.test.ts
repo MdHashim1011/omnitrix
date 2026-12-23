@@ -156,6 +156,34 @@ process.stdin.on('data',d=>stdin+=d);process.stdin.on('end',()=>{
     expect(runs(record)).toEqual([]);
   }, 30_000);
 
+  it('gets no retry or escalation while the same model on another account can take it', async () => {
+    const record = fakeClaude();
+    const api = await mockProvider(() => ({ json: chatReply('not json') }));
+    cleanups.push(api.close);
+    const cc = claude({ profileDir: path.join(home, 'profiles', 'cc') });
+    writeConfig([cc, weak({ id: 'one', baseUrl: api.url }), weak({ id: 'two', baseUrl: api.url })]);
+    const engine = new Engine();
+    const retried = async () => {
+      const [first] = engine.dispatch([task({ use: 'one' })]);
+      await engine.wait([first!.id], 20);
+      const [again] = await engine.wait([engine.retry(first!.id, 'wrong')!.id], 20);
+      return again!.accountId;
+    };
+    expect(await retried()).toBe('two');
+    // a Claude account that is back in a moment is no reason to wait for it either
+    saveHealth({ cc: { state: 'cooling', until: Date.now() + 60_000, reason: 'overloaded' } });
+    expect(await retried()).toBe('two');
+    saveHealth({ cc: { state: 'ready' } });
+    const [cheap] = engine.dispatch([task({ escalate: true, outputSchema: { type: 'object' }, minFit: 0.1 })]);
+    await engine.wait([cheap!.id], 20);
+    const [strong] = await engine.wait([engine.getJob(cheap!.id)!.escalatedTo!], 20);
+    expect([engine.getJob(cheap!.id)!.accountId, strong!.accountId].sort()).toEqual(['one', 'two']);
+    expect(runs(record)).toEqual([]);
+    // with no other account left, it takes the retry
+    writeConfig([cc, weak({ id: 'one', baseUrl: api.url })]);
+    expect(await retried()).toBe('cc');
+  }, 60_000);
+
   it('takes the job when no other account can, with the advisor on reviews only', async () => {
     const record = fakeClaude();
     writeConfig([claude({ profileDir: path.join(home, 'profiles', 'cc'), advisor: 'opus' }), weak()]);

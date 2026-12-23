@@ -1522,7 +1522,8 @@ export class Engine {
     const all = [...new Set([...avoid, ...same])];
     const ctx = { ...this.routeContext(cfg), now: Date.now() };
     const { candidates, rejected } = route({ ...task, avoid: all }, ctx);
-    return candidates.length || this.nextChance({ task: { ...task, avoid: all } }, ctx, rejected, new Set()) !== undefined ? all : avoid;
+    // the user's own Claude limit is no reason to leave out another account that has the model
+    return candidates.some((c) => !c.lastResort) || this.nextChance({ task: { ...task, avoid: all } }, ctx, rejected, new Set(), true) !== undefined ? all : avoid;
   }
 
   /**
