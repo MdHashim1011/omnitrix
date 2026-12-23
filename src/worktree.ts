@@ -433,6 +433,13 @@ export function behind(repo: string, branch: string, facts = new GitFacts(repo))
   return facts.movedSince(base);
 }
 
+/** Whether a branch is still one commit on top of the commit that the job's own `commit` was made on, as after an amend. */
+export function sameStart(repo: string, branch: string, commit: string | undefined): boolean {
+  if (!commit || !/^[0-9a-f]{40,64}$/.test(commit)) return false;
+  const [now, then] = [`refs/heads/${branch}~1`, `${commit}~1`].map((rev) => tryGit(repo, ['rev-parse', '--verify', '--quiet', rev]));
+  return now!.ok && then!.ok && !!now!.out && now!.out === then!.out;
+}
+
 /** The commit a branch points at, read in the repository itself; undefined when the branch is gone. */
 export function branchTip(repo: string, branch: string): string | undefined {
   const tip = tryGit(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
@@ -506,25 +513,60 @@ export function untrackedFiles(dir: string, gitDir: string): string[] {
 }
 
 /**
+ * The first file in a folder git does not track, at any depth, that came or changed after `since`; without one, the
+ * first such folder, since a folder moved in keeps the times of its files.
+ */
+function newerInside(dir: string, folder: string, since: number): string | undefined {
+  const folders = [folder];
+  let newer: string | undefined;
+  while (folders.length) {
+    const at = folders.pop()!;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(path.join(dir, at), { withFileTypes: true });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw err; // a folder that cannot be read may hold the user's files
+    }
+    for (const e of entries) {
+      const f = `${at}${e.name}`;
+      const changed = changedAfter(path.join(dir, f), since);
+      // a link is not followed: what it leads to stays when the checkout goes
+      if (e.isDirectory()) {
+        folders.push(`${f}/`);
+        if (changed) newer ??= f;
+      } else if (changed) return f;
+    }
+  }
+  return newer;
+}
+
+function changedAfter(file: string, since: number): boolean {
+  const s = fs.lstatSync(file, { throwIfNoEntry: false });
+  // a copied file keeps its old modification time, but not its creation or change time
+  return !!s && Math.floor(Math.max(s.mtimeMs, s.ctimeMs, s.birthtimeMs)) > since;
+}
+
+/**
  * The files and folders in a job's checkout that git does not track, ignored ones included, that were made or
- * changed after `since`. A folder whose every file is untracked is listed once, and is newer when an entry
- * directly in it was added or removed. Throws when git cannot answer.
+ * changed after `since`. Of a folder in which git tracks nothing, only the first such file or folder at any depth
+ * is given. Throws when git cannot answer or such a folder cannot be read.
  */
 export function newerThan(dir: string, gitDir: string, since: number): string[] {
   // no --exclude-standard: the worker wrote the .gitignore files, and a file the user keeps out of git, such as
   // a .env, is lost with the checkout all the same
   const r = gitSync(['--no-optional-locks', ...workerGit(dir, gitDir), 'ls-files', '--others', '--directory', '-z'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT, timeout: GIT_TIMEOUT_MS });
   if (r.status !== 0 || r.error) throw new Error('git could not list the files it does not track in the checkout');
-  return r.stdout.split('\0').filter(Boolean).filter((f) => {
-    let s: fs.Stats;
-    try {
-      s = fs.lstatSync(path.join(dir, f));
-    } catch {
-      return false;
-    }
-    // a copied file keeps its old modification time, but not its creation or change time
-    return Math.floor(Math.max(s.mtimeMs, s.ctimeMs, s.birthtimeMs)) > since;
+  // agent settings that the repository tracks are named by neither this list nor sinceCheck
+  const settings = AGENT_CONFIG.filter((name) => fs.lstatSync(path.join(dir, name), { throwIfNoEntry: false }));
+  // git names a folder it tracks nothing in once, and that folder's own time says nothing about what is deeper
+  const found = [...r.stdout.split('\0').filter(Boolean), ...settings].flatMap((f) => {
+    const file = path.join(dir, f.replace(/\/$/, ''));
+    // a link is not followed, also when git names it as a folder
+    const inside = fs.lstatSync(file, { throwIfNoEntry: false })?.isDirectory() ? newerInside(dir, f.endsWith('/') ? f : `${f}/`, since) : undefined;
+    return inside ?? (changedAfter(file, since) ? f : []);
   });
+  return [...new Set(found)];
 }
 
 export type RebaseOutcome =

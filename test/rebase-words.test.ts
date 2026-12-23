@@ -1,9 +1,20 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { createWorktree, rebaseBranch } from '../src/worktree.js';
 import { tempHome } from './helpers.js';
+
+// git can print its reason on the other stream, as with GIT_REDIRECT_STDERR=2>&1 on Windows
+let swapped = false;
+vi.mock('../src/programs.js', async (load) => {
+  const real = await load<typeof import('../src/programs.js')>();
+  const gitSync = (args: string[], options: any) => {
+    const r = real.gitSync(args, options) as any;
+    return swapped && args.includes('rebase') && r.stderr ? { ...r, stdout: r.stderr, stderr: '' } : r;
+  };
+  return { ...real, gitSync };
+});
 
 const git = (cwd: string, ...args: string[]) => {
   const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8', windowsHide: true });
@@ -13,6 +24,7 @@ const key = `sk-ant-api03-${'a1B2'.repeat(24)}`;
 let repo: string;
 
 beforeEach(() => {
+  swapped = false;
   repo = path.join(tempHome(), 'repo');
   fs.mkdirSync(repo);
   git(repo, 'init', '-q', '-b', 'main');
@@ -63,4 +75,12 @@ it('quotes what git said when the rebase itself fails', () => {
   expect(out.status).toBe('not_possible');
   expect(out.reason).toMatch(/^git could not rebase the branch \(git said ".*"\)$/s);
   expect(out.reason).not.toMatch(/\n/);
+}, 60_000);
+
+it('quotes what git printed as its output when it said nothing else', () => {
+  const rebase = job({ 'b.txt': 'x\n' });
+  git(repo, 'config', 'commit.gpgSign', 'true');
+  git(repo, 'config', 'gpg.program', path.join(repo, 'no-such-program'));
+  swapped = true;
+  expect((rebase() as { reason: string }).reason).toMatch(/^git could not rebase the branch \(git said ".+"\)$/s);
 }, 60_000);

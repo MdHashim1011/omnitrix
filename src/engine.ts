@@ -25,7 +25,7 @@ import { diffLock, isLockfile, MAX_LOCKFILE } from './lockfile.js';
 import { findProgram, outsideFiles, runTest } from './verify.js';
 import { answerFormat, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
-import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, fileText, filledSubmodules, finishWorktree, factsFor, isGitRepo, readCheckouts, rebaseBranch, removeScratch, type GitCache, type RebaseOutcome } from './worktree.js';
+import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, fileText, filledSubmodules, finishWorktree, factsFor, isGitRepo, readCheckouts, rebaseBranch, removeScratch, sameStart, type GitCache, type RebaseOutcome } from './worktree.js';
 
 const MAX_ATTEMPTS = 3;
 // A model the provider no longer serves (or gives this plan no allowance for) is dropped from the account,
@@ -1102,7 +1102,9 @@ export class Engine {
       return { reason: `its checkout could not be checked for changes that are not committed (${err instanceof Error ? err.message : err})` };
     }
     const edits = since?.uncommitted ?? [];
-    if (edits.length) return { reason: `its checkout has changes that are not committed (${sayNames(edits)}); commit or discard them first` };
+    if (edits.length) return { reason: `its checkout has changes that are not committed (${sayNames(edits)}); add them to the job's own commit (git commit --amend) or discard them first` };
+    // a rebase moves the last commit of the branch only, so a commit added after the job's own would leave that one behind
+    if (since?.branchMoved && !sameStart(repo, branch, job.verify?.commit)) return { reason: `its branch ${branch} no longer holds just the one commit omnitrix made, and a rebase would lose the others; make them one commit, or rebase the branch with git` };
     // The old checkout goes with every file git does not track there. What the job's last test left there is
     // its build output; anything else may be a file the user put there.
     if (gitDir && fs.existsSync(where)) {
