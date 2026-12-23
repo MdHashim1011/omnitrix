@@ -119,6 +119,20 @@ describe('a job with an answer format', () => {
     expect(jobView(d2!, true, e2).structured).toEqual({ status: 'valid', value: big });
   });
 
+  it('leaves no cut text beside a value that says all of it', async () => {
+    const value = { name: 'Ada', age: 36, notes: Array.from({ length: 200 }, (_, i) => i) };
+    const text = JSON.stringify(value, null, 12);
+    expect(text.length).toBeGreaterThan(1500);
+    await workers(text);
+    const engine = new Engine();
+    const [job] = engine.dispatch([task({ use: 'cheap', outputSchema: { type: 'object' } })]);
+    const [done] = await engine.wait([job!.id], 10);
+    const view = jobView(done!, false, engine);
+    expect(view.structured).toEqual({ status: 'valid', value });
+    expect(view).not.toHaveProperty('result');
+    expect(view).not.toHaveProperty('truncated');
+  });
+
   it('with escalate, sends an answer in the wrong format to a stronger model', async () => {
     await workers('Ada, 36');
     const engine = new Engine();

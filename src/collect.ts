@@ -1,6 +1,7 @@
 // How long a tool call may wait for jobs, and which results come back whole. Every request Claude makes reads its
 // whole conversation again, so asking twice for one job, or once more for the rest of a short result, costs far
 // more than the result itself.
+import { extractJson } from './schema.js';
 import type { Job } from './types.js';
 
 /** For clients that end a tool call after a minute or two, which is most of them. */
@@ -50,15 +51,36 @@ export const REST_GRACE_MS = 120_000;
 /** How many jobs one answer can hold. */
 export const MAX_JOBS = 50;
 
-/** The finished jobs whose whole output fits in one answer, the shortest first. */
-export function wholeResults(jobs: Job[], room = INLINE_CHARS): Set<string> {
+/**
+ * Whether an answer holds nothing but one JSON value, in a code fence or not, so that the parsed value says all of
+ * it. False when anything would be lost: words around the JSON, a number too long for JavaScript, a repeated key.
+ */
+export function onlyJson(text: string): boolean {
+  let body = text.trim();
+  const open = /^```(?:json)?[^\S\n]*\n/.exec(body);
+  if (open && body.endsWith('```')) body = body.slice(open[0].length, -3);
+  const bare = (s: string) => s.replace(/\s/g, '');
+  // the same reading of the answer that gives the parsed value, so the two cannot disagree
+  const found = extractJson(text);
+  try {
+    return !!found && bare(body) === bare(JSON.stringify(found.value));
+  } catch {
+    // nested too deeply to write again
+    return false;
+  }
+}
+
+/**
+ * The finished jobs whose whole output fits in one answer, the shortest first. `twice` tells which of them go along
+ * both as text and as the parsed value.
+ */
+export function wholeResults(jobs: Job[], twice: (j: Job) => boolean = () => false, room = INLINE_CHARS): Set<string> {
   const whole = new Set<string>();
-  // an answer checked against a schema goes along twice, as text and as the parsed value
   // a job file can be edited by hand: a length that is not known keeps the job's preview
-  const size = (j: Job) => (Number.isSafeInteger(j.outputChars) && j.outputChars! >= 0 ? j.outputChars! : Infinity) * (j.structured ? 2 : 1);
-  const done = jobs.filter((j) => j.status === 'done').sort((a, b) => size(a) - size(b));
+  const size = (j: Job) => (Number.isSafeInteger(j.outputChars) && j.outputChars! >= 0 ? j.outputChars! : Infinity) * (twice(j) ? 2 : 1);
+  const done = jobs.filter((j) => j.status === 'done').map((j) => ({ id: j.id, chars: size(j) })).sort((a, b) => a.chars - b.chars);
   for (const j of done) {
-    room -= size(j);
+    room -= j.chars;
     if (room < 0) break;
     whole.add(j.id);
   }

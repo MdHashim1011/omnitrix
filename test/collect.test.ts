@@ -1,6 +1,6 @@
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { INLINE_CHARS, isClaudeCode, longestWait, LONG_WAIT_S, REST_GRACE_MS, SHORT_WAIT_S, waitSeconds, wholeResults } from '../src/collect.js';
+import { INLINE_CHARS, isClaudeCode, longestWait, LONG_WAIT_S, onlyJson, REST_GRACE_MS, SHORT_WAIT_S, waitSeconds, wholeResults } from '../src/collect.js';
 import { Engine } from '../src/engine.js';
 import { buildServer, type ServerHooks } from '../src/mcp.js';
 import type { Job } from '../src/types.js';
@@ -81,8 +81,50 @@ describe('results that come back whole', () => {
     expect([...wholeResults([job('one', INLINE_CHARS)])]).toEqual(['one']);
     expect([...wholeResults([job('one', INLINE_CHARS + 1)])]).toEqual([]);
     expect([...wholeResults([job('x', 100, 'running'), job('y', 100)])]).toEqual(['y']);
-    // a checked JSON answer is sent twice, as text and as the parsed value
-    expect([...wholeResults([{ ...job('json', INLINE_CHARS / 2 + 1), structured: { status: 'valid' } } as Job])]).toEqual([]);
+    // an answer sent twice, as text and as the parsed value, needs twice the room
+    expect([...wholeResults([job('json', INLINE_CHARS / 2 + 1)], () => true)]).toEqual([]);
+    expect([...wholeResults([job('json', INLINE_CHARS / 2 + 1), job('text', INLINE_CHARS / 2 + 2)], (j) => j.id === 'json')]).toEqual(['text']);
+  });
+
+  it('knows an answer that is only JSON from one that says more', () => {
+    for (const s of ['{"a":1}', ' [1, 2]\n', '```json\n{\n  "a": "x y"\n}\n```', '```\n[]\n```', '{"a":"```"}']) expect(onlyJson(s), s).toBe(true);
+    // words around it, a number that JavaScript would change, a repeated key, two values, no JSON at all
+    for (const s of ['Here: {"a":1}', '```json\n{"a":1}\n```\nI left out b.', '{"id":12345678901234567890}', '{"a":1,"a":2}', '{"a":1} {"a":2}', 'a', '']) expect(onlyJson(s), s).toBe(false);
+    // from a review: the value is read from inside this text, so the text must stay
+    expect(onlyJson('```json\n"a ```\\n[1]\\n``` b"\n```')).toBe(false);
+  });
+
+  // Measured on the recorded hand-overs: 55% of the characters of all answers were JSON that went along twice.
+  const listed = { ...task('list'), output_schema: { type: 'array' } };
+  const items = (n: number) => JSON.stringify(Array.from({ length: n }, (_, i) => `item number ${i}`), null, 1);
+
+  it('sends an answer that is only JSON once, as the parsed value', async () => {
+    const json = items(1400);
+    // twice this would not fit in one answer, and once does
+    expect(json.length).toBeGreaterThan(INLINE_CHARS / 2);
+    expect(json.length).toBeLessThan(INLINE_CHARS);
+    const { call } = await start(() => ({ json: chatReply(json) }));
+    const sent = await call('dispatch', { wait: true, tasks: [listed] });
+    const [job] = sent.structuredContent.results.jobs;
+    expect(job.structured).toEqual({ status: 'valid', value: JSON.parse(json) });
+    expect(job).not.toHaveProperty('result');
+    expect(job).not.toHaveProperty('truncated');
+  });
+
+  it('keeps the text of an answer that says more than its JSON, or whose JSON does not match', async () => {
+    let reply = 'I left out item 3.\n["a"]';
+    const { call } = await start(() => ({ json: chatReply(reply) }));
+    const more = (await call('dispatch', { wait: true, tasks: [listed] })).structuredContent.results.jobs[0];
+    expect(more).toMatchObject({ result: reply, structured: { status: 'valid', value: ['a'] } });
+    reply = '{"a":1}';
+    const wrong = (await call('dispatch', { wait: true, tasks: [listed] })).structuredContent.results.jobs[0];
+    expect(wrong).toMatchObject({ result: reply, structured: { status: 'invalid' } });
+  });
+
+  it('counts an answer with words around its JSON twice, since it goes along twice', async () => {
+    const { call } = await start(() => ({ json: chatReply(`The list:\n${items(1400)}`) }));
+    const sent = await call('dispatch', { wait: true, tasks: [listed] });
+    expect(sent.structuredContent.results.jobs[0].truncated).toMatch(/call read_output/);
   });
 
   it('needs no read_output for a result longer than the preview', async () => {

@@ -125,16 +125,19 @@ describe('get_results with full true', () => {
     tempHome();
     writeConfig([account({ id: 'a' })]);
     const answer = JSON.stringify({ items: Array.from({ length: 1500 }, (_, i) => `item number ${i}`) });
-    // two outputs alone leave room for the second value; two outputs and the first value do not
-    expect(answer.length * 3).toBeLessThan(FULL_BUDGET);
-    expect(answer.length * 4).toBeGreaterThan(FULL_BUDGET);
+    // a page of text, the first value and the text of the second leave no room for the second value
+    expect(FULL_CAP + answer.length * 2).toBeLessThan(FULL_BUDGET);
+    expect(FULL_CAP + answer.length * 3).toBeGreaterThan(FULL_BUDGET);
     const over = { task: { title: 'list', type: 'writing', prompt: 'p', outputSchema: { type: 'object' } }, structured: { status: 'valid' } };
+    seed('jfullvalue0', 'r'.repeat(FULL_CAP));
     seed('jfullvalue1', answer, over);
     seed('jfullvalue2', answer, over);
     const { client } = await connect();
-    const res: any = await client.callTool({ name: 'get_results', arguments: { job_ids: ['jfullvalue1', 'jfullvalue2'], wait_seconds: 0, full: true } });
-    const [first, second] = res.structuredContent.jobs;
+    const res: any = await client.callTool({ name: 'get_results', arguments: { job_ids: ['jfullvalue0', 'jfullvalue1', 'jfullvalue2'], wait_seconds: 0, full: true } });
+    const [, first, second] = res.structuredContent.jobs;
     expect(first.structured.value).toEqual(JSON.parse(answer));
+    // the text is the same JSON, so it is left out and its room goes to the next job
+    expect(first.result).toBeUndefined();
     expect(second.result).toBe(answer);
     expect(second.structured.value).toBeUndefined();
     await client.close();

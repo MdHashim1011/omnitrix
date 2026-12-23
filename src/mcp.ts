@@ -24,7 +24,7 @@ import { describeLead, leadOut, loadLeadQuota, saveLeadQuota } from './lead.js';
 import { isLockfile, lockTotals } from './lockfile.js';
 import { progressLine } from './progress.js';
 import { SKILL_NAME } from './worker-skill.js';
-import { MAX_JOBS, REST_GRACE_MS, waitSeconds, wholeResults } from './collect.js';
+import { MAX_JOBS, onlyJson, REST_GRACE_MS, waitSeconds, wholeResults } from './collect.js';
 
 // a job id from Claude becomes a file name, so nothing else is accepted
 const JOB_ID_ARG = z.string().regex(JOB_ID, 'not a job id');
@@ -153,7 +153,7 @@ const jobOut = z.object({
   status: z.string(),
   account: z.string().optional(),
   model: z.string().optional(),
-  result: z.string().optional(),
+  result: z.string().optional().describe('the answer; left out when it is only the JSON that "structured" gives as value'),
   truncated: z.string().optional(),
   branch: z.string().optional(),
   tokens: z.number().optional(),
@@ -456,7 +456,17 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, r
   const progress = j.status === 'running' ? progressLine(j, engine.attemptLimitMs(j)) : undefined;
   if (progress) out.progress = progress;
   if (j.attempts.length > 1) out.attempts = j.attempts.map((a) => `${a.accountId}/${a.model}: ${a.ok ? 'ok' : a.errorKind ?? (j.status === 'running' && a.endedAt === undefined ? 'running' : 'failed')}`);
-  if (j.structured) out.structured = structuredView(j, full, engine, room);
+  if (j.structured) {
+    const view = structuredView(j, full, engine, room);
+    out.structured = view;
+    // The value alone says everything: the same JSON as text beside it would only fill Claude's context. In the
+    // recorded hand-overs, 55% of all characters of the answers were such JSON.
+    if (view.value !== undefined && onlyJson(engine.readOutput(j.id) ?? '')) {
+      if (full && room) room.left += typeof out.result === 'string' ? out.result.length : 0;
+      delete out.result;
+      delete out.truncated;
+    }
+  }
   if (j.escalatedTo) out.escalated_to = j.escalatedTo;
   if (j.escalatedFrom) out.escalated_from = j.escalatedFrom;
   if (j.check) out.check = { status: j.check.status, job_id: j.check.jobId, by: j.check.by, note: j.check.note };
@@ -740,7 +750,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       // the stronger attempt of an escalation is the answer Claude needs, so it is given the room first
       // the short results that come whole without "full" have room of their own, counted in wholeResults
       const room = full ? fullRoom(jobs.length) : undefined;
-      const whole = wholeResults(jobs);
+      const whole = full ? new Set<string>() : wholeResults(jobs, (j) => j.structured?.status === 'valid' && !onlyJson(engine.readOutput(j.id) ?? ''));
       const viewed = new Map([...jobs].sort((a, b) => Number(!!b.escalatedFrom) - Number(!!a.escalatedFrom)).map((j) => [j.id, jobView(j, !!full || whole.has(j.id), engine, git, room)]));
       const views = jobs.map((j) => viewed.get(j.id)!);
       const agree = copyAgreements(jobs, (id) => engine.readOutput(id));
