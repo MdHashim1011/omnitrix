@@ -243,6 +243,8 @@ export interface TaskSpec {
   escalate?: boolean;
   /** a JSON Schema the answer must match; the worker is asked for that JSON only, and omnitrix checks it */
   outputSchema?: Record<string, unknown>;
+  /** the answer is a text for a file: Claude gets a preview and where the whole answer is saved, not all of it (not for code) */
+  toFile?: boolean;
   /** only models without tools (API drivers); set on checks, whose prompt holds another worker's output */
   textOnly?: boolean;
   /** models whose fit for this task type is lower are not used; set on checks, so a checker is not much weaker than the worker */

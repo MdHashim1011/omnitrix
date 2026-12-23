@@ -435,7 +435,7 @@ omnitrix runs as an MCP server and gives Claude the following tools:
 | `rate_result` | Accepts or rejects a result so that the router can learn from it, and can send a rejected task to another model. With `retry` and `wait` set to `true`, the same call returns the new result |
 | `cancel_job`, `list_jobs` | Cancels a job, its pending check or its running test, or lists the 20 most recent jobs (at most 100) |
 
-Each task has a `title` of at most 200 characters, a `type`, a `prompt` and optionally an `acceptance` line, a `privacy` level, `files`, a `repo`, a `size` (`small`, `medium` or `large`), `use` to force an account or model, `strict` to keep it there, `effort`, `fast`, `route`, `escalate`, `check`, `skill`, and `web`, `output_schema`, `copies` and `follow_up_of` for tasks other than code and, for code tasks, `test`. `route_preview` accepts up to 30 tasks.
+Each task has a `title` of at most 200 characters, a `type`, a `prompt` and optionally an `acceptance` line, a `privacy` level, `files`, a `repo`, a `size` (`small`, `medium` or `large`), `use` to force an account or model, `strict` to keep it there, `effort`, `fast`, `route`, `escalate`, `check`, `skill`, and `web`, `output_schema`, `to_file`, `copies` and `follow_up_of` for tasks other than code and, for code tasks, `test`. `route_preview` accepts up to 30 tasks.
 
 The `pool_status`, `dispatch` and `get_results` tools declare output schemas, and their structured data contains the main figures that their text shows. `list_jobs` also lists jobs that other omnitrix processes started, and `cancel_job` can cancel them.
 
@@ -461,7 +461,7 @@ To ask a worker more about its answer, a task can set `follow_up_of` to the id o
 
 Claude makes the final decision about every result, so it could favour answers that look like its own. omnitrix gives it evidence that is not its own opinion. Each task can carry an `acceptance` line written before the work starts, so results are judged against what done means rather than against a preferred style. For code tasks, omnitrix lists the changed files and runs the test command itself when the task names one, and a passing or failing test does not depend on anyone's taste. A `check` asks a different account, at most slightly weaker at that kind of task, to judge the result against the acceptance line, and `copies` asks several models the same question, so that a finding several of them report independently counts for more than any single view, Claude's included. This does not remove judgment from the process, but it puts the test result and the views of other models beside each result, where a decision against them is visible.
 
-By default, previews are limited to 1,500 characters to keep Claude's token usage low; `omnitrix settings --preview-chars` changes the limit, to no less than 100. Full outputs remain on disk until `omnitrix clean` deletes them.
+By default, previews are limited to 1,500 characters to keep Claude's token usage low; `omnitrix settings --preview-chars` changes the limit, to no less than 100. Full outputs remain on disk until `omnitrix clean` deletes them. When a task sets `to_file` to `true`, for a long text that belongs in a file, the worker is asked for the content of that file alone, and Claude gets the preview, the size and, under `file`, the path of the saved text. Claude can then copy the file without reading all of it. omnitrix itself writes nothing into your project for such a task.
 
 ## Commands
 

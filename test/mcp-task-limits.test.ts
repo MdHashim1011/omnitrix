@@ -97,6 +97,7 @@ describe('a task that breaks a rule of a field', () => {
     route: ['', 'x'.repeat(41)],
     escalate: ['yes'],
     output_schema: ['string'],
+    to_file: ['yes'],
     follow_up_of: ['../config'],
     copies: [1, 6, 2.5],
     test: ['npm test', [], [''], ['x'.repeat(501)], ['a\0b'], many(31)],

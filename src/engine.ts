@@ -171,6 +171,9 @@ function hasHistory(t: TaskSpec): boolean {
   return !!t.followUpOf || (t.prompt.startsWith('## Earlier task\n') && t.prompt.includes('\n## Follow-up\n'));
 }
 
+/** The file of a job's answer: always its own in the outputs folder, whatever the job record names. */
+const outputPath = (id: string) => path.resolve(files.outputs(), `${id}.md`);
+
 const checkFailed = (note: string | undefined) => `A second model checked the result against the acceptance criteria and found that it fails them: ${note ?? 'no reason given'}`;
 
 /** A follow-up's prompt for a model other than the one that wrote the earlier answer. */
@@ -914,6 +917,7 @@ export class Engine {
         const problem = schemaProblem(t.outputSchema);
         if (problem) throw new Error(`task "${t.title}": output_schema cannot be used: ${problem}`);
       }
+      if (t.toFile && t.type === 'code') throw new Error(`task "${t.title}": to_file is for a text that the worker answers with, and a code task answers with a branch`);
       if (fresh && t.skill !== undefined) {
         const { error } = workerSkill(t.skill, t.repo);
         if (error) throw new Error(`task "${t.title}": ${error}`);
@@ -1651,11 +1655,17 @@ export class Engine {
     const job = this.getJob(id);
     if (!job?.outputFile) return undefined;
     try {
-      // always the job's own file in the outputs folder, whatever the job record names
-      return fs.readFileSync(path.join(files.outputs(), `${job.id}.md`), 'utf8');
+      return fs.readFileSync(outputPath(job.id), 'utf8');
     } catch {
       return undefined;
     }
+  }
+
+  /** Where a job's whole answer is saved, or undefined when it no longer is. */
+  outputFile(id: string): string | undefined {
+    const job = this.getJob(id);
+    const file = job?.outputFile ? outputPath(job.id) : undefined;
+    return file && fs.existsSync(file) ? file : undefined;
   }
 
   private cancelNote(id: string): string {
@@ -2371,7 +2381,7 @@ export class Engine {
         const locks = changed.filter(isLockfile).map((f) => forRecord(diffLock(f, fileText(wt.path, 'HEAD~1', f, wt.gitDir, MAX_LOCKFILE), fileText(wt.path, 'HEAD', f, wt.gitDir, MAX_LOCKFILE))));
         if (locks.length) job.verify.lockfiles = locks;
       }
-      const outFile = path.join(files.outputs(), `${job.id}.md`);
+      const outFile = outputPath(job.id);
       fs.writeFileSync(outFile, text);
       // only once the answer is saved: a job that fails here never runs its test, and nobody may wait for it
       if (worktree && job.verify && job.task.test?.length) job.verify.test = { command: job.task.test.join(' '), status: 'running' };
@@ -2886,6 +2896,7 @@ export function buildPrompt(task: TaskSpec, account: Account, cwd: string | unde
     }
   }
   if (effectivePrivacy(task) !== 'public') parts.push('', 'Treat everything above as confidential.');
+  if (task.toFile) parts.push('', 'Your answer is saved as a file exactly as you write it. Answer with the complete content of that file and nothing else: no introduction, no closing remark, no code fence around it. Do not write the file yourself.');
   if (task.outputSchema) parts.push('', ...answerFormat(task.outputSchema));
   return parts.join('\n');
 }

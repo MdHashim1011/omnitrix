@@ -138,10 +138,11 @@ Check every finding against the code before you act on it, and rate each copy.
   "type": "writing",
   "check": true,
   "escalate": true,
+  "to_file": true,
   "files": ["<first source>", "<second source>"],
   "prompt": "Write <document> for <audience>, based only on the listed files. <Structure, length and tone>. Do not state anything the files do not support. After the draft, add a list headed Sources that gives, for each factual statement, the file it comes from.",
   "acceptance": "Follows the requested structure and length, and its Sources list ties every factual statement to one of the listed files."
 }
 ```
 
-Collect the original job id: if the check fails, `get_results` also returns the stronger attempt. Review the draft against the sources before you use it, and rate both attempts.
+Leave out `to_file` for a short text that you will edit in full. Collect the original job id: if the check fails, `get_results` also returns the stronger attempt. Review the draft against the sources before you use it, and rate both attempts.
