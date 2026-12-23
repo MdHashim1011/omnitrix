@@ -6,7 +6,7 @@ import { makeModel } from '../src/models.js';
 import { route, routeList, type RouteContext } from '../src/router.js';
 import { defaultSettings, loadConfig } from '../src/store.js';
 import type { Account, Config, TaskSpec } from '../src/types.js';
-import { account, tempHome, writeConfig } from './helpers.js';
+import { account, mockProvider, tempHome, writeConfig } from './helpers.js';
 
 let home = '';
 beforeEach(() => {
@@ -116,10 +116,16 @@ describe('omnitrix routes', () => {
   }, 30_000);
 
   it('omnitrix route --route ranks with that route', async () => {
-    writeConfig([paid, free, local]);
-    const out = (await run('route', 'hello', '--route', 'local')).out;
-    expect(out).toMatch(/1\. home\/llama/);
-    expect(out).toMatch(/paid: route "local": models on this computer only/);
+    // the command asks the local server first and passes over one that does not answer
+    const server = await mockProvider(() => ({ json: { data: [{ id: 'llama' }] } }));
+    try {
+      writeConfig([paid, free, { ...local, baseUrl: server.url }]);
+      const out = (await run('route', 'hello', '--route', 'local')).out;
+      expect(out).toMatch(/1\. home\/llama/);
+      expect(out).toMatch(/paid: route "local": models on this computer only/);
+    } finally {
+      await server.close();
+    }
   }, 30_000);
 
   it('refuses a bad name, an unknown account and a missing description', async () => {
