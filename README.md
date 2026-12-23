@@ -19,13 +19,15 @@ You can monitor the pool without leaving Claude Code. The status line shows up t
 
 ## Quick start
 
-You need Node.js 20 or later, Claude Code with its `claude` command on your PATH, and at least one other AI account: an agent CLI such as Codex, an API key in its usual environment variable, or a local model server that is running. Tasks that edit code also need Git and an agent CLI (see [Installation](#installation)).
+You need Node.js 20 or later, Claude Code with its `claude` command on your PATH, and at least one other AI account: an agent CLI such as Codex, an API key in its usual environment variable ([how to set it](#setting-an-api-key)), or a local model server that is running. Tasks that edit code also need Git and an agent CLI (see [Installation](#installation)).
 
 ```bash
 npm install -g omnitrix
 omnitrix init --apply
 omnitrix setup-claude
 ```
+
+If PowerShell answers that running scripts is disabled on this system, run the commands in Command Prompt instead: the [default execution policy](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies) of Windows blocks the script files that npm installs for PowerShell. If npm ends with an `EACCES` error on macOS or Linux, follow [npm's guide](https://docs.npmjs.com/resolving-eacces-permissions-errors-when-installing-packages-globally), which recommends installing Node.js with a version manager.
 
 `init --apply` connects the AI tools, API keys and local models it finds, and `setup-claude` connects omnitrix to Claude Code. The last lines of `init --apply` name each account that still needs a sign-in, such as `omnitrix login codex`. Run those commands too, even if you already use Codex, because omnitrix keeps a separate profile for each account.
 
@@ -176,6 +178,22 @@ This was checked on 24 November 2026 with OpenCode 1.19.6 on Windows: `opencode 
 It lists some tools without adding them: Claude Code, because Claude Code leads the work and would spend the same Claude quota as a worker; Google Antigravity, because Google has suspended accounts used through outside tools; GitHub Models, because `GITHUB_TOKEN` is often set for other tools; Cloudflare, because its address needs your account id; and the Gemini CLI while `GEMINI_API_KEY` is not set, because it cannot run without a key. After `--apply`, CLI accounts that do not use an API key, such as Codex, OpenCode and Qwen Code, need `omnitrix login <id>` once before they can run jobs, and the last lines of the command name each one.
 
 When `omnitrix init --apply` connects the first accounts on a computer, it records in `setup.json`, in omnitrix's data folder, when it started and when it finished. The first time Claude then accepts a job that was dispatched after setup began, omnitrix adds that time and the job's id, so the time from setup to the first useful result can be measured. `omnitrix doctor` shows both on one line. The record is never replaced, and it does not leave your computer.
+
+### Setting an API key
+
+`omnitrix providers` names the environment variable of each provider. On Windows, this command saves a key for your user account, in Command Prompt and in PowerShell:
+
+```bash
+setx DEEPSEEK_API_KEY "your-key"
+```
+
+On macOS and Linux, add this line to the file that your shell reads when it starts, which is `~/.zshrc` for zsh and `~/.bashrc` for bash:
+
+```bash
+export DEEPSEEK_API_KEY="your-key"
+```
+
+A terminal that is already open does not see the new variable. Open a new one, run `omnitrix init --apply` there, and start Claude Code from it, because omnitrix reads the key from the variable each time. A key typed into a command can stay in the history of your shell, and a line in a startup file is plain text, so keep both private.
 
 ### Connecting accounts one at a time
 
@@ -334,10 +352,12 @@ Run `omnitrix providers` for the full list, and `omnitrix providers --free` for 
 To track a limit, specify it when you add the account or later with `omnitrix set`:
 
 ```bash
-omnitrix set codex-main --r5h 120        # requests per 5 hours
+omnitrix set codex-main --r5h 120
 omnitrix set groq-free --rpm 30 --rpd 1000
-omnitrix set deepseek --tpd 4000000      # tokens per day
+omnitrix set deepseek --tpd 4000000
 ```
+
+These allow 120 requests in 5 hours, 30 requests per minute and 1,000 per day, and 4,000,000 tokens per day.
 
 The available options are `--rpm` (requests per minute), `--r5h` (requests per 5 hours), `--rpd` (requests per day), `--rpw` (requests per week), `--tpd` (tokens per day) and `--tpm` (tokens per month). Minutes, hours, days and weeks are rolling windows, and the month is the calendar month in local time. Only requests that omnitrix sends are counted. A request counts from the moment it starts, in every omnitrix process on the computer, so parallel jobs stay within a limit of requests; tokens are counted when a request finishes. An attempt by an agent CLI counts as one request, although the tool may send many to its provider, and `omnitrix test` does not wait for the limit. When a window is full and no other account can take a job, the job waits for the window if it has room again within 2 minutes, and a job spends at most 5 minutes in all on such waits.
 
