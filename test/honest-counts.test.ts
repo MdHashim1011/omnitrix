@@ -172,7 +172,8 @@ describe('the command line', () => {
   it('looks at the local servers before route and run choose', async () => {
     const api = await mockProvider(() => ({ json: chatReply('hello') }));
     cleanups.push(api.close);
-    writeConfig([account({ id: 'stopped', local: true, priority: 9 }), account({ id: 'cloud', baseUrl: api.url, apiKey: 'secret' })]);
+    // a lower number goes first, so without the look the stopped server would be asked first
+    writeConfig([account({ id: 'stopped', local: true, priority: 1 }), account({ id: 'cloud', baseUrl: api.url, apiKey: 'secret', priority: 9 })]);
     setSecret('cloud', 'sk-test-123456789012345');
     const shown = await runAsync('route', 'say hello');
     expect(shown.out).toMatch(/^ 1\. cloud\//);
