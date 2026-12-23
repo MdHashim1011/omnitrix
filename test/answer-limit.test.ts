@@ -48,6 +48,8 @@ const REFUSALS: [string, number, string, number | undefined][] = [
   ['OpenRouter', 400, says("This endpoint's maximum context length is 262144 tokens. However, you requested about 263575 tokens (27491 of text input, 155 of tool input, 235929 in the output). Please reduce the length of either one."), 234498],
   ['vLLM', 400, says("'max_tokens' or 'max_completion_tokens' is too large: 65535. This model's maximum context length is 32768 tokens and your request has 348 input tokens (65535 > 32768 - 348)."), 32420],
   ['Gemini', 400, says('Unable to submit request because it has a maxOutputTokens value of 65536 but the supported range is from 1 (inclusive) to 65536 (exclusive). Update the value and try again.'), 65535],
+  // the rule is described by a client library (req_llm); the exact words are from memory
+  ['Fireworks', 400, says('Requests with max_tokens > 4096 must have stream=true'), 4096],
   ['Ollama cloud', 400, says("max_tokens (512000) exceeds model's maximum output tokens (131072) for model minimax-m3:cloud"), 131072],
   ['a gateway, in its message', 422, says('body -> max_tokens: Input should be less than or equal to 128000'), 128000],
   ['a gateway, in a detail list', 422, '{"detail":[{"type":"less_than_equal","loc":["body","max_tokens"],"msg":"Input should be less than or equal to 128000","input":384000,"ctx":{"le":128000}}]}', 128000],
@@ -121,6 +123,12 @@ describe('a model that refuses the size of the answer', () => {
     // the limit can be of the moment, so the next task asks for its full size again
     expect(await run()).toMatchObject({ status: 'done', model: 'strong' });
     expect(asked()).toEqual([32000, 16384, 32000, 16384]);
+  });
+
+  it('is asked once more in a task of the usual size when it takes longer answers only as a stream', async () => {
+    const { run, asked } = await start(() => 'Requests with max_tokens > 4096 must have stream=true', 4096);
+    expect(await run({ size: 'medium' })).toMatchObject({ status: 'done', model: 'strong' });
+    expect(asked()).toEqual([16000, 4096]);
   });
 
   it('is asked once more after a 422 too', async () => {

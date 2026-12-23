@@ -202,6 +202,8 @@ export function sizeLimit(body: string): number | undefined {
   const most = range ? Number(range[1]) - (range[2] === 'ex' ? 1 : 0) : Number(
     /(?:at most|less than or equal to|no more than|up to|<=|maximum (?:value |allowed )?(?:is|of)) (\d+)/.exec(text)?.[1]
     ?? /> (\d+), which is the maximum/.exec(text)?.[1]
+    // Fireworks takes a longer answer only as a stream, which omnitrix does not ask for
+    ?? /max_tokens > (\d+) .{0,40}stream/.exec(text)?.[1]
     ?? /maximum output tokens \((\d+)\)/.exec(text)?.[1]
     ?? /\[\d+, ?(\d+)\]/.exec(text)?.[1]);
   // a number this small is about something else in the message
