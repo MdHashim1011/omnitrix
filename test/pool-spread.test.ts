@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Engine, waitsForStronger } from '../src/engine.js';
 import { makeModel } from '../src/models.js';
 import { route, type RouteContext } from '../src/router.js';
+import { recordVerdict } from '../src/stats.js';
 import { files, loadConfig, setSecret } from '../src/store.js';
 import fs from 'node:fs';
 import type { TaskType } from '../src/types.js';
@@ -66,6 +67,14 @@ describe('accuracy first: the strongest account gets hard work', () => {
     expect(by.chatgpt).toBeCloseTo(0.8, 2);
     expect(by.gemini).toBeLessThan(by.chatgpt!);
   });
+
+  it('lowers that strength for rejected work and does not raise it for accepted work', () => {
+    const strength = (ok: number, bad: number) =>
+      route(task('review'), { ...ctx(), stats: { 'gpt-6.2-sol|review': { ok, bad, at: now } } }).candidates.find((c) => c.accountId === 'chatgpt')!.strength;
+    expect(strength(6, 0)).toBeCloseTo(strength(0, 0), 5);
+    expect(strength(6, 2)).toBeCloseTo(strength(0, 0) * 0.8, 5);
+    expect(strength(0, 8)).toBeCloseTo(strength(0, 0) * 0.2, 5);
+  });
 });
 
 describe('a batch of tasks over the pool', () => {
@@ -75,13 +84,13 @@ describe('a batch of tasks over the pool', () => {
     closers = [];
   });
 
-  async function pool(strongSeats: number) {
+  async function pool(strongSeats: number, strongModel = 'gpt-6.2-sol') {
     const strong = await mockProvider(() => ({ json: chatReply('strong answer'), delayMs: 120 }));
     const weak = await mockProvider(() => ({ json: chatReply('weak answer'), delayMs: 20 }));
     closers.push(strong.close, weak.close);
     setSecret('chatgpt', 'sk-test-strong-0000000000');
     setSecret('gemini', 'sk-test-weak-00000000000');
-    writeConfig([{ ...chatgpt, baseUrl: strong.url, concurrency: strongSeats, apiKey: 'secret' }, { ...gemini, baseUrl: weak.url, apiKey: 'secret' }]);
+    writeConfig([{ ...chatgpt, models: [makeModel(strongModel)], baseUrl: strong.url, concurrency: strongSeats, apiKey: 'secret' }, { ...gemini, baseUrl: weak.url, apiKey: 'secret' }]);
     return new Engine();
   }
 
@@ -98,6 +107,27 @@ describe('a batch of tasks over the pool', () => {
     const jobs = engine.dispatch(Array.from({ length: 6 }, (_, i) => ({ ...task('bulk'), title: `bulk ${i}` })));
     const done = await engine.wait(jobs.map((j) => j.id), 20);
     expect(new Set(done.map((j) => j.accountId))).toEqual(new Set(['chatgpt', 'gemini']));
+  });
+
+  // Reading tasks once waited in one line for the account whose results had been accepted, while an equal account
+  // that never had such a task stood idle, and so could never have a result accepted.
+  const reading = () => Array.from({ length: 3 }, (_, i) => ({ ...task('long_context'), title: `reading ${i}` }));
+
+  it('does not wait for an equal account only because its work was accepted before', async () => {
+    const engine = await pool(1, 'gpt-6.3-astra');
+    for (let i = 0; i < 6; i++) recordVerdict('gpt-6.3-astra', 'long_context', true);
+    const jobs = engine.dispatch(reading());
+    const done = await engine.wait(jobs.map((j) => j.id), 20);
+    expect(done.map((j) => j.accountId)).toEqual(['chatgpt', 'gemini', 'gemini']);
+  });
+
+  it('waits again once the other account had such work rejected', async () => {
+    const engine = await pool(1, 'gpt-6.3-astra');
+    for (let i = 0; i < 6; i++) recordVerdict('gpt-6.3-astra', 'long_context', true);
+    recordVerdict('gemini-3-flash-preview', 'long_context', false);
+    const jobs = engine.dispatch(reading());
+    const done = await engine.wait(jobs.map((j) => j.id), 20);
+    expect(done.map((j) => j.accountId)).toEqual(['chatgpt', 'chatgpt', 'chatgpt']);
   });
 
   it('spreads hard work too when finishing soon was asked for', async () => {

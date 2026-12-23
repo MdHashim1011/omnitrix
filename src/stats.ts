@@ -62,13 +62,16 @@ function countVerdict(model: string, type: TaskType, accepted: boolean, now: num
 /**
  * Multiplier between 0.6 and 1.4.
  * With no data it is 1.0. Two prior "virtual" results keep one lucky run from deciding everything.
+ *
+ * `kept` is the share of the model's work that Claude accepted, counted as if two accepted results came before: 1
+ * until something is rejected. Accepted work alone says nothing against a model that had no work to be rated yet.
  */
-export function acceptanceFactor(stats: Stats, model: string, type: TaskType, now = Date.now()): { factor: number; samples: number } {
+export function acceptanceFactor(stats: Stats, model: string, type: TaskType, now = Date.now()): { factor: number; samples: number; kept: number } {
   const raw = stats[key(model, type)];
-  if (!raw) return { factor: 1, samples: 0 };
+  if (!raw) return { factor: 1, samples: 0, kept: 1 };
   const c = decay(raw, now);
   const rate = (c.ok + 1) / (c.ok + c.bad + 2);
   // rate 0.5 (no signal) -> 1.0; all accepted -> up to 1.4; all rejected -> down to 0.6
   const factor = Math.min(1.4, Math.max(0.6, 0.5 + rate));
-  return { factor, samples: Math.round(c.ok + c.bad) };
+  return { factor, samples: Math.round(c.ok + c.bad), kept: (c.ok + 2) / (c.ok + c.bad + 2) };
 }
