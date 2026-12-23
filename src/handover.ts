@@ -92,6 +92,26 @@ const PLAN_TOOL = /^(TodoWrite|mcp__.*update_plan)$/;
  * "!" shell commands and their output, and notices about background tasks */
 const GENERATED = /^<(command-|local-command-|bash-|task-notification)/;
 
+/** Takes out each part between a tag and its end tag. A tag whose end is missing is looked for only once. */
+export function dropTags(text: string, tag: RegExp): string {
+  const missing = new Set<string>();
+  let out = '';
+  let at = 0;
+  tag.lastIndex = 0;
+  for (let open = tag.exec(text); open; open = tag.exec(text)) {
+    const close = `</${open[1]}>`;
+    const end = missing.has(close) ? -1 : text.indexOf(close, tag.lastIndex);
+    if (end < 0) {
+      missing.add(close);
+      continue;
+    }
+    out += text.slice(at, open.index);
+    at = end + close.length;
+    tag.lastIndex = at;
+  }
+  return out + text.slice(at);
+}
+
 /** The user's own words in a message, without the notes Claude Code adds to it; undefined when there are none. */
 function userText(content: unknown): string | undefined {
   let text = '';
@@ -104,10 +124,7 @@ function userText(content: unknown): string | undefined {
       .map((c) => c.text as string)
       .join('\n');
   }
-  text = text
-    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
-    .replace(/<(ide_[a-z_]+)>[\s\S]*?<\/\1>/g, '')
-    .trim();
+  text = dropTags(dropTags(text, /<(system-reminder)>/g), /<(ide_[a-z_]+)>/g).trim();
   if (!text || GENERATED.test(text) || text.startsWith('[Request interrupted')) return undefined;
   return text;
 }

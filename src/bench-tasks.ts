@@ -547,7 +547,7 @@ export async function retry(fn, times) {
       // line endings are made plain first: with an optional \r in the pattern, each \r\n could be matched in two
       // ways, so an answer with many of them after an open fence took exponential time
       const block = /(`{3}|~{3})[a-z]*\n(?:[^\n]*\n)*?[ \t]*(?:\$ )?npm install -g example-tool[ \t]*\n(?:[^\n]*\n)*?[ \t]*\1/;
-      if (!block.test(t.replace(/\r\n?/g, '\n'))) return 'no fenced code block with the install command';
+      if (!block.test(t.slice(0, 20_000).replace(/\r\n?/g, '\n'))) return 'no fenced code block with the install command';
       // "Node.js 20" or "Node.js v20", but not 120 or v2.0
       if (!/node(?:\.js)?\D{0,20}?(?<![\d.])v?20\b/i.test(t)) return 'the Node.js version is not stated';
       if (words(t) > 80) return `${words(t)} words`;

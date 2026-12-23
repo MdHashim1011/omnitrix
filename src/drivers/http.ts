@@ -134,7 +134,7 @@ export function classifyStatus(status: number, body: string): ErrorKind {
 export function minuteLimit(body: string): { tokens: number; outputOnly: boolean } | undefined {
   // the limit is named soon after "request too large"; a bounded look keeps a long body from taking seconds
   const text = body.toLowerCase();
-  const on = /request too large.{0,400}?\bon ((input |output )?tokens per min(ute)?\b)[^:]*:\s*limit:?\s+(\d+)/.exec(text);
+  const on = /request too large.{0,400}?\bon ((input |output )?tokens per min(ute)?\b)[^:]{0,200}:\s*limit:?\s+(\d+)/.exec(text);
   if (!on || Number(on[4]) <= 0) return undefined;
   // a limit on the prompt alone leaves the answer free, which a limit on both covers safely
   return { tokens: Number(on[4]), outputOnly: on[2] === 'output ' };

@@ -576,15 +576,31 @@ function hidePrivateKeys(text: string): string {
   return out + text.slice(at);
 }
 
+/** Hides each signed web token, three parts joined by dots. The first part is read once, however often "eyJ" is in it. */
+function hideTokens(text: string): string {
+  const first = /\beyJ[A-Za-z0-9_-]{8,}/g;
+  const rest = /\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/y;
+  let out = '';
+  let at = 0;
+  for (let begin = first.exec(text); begin; begin = first.exec(text)) {
+    rest.lastIndex = first.lastIndex;
+    if (!rest.test(text)) continue;
+    out += `${text.slice(at, begin.index)}jwt-***`;
+    at = rest.lastIndex;
+    first.lastIndex = at;
+  }
+  return out + text.slice(at);
+}
+
 export function redact(text: string): string {
   learnKeys();
   let out = text;
   for (const key of knownKeys) out = out.split(key).join('***');
-  return hidePrivateKeys(out)
+  out = hidePrivateKeys(out)
     .replace(/\b(ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}/g, '$1_***')
     .replace(/\bAKIA[0-9A-Z]{16}\b/g, 'AKIA***')
-    .replace(/\b(xox[abprs])-[A-Za-z0-9-]{10,}/g, '$1-***')
-    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, 'jwt-***')
+    .replace(/\b(xox[abprs])-[A-Za-z0-9-]{10,}/g, '$1-***');
+  return hideTokens(out)
     .replace(/\bAIza[0-9A-Za-z_-]{30,}/g, 'AIza***')
     .replace(/\bfw_[A-Za-z0-9]{16,}/g, 'fw_***')
     .replace(/\b(sk|pk|rk|gsk|xai|nvapi|hf)[-_][A-Za-z0-9_\-]{12,}/g, '$1-***')
