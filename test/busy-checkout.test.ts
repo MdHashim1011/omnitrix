@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanOld } from '../src/clean.js';
 import { files, writeJson } from '../src/store.js';
 import { createScratch, createWorktree, discardWorktree, rebaseBranch } from '../src/worktree.js';
@@ -23,6 +23,7 @@ beforeEach(() => {
   git(repo, 'commit', '-q', '-m', 'one');
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   while (held.length) await held.pop()!();
 });
 
@@ -92,6 +93,20 @@ describe.runIf(process.platform === 'win32')('a checkout that a program uses', (
     await close();
     expect(rebaseBranch(repo, 'jbusy4', wt.branch, wt.path)).toMatchObject({ status: 'rebased', path: wt.path });
     expect(fs.readdirSync(wt.path).sort()).toEqual(['.git', 'a.txt', 'b.txt']);
+  }, 90_000);
+
+  it('is named where it is when it was moved aside and cannot be moved back, and nothing in it is deleted', () => {
+    const wt = job('jbusy6');
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'two');
+    const rename = fs.renameSync;
+    vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (String(from).includes('.moving-')) throw new Error('in use');
+      rename(from, to);
+    });
+    const out = rebaseBranch(repo, 'jbusy6', wt.branch, wt.path);
+    const aside = path.join(files.worktrees(), fs.readdirSync(files.worktrees()).find((n) => n.startsWith('jbusy6.moving-'))!);
+    expect(out).toMatchObject({ status: 'not_possible', reason: expect.stringContaining(`the folder is now at ${aside}`) });
+    expect(fs.readdirSync(aside).sort()).toEqual(['.git', 'a.txt', 'b.txt']);
   }, 90_000);
 
   it('still lets a job start again on another account, in the emptied folder', async () => {
