@@ -27,6 +27,19 @@ describe('an account that the provider refuses', () => {
     const cli = page.cardHtml(acc({ driver: 'cli', state: 'auth_error' }), {}, true);
     expect(cli).toContain('Needs sign-in');
     expect(cli).toContain('Not signed in. Run <code>omnitrix login my-gemini</code> to sign in again.');
+    // the stored reason starts with the same command, which the card must not show twice
+    const told = page.cardHtml(acc({ driver: 'cli', state: 'auth_error', reason: 'run "omnitrix login my-gemini" in a terminal to sign in: not logged in' }), {}, true);
+    expect(told).toContain('not logged in. Run <code>omnitrix login my-gemini</code> to sign in again.');
+    expect(told.match(/omnitrix login/g)).toHaveLength(1);
+    const refused = page.cardHtml(acc({ state: 'auth_error', keyed: true, reason: 'check its API key, then run "omnitrix test my-gemini": HTTP 401' }), {}, true);
+    expect(refused).toContain('HTTP 401. Check its API key, then run <code>omnitrix test my-gemini</code> to use it again.');
+    expect(refused.match(/omnitrix test/g)).toHaveLength(1);
+    // a local server that asks for a key where none was set
+    const none = page.cardHtml(acc({ state: 'auth_error', keyed: true, reason: 'set its API key with "omnitrix set my-gemini --key-env NAME": HTTP 401' }), {}, true);
+    expect(none).toContain('Set its API key with');
+    expect(none).not.toContain('Check its API key');
+    const unset = page.cardHtml(acc({ state: 'auth_error', keyed: true, reason: 'no API key for my-gemini: K is not set where omnitrix runs. If it is set in your terminal, restart Claude Code' }), {}, true);
+    expect(unset).toContain('restart Claude Code. Then run <code>omnitrix test my-gemini</code> to use it again.');
     const api = page.cardHtml(acc({ state: 'auth_error', keyed: true }), {}, true);
     expect(api).toContain('Access refused');
     expect(api).toContain('The provider refused access. Check its API key, then run <code>omnitrix test my-gemini</code> to use it again.');

@@ -6,6 +6,20 @@ import zlib from 'node:zlib';
 import { redact } from '../store.js';
 import { DriverError, type Account, type ErrorKind } from '../types.js';
 
+const NO_KEY = 'no API key for ';
+
+/**
+ * What gives an account work again after this refusal, written so that it can start a stored reason. Undefined
+ * when omnitrix had no key to send: that message (missingKey) already says what to do, and testing the key in a
+ * terminal, which may have it, would not help the server that does not.
+ */
+export function accessHelp(account: Account, message: string): string | undefined {
+  if (message.startsWith(NO_KEY)) return undefined;
+  if (account.driver === 'cli' && !account.apiKey) return `run "omnitrix login ${account.id}" in a terminal to sign in`;
+  if (!account.apiKey) return `set its API key with "omnitrix set ${account.id} --key-env NAME"`;
+  return `check its API key, then run "omnitrix test ${account.id}"`;
+}
+
 /**
  * Why an account has no key, in words that lead to the fix. A key variable set in a terminal is not seen by
  * omnitrix when Claude Code started it before the variable existed, which `omnitrix doctor` in that
@@ -14,10 +28,10 @@ import { DriverError, type Account, type ErrorKind } from '../types.js';
 export function missingKey(account: Account): string {
   if (account.apiKey?.startsWith('env:')) {
     const name = account.apiKey.slice(4);
-    return `no API key for ${account.id}: ${name} is not set where omnitrix runs. If it is set in your terminal, restart Claude Code, which passes on only the variables that existed when it started`;
+    return `${NO_KEY}${account.id}: ${name} is not set where omnitrix runs. If it is set in your terminal, restart Claude Code, which passes on only the variables that existed when it started`;
   }
-  if (account.apiKey === 'secret') return `no API key for ${account.id}: no key is saved for it; save one with "omnitrix set ${account.id} --key-env NAME"`;
-  return `no API key for ${account.id}: none is set; use "omnitrix set ${account.id} --key-env NAME"`;
+  if (account.apiKey === 'secret') return `${NO_KEY}${account.id}: no key is saved for it; save one with "omnitrix set ${account.id} --key-env NAME"`;
+  return `${NO_KEY}${account.id}: none is set; use "omnitrix set ${account.id} --key-env NAME"`;
 }
 
 // "per-min" as in OpenRouter's "free-models-per-min"

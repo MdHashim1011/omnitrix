@@ -1,8 +1,30 @@
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { Engine } from '../src/engine.js';
+import { makeModel } from '../src/models.js';
+import { loadHealth, saveHealth } from '../src/store.js';
+import { fingerprint } from '../src/team.js';
 import { account, tempHome, writeConfig } from './helpers.js';
+
+const cleanups: (() => unknown)[] = [];
+afterEach(async () => {
+  while (cleanups.length) await cleanups.pop()!();
+});
+
+/** A PATH with only a fake codex, which prints this text and ends with this code (and cmd.exe, to start it). */
+function onlyCodex(says: string, code: number): string {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-codex-first-'));
+  cleanups.push(() => fs.rmSync(bin, { recursive: true, force: true }));
+  const script = path.join(bin, 'fake-codex.js');
+  fs.writeFileSync(script, `process.stdin.resume();process.stderr.write(${JSON.stringify(says)});process.exitCode=${code};`);
+  if (process.platform === 'win32') fs.writeFileSync(path.join(bin, 'codex.cmd'), `@ECHO off\r\n"${process.execPath}" "${script}" %*\r\n`);
+  else fs.writeFileSync(path.join(bin, 'codex'), `#!${process.execPath}\nrequire(${JSON.stringify(script)})\n`, { mode: 0o755 });
+  return [bin, ...(process.platform === 'win32' ? [path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32')] : [])].join(path.delimiter);
+}
+const codex = (home: string) => account({ id: 'cx', provider: 'codex', driver: 'cli', baseUrl: undefined, models: [makeModel('default')], profileDir: path.join(home, 'profiles', 'cx') });
 
 const cli = path.resolve(__dirname, '..', 'dist', 'cli.js');
 const run = (home: string, ...args: string[]) => spawnSync(process.execPath, [cli, ...args], { env: { ...process.env, OMNITRIX_HOME: home, OMNITRIX_NO_BROWSER: '1' }, encoding: 'utf8', timeout: 20_000 });
@@ -36,4 +58,66 @@ describe('a new user with no accounts is pointed to omnitrix init', () => {
     writeConfig([account({ id: 'a', enabled: false })]);
     expect(run(home, 'doctor').stdout).toMatch(/ ok \s+1 account\b(?!s)/);
   });
+});
+
+describe('an agent CLI that nobody signed in', () => {
+  /** init with only the fake codex and no key; a local model server that runs on this computer is found as well. */
+  function init(home: string, PATH: string) {
+    const env: Record<string, string> = { OMNITRIX_HOME: home, OMNITRIX_NO_BROWSER: '1', PATH, HOME: home, USERPROFILE: home };
+    for (const name of ['SystemRoot', 'ComSpec', 'PATHEXT', 'TEMP', 'TMP']) if (process.env[name]) env[name] = process.env[name]!;
+    return spawnSync(process.execPath, [cli, 'init', '--apply', '--no-open'], { env, encoding: 'utf8', timeout: 30_000 });
+  }
+
+  it('is named at the very end of init --apply, until it signs in', () => {
+    const home = tempHome();
+    const PATH = onlyCodex('', 0);
+    const last = (out: string) => out.trimEnd().split(/\r?\n/).at(-1);
+    expect(last(init(home, PATH).stdout)).toBe('  omnitrix login codex');
+    // a second look still says so
+    expect(last(init(home, PATH).stdout)).toBe('  omnitrix login codex');
+    saveHealth({ codex: { state: 'auth_error', reason: 'refused' } });
+    expect(last(init(home, PATH).stdout)).toBe('  omnitrix login codex');
+    saveHealth({ codex: { state: 'ready' } });
+    expect(init(home, PATH).stdout).not.toContain('omnitrix login codex');
+  }, 120_000);
+
+  it('is named again when it was removed and added with a new, empty profile', () => {
+    const home = tempHome();
+    const PATH = onlyCodex('', 0);
+    init(home, PATH);
+    saveHealth({ codex: { state: 'ready' }, 'codex/m': { state: 'cooling', until: Date.now() + 3600_000 }, other: { state: 'ready' } });
+    run(home, 'remove', 'codex', '--purge');
+    expect(Object.keys(loadHealth())).toEqual(['other']);
+    // switching it on is no sign-in
+    init(home, PATH);
+    run(home, 'enable', 'codex');
+    expect(init(home, PATH).stdout).toMatch(/omnitrix login codex\s*$/);
+  }, 120_000);
+
+  it('keeps the advice to restart when omnitrix had no key to send', async () => {
+    tempHome();
+    writeConfig([account({ id: 'deepseek', provider: 'deepseek', apiKey: 'env:NOT_SET_HERE_KEY' })]);
+    const engine = new Engine();
+    cleanups.push(() => engine.close());
+    const [done] = await engine.wait([engine.dispatch([{ title: 't', type: 'writing', prompt: 'Say hi.' }])[0]!.id], 20);
+    expect(done!.error).toMatch(/^all attempts failed\. last error: no API key for deepseek/);
+    expect(loadHealth().deepseek!.reason).toMatch(/^no API key for deepseek: .*restart Claude Code/);
+  }, 30_000);
+
+  it('gives the command in the error of the job, in the pool and in the next refusal', async () => {
+    const home = tempHome();
+    const oldPath = process.env.PATH;
+    process.env.PATH = onlyCodex(`Error: not logged in ${'x'.repeat(400)}\n`, 1);
+    cleanups.push(() => { process.env.PATH = oldPath; });
+    writeConfig([codex(home)]);
+    const engine = new Engine();
+    cleanups.push(() => engine.close());
+    const ask = async () => (await engine.wait([engine.dispatch([{ title: 't', type: 'writing', prompt: 'Say hi.' }])[0]!.id], 20))[0]!;
+    const first = await ask();
+    expect(first.status).toBe('failed');
+    expect(first.error).toMatch(/^all attempts failed\. refused: cx: run "omnitrix login cx" in a terminal to sign in\. last error: .*not logged in/s);
+    expect(engine.pool()[0]!.reason).toMatch(/^run "omnitrix login cx" in a terminal to sign in: /);
+    expect(loadHealth().cx!.reason!.length).toBeLessThanOrEqual(160);
+    expect((await ask()).error).toMatch(/^no account can take this task\. cx: auth_error: run "omnitrix login cx"/);
+  }, 60_000);
 });

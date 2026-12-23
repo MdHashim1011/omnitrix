@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { apiAgentInstalled, clipQuoted, runsAsAgent } from './drivers/cli.js';
-import { notPulled } from './drivers/http.js';
+import { accessHelp, notPulled } from './drivers/http.js';
 import { runDriver, upgradeCodexModels } from './drivers/index.js';
 import { gpuMemoryBytes, modelSizes } from './drivers/ollama.js';
 import { beat, isMine, OWNER, ownerAlive, ownerMaybeAlive, STALE_MS, sweepOwners } from './owner.js';
@@ -114,6 +114,16 @@ export function requestTimeoutMs(driver: string, size: TaskSpec['size'], jobTime
   if (driver === 'cli') return job;
   const cap = size === 'small' ? 120_000 : size === 'large' ? 600_000 : 300_000;
   return Math.min(job, cap);
+}
+
+/** Names the accounts that refused this job because of a sign-in or key, each with the command that fixes it. */
+function refusedNote(job: Job, cfg: Config): string {
+  const notes = job.attempts.flatMap((a) => {
+    const account = a.errorKind === 'auth' ? findAccount(cfg, a.accountId) : undefined;
+    const help = account && accessHelp(account, a.error ?? '');
+    return help ? [`${a.accountId}: ${help}`] : [];
+  });
+  return notes.length ? `refused: ${[...new Set(notes)].join('; ')}. ` : '';
 }
 
 /**
@@ -2051,7 +2061,7 @@ export class Engine {
         const lastError = job.attempts.at(-1)?.error;
         const reasons = lastingReasons(job.task, ctx!, rejected).slice(0, 8).map((r) => `${r.accountId}${r.model ? '/' + r.model : ''}: ${r.reason}`);
         job.error = lastError
-          ? `all attempts failed. last error: ${lastError}`
+          ? `all attempts failed. ${refusedNote(job, cfg)}last error: ${lastError}`
           : `no account can take this task.${reasons.length ? ' ' + reasons.join('; ') : ' Connect one with "omnitrix init", which finds the AI tools, API keys and local models on this computer, or with "omnitrix add <provider>".'}`;
         job.updatedAt = Date.now();
         this.saveJob(job);
@@ -2473,9 +2483,12 @@ export class Engine {
         if (e.kind === 'quota' && e.status === 402) this.restAccount(account.id, { state: 'exhausted', until: now + PLAN_REST_MS, reason: `needs a paid plan or a payment method at the provider; after adding one, run "omnitrix test ${account.id}": ${clipQuoted(e.message, 120)}`, measured: prev?.measured });
         else this.restAccount(account.id, { state: 'exhausted', until: now + Math.max(e.retryAfterMs ?? 3600_000, MIN_REST_MS), reason: clipQuoted(e.message, 160), measured: prev?.measured });
         break;
-      case 'auth':
-        this.restAccount(account.id, { state: 'auth_error', reason: clipQuoted(e.message, 160) });
+      case 'auth': {
+        // the command comes first, so a long message of the provider never cuts it off
+        const help = accessHelp(account, e.message);
+        this.restAccount(account.id, { state: 'auth_error', reason: help ? `${help}: ${clipQuoted(e.message, Math.max(40, 158 - help.length))}` : clipQuoted(e.message, 160) });
         break;
+      }
       case 'network':
         this.restAccount(account.id, { state: 'offline', until: now + (account.local ? 30_000 : 60_000), reason: clipQuoted(e.message, 160) });
         break;

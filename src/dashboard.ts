@@ -736,9 +736,14 @@ function cardHtml(a,open,movable){
     // the engine's own reasons are lower case ("rate limited"); here they start a sentence. Provider
     // messages pass through untouched, since they may begin with a name like "openai".
     var why=String(a.reason||DEFAULT[a.state]||'').replace(/[.]+$/,'');
+    // a refusal starts with the command that ends it, for Claude; the card gives that command itself, after the message
+    if(a.state==='auth_error')why=why.replace(/^(run|check its API key, then run) "omnitrix (login|test) [^"]+"( in a terminal to sign in)?: /,'');
     if(/^(rate limited|provider error|no answer|every model is paused)/.test(why))why=why.charAt(0).toUpperCase()+why.slice(1);
     var back=a.until?' Back in '+esc(span(a.until-Date.now()))+', '+esc(clock(a.until))+'.':'';
     var fix=a.state==='auth_error'&&a.keyed?' Check its API key, then run <code>omnitrix test '+esc(a.id)+'</code> to use it again.':a.state==='auth_error'?' Run <code>omnitrix login '+esc(a.id)+'</code> to sign in again.':a.state==='disabled'?' Run <code>omnitrix enable '+esc(a.id)+'</code> to turn it on.':'';
+    // no key was ever set, so there is none to check; the reason already names the command that sets one
+    if(/^set its API key/.test(why)){why='S'+why.slice(1);fix=''}
+    else if(a.state==='auth_error'&&/^no API key for /.test(why))fix=' Then run <code>omnitrix test '+esc(a.id)+'</code> to use it again.';
     var text=(why?esc(why)+'.':'')+back+fix;
     if(text)notes+='<div class="note '+(st[1]==='s-bad'?'bad':st[1]==='s-warn'?'warn':'')+'">'+text+'</div>';
     // bars counted by omnitrix can show room while the provider refuses with a limit of its own; when one of

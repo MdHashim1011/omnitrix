@@ -10,7 +10,7 @@ import { gitSync } from './programs.js';
 import { fileURLToPath } from 'node:url';
 import { serveDashboard } from './dashboard.js';
 import { DEFAULT_PORT, dashboardOpening, ensureDashboard, paneHint, stopDashboard } from './dashboard-launch.js';
-import { notPulled } from './drivers/http.js';
+import { accessHelp, notPulled } from './drivers/http.js';
 import { discoverModels, runDriver, upgradeCodexModels } from './drivers/index.js';
 import { ADVISOR_NAME, CLI_TOOLS, launch, loginCli, providerTool, resolveCommand } from './drivers/cli.js';
 import { Engine } from './engine.js';
@@ -268,6 +268,12 @@ function signIn(account: Account): number {
   return code;
 }
 
+/** Agent CLIs that sign in with a plan and, as far as omnitrix knows, have not done so: each has its own empty profile. */
+function needSignIn(): Account[] {
+  const health = loadHealth();
+  return loadConfig().accounts.filter((a) => a.enabled && a.driver === 'cli' && !a.apiKey && (!health[a.id] || health[a.id]!.state === 'auth_error'));
+}
+
 /** Shared by `add` and `init --apply`, so both connect an account in exactly the same way. */
 async function addAccount(providerId: string, o: Record<string, any>): Promise<void> {
   const spec = getProvider(providerId);
@@ -488,7 +494,8 @@ for (const [name, value] of [['enable', true], ['disable', false]] as const) {
       updateConfig((cfg) => {
         ownAccount(cfg, id).enabled = value;
       });
-      if (value) saveHealth({ [id]: { state: 'ready' } });
+      // no record means that a CLI account has not signed in yet, as far as omnitrix knows (needSignIn)
+      if (value) updateHealth(id, (h) => (h ? { state: 'ready' } : undefined));
       console.log(`${id} ${value ? 'enabled' : 'disabled'}`);
     });
 }
@@ -673,8 +680,10 @@ async function testAccount(id: string, o: { model?: string }): Promise<boolean> 
         console.log(`  ${model} is no longer available, so it was removed from ${id}; trying the next model`);
         continue;
       }
-      if (err instanceof DriverError && err.kind === 'auth') saveHealth({ [id]: { state: 'auth_error', reason: msg.slice(0, 160) } });
-      fail(redact(msg));
+      const refused = err instanceof DriverError && err.kind === 'auth';
+      const help = refused ? accessHelp(acc, msg) : undefined;
+      if (refused) saveHealth({ [id]: { state: 'auth_error', reason: `${help ? `${help}: ` : ''}${msg.slice(0, 160)}` } });
+      fail(`${redact(msg)}${help ? `\n${help}` : ''}`);
       return false;
     }
   }
@@ -997,6 +1006,12 @@ program
     }
     console.log('\nTo use omnitrix from Claude Code, run "omnitrix setup-claude" once, then restart Claude Code.');
     await dashboard();
+    // last, because a pool whose accounts nobody signed in looks ready until the first task fails
+    const unsigned = o.apply ? needSignIn() : [];
+    if (unsigned.length) {
+      console.log(`\nStill to do before the first task, unless you did it before: sign in to ${unsigned.length === 1 ? 'this account' : 'these accounts'} for omnitrix, which keeps its own sign-in even if you already use the tool:`);
+      for (const a of unsigned) console.log(`  omnitrix login ${a.id}`);
+    }
     // Timed to the end of the whole command, dashboard included, because the user waits for all of it.
     // Without --apply nothing was connected, so nothing is recorded and no file is created.
     try {
