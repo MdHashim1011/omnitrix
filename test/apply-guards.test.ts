@@ -184,3 +184,9 @@ describe('omnitrix apply and letter case, where the disk ignores it', () => {
     expect(applyJobs([job('jaaaa1', { 'Notes.md': '1\n' }), job('jaaaa2', { 'notes.md': '2\n' })], fine, true).status).toBe('would_apply');
   });
 });
+
+describe('omnitrix apply and what the user did in the folder', () => {
+  it('warns that undo is only for before any edit or new file', () => {
+    expect(describeApply(applyJobs([job('jaaaa1', { 'a.txt': 'A\n' })], fine))).toContain('before you commit, edit or create any file');
+  });
+});

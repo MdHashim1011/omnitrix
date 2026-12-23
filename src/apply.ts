@@ -231,6 +231,6 @@ export function describeApply(out: ApplyOutcome): string {
     out.status === 'applied' ? `applied to ${out.root}: ${n}, staged and not committed` : `would change ${n} in ${out.root}; nothing was changed`,
     out.diffStat,
     ...out.notes.map((note) => `note  ${note}`),
-    ...(out.undo ? [`undo in that folder, before you commit or edit these files:  ${out.undo}`] : []),
+    ...(out.undo ? [`undo in that folder, before you commit, edit or create any file:  ${out.undo}`] : []),
   ].join('\n');
 }
