@@ -57,7 +57,7 @@ function makeRepo() {
 // The job's own test passes at once; after the rebase the same test waits for this file to appear, so the test
 // stays running for as long as the test below needs it to.
 function gatedTest(gate: string): string[] {
-  return [process.execPath, '-e', `const fs=require('fs');if(!fs.readFileSync('README.md','utf8').includes('v2'))process.exit(0);const t=setInterval(()=>{if(fs.existsSync(${JSON.stringify(gate)})){clearInterval(t);process.exit(0)}},50);setTimeout(()=>process.exit(3),60000)`];
+  return [process.execPath, '-e', `const fs=require('fs');if(!fs.readFileSync('README.md','utf8').includes('v2'))process.exit(0);const t=setInterval(()=>{if(fs.existsSync(process.argv[1])){clearInterval(t);process.exit(0)}},50);setTimeout(()=>process.exit(3),60000)`, gate];
 }
 
 const jobFile = (id: string) => path.join(files.jobs(), `${id}.json`);
