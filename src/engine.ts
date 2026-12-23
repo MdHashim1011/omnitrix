@@ -2413,11 +2413,12 @@ export class Engine {
       job.outputFile = outFile;
       job.outputChars = text.length;
       job.preview = text.slice(0, cfg.settings.resultPreviewChars);
-      job.cut = result.cut || undefined;
       job.usage = { inputTokens: result.inputTokens, outputTokens: result.outputTokens, costUsd };
       job.status = 'done';
       job.error = undefined;
       if (job.task.outputSchema) job.structured = readStructured(text, job.task.outputSchema);
+      // nothing is missing from a value that matches its schema
+      job.cut = (result.cut && job.structured?.status !== 'valid') || undefined;
       // an answer that goes to a stronger model for its missing end needs no opinion of a second one first
       if (job.task.check && !cutEscalates(job)) job.check = { status: 'pending' };
       attempt.ok = true;
@@ -2959,9 +2960,9 @@ function leftBy<T extends NonNullable<JobVerify['test']>>(test: T, dir: string, 
 
 /**
  * Whether a cut answer sends its task to a stronger model. The test of a code task says more about its files than the
- * end of the worker's report does, and a value that matches its schema is complete.
+ * end of the worker's report does.
  */
-const cutEscalates = (job: Job) => !!job.cut && !!job.task.escalate && !job.task.test?.length && job.structured?.status !== 'valid';
+const cutEscalates = (job: Job) => !!job.cut && !!job.task.escalate && !job.task.test?.length;
 
 /** How long a job that is to go to a stronger model may take to say so in its record. */
 const ESCALATION_MS = 5000;

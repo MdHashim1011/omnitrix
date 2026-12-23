@@ -152,7 +152,9 @@ describe('a job whose answer was cut', () => {
     const [job] = engine.dispatch([task({ escalate: true, outputSchema: { type: 'object' } })]);
     const jobs = await results([job!.id]);
     expect(jobs).toHaveLength(1);
-    expect(jobs[0]).toMatchObject({ structured: { status: 'valid' }, cut: expect.any(String) });
+    expect(jobs[0]).toMatchObject({ structured: { status: 'valid', value: { a: 1 } } });
+    // nothing is missing from a value that is complete
+    expect(jobs[0]).not.toHaveProperty('cut');
   });
 
   it('gets more room when Claude sends it again', async () => {
