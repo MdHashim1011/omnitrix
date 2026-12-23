@@ -25,7 +25,7 @@ import { diffLock, isLockfile, MAX_LOCKFILE } from './lockfile.js';
 import { findProgram, outsideFiles, runTest } from './verify.js';
 import { answerFormat, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
-import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, fileText, filledSubmodules, finishWorktree, factsFor, isGitRepo, oneCommit, readCheckouts, rebaseBranch, removeScratch, sameStart, type GitCache, type RebaseOutcome } from './worktree.js';
+import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, fileText, filledSubmodules, finishWorktree, factsFor, headKept, isGitRepo, oneCommit, readCheckouts, rebaseBranch, removeScratch, sameStart, type GitCache, type RebaseOutcome } from './worktree.js';
 
 const MAX_ATTEMPTS = 3;
 // A model the provider no longer serves (or gives this plan no allowance for) is dropped from the account,
@@ -1028,7 +1028,7 @@ export class Engine {
    * Moves a finished code job's branch onto the repository's current HEAD, so Claude reviews and tests the
    * code it would merge, then checks the result again: changed files, lockfiles and the task's test.
    */
-  async rebase(id: string): Promise<{ status: 'rebased'; onto: string; verify: JobVerify } | { status: 'up_to_date'; verify?: JobVerify } | { status: 'conflict'; files: string[] } | { status: 'not_possible'; reason: string }> {
+  async rebase(id: string): Promise<{ status: 'rebased'; onto: string; verify: JobVerify; detached?: boolean } | { status: 'up_to_date'; verify?: JobVerify } | { status: 'conflict'; files: string[] } | { status: 'not_possible'; reason: string }> {
     // only a real job id may become the name of a claim file
     if (typeof id !== 'string' || !JOB_ID.test(id)) return { status: 'not_possible', reason: `no job "${id}"` };
     // A second rebase of the same job would remove the checkout the first one is testing in, and the first one
@@ -1108,7 +1108,7 @@ export class Engine {
     this.saveRebase(job, out, verify);
     // a cancel that came as the test ended; `omnitrix rebase` exits now and would not read it
     if (job.task.test) fs.rmSync(this.cancelNote(job.id), { force: true });
-    return { status: 'rebased', onto: out.onto, verify };
+    return { status: 'rebased', onto: out.onto, verify, ...(out.detached ? { detached: true } : {}) };
   }
 
   /** Why a rebase, which replaces the job's checkout, would lose something in it; and what changed since the check. */
@@ -1123,22 +1123,30 @@ export class Engine {
     if (edits.length) return { reason: `its checkout has changes that are not committed (${sayNames(edits)}); add them to the job's own commit (git commit --amend) or discard them first` };
     // a rebase moves the last commit of the branch only, so a commit added after the job's own would leave that one behind
     if (since?.branchMoved && !oneCommit(repo, branch) && !sameStart(repo, branch, job.verify?.commit)) return { reason: `its branch ${branch} no longer holds just the one commit omnitrix made, and a rebase would lose the others; make them one commit, or rebase the branch with git` };
-    // The old checkout goes with every file git does not track there. What the job's last test left there is
-    // its build output; anything else may be a file the user put there.
+    // a commit made there on no branch is in neither the edits nor the branch
+    if (gitDir && fs.existsSync(where) && !headKept(repo, branch, where, gitDir)) return { reason: 'its checkout is at a commit that no branch holds, and a rebase would lose it; put it on a branch (git branch <name>) first' };
     if (untracked && gitDir && fs.existsSync(where)) {
       let strays: string[];
       try {
-        const left = new Set(job.verify?.test?.left ?? []);
-        strays = untrackedFiles(where, gitDir).filter((f) => !left.has(f));
-        // and whatever came after the test, or after the worker when there was none, ignored files included
-        const from = job.verify?.test?.leftAt ?? Math.max(job.rebased?.at ?? 0, job.attempts.at(-1)?.endedAt ?? 0);
-        if (from) strays = [...new Set([...strays, ...newerThan(where, gitDir, from)])];
+        strays = this.strays(job, where, gitDir);
       } catch (err) {
         return { reason: `its checkout could not be checked for files git does not track (${err instanceof Error ? err.message : err})` };
       }
       if (strays.length) return { reason: `its checkout holds files git does not track that its test did not leave (${sayNames(strays)}), and the rebase would remove them; move or delete them first` };
     }
     return { since };
+  }
+
+  /**
+   * The files git does not track in a job's checkout that its last test did not leave there. What the test left is
+   * its build output; anything else may be a file the user put there. Throws when git cannot answer.
+   */
+  private strays(job: Job, where: string, gitDir: string): string[] {
+    const left = new Set(job.verify?.test?.left ?? []);
+    const strays = untrackedFiles(where, gitDir).filter((f) => !left.has(f));
+    // and whatever came after the test, or after the worker when there was none, ignored files included
+    const from = job.verify?.test?.leftAt ?? Math.max(job.rebased?.at ?? 0, job.attempts.at(-1)?.endedAt ?? 0);
+    return from ? [...new Set([...strays, ...newerThan(where, gitDir, from)])] : strays;
   }
 
   /** Why a rebase would lose files in a submodule's folder, where sinceCheck does not look. */
@@ -1176,10 +1184,19 @@ export class Engine {
   private async testAgain(job: Job, where: string, since: ReturnType<typeof sinceCheck>): Promise<{ status: 'up_to_date'; verify?: JobVerify }> {
     const last = job.verify?.test?.status;
     if (!job.task.test || !since || since.branchMoved || (last !== 'interrupted' && last !== 'cancelled') || !fs.existsSync(where)) return { status: 'up_to_date' };
+    // Files that are there before the test may be the user's. They are not taken for what the test left, so a later
+    // rebase still refuses over them.
+    let others = true;
+    try {
+      others = !job.worktree?.gitDir || this.strays(job, where, job.worktree.gitDir).length > 0;
+    } catch {
+      // not known, so taken as there
+    }
     // a note left for the run that was cancelled would stop this one
     fs.rmSync(this.cancelNote(job.id), { force: true });
     this.saveTest(job, { command: job.task.test.join(' '), status: 'running', runner: OWNER });
-    const verify = this.saveTest(job, await this.rebaseTest(job.id, job.task.test, where, job.worktree?.gitDir));
+    const { left, leftAt, ...test } = await this.rebaseTest(job.id, job.task.test, where, job.worktree?.gitDir);
+    const verify = this.saveTest(job, others ? test : { ...test, left, leftAt });
     fs.rmSync(this.cancelNote(job.id), { force: true });
     return { status: 'up_to_date', verify };
   }
