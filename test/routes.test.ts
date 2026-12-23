@@ -116,8 +116,8 @@ describe('omnitrix routes', () => {
   }, 30_000);
 
   it('omnitrix route --route ranks with that route', async () => {
-    // the command asks the local server first and passes over one that does not answer
-    const server = await mockProvider(() => ({ json: { data: [{ id: 'llama' }] } }));
+    // the command asks the local server first, so the test brings its own
+    const server = await mockProvider(() => ({ json: { models: [{ name: 'llama' }], data: [{ id: 'llama' }] } }));
     try {
       writeConfig([paid, free, { ...local, baseUrl: server.url }]);
       const out = (await run('route', 'hello', '--route', 'local')).out;

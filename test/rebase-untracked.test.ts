@@ -263,6 +263,22 @@ describe('a rebase and the files git does not track in the checkout', () => {
     expect((await engine.rebase(job.id)).status).toBe('rebased');
   }, 90_000);
 
+  it('says so when git cannot put the new checkout on the branch, and then keeps a commit made there', async () => {
+    const r = makeRepo();
+    const { engine, job } = await codeJob(r.dir);
+    // git puts a branch into one checkout only, unless told otherwise
+    const mine = `${r.dir}-mine`;
+    cleanups.push(() => fs.rmSync(mine, { recursive: true, force: true, maxRetries: 3 }));
+    expect(gitIn(r.dir, 'worktree', 'add', '-q', '--force', mine, job.worktree!.branch).status).toBe(0);
+    r.commit('README.md', 'v2');
+    expect(await engine.rebase(job.id)).toMatchObject({ status: 'rebased', detached: true });
+    const dir = engine.getJob(job.id)!.worktree!.path;
+    gitIn(dir, 'commit', '-q', '--allow-empty', '-m', 'mine');
+    r.commit('README.md', 'v3');
+    const out = await engine.rebase(job.id);
+    expect(out.status === 'not_possible' && out.reason).toMatch(/no branch holds/);
+  }, 90_000);
+
   it('goes ahead for a branch of one commit that the user moved with git', async () => {
     const r = makeRepo();
     const { job } = await codeJob(r.dir);

@@ -64,6 +64,13 @@ describe('a check of a task held to this computer', () => {
     writeConfig([home('l1'), cloud()], { routes: { both: { description: 'any', use: ['l1', 'cloud'] }, desk: { description: 'here', use: ['l1'] } } } as any);
     expect(new Engine().dispatch([task({ route: 'both' })])).toHaveLength(1);
     expect(() => new Engine().dispatch([task({ route: 'desk' })])).toThrow(/check needs/);
+    // nor does one whose account is at another address, or offers a model that runs in the cloud
+    const routes = { away: { description: 'far', use: ['far'] }, mixed: { description: 'mixed', use: ['oll'] }, own: { description: 'own', use: ['oll/small'] } };
+    const oll = account({ id: 'oll', local: true, models: ['small', 'huge:cloud'].map((m) => makeModel(m, { skills: all(8) })) });
+    writeConfig([account({ id: 'far', local: true, baseUrl: 'http://192.0.2.1:1/v1', models: [makeModel('m', { skills: all(8) })] }), oll, cloud()], { routes } as any);
+    expect(new Engine().dispatch([task({ route: 'away' })])).toHaveLength(1);
+    expect(new Engine().dispatch([task({ route: 'mixed' })])).toHaveLength(1);
+    expect(() => new Engine().dispatch([task({ route: 'own' })])).toThrow(/check needs/);
   }, 30_000);
 
   it('holds for a local route of the user with a name of its own, and is unavailable once that route is gone', async () => {
