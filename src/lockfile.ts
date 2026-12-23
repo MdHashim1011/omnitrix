@@ -35,24 +35,43 @@ function noConflict(text: string): string {
 }
 
 /**
- * Where each name@version of an npm lockfile is downloaded from, and the hash of its contents. A lockfile
- * that keeps a version but points it at another address installs other code, so that counts as a change.
+ * What a lockfile says about the contents of each name@version, by kind: the address it is downloaded from, and
+ * hashes of its contents. A lockfile that keeps a version but changes these installs other code. '' stands for an
+ * entry that does not say.
  */
-interface Source {
-  resolved: Set<string>;
-  integrity: Set<string>;
-}
-const SOURCES = new WeakMap<Entries, Map<string, Source>>();
+type Pins = Map<string, Set<string>>;
+const PINS = new WeakMap<Entries, Map<string, Pins>>();
+const ADDRESS = 'address';
 
-function putSource(e: Entries, name: string, version: unknown, resolved: unknown, integrity: unknown): void {
+function pin(e: Entries, name: string, version: unknown, kind: string, value: unknown): void {
   if (typeof version !== 'string') return;
-  let all = SOURCES.get(e);
-  if (!all) SOURCES.set(e, (all = new Map()));
+  let all = PINS.get(e);
+  if (!all) PINS.set(e, (all = new Map()));
   const key = `${name}@${version}`;
-  let s = all.get(key);
-  if (!s) all.set(key, (s = { resolved: new Set(), integrity: new Set() }));
-  if (typeof resolved === 'string') s.resolved.add(resolved);
-  if (typeof integrity === 'string') s.integrity.add(integrity);
+  let pins = all.get(key);
+  if (!pins) all.set(key, (pins = new Map()));
+  let set = pins.get(kind);
+  if (!set) pins.set(kind, (set = new Set()));
+  set.add(typeof value === 'string' ? value : '');
+}
+
+const known = (s: Set<string>) => new Set([...s].filter(Boolean));
+const same = (x: Set<string>, y: Set<string>) => x.size === y.size && [...x].every((v) => y.has(v));
+
+/** The first kind in which two versions of a lockfile differ about the same name@version, if any. */
+function pinChange(was: Pins | undefined, now: Pins | undefined): { kind: string; from: Set<string>; to: Set<string> } | undefined {
+  const of = (p: Pins | undefined, kind: string) => (p?.get(kind)?.size ? p.get(kind)! : new Set(['']));
+  const hashes = [...new Set([...(was?.keys() ?? []), ...(now?.keys() ?? [])])].filter((k) => k !== ADDRESS);
+  // the same hash everywhere means the same contents, so an address that only one side gives does not matter then
+  const pinned = hashes.some((k) => !of(was, k).has('') && same(of(was, k), of(now, k)));
+  const [x, y] = [of(was, ADDRESS), of(now, ADDRESS)];
+  if (pinned ? known(x).size && known(y).size && !same(known(x), known(y)) : !same(x, y)) return { kind: ADDRESS, from: x, to: y };
+  for (const kind of hashes) {
+    const [from, to] = [of(was, kind), of(now, kind)];
+    // a hash that was not there before says nothing about what changed, but one that is gone can hide a change
+    if (known(from).size && (!same(known(from), known(to)) || (to.has('') && !from.has('')))) return { kind, from, to };
+  }
+  return undefined;
 }
 
 /** JSON whose top level is an object; any other value is not a lockfile, rather than one without packages. */
@@ -66,7 +85,7 @@ function object(text: string): Record<string, unknown> {
 const INSTALLED = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)$/;
 
 function npm(text: string): Entries {
-  const data = object(text) as { packages?: Record<string, { version?: string; name?: string; link?: boolean; resolved?: string; integrity?: string }>; dependencies?: Record<string, unknown> };
+  const data = object(text) as { packages?: Record<string, { version?: string; name?: string; link?: boolean; inBundle?: boolean; resolved?: string; integrity?: string }>; dependencies?: Record<string, unknown> };
   const e: Entries = new Map();
   if (data.packages !== undefined) {
     if (!data.packages || typeof data.packages !== 'object' || Array.isArray(data.packages)) throw new Error('"packages" is not an object');
@@ -79,15 +98,19 @@ function npm(text: string): Entries {
       const version = typeof pkg.version === 'string' && typeof pkg.name === 'string' && pkg.name !== name ? `npm:${pkg.name}@${pkg.version}` : pkg.version;
       // a linked package has no version; where it points is what changes
       put(e, name, pkg.link ? `link:${pkg.resolved}` : version);
-      if (!pkg.link) putSource(e, name, version, pkg.resolved, pkg.integrity);
+      if (pkg.link) continue;
+      // a bundled package comes inside its parent's download, whose own hash covers it
+      if (pkg.resolved || !pkg.inBundle) pin(e, name, version, ADDRESS, pkg.resolved);
+      if (pkg.integrity || !pkg.inBundle) pin(e, name, version, 'integrity', pkg.integrity);
     }
     return e;
   }
   const walk = (deps: Record<string, unknown> | undefined) => {
     for (const [name, raw] of Object.entries(deps ?? {})) {
-      const pkg = raw as { version?: string; resolved?: string; integrity?: string; dependencies?: Record<string, unknown> };
+      const pkg = raw as { version?: string; resolved?: string; integrity?: string; bundled?: boolean; dependencies?: Record<string, unknown> };
       put(e, name, pkg.version);
-      putSource(e, name, pkg.version, pkg.resolved, pkg.integrity);
+      if (pkg.resolved || !pkg.bundled) pin(e, name, pkg.version, ADDRESS, pkg.resolved);
+      if (pkg.integrity || !pkg.bundled) pin(e, name, pkg.version, 'integrity', pkg.integrity);
       walk(pkg.dependencies);
     }
   };
@@ -221,26 +244,27 @@ export function diffLock(file: string, before: string | undefined | null, after:
   } catch {
     return { ...base, unreadable: true };
   }
-  const fromB = SOURCES.get(b);
-  const fromA = SOURCES.get(a);
-  // only a value on both sides counts: npm leaves the address or the hash out under some settings
-  const differs = (x: Set<string> | undefined, y: Set<string> | undefined) => !!x?.size && !!y?.size && JSON.stringify(sorted(x)) !== JSON.stringify(sorted(y));
+  const pinsB = PINS.get(b);
+  const pinsA = PINS.get(a);
   // The values come from the worker's file: each is shown escaped, on one line and cut, and a long list is counted.
-  const shown = (s: Set<string>) => {
-    const all = sorted(s).map((v) => {
-      const one = JSON.stringify(v).slice(1, -1);
+  // The ones that the other side does not have come first.
+  const shown = (s: Set<string>, other: Set<string>) => {
+    const all = [...sorted(new Set([...s].filter((v) => !other.has(v)))), ...sorted(new Set([...s].filter((v) => other.has(v))))].map((v) => {
+      const one = JSON.stringify(v).slice(1, -1) || 'none';
       return one.length > 200 ? `${one.slice(0, 200)}...` : one;
     });
     return all.slice(0, 3).join(', ') + (all.length > 3 ? ` and ${all.length - 3} more` : '');
+  };
+  const say = (v: string, kind: string, s: Set<string>, other: Set<string>) => {
+    if (!known(s).size) return `${v} without ${kind === ADDRESS ? 'an address' : kind}`;
+    return `${v} ${kind === ADDRESS ? 'from' : `with ${kind}`} ${shown(s, other)}`;
   };
   for (const name of [...new Set([...b.keys(), ...a.keys()])].sort()) {
     const was = b.get(name);
     const now = a.get(name);
     for (const v of was && now ? sorted(was).filter((v) => now.has(v)) : []) {
-      const x = fromB?.get(`${name}@${v}`);
-      const y = fromA?.get(`${name}@${v}`);
-      if (differs(x?.resolved, y?.resolved)) base.changed.push({ name, from: `${v} from ${shown(x!.resolved)}`, to: `${v} from ${shown(y!.resolved)}` });
-      else if (differs(x?.integrity, y?.integrity)) base.changed.push({ name, from: `${v} with integrity ${shown(x!.integrity)}`, to: `${v} with integrity ${shown(y!.integrity)}` });
+      const d = pinChange(pinsB?.get(`${name}@${v}`), pinsA?.get(`${name}@${v}`));
+      if (d) base.changed.push({ name, from: say(v, d.kind, d.from, d.to), to: say(v, d.kind, d.to, d.from) });
     }
     if (!was) for (const v of sorted(now!)) base.added.push(`${name}@${v}`);
     else if (!now) for (const v of sorted(was)) base.removed.push(`${name}@${v}`);

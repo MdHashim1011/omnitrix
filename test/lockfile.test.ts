@@ -381,8 +381,9 @@ describe('lockfile changes that keep the version number', () => {
     expect(() => diffLock('package-lock.json', before, lock({ name: { toString: 0 }, version: { toString: 0 } }))).not.toThrow();
   });
 
-  it('says nothing when a lockfile only leaves the address or hash out', () => {
-    expect(diffLock('package-lock.json', lock(registry), lock({})).additiveOnly).toBe(true);
+  it('says nothing when a lockfile only leaves the address out, as npm does under some settings', () => {
+    expect(diffLock('package-lock.json', lock(registry), lock({ integrity: registry.integrity })).additiveOnly).toBe(true);
+    expect(diffLock('package-lock.json', lock({ integrity: registry.integrity }), lock(registry)).additiveOnly).toBe(true);
     expect(diffLock('package-lock.json', lock(registry), lock(registry)).changed).toEqual([]);
   });
 

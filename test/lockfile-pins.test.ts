@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { checkLockfiles, MAX_LOCKFILE } from '../src/lockfile.js';
+import { checkLockfiles, diffLock, MAX_LOCKFILE } from '../src/lockfile.js';
 import { fileText } from '../src/worktree.js';
 import { tempHome } from './helpers.js';
 
@@ -46,5 +46,34 @@ describe('an earlier lockfile that git cannot read', () => {
     const { dir } = repo('a.txt', 'a');
     fs.writeFileSync(path.join(dir, 'go.sum'), 'example.com/m v1.0.0 h1:a=\n');
     expect(checkLockfiles(dir)).toMatchObject([{ added: ['example.com/m@v1.0.0'], additiveOnly: true }]);
+  });
+});
+
+describe('an npm package that keeps its version', () => {
+  const at = (...copies: Record<string, unknown>[]) => npm(Object.fromEntries(copies.map((c, i) => [`${i ? `node_modules/p${i}/` : ''}node_modules/lib`, { version: '1.0.0', ...c }])));
+  const pinned = { resolved: 'https://registry.npmjs.org/lib-1.0.0.tgz', integrity: 'sha512-A' };
+  const changed = (before: string, after: string) => diffLock('package-lock.json', before, after).changed;
+
+  it('is reported when its hash is gone, because nothing then holds the contents in place', () => {
+    expect(changed(at(pinned), at({ resolved: pinned.resolved }))).toEqual([{ name: 'lib', from: '1.0.0 with integrity sha512-A', to: '1.0.0 without integrity' }]);
+    // in one of two copies too
+    expect(changed(at(pinned, pinned), at(pinned, { resolved: pinned.resolved }))).toEqual([{ name: 'lib', from: '1.0.0 with integrity sha512-A', to: '1.0.0 with integrity none, sha512-A' }]);
+  });
+
+  it('is reported when a hash gives way to an address, or an address comes or goes without a hash', () => {
+    const evil = { resolved: 'https://example.invalid/x.tgz' };
+    expect(changed(at({ integrity: 'sha512-A' }), at(evil))).toEqual([{ name: 'lib', from: '1.0.0 without an address', to: '1.0.0 from https://example.invalid/x.tgz' }]);
+    expect(changed(at({}), at(evil))).toHaveLength(1);
+    expect(changed(at(evil), at({}))).toHaveLength(1);
+  });
+
+  it('is left alone when a hash is added or the package comes inside another', () => {
+    expect(changed(at({ resolved: pinned.resolved }), at(pinned))).toEqual([]);
+    expect(changed(at(pinned), at(pinned, { inBundle: true }))).toEqual([]);
+  });
+
+  it('shows the hash that differs before those that stay', () => {
+    const many = ['A', 'B', 'C', 'D'].map((h) => ({ ...pinned, integrity: `sha512-${h}` }));
+    expect(changed(at(...many), at(...many, { ...pinned, integrity: 'sha512-Z' }))[0]!.to).toBe('1.0.0 with integrity sha512-Z, sha512-A, sha512-B and 2 more');
   });
 });
