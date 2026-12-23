@@ -117,6 +117,8 @@ export function recentJobs(engine: Engine, limit = 30, behindOf?: (j: Job) => Be
     verdict: j.verdict,
     error: j.error?.slice(0, 200),
     // a job that counts as failed because of it says so in error
+    // times, not "2 min ago", so that the state changes only when the job does
+    working: j.status === 'running' ? { since: j.attempts.at(-1)?.startedAt, lastOutputAt: j.lastOutputAt } : undefined,
     damaged: unusable(j) ? undefined : damageNote(j),
     usage: j.usage,
     task: { title: j.task.title, type: j.task.type } as Job['task'],
@@ -815,9 +817,14 @@ function jobHtml(j,open){
   var err=j.error&&j.status!=='done'?'<details data-key="e-'+esc(j.id)+'"'+(open['e-'+j.id]?' open':'')+'><summary>Why it '+(j.status==='failed'?'failed':'stopped')+'</summary><div class="err">'+esc(j.error)+'</div></details>':'';
   return '<li class="job"><span class="state '+st[1]+'"><i aria-hidden="true"></i>'+st[0]+'</span>'
     +'<div><div class="t">'+esc(j.task.title)+'</div><div class="m">'+esc(j.task.type)+(j.accountId?' · '+esc(j.accountId)+(j.model?' / '+esc(j.model):''):'')+(j.effort?' · <span'+(j.effortAuto?' title="omnitrix chose this effort from the kind of task"':'')+'>'+esc(j.effort)+' effort'+(j.effortAuto?' (auto)':'')+'</span>':'')+(j.escalatedTo?' · sent on to a stronger model':'')+'</div></div>'
-    +'<div class="r">'+[tokens,ago(j.createdAt)].filter(Boolean).join(' · ')+(verdict?'<div>'+verdict+'</div>':'')+(j.status==='done'||j.status==='failed'||j.status==='cancelled'?'<div><button type="button" class="hide" data-hide="'+esc(j.id)+'" aria-label="Remove '+esc(j.task.title)+' from this list">Remove</button></div>':'')+'</div>'+err
+    +'<div class="r">'+[tokens,ago(j.createdAt)].filter(Boolean).join(' · ')+(verdict?'<div>'+verdict+'</div>':'')+(j.status==='done'||j.status==='failed'||j.status==='cancelled'?'<div><button type="button" class="hide" data-hide="'+esc(j.id)+'" aria-label="Remove '+esc(j.task.title)+' from this list">Remove</button></div>':'')+'</div>'+err+workingHtml(j.working)
     +(j.damaged?'<div class="vf warn">'+esc(j.damaged.charAt(0).toUpperCase()+j.damaged.slice(1))+'.</div>':'')
     +(j.verify?'<div class="vf'+(j.verify.warn?' warn':'')+'">Checked by omnitrix'+(j.rebased?' after a rebase':'')+': '+esc(j.verify.summary)+'</div>':'')+sinceHtml(j)+behindHtml(j)+(j.gitUnread?'<div class="vf warn">Git could not be asked about this branch, so newer commits and edits made after the check are not known.</div>':'')+checkHtml(j.check)+'</li>';
+}
+// when a running job last printed something, so that one at work can be told from one that hangs
+function workingHtml(w){
+  if(!w||!w.since)return '';
+  return '<div class="vf">Running since '+esc(clock(w.since))+(w.lastOutputAt?', last output at '+esc(clock(w.lastOutputAt)):', no output yet (most workers print only at the end)')+'.</div>';
 }
 // the branch or the checkout changed after omnitrix checked the job, so its check may not cover the code a merge takes
 function sinceHtml(j){
