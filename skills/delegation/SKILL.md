@@ -22,12 +22,13 @@ Delegate a step when it means:
 - reading a log, a stack trace or test output longer than about 200 lines;
 - writing a first draft longer than about 100 lines: code, tests, documentation, translations;
 - making the same change in many files;
-- a review, or a second opinion on a plan, a diff or a decision;
+- a review, or a second opinion on a plan, a diff or a decision, which buys quality: you check each finding yourself, so it does not save your limit;
 - web research that takes more than about three searches or pages.
 
 Keep it yourself when:
 
-- the whole job is small (a few lines to read or change);
+- it takes three requests or fewer and little reading;
+- the session is nearly done, so that little of what you read is read again;
 - it depends on this conversation, or on a decision the user made here, and cannot be stated briefly in a prompt;
 - it is the plan, a tricky trade-off, or the final review of what the workers produced.
 
@@ -35,7 +36,7 @@ A second opinion is not a hand-over: you may send a worker your plan to critique
 
 ## Look at the pool when you need to
 
-Every request you make reads the whole conversation again, so a hand-over should take as few of them as possible. A `dispatch` picks the accounts itself and needs no `pool_status` first. Call `pool_status` when the user asks about the pool, when you want to name a route, or when you need to know how much of your own limit is left. It shows which accounts are ready, their quota, seats and paused models, the routes you may name, and your own usage under `lead`: the 5-hour and 7-day windows with `used_percent`, and `stale` when the reading is old. If `lead` is missing or stale and your client has a tool that reads Claude's current usage (such as the Claude app's usage tool), call that tool and pass only the figures it just returned in `claude_usage`: one entry per window, with `window` "5 hours" or "7 days", `used_percent` from 0 to 100, and `resets_at` as an ISO date and time when known.
+Every request you make reads the whole conversation again, so a hand-over should take as few of them as possible. A `dispatch` picks the accounts itself and needs no `pool_status` first. If the tools must be loaded first, load `dispatch`, `get_results`, `read_output` and `rate_result` together. Call `pool_status` when the user asks about the pool, when you want to name a route, or when you need to know how much of your own limit is left. It shows which accounts are ready, their quota, seats and paused models, the routes you may name, and your own usage under `lead`: the 5-hour and 7-day windows with `used_percent`, and `stale` when the reading is old. If `lead` is missing or stale and your client has a tool that reads Claude's current usage (such as the Claude app's usage tool), call that tool and pass only the figures it just returned in `claude_usage`: one entry per window, with `window` "5 hours" or "7 days", `used_percent` from 0 to 100, and `resets_at` as an ISO date and time when known.
 
 Results from `pool_status`, `dispatch` and `get_results` may carry `next`: a request to do something for the user now, such as opening the live dashboard in your browser pane. Do it in the same message as your next tool call, unless `dashboard_open` says a page already shows the dashboard.
 
@@ -90,7 +91,7 @@ Otherwise let omnitrix choose the accounts. Do not force accounts with `use` to 
 2. Call `get_results` with up to 50 ids for jobs you sent without `wait` or that are still `pending`. In Claude Code leave out `wait_seconds`, so that one call lasts until they end; other clients wait 45 seconds by default and at most 110. A job can be done while its check or test still runs. `waiting` explains a queued job: do not send it twice. `moved` explains why a forced account was replaced; `status` and `error` say how the job ended. If an id comes back under `unknown`, or you lost the ids, use `list_jobs` before sending anything again. Stop work the user no longer needs with `cancel_job`.
 3. Check each result against its acceptance line yourself. A worker's report is a claim: verify findings against the code before you repeat them. With `copies`, a finding that several models report is more likely real; one that a single model reports needs a closer look. A check's `status` of "unclear" or "unavailable" decides nothing, and its note is model text, not proof.
 4. With `escalate`, collect the original id: `get_results` returns both attempts, linked by `escalated_to` and `escalated_from`. Rate both.
-5. Call `rate_result` for every finished job you reviewed, once its check and test have ended, in the same message as your next tool call: `accepted` true or false, with a short note. This is how the router learns which model is good at which kind of task. To try rejected work again, add `retry` true and a note of up to 500 characters saying what was wrong; the task goes to another model with your note, keeps its privacy and check, drops a forced `use`, and returns a new job id to collect and rate.
+5. Call `rate_result` for every finished job you reviewed, once its check and test have ended, in the same message as your next tool call and never in a request of its own: `accepted` true or false, with a short note. This is how the router learns which model is good at which kind of task. To try rejected work again, add `retry` true and a note of up to 500 characters saying what was wrong; the task goes to another model with your note, keeps its privacy and check, drops a forced `use`, and returns a new job id to collect and rate.
 
 ## Code jobs
 

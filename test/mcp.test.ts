@@ -159,7 +159,9 @@ describe('what the MCP instructions tell Claude', () => {
     expect(rule).toMatch(/Pass the paths in "files"/);
     // subagents run on Claude's own limit; the pool's workers do not
     expect(rule).toMatch(/Claude subagents use your own Claude limit just as you do, so keep them for work that needs Claude itself/);
-    expect(rule).toMatch(/Do it yourself when the whole job is small, when it needs this conversation's context/);
+    expect(rule).toMatch(/Do it yourself when it takes three requests or fewer and little reading, when the session is nearly done, when it needs this conversation's context/);
+    // Claude checks each finding of a review itself, so a review costs it more than it saves
+    expect(rule).toMatch(/A review or second opinion buys quality; it does not save your limit/);
     expect(rule).not.toMatch(/\b(never|do not|don't) (dispatch|delegate)/i);
   });
 
@@ -173,6 +175,12 @@ describe('what the MCP instructions tell Claude', () => {
     for (const step of ['1. Every request you make reads this whole conversation again', 'A dispatch needs no pool_status first', '3. Call dispatch with all independent tasks at once and wait true', 'do not poll', '5. Check each result', '6. For code, read "verify"', 'route_preview', 'omnitrix lockcheck', 'git merge omnitrix/<job id>']) {
       expect(INSTRUCTIONS.indexOf(step)).toBeGreaterThan(how);
     }
+  });
+
+  it('keep small calls out of requests of their own', () => {
+    expect(INSTRUCTIONS).toMatch(/put small calls \(rate_result, [^)]*\) in the same message as your next step, never in a request of their own/);
+    // with tool search, Claude Code loads a tool only when Claude asks for it, and each time takes a request
+    expect(INSTRUCTIONS).toMatch(/If the tools must be loaded first, load dispatch, get_results, read_output and rate_result together/);
   });
 
   it('make no claim about how much is saved', () => {
