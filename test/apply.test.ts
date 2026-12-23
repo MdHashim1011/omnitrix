@@ -107,6 +107,17 @@ describe('omnitrix apply', () => {
     expect(read('b.txt')).toBe('staged by the user\n');
   });
 
+  it('adds to what is staged in the same file, and puts a new file into an existing folder', () => {
+    write('folder/old.txt', 'old\n');
+    commit('folder');
+    const one = job('jaaaa1', { 'a.txt': read('a.txt').replace('one', 'ONE'), 'folder/new.txt': 'n\n' });
+    write('a.txt', read('a.txt').replace('seven', 'staged'));
+    git('add', 'a.txt');
+    expect(applyJobs([one], since)).toMatchObject({ status: 'applied', files: ['a.txt', 'folder/new.txt'] });
+    expect(read('a.txt')).toBe('ONE\ntwo\nthree\nfour\nfive\nsix\nstaged\n');
+    expect(read('folder/new.txt')).toBe('n\n');
+  });
+
   it('changes nothing when one of the jobs conflicts, and names that job and the file', () => {
     const one = job('jaaaa1', { 'a.txt': read('a.txt').replace('one', 'uno') });
     const two = job('jaaaa2', { 'a.txt': read('a.txt').replace('one', 'eins') });
