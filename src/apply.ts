@@ -1,5 +1,6 @@
 // `omnitrix apply`: puts the changes of checked code jobs into the repository's checkout as one staged change, or
 // changes nothing. The combination is worked out in git's object store first, so a conflict never reaches the files.
+import type { SpawnSyncReturns } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { networkPath } from './netpath.js';
@@ -76,12 +77,17 @@ export function applyJobs(jobs: Job[], since: Since, dryRun = false): ApplyOutco
   }
 }
 
+/** Runs git in the checkout, on the held copy of the index unless another one is named. */
+type Run = (args: string[], cwd?: string, input?: string, index?: string) => SpawnSyncReturns<string>;
+/** A locked index: the copy to work on, and a second file for comparisons. */
+type Held = { file: string; check: string; reset: () => boolean; publish: () => boolean; release: () => void };
+
 function combine(jobs: Job[], since: Since, dryRun: boolean): ApplyOutcome {
   const no = (reason: string): ApplyOutcome => ({ status: 'not_possible', reason });
   let root = '';
   // the copy of the index to work on, once it is held
   let index: string | undefined;
-  const run = (args: string[], cwd = root, input?: string) => gitSync([...workerGit(cwd, undefined), '-c', 'submodule.recurse=false', ...args], { cwd, input, index, encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
+  const run: Run = (args, cwd = root, input, at = index) => gitSync([...workerGit(cwd, undefined), '-c', 'submodule.recurse=false', ...args], { cwd, input, index: at, encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
   const git = (what: string, args: string[], cwd = root) => {
     const r = run(args, cwd);
     if (r.status !== 0 || r.error) throw gitFailed(what, r);
@@ -104,8 +110,9 @@ function combine(jobs: Job[], since: Since, dryRun: boolean): ApplyOutcome {
 
   // From here to the end no other git command, nor a second apply, may write here: a file put back after a failure
   // could otherwise be one that the other has just written.
-  const held = holdIndex(path.resolve(root, git('find the index', ['rev-parse', '--git-path', 'index'])));
-  if (!held) return no(`another git command is at work in ${sayName(root)}, or one that was stopped left index.lock there. Nothing was changed`);
+  const real = path.resolve(root, git('find the index', ['rev-parse', '--git-path', 'index']));
+  const held = holdIndex(real);
+  if (!held) return no(`another git command is at work in ${sayName(root)}, or one that was stopped left its lock. Nothing was changed by this call. If no git program is running, delete "${real}.lock" and look at git status first: a command that was stopped may have left files with half of a change`);
   try {
     index = held.file;
     // identity for commits that only git's three-way merge sees; no branch ever points at them
@@ -157,14 +164,18 @@ function combine(jobs: Job[], since: Since, dryRun: boolean): ApplyOutcome {
     if (dryRun) return { status: 'would_apply', root, files: list, diffStat, notes };
     // The branches are read again right before the write; a job checked above may have been rebased since
     for (const job of jobs) if (branchTip(root, job.worktree!.branch) !== job.verify!.commit) return no(`job ${job.id}: its branch changed just now. Nothing was changed`);
-    const putBack = keep(root, changed, run);
+    const putBack = keep(root, changed, before, tree, held, run);
     const done = run([...move, before, tree]);
     if (done.status !== 0 || done.error || !held.publish()) {
       // the copy may hold the new state already, when only its last step failed
-      const left = held.reset() ? putBack() : list;
+      const { left, theirs } = held.reset() ? putBack() : { left: list, theirs: [] };
       // the new times and sizes of the files put back; without them git would call those files changed
       held.publish();
-      const rest = left.length ? `Part of the change was written, and these files could not be put back: ${sayNames(left, 20)}. Close the programs that use them, then look at git status` : 'What had been written was put back. Nothing was changed';
+      const rest = [
+        left.length ? `Part of the change was written, and these files could not be put back: ${sayNames(left, 20)}. Close the programs that use them, then look at git status` : 'What had been written was put back',
+        ...(theirs.length ? [`These files hold neither their earlier content nor the change, as after an edit that was saved meanwhile, and were left as they are: ${sayNames(theirs, 20)}. Look at them, then run the command again`] : []),
+        ...(left.length || theirs.length ? [] : ['Nothing was changed']),
+      ].join('. ');
       return no(`${done.status === 0 ? 'the index of the repository could not be replaced' : gitFailed('put the changes into the checkout', done).message}. ${rest}`);
     }
     return { status: 'applied', root, files: list, diffStat, notes, undo: `git read-tree -m -u ${tree} ${before}` };
@@ -177,7 +188,7 @@ function combine(jobs: Job[], since: Since, dryRun: boolean): ApplyOutcome {
  * Takes git's own lock on an index and gives a copy to work on, or nothing when another program has the lock.
  * `publish` puts the copy in the place of the index, as git does at the end of a command.
  */
-function holdIndex(index: string): { file: string; reset: () => boolean; publish: () => boolean; release: () => void } | undefined {
+function holdIndex(index: string): Held | undefined {
   const lock = `${index}.lock`;
   try {
     fs.closeSync(fs.openSync(lock, 'wx'));
@@ -186,8 +197,9 @@ function holdIndex(index: string): { file: string; reset: () => boolean; publish
     throw err;
   }
   const file = `${index}.omnitrix-${process.pid}`;
+  const check = `${file}.check`;
   const release = () => {
-    for (const f of [file, lock]) {
+    for (const f of [file, check, lock]) {
       try {
         fs.rmSync(f, { force: true, maxRetries: 5 });
       } catch {
@@ -195,17 +207,19 @@ function holdIndex(index: string): { file: string; reset: () => boolean; publish
       }
     }
   };
+  let code: string | undefined;
   const reset = () => {
     try {
       fs.copyFileSync(index, file);
       return true;
-    } catch {
+    } catch (err) {
+      code = (err as NodeJS.ErrnoException).code;
       return false;
     }
   };
   if (!reset()) {
     release();
-    throw new Error(`the index of the repository could not be read (${sayName(index)})`);
+    throw new Error(`the index of the repository could not be copied (${code ?? 'no reason given'}) from ${sayName(index)} to the same folder`);
   }
   const publish = () => {
     // on Windows a program that reads the index at this moment stops the rename
@@ -219,7 +233,7 @@ function holdIndex(index: string): { file: string; reset: () => boolean; publish
     }
     return false;
   };
-  return { file, reset, publish, release };
+  return { file, check, reset, publish, release };
 }
 
 /** Each changed file with its status letter, from what `git diff --name-status -z` prints: the two in turn. */
@@ -284,41 +298,86 @@ function inTheWay(root: string, status: Map<string, string>): string[] {
 
 /**
  * Notes which of the changed files and folders are there now. The function it returns puts them back after git stopped
- * half way, as it does at a file that another program holds open on Windows, and names those it could not put back.
- * git writes the index last, so that still holds the old files, and the lock on it keeps every other git command out. Nothing in here throws: the answer matters most then.
+ * half way, as it does at a file that another program holds open on Windows, or at one that the user saved just now.
+ * Only a file that is missing or holds exactly what the change brings is put back, and git compares, since filters and
+ * line endings count. Any other content is somebody's work: it stays, and `theirs` names it. `left` names the files
+ * that should have been put back and were not. Nothing in here throws: the answer matters most then.
  */
-function keep(root: string, changed: Map<string, string>, run: (args: string[], cwd?: string, input?: string) => { status: number | null; stdout: string }): () => string[] {
-  const there = (file: string) => {
+function keep(root: string, changed: Map<string, string>, before: string, tree: string, held: Held, run: Run): () => { left: string[]; theirs: string[] } {
+  const all = [...changed.keys()];
+  const stat = (file: string) => {
     try {
-      return !!fs.lstatSync(path.join(root, file), { throwIfNoEntry: false });
+      const s = fs.lstatSync(path.join(root, file), { throwIfNoEntry: false, bigint: true });
+      return s && `${s.ino} ${s.size} ${s.mtimeNs} ${s.ctimeNs}`;
     } catch {
-      return true;
+      return 'not readable';
     }
   };
+  const there = (file: string) => stat(file) !== undefined;
   const added = [...changed].filter(([, letter]) => letter === 'A').map(([file]) => file);
   // a file that is not there now, as in a sparse checkout, must not appear
   const old = [...changed].filter(([file, letter]) => letter !== 'A' && there(file)).map(([file]) => file);
   const folders = new Set<string>();
   for (const file of added) for (let at = path.posix.dirname(file); at !== '.'; at = path.posix.dirname(at)) if (!there(at) || changed.get(at) === 'D') folders.add(at);
+
+  /** The changed files that do not hold what `from` has for them, or undefined when git cannot say. An index of its own, because the real one may tell git to ignore changes in a file. */
+  const differ = (from: string, other: string): Set<string> | undefined => {
+    const git = (args: string[], input?: string) => run(['-c', 'core.ignoreStat=false', ...args], root, input, held.check);
+    const raw = git(['diff', '--raw', '--no-abbrev', '--no-renames', '-z', other, from, '--']);
+    if (raw.status !== 0) return undefined;
+    // ":old-mode new-mode old-id new-id letter" and the name, in turn
+    const parts = raw.stdout.split('\0');
+    const names = new Set(all);
+    let entries = '';
+    for (let i = 0; i + 1 < parts.length; i += 2) {
+      const [, mode, , id, letter] = parts[i]!.split(' ');
+      if (letter === 'D') continue;
+      entries += `${mode} ${id}\t${parts[i + 1]}\0`;
+      names.delete(parts[i + 1]!);
+    }
+    if (git(['read-tree', '--empty']).status !== 0 || git(['update-index', '-z', '--index-info'], entries).status !== 0) return undefined;
+    git(['update-index', '-q', '--refresh']);
+    const out = git(['diff-files', '--name-only', '-z']);
+    if (out.status !== 0) return undefined;
+    // what `from` does not have differs when it is there
+    return new Set([...out.stdout.split('\0').filter(Boolean), ...[...names].filter(there)]);
+  };
+
+  const wasThere = new Set(old);
   return () => {
-    const remove = (what: () => void) => {
+    const attempt = (what: () => void) => {
       try {
         what();
+        return true;
       } catch {
-        // named below when it is still there
+        return false;
       }
     };
-    for (const file of added) remove(() => fs.rmSync(path.join(root, file), { force: true }));
+    const seen = new Map(all.map((file) => [file, stat(file)]));
+    const others = differ(tree, before);
+    const stuck = new Set<string>();
+    for (const file of all) {
+      // a file saved since the comparison is the user's again
+      if (!others || others.has(file) || !there(file) || stat(file) !== seen.get(file)) continue;
+      if (!attempt(() => fs.rmSync(path.join(root, file), { force: true }))) stuck.add(file);
+    }
     // the deepest first; a folder that is not empty stays
-    for (const folder of [...folders].sort((a, b) => b.length - a.length)) remove(() => fs.rmdirSync(path.join(root, folder)));
-    const restored = !old.length || run(['checkout-index', '-u', '-f', '-z', '--stdin'], root, `${old.join('\0')}\0`).status === 0;
+    for (const folder of [...folders].sort((a, b) => b.length - a.length)) attempt(() => fs.rmdirSync(path.join(root, folder)));
+    const gone = new Set(old.filter((file) => !there(file)));
+    // without force git writes only what is missing
+    if (gone.size) run(['checkout-index', '-u', '-q', '-z', '--stdin'], root, `${[...gone].join('\0')}\0`);
     run(['update-index', '-q', '--refresh']);
-    const differ = run(['diff-files', '--name-only', '-z']);
-    // when git cannot say which files differ, none of them can be called restored
-    const wrong = differ.status === 0 ? new Set(differ.stdout.split('\0')) : new Set(old);
-    const left = [...old.filter((file) => wrong.has(file)), ...added.filter(there)];
-    // git leaves files marked "assume unchanged" out of that list, so after a failure an empty list proves nothing
-    return restored || left.length ? left : old;
+    const wrong = differ(before, tree);
+    const left: string[] = [];
+    const theirs: string[] = [];
+    for (const file of all) {
+      const missing = !there(file);
+      // not there before and not now, or as it was
+      if (missing ? !wasThere.has(file) : wrong && !wrong.has(file)) continue;
+      // what git could not compare cannot be called somebody's edit
+      (missing || !others || !wrong || stuck.has(file) || gone.has(file) ? left : theirs).push(file);
+    }
+    return { left, theirs };
   };
 }
 

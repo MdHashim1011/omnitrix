@@ -140,7 +140,7 @@ describe('omnitrix apply puts back what a failed write changed', () => {
   const failed = { status: 128, stdout: '', stderr: "error: unable to unlink old 'folder/c.txt'" };
   /** git writes part of the change and then stops. */
   const half = (args: string[]) => {
-    if (!args.includes('read-tree') || args.includes('--dry-run')) return undefined;
+    if (!args.includes('read-tree') || !args.includes('-u') || args.includes('--dry-run')) return undefined;
     write('a.txt', 'A\n');
     fs.rmSync(at('b.txt'));
     write('new/deep/d.txt', 'd\n');
@@ -227,22 +227,156 @@ describe('omnitrix apply puts back what a failed write changed', () => {
     expect(applyJobs([one], fine).status).toBe('applied');
   });
 
-  it('and names a new file that it could not remove', () => {
+  describe('but leaves alone what the user saved meanwhile', () => {
+    /** The user saves between the trial and the write; git itself then runs, unless the test stops it half way. */
+    const saving = (save: () => void, then?: (args: string[]) => object | undefined) => (args: string[]) => {
+      if (!args.includes('read-tree') || !args.includes('-u') || args.includes('--dry-run')) return undefined;
+      const r = then?.(args);
+      save();
+      return r;
+    };
+
+    it('in a changed file, a new file and a file that the change deletes, when git refuses', () => {
+      const one = job('jaaaa1', changes);
+      const mine = { 'a.txt': 'my a\n', 'b.txt': 'my b\n', 'folder/e.txt': 'my e\n' };
+      instead = saving(() => Object.entries(mine).forEach(([file, text]) => write(file, text)));
+      const out = describeApply(applyJobs([one], fine));
+      for (const [file, text] of Object.entries(mine)) expect(read(file)).toBe(text);
+      expect(read('folder/c.txt')).toBe('folder/c.txt\n');
+      expect(fs.existsSync(at('new'))).toBe(false);
+      expect(out).toMatch(/left as they are[^:]*: a\.txt, b\.txt, folder\/e\.txt\./);
+      expect(out).not.toMatch(/Nothing was changed|could not be put back/);
+      expect(git(['diff', '--cached', '--name-only'])).toBe('');
+      expect(fs.readdirSync(at('.git')).filter((f) => f.startsWith('index'))).toEqual(['index']);
+    });
+
+    it('when git stopped half way, and puts back the rest', () => {
+      const one = job('jaaaa1', changes);
+      instead = saving(() => {
+        write('folder/c.txt', 'my c\n');
+        write('new/deep/d.txt', 'my d\n');
+      }, half);
+      const out = describeApply(applyJobs([one], fine));
+      expect([read('a.txt'), read('b.txt'), read('folder/c.txt'), read('new/deep/d.txt')]).toEqual(['a.txt\n', 'b.txt\n', 'my c\n', 'my d\n']);
+      expect(out).toMatch(/left as they are[^:]*: folder\/c\.txt, new\/deep\/d\.txt\./);
+    });
+
+    it('right before a file is put back or removed', () => {
+      const one = job('jaaaa1', changes);
+      instead = (args) => {
+        // the comparison with the change is made; the user saves right after it
+        if (args.includes('checkout-index') || !args.includes('diff-files') || args.includes('--diff-filter=D') || read('a.txt') !== 'A\n') return half(args);
+        const was = instead;
+        instead = undefined;
+        const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_INDEX_FILE: fs.readdirSync(at('.git')).filter((f) => f.endsWith('.check')).map((f) => at(`.git/${f}`))[0] } });
+        instead = was;
+        write('a.txt', 'my own a\n');
+        write('new/deep/d.txt', 'my own d\n');
+        return r;
+      };
+      expect(describeApply(applyJobs([one], fine))).toMatch(/left as they are[^:]*: a\.txt, new\/deep\/d\.txt\./);
+      expect([read('a.txt'), read('new/deep/d.txt'), read('b.txt')]).toEqual(['my own a\n', 'my own d\n', 'b.txt\n']);
+    });
+
+    it('also in a file whose changes git was told to ignore', () => {
+      git(['update-index', '--assume-unchanged', 'a.txt']);
+      const one = job('jaaaa1', changes);
+      instead = saving(() => write('a.txt', 'my a\n'), half);
+      expect(describeApply(applyJobs([one], fine))).toMatch(/left as they are[^:]*: a\.txt\./);
+      expect(read('a.txt')).toBe('my a\n');
+    });
+
+    it('and removes nothing when git cannot compare the files with the change', () => {
+      const one = job('jaaaa1', changes);
+      instead = (args) => (args.includes('--index-info') ? { status: 128, stdout: '', stderr: 'no' } : saving(() => write('a.txt', 'my a\n'), half)(args));
+      const out = describeApply(applyJobs([one], fine));
+      expect(out).toMatch(/could not be put back: a\.txt.*new\/deep\/d\.txt/);
+      expect([read('a.txt'), read('b.txt'), read('new/deep/d.txt')]).toEqual(['my a\n', 'b.txt\n', 'd\n']);
+    });
+  });
+
+  it('and knows its own files when git writes other line endings', () => {
+    git(['config', 'core.autocrlf', 'true']);
     const one = job('jaaaa1', changes);
-    // a folder in its place, which is never removed with what is in it
+    instead = (args) => {
+      const r = half(args);
+      if (r) write('a.txt', 'A\r\n');
+      if (r) write('new/deep/d.txt', 'd\r\n');
+      return r;
+    };
+    expect(describeApply(applyJobs([one], fine))).toMatch(/was put back\. Nothing was changed/);
+    expect(read('a.txt')).toBe('a.txt\r\n');
+    expect(fs.existsSync(at('new'))).toBe(false);
+  });
+
+  it('and puts back a file that the change turns into a folder', () => {
+    const one = job('jaaaa1', { 'a.txt': null, 'a.txt/x.txt': 'x\n' });
+    instead = (args) => {
+      if (!args.includes('read-tree') || !args.includes('-u') || args.includes('--dry-run')) return undefined;
+      fs.rmSync(at('a.txt'));
+      write('a.txt/x.txt', 'x\n');
+      return failed;
+    };
+    refused([one], /Nothing was changed/);
+  });
+
+  it('and names a file of the change that it could not take away', () => {
+    const one = job('jaaaa1', changes);
+    const real = fs.rmSync;
+    instead = half;
+    const rm = vi.spyOn(fs, 'rmSync').mockImplementation((file, o) => {
+      if (/[\\/](a|d)\.txt$/.test(String(file))) throw new Error('in use');
+      real(file, o);
+    });
+    cleanups.push(() => rm.mockRestore());
+    const out = describeApply(applyJobs([one], fine));
+    rm.mockRestore();
+    expect(out).toMatch(/could not be put back: a\.txt, new\/deep\/d\.txt\./);
+    expect(out).not.toContain('left as they are');
+  });
+
+  it('and says what to do about a lock that a stopped command left', () => {
+    const one = job('jaaaa1', changes);
+    write('.git/index.lock', '');
+    const text = describeApply(applyJobs([one], fine));
+    expect(text).toContain(path.join('.git', 'index.lock'));
+    expect(text).toContain(path.basename(dir));
+    expect(text).toMatch(/no git program is running.*delete.*half of a change/);
+  });
+
+  it('and says so when the index could not be copied', () => {
+    const one = job('jaaaa1', changes);
+    const copy = vi.spyOn(fs, 'copyFileSync').mockImplementation(() => {
+      throw Object.assign(new Error('no space'), { code: 'ENOSPC' });
+    });
+    cleanups.push(() => copy.mockRestore());
+    refused([one], /index of the repository could not be copied \(ENOSPC\).*Nothing was changed/);
+    expect(fs.existsSync(at('.git/index.lock'))).toBe(false);
+  });
+
+  it('and never removes a folder that stands in the place of a new file', () => {
+    const one = job('jaaaa1', changes);
     instead = (args) => {
       const r = half(args);
       if (r) write('folder/e.txt/x', 'x\n');
       return r;
     };
-    expect(describeApply(applyJobs([one], fine))).toMatch(/could not be put back: folder\/e\.txt\./);
+    expect(describeApply(applyJobs([one], fine))).toMatch(/left as they are[^:]*: folder\/e\.txt\./);
     expect(read('folder/e.txt/x')).toBe('x\n');
   });
 
   it('and names every file when git cannot say which ones differ', () => {
     const one = job('jaaaa1', changes);
     instead = (args) => (args.includes('diff-files') && !args.includes('--diff-filter=D') ? { status: 128, stdout: '', stderr: 'no' } : half(args));
+    expect(describeApply(applyJobs([one], fine))).toMatch(/could not be put back: a\.txt, b\.txt, folder\/c\.txt, new\/deep\/d\.txt\./);
+  });
+
+  it('and names every old file when git cannot say at the end which ones differ', () => {
+    const one = job('jaaaa1', changes);
+    let compared = 0;
+    instead = (args) => (args.includes('--index-info') && ++compared === 2 ? { status: 128, stdout: '', stderr: 'no' } : half(args));
     expect(describeApply(applyJobs([one], fine))).toMatch(/could not be put back: a\.txt, b\.txt, folder\/c\.txt\./);
+    expect([read('a.txt'), read('b.txt'), fs.existsSync(at('new'))]).toEqual(['a.txt\n', 'b.txt\n', false]);
   });
 
   it('and keeps an empty folder that was there before', () => {
