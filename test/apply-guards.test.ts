@@ -153,6 +153,60 @@ describe('omnitrix apply puts back what a failed write changed', () => {
     expect(out).not.toContain('Nothing was changed');
   });
 
+  it('and keeps a second call and every other git command out until it is done', () => {
+    const one = job('jaaaa1', changes);
+    const two = job('jaaaa2', { 'a.txt': 'other\n' });
+    const tried: string[] = [];
+    const other = () => {
+      const was = instead;
+      instead = undefined;
+      tried.push(describeApply(applyJobs([two], fine)));
+      const add = spawnSync('git', ['add', '-A'], { cwd: dir, encoding: 'utf8' });
+      tried.push(add.status === 0 ? 'git add went through' : 'git add refused');
+      instead = was;
+    };
+    instead = (args) => {
+      const r = half(args);
+      // once in the middle of the write, and once in the middle of the restore
+      if (r || args.includes('checkout-index')) other();
+      return r;
+    };
+    refused([one], /Nothing was changed/);
+    instead = undefined;
+    const busy = expect.stringMatching(/another git command is at work.*Nothing was changed/);
+    expect(tried).toEqual([busy, 'git add refused', busy, 'git add refused']);
+    expect(fs.readdirSync(path.join(dir, '.git')).filter((f) => f.startsWith('index'))).toEqual(['index']);
+    expect(applyJobs([one], fine).status).toBe('applied');
+  });
+
+  it('and puts everything back when the index cannot be replaced at the end', () => {
+    const one = job('jaaaa1', changes);
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+      throw new Error('in use');
+    });
+    cleanups.push(() => rename.mockRestore());
+    refused([one], /index of the repository could not be replaced.*was put back\. Nothing was changed/);
+  });
+
+  it('and writes nothing when something was staged after the change was worked out', () => {
+    const one = job('jaaaa1', changes);
+    write('mine.txt', 'mine\n');
+    instead = (args) => {
+      if (args.at(-1) === 'index') git(['add', 'mine.txt']);
+      return undefined;
+    };
+    expect(describeApply(applyJobs([one], fine))).toMatch(/what is staged .* changed just now\. Nothing was changed/);
+    expect(git(['status', '--porcelain'])).toBe('A  mine.txt');
+  });
+
+  it('and touches nothing, nor the lock, when another git command has the index', () => {
+    const one = job('jaaaa1', changes);
+    write('.git/index.lock', 'theirs');
+    refused([one], /another git command is at work/);
+    expect(read('.git/index.lock')).toBe('theirs');
+    fs.rmSync(at('.git/index.lock'));
+  });
+
   it('and names a new file that it could not remove', () => {
     const one = job('jaaaa1', changes);
     // a folder in its place, which is never removed with what is in it

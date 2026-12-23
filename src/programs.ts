@@ -134,14 +134,17 @@ function withoutGitLocation(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /** spawnSync for git. Without a trusted git it fails the way a missing program does, instead of searching. */
-export function gitSync(args: string[], options: SpawnSyncOptionsWithStringEncoding): SpawnSyncReturns<string>;
-export function gitSync(args: string[], options?: SpawnSyncOptions): SpawnSyncReturns<string | Buffer>;
-export function gitSync(args: string[], options: SpawnSyncOptions = {}): SpawnSyncReturns<string | Buffer> {
+/** `index` names the index file that git uses in place of the repository's own. */
+type GitIndex = { index?: string };
+
+export function gitSync(args: string[], options: SpawnSyncOptionsWithStringEncoding & GitIndex): SpawnSyncReturns<string>;
+export function gitSync(args: string[], options?: SpawnSyncOptions & GitIndex): SpawnSyncReturns<string | Buffer>;
+export function gitSync(args: string[], { index, ...options }: SpawnSyncOptions & GitIndex = {}): SpawnSyncReturns<string | Buffer> {
   // A folder from a job record, or one a link turns into a network share, would have git log in to that server
   // with the user's login hash. git is never started there.
   const remote = options.cwd !== undefined && networkPath(String(options.cwd));
   const git = remote ? undefined : gitProgram();
-  if (git) return spawnSync(git, args, { ...options, env: withoutGitLocation(options.env ?? process.env) });
+  if (git) return spawnSync(git, args, { ...options, env: { ...withoutGitLocation(options.env ?? process.env), ...(index ? { GIT_INDEX_FILE: index } : {}) } });
   const message = remote ? 'git is not run in a network folder' : 'git was not found in any trusted PATH folder';
   const text = !!options.encoding && options.encoding !== 'buffer';
   const stdout = text ? '' : Buffer.alloc(0);
