@@ -169,3 +169,18 @@ describe('omnitrix apply puts back what a failed write changed', () => {
     refused([one], /git could not put the changes into the checkout.*Nothing was changed/s);
   });
 });
+
+describe('omnitrix apply and letter case, where the disk ignores it', () => {
+  beforeEach(() => git(['config', 'core.ignorecase', 'true']));
+
+  it('refuses two new files whose names differ only in case', () =>
+    refused([job('jaaaa1', { 'Notes.md': '1\n' }), job('jaaaa2', { 'notes.md': '2\n' })], /differ only in letter case.*Notes\.md/));
+  it('refuses a new file in a folder whose name differs only in case', () =>
+    refused([job('jaaaa1', { 'Folder/new.txt': '1\n' })], /differ only in letter case/));
+  it('refuses a change of case alone, and says what it is', () =>
+    refused([job('jaaaa1', { 'a.txt': null, 'A.txt': 'a.txt\n' })], /changes only the letter case of A\.txt/));
+  it('takes both names where case counts', () => {
+    git(['config', 'core.ignorecase', 'false']);
+    expect(applyJobs([job('jaaaa1', { 'Notes.md': '1\n' }), job('jaaaa2', { 'notes.md': '2\n' })], fine, true).status).toBe('would_apply');
+  });
+});

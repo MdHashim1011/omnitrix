@@ -112,6 +112,13 @@ function combine(jobs: Job[], since: Since, dryRun: boolean): ApplyOutcome {
   if (jobs.some((j) => !j.verify!.test)) notes.push(`no test ran for ${jobs.filter((j) => !j.verify!.test).map((j) => j.id).join(', ')}`);
   if (jobs.some((j) => j.verify!.lockfiles?.length)) notes.push('a lockfile changed; run the package manager, then omnitrix lockcheck');
 
+  // two names for one file on such a disk: the second write would replace the first
+  if (run(['config', '--type=bool', '--get', 'core.ignorecase']).stdout.trim() === 'true') {
+    const names = git('list the files', ['ls-tree', '-r', '--name-only', '-z', tree]).split('\0').filter(Boolean);
+    const { renamed, twice } = caseClash(changed, names);
+    if (renamed.length) return no(`the change changes only the letter case of ${sayNames(renamed)}, which this disk does not tell apart; make that change by hand. Nothing was changed`);
+    if (twice.length) return no(`there would be names that differ only in letter case, which this disk does not tell apart (${sayNames(twice)}). Nothing was changed`);
+  }
   const mine = inTheWay(root, changed);
   if (mine.length) return no(`${sayNames(mine)} would be replaced, and git does not track what is there now. Nothing was changed`);
   // a file whose time alone changed would otherwise count as edited
@@ -138,6 +145,20 @@ function changes(out: string): Map<string, string> {
   const status = new Map<string, string>();
   for (let i = 0; i + 1 < parts.length; i += 2) status.set(parts[i + 1]!, parts[i]!);
   return status;
+}
+
+/** New names that the disk cannot tell from another one in the result: of a file that goes away, and of one that stays. */
+function caseClash(changed: Map<string, string>, names: string[]): { renamed: string[]; twice: string[] } {
+  const key = (name: string) => name.normalize('NFC').toLowerCase();
+  const withFolders = (file: string) => file.split('/').map((_, n, parts) => parts.slice(0, n + 1).join('/'));
+  const added = [...changed].filter(([, letter]) => letter === 'A').map(([file]) => file);
+  const gone = new Set([...changed].filter(([, letter]) => letter === 'D').map(([file]) => key(file)));
+  const spellings = new Map<string, Set<string>>();
+  for (const file of names) for (const name of withFolders(file)) spellings.set(key(name), (spellings.get(key(name)) ?? new Set()).add(name));
+  return {
+    renamed: added.filter((file) => gone.has(key(file))),
+    twice: [...new Set(added.flatMap(withFolders).filter((name) => spellings.get(key(name))!.size > 1).flatMap((name) => [...spellings.get(key(name))!]))],
+  };
 }
 
 /**
