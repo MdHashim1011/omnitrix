@@ -168,7 +168,10 @@ export const CLI_TOOLS: Record<string, CliTool> = {
       '-p', 'Follow the instructions given on standard input.',
       '--output-format', 'json', '--permission-prompts', 'none',
       '--permission-mode', edit ? 'acceptEdits' : 'dontAsk',
-      '--allowedTools', // it opens any address, so a web task gets no tool that reads local files; the task's files are in the prompt
+      // it opens any address, so a web task gets no tool that reads local files, and none of the user's MCP servers;
+      // the task's files are in the prompt. --allowedTools alone removes nothing: it only approves beforehand
+      ...(web && !edit ? ['--strict-mcp-config', '--tools', 'WebSearch,WebFetch'] : []),
+      '--allowedTools',
       edit ? 'Read,Edit,Write,Glob,Grep' : web ? 'WebSearch,WebFetch' : 'Read,Glob,Grep',
       ...(model && model !== 'default' ? ['--model', model] : []),
       // experimental in Claude Code: the main model consults this one at decision points (2.1.330 has the flag)

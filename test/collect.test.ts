@@ -1,6 +1,6 @@
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { INLINE_CHARS, isClaudeCode, longestWait, LONG_WAIT_S, REST_GRACE_MS, SHORT_WAIT_S, wholeResults } from '../src/collect.js';
+import { INLINE_CHARS, isClaudeCode, longestWait, LONG_WAIT_S, REST_GRACE_MS, SHORT_WAIT_S, waitSeconds, wholeResults } from '../src/collect.js';
 import { Engine } from '../src/engine.js';
 import { buildServer, type ServerHooks } from '../src/mcp.js';
 import type { Job } from '../src/types.js';
@@ -9,7 +9,7 @@ import { account, chatReply, mockProvider, tempHome, writeConfig } from './helpe
 // Measured on 73 dispatches of real use: each took Claude 6.3 requests, because a wait ended after 110 seconds
 // while the median job needs 183, and because a result over 1,500 characters needed a second call to read it.
 
-const CLAUDE_VARS = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'MCP_TOOL_TIMEOUT', 'CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT'];
+const CLAUDE_VARS = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'MCP_TOOL_TIMEOUT', 'CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT', 'CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS'];
 let saved: Record<string, string | undefined> = {};
 let provider: Awaited<ReturnType<typeof mockProvider>> | undefined;
 let client: Client | undefined;
@@ -61,6 +61,13 @@ describe('who may wait long', () => {
     expect(longestWait('claude-code', { CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: '0', MCP_TOOL_TIMEOUT: 'soon' })).toBe(LONG_WAIT_S);
     expect(longestWait('claude-code', { MCP_TOOL_TIMEOUT: '5000' })).toBe(1);
     expect(longestWait('cursor', {})).toBe(SHORT_WAIT_S);
+    // where the user turned the background off, a long call would hold Claude until it ends
+    for (const env of [{ CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: '0' }, { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' }, { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: 'true' }]) {
+      expect(longestWait('claude-code', env)).toBe(SHORT_WAIT_S);
+      expect(waitSeconds(undefined, 'claude-code', env)).toBe(SHORT_WAIT_S);
+      expect(longestWait('claude-code', { ...env, MCP_TOOL_TIMEOUT: '60000' })).toBe(50);
+    }
+    for (const env of [{ CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: '' }, { CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: '60000' }, { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '0' }]) expect(longestWait('claude-code', env)).toBe(LONG_WAIT_S);
     // Claude Code ends a silent call to a local server after 30 minutes
     expect(LONG_WAIT_S).toBeLessThan(30 * 60);
   });
@@ -143,12 +150,16 @@ describe('a dispatch that waits', () => {
 
   // From a review: a job's test runs the worker's code, which can rewrite the job file. An answer that breaks its
   // schema becomes an error without the job ids, and Claude would send the whole batch again.
-  it('gives the job ids and no error when a job file holds a state no answer allows', async () => {
+  it.each([
+    ['a state', { verify: { files: [], test: { command: 't', status: 'hacked' } } }],
+    ['an account', { accountId: 5 }],
+    ['a title', { task: { title: 5, type: 'writing', prompt: 'p' } }],
+  ])('gives the job ids and no error when a job file holds %s no answer allows', async (_what, bad) => {
     const { engine, call } = await start(() => ({ json: chatReply('ready') }));
     const real = engine.getJob.bind(engine);
     engine.getJob = (id) => {
       const j = real(id);
-      return j?.status === 'done' ? ({ ...j, verify: { files: [], test: { command: 't', status: 'hacked' } } } as any) : j;
+      return j?.status === 'done' ? ({ ...j, ...bad } as any) : j;
     };
     const sent = await call('dispatch', { wait: true, tasks: [task('a')] });
     expect(sent.isError).toBeFalsy();

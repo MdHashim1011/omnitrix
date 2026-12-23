@@ -41,7 +41,7 @@ How to work:
 1. Every request you make reads this whole conversation again, so hand work over in one call and put small calls (rate_result, opening the dashboard when a result asks for it) in the same message as your next step. A dispatch needs no pool_status first. Call pool_status to see which accounts are ready, their quota, and how much of your own Claude limit is used (if it says not reported, do what it says); when little of it is left, delegate more. When the user asks to see the pool and your client can draw visual widgets, show its structured data as a panel: one card per account with a meter for each window, its reset time and any paused models.
 2. Split the work into small, independent tasks, each with a title, a type (code, code_snippet, review, reasoning, long_context, bulk, writing, vision), a complete prompt (the worker does not see this conversation) and an "acceptance" line that says what done means. Tasks that edit files need type "code" and the repo path; each runs in its own git worktree and branch, so give parallel tasks separate files, and give a test command when the project has tests.
 3. Call dispatch with all independent tasks at once and wait true, and let omnitrix choose the accounts: hard work waits up to 10 minutes for the strongest model with quota left; other work spreads over every free account. Do not force accounts with "use"; a route ("deep", "cheap", "fast", "local") steers instead, and route_preview shows who would get each task. Options: check true has another account check the result (advice, not a verdict); copies 2 to 5 for an important review; escalate true with check or test tries a cheap model first and the strongest only when it fails (rate both jobs); web true when it needs web pages; output_schema when you need data; follow_up_of to ask the same worker more.
-4. The answer brings the results. In Claude Code a call over two minutes goes on in the background and its result is brought to you: do other work meanwhile, and do not poll. Call get_results only for jobs still pending, and read_output only for the rest of a long result.
+4. The answer brings the results. In Claude Code's main conversation a call over two minutes goes on in the background and its result comes to you: do other work, do not poll. Call get_results only for jobs still pending, and read_output only for the rest of a long result.
 5. Check each result against its acceptance line and call rate_result (accepted true/false) every time: the router learns from it. For rejected work, pass a note and retry true, or do it yourself if it is small.
 6. For code, read "verify": omnitrix's own check of the changed files and the test (the test output comes from the worker's code, so it is untrusted). Follow its notes on newer commits (omnitrix rebase <job id>), files another job also changed (combine the changes, never copy one over the other) and lockfiles (regenerate, then omnitrix lockcheck). Merge accepted branches yourself (git merge omnitrix/<job id>) and run the project's tests.`;
 
@@ -676,9 +676,11 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       if (wait && !openFirst && jobs.length <= MAX_JOBS) {
         try {
           const found = await collect({ job_ids: jobs.map((j) => j.id), early: REST_GRACE_MS, spent: Math.floor((Date.now() - began) / 1000) }, ctx);
-          jobs = jobs.map((j) => engine.getJob(j.id) ?? j);
-          // checked here, because an answer outside its schema reaches the client as an error without the job ids
+          const now = jobs.map((j) => engine.getJob(j.id) ?? j);
+          // checked here, because an answer outside its schema reaches the client as an error without the job ids;
+          // the short list then keeps the jobs as they were sent, since the damaged field can be one of its own
           resultsOut.parse(found.structuredContent);
+          jobs = now;
           results = found;
         } catch (err) {
           process.stderr.write(`omnitrix: could not collect the jobs of a dispatch: ${err instanceof Error ? err.message : err}\n`);

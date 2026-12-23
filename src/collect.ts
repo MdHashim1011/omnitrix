@@ -24,9 +24,11 @@ export function isClaudeCode(client: string | undefined, env: NodeJS.ProcessEnv 
 /** The longest wait, in seconds, that this client lets a tool call have. */
 export function longestWait(client: string | undefined, env: NodeJS.ProcessEnv = process.env): number {
   if (!isClaudeCode(client, env)) return SHORT_WAIT_S;
+  // with the background turned off, Claude could do nothing else until the call ends
+  const foreground = env.CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS?.trim() === '0' || /^(1|true)$/i.test(env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS ?? '');
   // a limit the user set for tool calls ends the call with an error, so the answer must come before it
   const limits = [env.MCP_TOOL_TIMEOUT, env.CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT].map(Number).filter((ms) => ms > 0);
-  return Math.max(1, Math.min(LONG_WAIT_S, ...limits.map((ms) => Math.floor(ms / 1000) - 10)));
+  return Math.max(1, Math.min(foreground ? SHORT_WAIT_S : LONG_WAIT_S, ...limits.map((ms) => Math.floor(ms / 1000) - 10)));
 }
 
 /** How long to wait: what was asked for within the limit, and by default until the end where that is possible. */
