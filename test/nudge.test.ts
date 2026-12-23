@@ -182,6 +182,9 @@ it('gives up in a session that passed over its reminders, until Claude uses omni
   expect(IGNORED).toBe(2);
   for (let i = 0; i < IGNORED; i++) expect(step(LONG_READ, NOW + i * WINDOW_MS), String(i)).toBeDefined();
   expect(step(LONG_READ, NOW + 5 * WINDOW_MS)).toBeUndefined();
+  // steps are not saved any more either, or a long session would read an ever longer file after every step
+  for (let i = 0; i < 3; i++) step({ ...READ, tool_use_id: `quiet${i}` }, NOW + 5 * WINDOW_MS);
+  expect(fs.readdirSync(stateDir).filter((f) => f.endsWith('.steps'))).toEqual([]);
   // another session is not affected
   expect(step({ ...LONG_READ, session_id: 'other' }, NOW + 5 * WINDOW_MS)).toBeDefined();
   expect(step({ ...READ, tool_name: 'mcp__omnitrix__dispatch' }, NOW + 6 * WINDOW_MS)).toBeUndefined();

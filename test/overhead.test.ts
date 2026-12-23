@@ -130,10 +130,10 @@ describe("Claude's own work on omnitrix", () => {
     ]);
     const m = await measureOverhead(path.join(claude, 'projects'), NOW - DAY);
     expect(m).toMatchObject({ omnitrixRequests: 4, omnitrixOnly: { requests: 3, inputTokens: 3 * 90_005 } });
-    expect(formatOverhead(m, undefined, 1)).toContain('Each dispatch took 2 requests to Claude, 1.5 of them for omnitrix alone; those read 135.0k tokens of conversation per dispatch.');
+    expect(formatOverhead(m, undefined, 1)).toContain('For each dispatch in this time, omnitrix took 2 requests to Claude on average, 1.5 of them for omnitrix alone; those read 135.0k tokens of conversation.');
     // without a dispatch there is nothing to divide by
     session('p/s1.jsonl', [assistant('m1', 's1', [{ name: 'mcp__omnitrix__pool_status', id: 't1' }], 10)]);
-    expect(formatOverhead(await measureOverhead(path.join(claude, 'projects'), NOW - DAY), undefined, 1)).not.toMatch(/Each dispatch/);
+    expect(formatOverhead(await measureOverhead(path.join(claude, 'projects'), NOW - DAY), undefined, 1)).not.toMatch(/each dispatch/);
   });
 
   it('says so when there are no session files, or no omnitrix calls in them', async () => {

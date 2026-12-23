@@ -22,6 +22,7 @@ import { installedVersion, updateNote } from './installed.js';
 import { JOB_ID, sayNames, shortName } from './store.js';
 import { describeLead, leadOut, loadLeadQuota, saveLeadQuota } from './lead.js';
 import { isLockfile } from './lockfile.js';
+import { progressLine } from './progress.js';
 import { SKILL_NAME } from './worker-skill.js';
 import { MAX_JOBS, REST_GRACE_MS, waitSeconds, wholeResults } from './collect.js';
 
@@ -143,6 +144,7 @@ const jobOut = z.object({
   tokens: z.number().optional(),
   error: z.string().optional(),
   moved: z.string().optional().describe('the task forced an account or model that could not serve, so omnitrix ran it on another one; this says which and why'),
+  progress: z.string().optional().describe('while running: for how long, and when the worker last printed something'),
   waiting: z.string().optional().describe("why the job is still queued: every account that can take it is resting (with the time omnitrix tries again) or busy, or it waits for a seat on an account that is stronger at the task than the free ones, for up to 10 minutes. Call get_results again later; do not resend the task"),
   attempts: z.array(z.string()).optional(),
   structured: z.object({ status: z.enum(['valid', 'invalid', 'not_json']), errors: z.array(z.string()).optional(), value: z.unknown().optional(), note: z.string().optional() }).optional()
@@ -384,7 +386,9 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache) {
   if (j.movedFrom) out.moved = movedLine(j);
   if (j.status === 'queued' && j.waitingUntil && j.waitingUntil > Date.now()) out.waiting = `every account that can take this task is resting; omnitrix tries again at ${new Date(j.waitingUntil).toLocaleTimeString()}`;
   else if (j.status === 'queued' && j.waitingFor) out.waiting = `waiting for ${j.waitingFor}`;
-  if (j.attempts.length > 1) out.attempts = j.attempts.map((a) => `${a.accountId}/${a.model}: ${a.ok ? 'ok' : a.errorKind ?? 'failed'}`);
+  const progress = j.status === 'running' ? progressLine(j, engine.attemptLimitMs(j)) : undefined;
+  if (progress) out.progress = progress;
+  if (j.attempts.length > 1) out.attempts = j.attempts.map((a) => `${a.accountId}/${a.model}: ${a.ok ? 'ok' : a.errorKind ?? (j.status === 'running' && a.endedAt === undefined ? 'running' : 'failed')}`);
   if (j.structured) out.structured = structuredView(j, full, engine);
   if (j.escalatedTo) out.escalated_to = j.escalatedTo;
   if (j.escalatedFrom) out.escalated_from = j.escalatedFrom;
@@ -465,7 +469,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
   /** how many seconds a call may wait for jobs, for the client that is connected */
   const waitFor = (asked?: number) => waitSeconds(asked, server.server.getClientVersion()?.name);
   // set where get_results is registered, so that a dispatch that waits gives exactly its answer
-  let collect: (a: { job_ids: string[]; wait_seconds?: number; full?: boolean; early?: number }, ctx: { mcpReq: { signal: AbortSignal } }) => Promise<ReturnType<typeof text>>;
+  let collect: (a: { job_ids: string[]; wait_seconds?: number; full?: boolean; early?: number; spent?: number }, ctx: { mcpReq: { signal: AbortSignal } }) => Promise<ReturnType<typeof text>>;
 
   server.registerTool(
     'pool_status',
@@ -587,6 +591,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       outputSchema: dispatchOut,
     },
     async ({ tasks, wait }, ctx) => {
+      const began = Date.now();
       let jobs: Job[];
       try {
         jobs = engine.dispatch(tasks.map(({ follow_up_of, output_schema, ...t }) => ({ ...t, ...(follow_up_of ? { followUpOf: follow_up_of } : {}), ...(output_schema ? { outputSchema: output_schema } : {}) })) as TaskSpec[]);
@@ -601,7 +606,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       let results: ReturnType<typeof text> | undefined;
       if (wait && !openFirst && jobs.length <= MAX_JOBS) {
         try {
-          const found = await collect({ job_ids: jobs.map((j) => j.id), early: REST_GRACE_MS }, ctx);
+          const found = await collect({ job_ids: jobs.map((j) => j.id), early: REST_GRACE_MS, spent: Math.floor((Date.now() - began) / 1000) }, ctx);
           jobs = jobs.map((j) => engine.getJob(j.id) ?? j);
           // checked here, because an answer outside its schema reaches the client as an error without the job ids
           resultsOut.parse(found.structuredContent);
@@ -637,10 +642,10 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       outputSchema: resultsOut,
       annotations: { readOnlyHint: true },
     },
-    (collect = async ({ job_ids: named, wait_seconds, full, early }, ctx) => {
+    (collect = async ({ job_ids: named, wait_seconds, full, early, spent = 0 }, ctx) => {
       // a job named twice is one job: counted twice, it would be reported and rated twice
       const job_ids = [...new Set(named)];
-      const asked = await engine.wait(job_ids, waitFor(wait_seconds), ctx.mcpReq.signal, early);
+      const asked = await engine.wait(job_ids, waitFor(wait_seconds) - spent, ctx.mcpReq.signal, early);
       // a job that escalated brings its stronger attempt along, so one call returns both
       const extra = asked.flatMap((j) => (j.escalatedTo && !job_ids.includes(j.escalatedTo) ? [engine.getJob(j.escalatedTo)] : [])).filter((j): j is Job => !!j);
       const jobs = [...asked, ...extra];
@@ -739,7 +744,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       // the test ran the worker's code as this user, which could rewrite the job file, so only a known state is shown
       const known = (states: Set<string>, s: unknown) => (typeof s === 'string' && states.has(s) ? s : 'unknown');
       const state = (j: (typeof jobs)[number]) => `${j.verify?.test ? `  test ${known(TEST_STATES, j.verify.test.status)}` : ''}${j.check ? `  check ${known(CHECK_STATES, j.check.status)}` : ''}`;
-      return text(jobs.map((j) => `${j.id}  ${j.status.padEnd(9)} ${j.accountId ?? '-'}/${j.model ?? '-'}${state(j)}  ${j.task.title}${j.verdict ? `  [${j.verdict}]` : ''}`).join('\n'));
+      return text(jobs.map((j) => `${j.id}  ${j.status.padEnd(9)} ${j.accountId ?? '-'}/${j.model ?? '-'}${state(j)}  ${j.task.title}${j.verdict ? `  [${j.verdict}]` : ''}${j.status === 'running' ? `  (${progressLine(j, engine.attemptLimitMs(j)) ?? 'running'})` : ''}`).join('\n'));
     },
   );
 

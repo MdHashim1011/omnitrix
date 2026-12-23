@@ -1,7 +1,8 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLI_TOOLS } from '../src/drivers/cli.js';
 import { buildPrompt, Engine } from '../src/engine.js';
 import { INSTRUCTIONS, taskSchema } from '../src/mcp.js';
@@ -20,6 +21,9 @@ const cli = (id: string, provider: string, over: Partial<Account> = {}) => accou
 
 beforeEach(() => {
   tempHome();
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe('a task that needs web pages', () => {
@@ -93,11 +97,30 @@ process.stdin.resume();process.stdin.on('end',()=>{
       await engine.wait([open!.id, secret!.id], 20);
       const saved = engine.getJob(open!.id)!;
       saved.task.web = true;
+      // a skill of the earlier job's project is found again only through that project
       saved.task.skill = 'house-style';
+      const project = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-web-'));
+      const claude = path.join(project, 'home');
+      for (const [base, name] of [[path.join(project, '.claude'), 'house-style'], [claude, 'own-style']] as const) {
+        fs.mkdirSync(path.join(base, 'skills', name), { recursive: true });
+        fs.writeFileSync(path.join(base, 'skills', name, 'SKILL.md'), 'Rules.');
+      }
+      vi.stubEnv('CLAUDE_CONFIG_DIR', claude);
+      saved.task.repo = project;
       const real = engine.getJob.bind(engine);
       engine.getJob = (id) => (id === saved.id ? saved : real(id));
       const [next] = engine.dispatch([{ title: 'f', type: 'reasoning', prompt: 'more', followUpOf: open!.id }]);
-      expect(next!.task).toMatchObject({ web: true, skill: 'house-style' });
+      expect(next!.task).toMatchObject({ web: true, skill: 'house-style', repo: project });
+      // the user's own skill needs no project, which would keep the follow-up to that project's files
+      saved.task.skill = 'own-style';
+      expect(engine.dispatch([{ title: 'f', type: 'reasoning', prompt: 'more', followUpOf: open!.id }])[0]!.task).toMatchObject({ skill: 'own-style', repo: undefined });
+      const other = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-web-other-'));
+      execFileSync('git', ['init', '-q'], { cwd: other });
+      // another project does not have the skill, which is said before the job runs
+      saved.task.skill = 'house-style';
+      expect(engine.refusal({ title: 'f', type: 'reasoning', prompt: 'more', repo: other, followUpOf: open!.id })).toMatch(/no skill "house-style"/);
+      const [offline] = engine.dispatch([{ title: 'f', type: 'reasoning', prompt: 'more', web: false, followUpOf: open!.id }]);
+      expect(offline!.task.web).toBe(false);
       const [closed] = engine.dispatch([{ title: 'f', type: 'reasoning', prompt: 'more', privacy: 'secret', followUpOf: open!.id }]);
       expect(closed!.task.web).toBeUndefined();
       expect(engine.refusal(task({ followUpOf: secret!.id }))).toMatch(/not for secret/);

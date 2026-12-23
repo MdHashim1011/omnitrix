@@ -271,6 +271,11 @@ export function handle(input, o = {}) {
     if (OWN_TOOL.test(tool) || (!agent && !['Bash', 'PowerShell', 'Grep', 'Glob'].includes(tool))) return undefined;
   }
   if (!hasAccounts()) return undefined;
+  // given up on this session: nothing to count
+  if ((fs.statSync(saidFile, { throwIfNoEntry: false })?.size ?? 0) >= IGNORED) {
+    fs.rmSync(stepsFile, { force: true });
+    return undefined;
+  }
   fs.mkdirSync(dir, { recursive: true });
   let steps = 0;
   /** @type {string[]} */
@@ -301,7 +306,7 @@ export function handle(input, o = {}) {
   // reading the session file costs a little, so only when a run is long enough to matter
   const context = steps >= STEPS && lineCount <= LONG_FILE ? contextSize(input.transcript_path) : undefined;
   const say = advice({ tool, lines: lineCount, steps, context, files, reading });
-  if (!say || (fs.statSync(saidFile, { throwIfNoEntry: false })?.size ?? 0) >= IGNORED) return undefined;
+  if (!say) return undefined;
   // one line per session in each fixed 10-minute window: only the call that creates the window's file speaks
   try {
     fs.writeFileSync(windowFile, '', { flag: 'wx' });

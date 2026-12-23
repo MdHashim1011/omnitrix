@@ -297,7 +297,7 @@ export function formatOverhead(o: Overhead, workers: { tokens: number; acceptedT
   const sent = o.byTool.dispatch ?? 0;
   if (sent && o.omnitrixOnly) {
     const each = (n: number) => String(Math.round((10 * n) / sent) / 10);
-    lines.push(`Each dispatch took ${each(o.omnitrixRequests)} requests to Claude, ${each(o.omnitrixOnly.requests)} of them for omnitrix alone; those read ${formatTokens(Math.round(o.omnitrixOnly.inputTokens / sent))} tokens of conversation per dispatch.`);
+    lines.push(`For each dispatch in this time, omnitrix took ${each(o.omnitrixRequests)} requests to Claude on average, ${each(o.omnitrixOnly.requests)} of them for omnitrix alone; those read ${formatTokens(Math.round(o.omnitrixOnly.inputTokens / sent))} tokens of conversation.`);
   }
   if (workers) lines.push(`In the same period the workers used ${formatTokens(workers.acceptedTokens)} tokens on work Claude accepted, ${formatTokens(workers.tokens)} in all.`);
   lines.push(

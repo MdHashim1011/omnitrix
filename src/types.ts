@@ -306,6 +306,8 @@ export interface Job {
   createdAt: number;
   updatedAt: number;
   attempts: Attempt[];
+  /** while running: when the agent program last printed something; written at most twice a minute */
+  lastOutputAt?: number;
   /** process that runs this job */
   pid?: number;
   /** owner token of the process that runs the job (see owner.ts) */
@@ -379,6 +381,8 @@ export interface DriverRequest {
   web?: boolean;
   /** Claude Code only: the model to consult as the advisor during this run */
   advisor?: string;
+  /** called when an agent program prints something, which shows that it is at work */
+  onOutput?: () => void;
   /** pictures sent with the prompt, for drivers that can send them */
   images?: { mime: string; data: string }[];
 }

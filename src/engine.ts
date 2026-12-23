@@ -13,6 +13,7 @@ import { claimFile, releaseClaim } from './claim.js';
 import { reachable } from './init.js';
 import { budgetBlocks, budgetFor, estimateCost, loadTeam, periodStart, personSpend, readShared, shareRecord, type Reserved, type TeamSummary } from './team.js';
 import { loadQuotas, refreshQuotas } from './quota.js';
+import { OUTPUT_SAVE_MS } from './progress.js';
 import { workerSkill } from './worker-skill.js';
 import { route, splitUse, subscriptionClaude, routeDef, routeList, effectivePrivacy, fit, contextLimitKey, minuteLimitKey, modelHealthKey, answerRoom, answerTokens, type Candidate, type Rejected, type RouteContext } from './router.js';
 import { freeSeat, seatCosts, seatsTaken, takeSeat, withTeamSeats } from './seats.js';
@@ -742,7 +743,27 @@ export class Engine {
     const prompt = ['## Earlier task', earlier, '', '## Your earlier answer', answer, '', '## Follow-up', t.prompt].join('\n');
     const web = t.web ?? (privacy === 'secret' ? undefined : prev.task.web);
     if (web && privacy === 'secret') throw new Error(`task "${t.title}": web is not for secret tasks, and the earlier job was secret`);
-    return { ...t, prompt, privacy, web, skill: t.skill ?? prev.task.skill, use: t.use ?? `${prev.accountId}/${prev.model}` };
+    let inherited: Partial<TaskSpec> = {};
+    if (t.skill === undefined && prev.task.skill !== undefined) {
+      // a skill of the earlier job's project is found again only there; one of the user's own needs no project
+      const repo = t.repo ?? (workerSkill(prev.task.skill, undefined).error === undefined ? undefined : prev.task.repo);
+      const { error } = workerSkill(prev.task.skill, repo);
+      if (error) throw new Error(`task "${t.title}": ${error}`);
+      inherited = { skill: prev.task.skill, repo };
+    }
+    return { ...t, prompt, privacy, web, ...inherited, use: t.use ?? `${prev.accountId}/${prev.model}` };
+  }
+
+  /** How long one attempt at this job may take, or undefined when the settings cannot be read. */
+  attemptLimitMs(job: Job): number | undefined {
+    let cfg: Config;
+    try {
+      cfg = this.config();
+    } catch {
+      return undefined;
+    }
+    const a = cfg.accounts.find((x) => x.id === job.accountId);
+    return requestTimeoutMs(a && runsAsAgent(a, job.task.type === 'code') ? 'cli' : (a?.driver ?? 'cli'), job.task.size, cfg.settings.jobTimeoutSec);
   }
 
   /** Why dispatch would refuse this new task (route_preview shows it), or undefined when it would take it. */
@@ -1182,9 +1203,10 @@ export class Engine {
     };
     const rests = (id: string): boolean => {
       const j = this.getJob(id);
-      const later = j && ended(j) ? j.escalatedTo : undefined;
+      if (j?.verify?.test?.status === 'running') return false;
+      const later = j && ended(j) ? [j.escalatedTo, j.check?.status === 'pending' ? j.check.jobId : undefined].filter((x) => x !== undefined) : [];
       // a job that waits for a busy account can keep the time of an earlier rest
-      return later ? rests(later) : j?.status === 'queued' && j.waitingUntil !== undefined && !j.waitingFor;
+      return later.length ? later.every(rests) : j?.status === 'queued' && j.waitingUntil !== undefined && !j.waitingFor;
     };
     let restingSince: number | undefined;
     const done = () => {
@@ -1919,6 +1941,7 @@ export class Engine {
     endRestWait(job);
     job.waitingUntil = undefined;
     job.waitingFor = undefined;
+    job.lastOutputAt = undefined;
     this.running[account.id] = (this.running[account.id] ?? 0) + 1;
     const ctrl = new AbortController();
     this.controllers.set(job.id, ctrl);
@@ -1981,6 +2004,7 @@ export class Engine {
       const prompt = buildPrompt(job.task, account, cwd, scratch ? job.task.repo : cwd);
       asked = agent ? undefined : Math.max(1, answerRoom(this.health[minuteLimitKey(account.id, cand.model)], prompt.length + WORKER_SYSTEM.length, answerTokens(job.task.size)));
       calling = true;
+      let outputSavedAt = 0;
       const result = await runDriver(
         {
           account,
@@ -1995,6 +2019,14 @@ export class Engine {
           advisor: advisorFor(job.task, account),
           lean: cfg.settings.codexTools !== 'all',
           web: job.task.web,
+          onOutput: () => {
+            // the last output of a stopped program can arrive when the next attempt runs already
+            if (job.status !== 'running' || attempt.endedAt !== undefined) return;
+            job.lastOutputAt = Date.now();
+            if (job.lastOutputAt - outputSavedAt < OUTPUT_SAVE_MS) return;
+            outputSavedAt = job.lastOutputAt;
+            this.saveJob(job);
+          },
           maxOutputTokens: asked,
         },
         edit,

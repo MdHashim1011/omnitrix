@@ -875,11 +875,13 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', (d: string) => {
       clearTimeout(silentStart);
+      req.onOutput?.();
       // the tools write their result and token counts last, so a very long output keeps its end
       stdout += d;
       if (stdout.length > 2 * MAX_OUTPUT) stdout = stdout.slice(-MAX_OUTPUT);
     });
     child.stderr.on('data', (d: string) => {
+      req.onOutput?.();
       // the reason a tool stopped comes last, after any progress lines, so the end is kept
       stderr += d;
       if (stderr.length > 400_000) stderr = stderr.slice(-200_000);

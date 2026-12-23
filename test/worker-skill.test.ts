@@ -92,6 +92,16 @@ describe('a skill for a worker', () => {
     }
   });
 
+  // the folder of a project skill can be a link too; one of the user's own may lead anywhere
+  it('is not taken from outside the project through a linked folder', () => {
+    const other = put(config, 'elsewhere', 'Rules of another project.');
+    fs.mkdirSync(path.join(repo, '.claude', 'skills'), { recursive: true });
+    fs.symlinkSync(other, path.join(repo, '.claude', 'skills', 'linked'), 'junction');
+    expect(workerSkill('linked', repo).error).toMatch(/no skill/);
+    fs.symlinkSync(other, path.join(config, 'skills', 'mine'), 'junction');
+    expect(workerSkill('mine', undefined)).toEqual({ text: 'Rules of another project.' });
+  });
+
   it('counts when a model reads only a short prompt', () => {
     put(config, 'house-style', 'word '.repeat(4000));
     writeConfig([account({ id: 'a', local: true })]);

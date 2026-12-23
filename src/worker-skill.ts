@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { networkPath } from './netpath.js';
-import { redact } from './store.js';
+import { inside, redact } from './store.js';
 
 /** A skill's folder name; it becomes part of a path, so nothing else is accepted. */
 export const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -20,10 +20,11 @@ export function workerSkill(name: string, repo: string | undefined): { text: str
     if (networkPath(named)) continue;
     let raw: string;
     try {
-      // skill folders are often links, but one from a repository must not lead to a private file of another name
+      // skill folders are often links, but one from a repository must not lead out of it or to a file of another name
       const file = fs.realpathSync(named);
       const at = fs.statSync(file);
       if (path.basename(file) !== 'SKILL.md' || !at.isFile()) continue;
+      if (base !== user && !inside(file, fs.realpathSync(repo!))) continue;
       // four bytes is the longest character
       if (at.size > SKILL_CHARS * 4) return { error: `skill "${name}" is longer than ${SKILL_CHARS.toLocaleString('en-US')} characters` };
       raw = fs.readFileSync(file, 'utf8');

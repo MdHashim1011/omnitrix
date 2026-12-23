@@ -158,9 +158,10 @@ describe('a dispatch that waits', () => {
     await engine.wait(ids, 20);
     const real = engine.getJob.bind(engine);
     let state: Partial<Job> = {};
+    let parent0: Partial<Job> = { escalatedTo: ids[1] };
     engine.getJob = (id) => {
       const j = real(id);
-      if (j?.task.title === 'parent') return { ...j, escalatedTo: ids[1] };
+      if (j?.task.title === 'parent') return { ...j, ...parent0 };
       return j?.task.title === 'rests' ? { ...j, status: 'queued', waitingUntil: Date.now() + 60_000, ...state } : j;
     };
     const took = async (which: string[], early?: number) => {
@@ -173,6 +174,14 @@ describe('a dispatch that waits', () => {
     expect(await took([quick, rests], 300)).toBeGreaterThan(290);
     // a finished job whose stronger attempt rests counts as resting too
     expect(await took([quick, parent], 300)).toBeLessThan(1400);
+    // so does one whose check rests, but not while its test still runs
+    parent0 = { check: { status: 'pending', jobId: ids[1] } };
+    expect(await took([quick, parent], 300)).toBeLessThan(1400);
+    parent0 = { ...parent0, verify: { files: [], test: { command: 't', status: 'running' } } };
+    expect(await took([quick, parent], 300)).toBeGreaterThan(1400);
+    // an answer that broke its schema escalates while its check still runs
+    parent0 = { escalatedTo: ids[1], check: { status: 'pending', jobId: ids[0] } };
+    expect(await took([quick, parent], 300)).toBeGreaterThan(1400);
     // asked for by name, the job is waited for, or Claude would ask again and again
     expect(await took([quick, rests])).toBeGreaterThan(1400);
     // with nothing finished there is nothing to hand over yet
@@ -183,6 +192,17 @@ describe('a dispatch that waits', () => {
     state = { status: 'running' };
     expect(await took([quick, rests], 300)).toBeGreaterThan(1400);
   }, 30_000);
+
+  it('counts the time a dispatch took before the wait', async () => {
+    process.env.MCP_TOOL_TIMEOUT = '60000';
+    const { engine, call } = await start(() => ({ json: chatReply('ready') }), 'claude-code', { dashboardNote: () => new Promise((r) => setTimeout(() => r(undefined), 2500)) });
+    const waits: number[] = [];
+    const real = engine.wait.bind(engine);
+    engine.wait = (ids, sec, signal, early) => { waits.push(sec); return real(ids, sec, signal, early); };
+    await call('dispatch', { wait: true, tasks: [task('a')] });
+    expect(waits[0]).toBeLessThanOrEqual(48);
+    expect(waits[0]).toBeGreaterThan(30);
+  });
 
   it('lets only a dispatch that waits return early', async () => {
     const { engine, call } = await start(() => ({ json: chatReply('ready') }));
@@ -201,6 +221,7 @@ describe('a dispatch that waits', () => {
     const sent = await call('dispatch', { wait: true, tasks: [task('quick'), task('slow')] });
     expect(sent.structuredContent.results).toMatchObject({ pending: 1, jobs: [{ status: 'done', result: 'ready' }, { status: 'running' }] });
     expect(sent.structuredContent.next).toMatch(/1 still working; call get_results again/);
+    expect((await call('list_jobs', {})).content[0].text).toMatch(/slow {2}\(running for \d+ s, /);
   });
 
   it('waits only as long as the client allows', async () => {
