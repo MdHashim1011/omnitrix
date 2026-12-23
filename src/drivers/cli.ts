@@ -45,12 +45,14 @@ function textOf(value: unknown, fallback: string): string {
 
 /**
  * The file Codex wrote its answer to, or undefined when it is not a plain file. A pipe there would block
- * omnitrix for good, and a link would hand another file to Claude as the answer.
+ * omnitrix for good, and a link would hand another file to Claude as the answer. A file larger than the output
+ * omnitrix keeps is not read either; the answer in the output is used then.
  */
 function readAnswerFile(file: string): string | undefined {
   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0) | (fs.constants.O_NOFOLLOW ?? 0));
   try {
-    return fs.fstatSync(fd).isFile() ? fs.readFileSync(fd, 'utf8') : undefined;
+    const stat = fs.fstatSync(fd);
+    return stat.isFile() && stat.size <= MAX_OUTPUT ? fs.readFileSync(fd, 'utf8') : undefined;
   } finally {
     fs.closeSync(fd);
   }

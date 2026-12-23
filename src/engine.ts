@@ -2584,7 +2584,6 @@ function ended(job: Job): boolean {
   return job.status === 'done' || job.status === 'failed' || job.status === 'cancelled';
 }
 
-/** Whether the process running a job's test still runs: the job's owner, or the process that rebased it. */
 /**
  * What a stronger model is told when the earlier attempt's test failed. The output comes from that attempt's code,
  * so it is fenced with a marker the code cannot know and labelled as data; its end is kept, the part that usually
@@ -2605,6 +2604,7 @@ export function failedTestNote(t: NonNullable<JobVerify['test']>): string {
 }
 const FAILED_TEST_CHARS = 1500;
 
+/** Whether the process running a job's test still runs: the job's owner, or the process that rebased it. */
 export function testRunnerAlive(job: Job): boolean {
   const runner = job.verify?.test?.runner;
   return runner ? ownerAlive(runner, undefined) : isMine(job) || ownerAlive(job.owner, job.pid);
