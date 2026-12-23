@@ -57,9 +57,11 @@ describe('work done by other accounts, day by day', () => {
       // an estimate of nothing does not mark the day's cost as estimated
       rec({ jobId: 'j1', ts: at(1, 22), inputTokens: 0, outputTokens: 0, costUsd: 0, costEstimated: true }),
       rec({ jobId: 'j2', ts: at(0, 9), costUsd: 0.125 }),
-      // a failed request and a request without a job are not delegated work
+      // a failed request is no work done, but what it was billed is money spent
       rec({ jobId: 'j3', ts: at(0, 9), ok: false, costUsd: 5 }),
-      rec({ ts: at(0, 9) }),
+      rec({ jobId: 'j3', ts: at(2, 9), ok: false, costUsd: 0.5, costEstimated: true }),
+      // a request without a job is not delegated work
+      rec({ ts: at(0, 9), costUsd: 7 }),
       // a damaged line without token counts adds nothing
       rec({ jobId: 'j2', ts: at(0, 10), inputTokens: undefined as unknown as number, outputTokens: Number.NaN, costUsd: Number.NaN, costEstimated: true }),
       // before the first day, and later than now
@@ -69,7 +71,8 @@ describe('work done by other accounts, day by day', () => {
     const days = daily(records, noon);
     expect(days[5]).toMatchObject({ jobs: 1, tokens: 1500, cost: 0.02 });
     expect(days[5]!.costEstimated).toBeUndefined();
-    expect(days[6]).toMatchObject({ jobs: 1, tokens: 1600, cost: 0.375, costEstimated: true });
+    expect(days[6]).toMatchObject({ jobs: 1, tokens: 1600, cost: 5.375, costEstimated: true });
+    expect(days[4]).toMatchObject({ jobs: 0, tokens: 0, cost: 0.5, costEstimated: true });
     expect(days.slice(0, 5).every((d) => d.jobs === 0 && d.tokens === 0)).toBe(true);
   });
 

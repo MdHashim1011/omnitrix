@@ -56,7 +56,8 @@ export interface DayWork {
 
 /**
  * The same work day by day, for the dashboard: today and the days before it, oldest first. A job counts once,
- * on the day of its first answer, and a check is no job of its own; its tokens and known cost count on the days they were used. Days start at local midnight,
+ * on the day of its first answer, and a check is no job of its own; its tokens and known cost count on the days they were used. A failed request
+ * that was billed, such as an empty answer, adds only its cost. Days start at local midnight,
  * so a day with a clock change is 23 or 25 hours long.
  */
 export function daily(records: UsageRecord[], now = Date.now(), days = 7, checks: ReadonlySet<string> = new Set()): DayWork[] {
@@ -76,13 +77,15 @@ export function daily(records: UsageRecord[], now = Date.now(), days = 7, checks
   };
   const first = new Map<string, number>();
   for (const r of records) {
-    if (!r.ok || !r.jobId) continue;
+    if (!r.jobId) continue;
     const i = dayOf(r.ts);
     if (i < 0) continue;
-    out[i]!.tokens += amount(r.inputTokens) + amount(r.outputTokens);
+    // a request that failed did no work, but one that was billed cost money all the same
     const cost = amount(r.costUsd);
     out[i]!.cost += cost;
     if (cost && r.costEstimated) out[i]!.costEstimated = true;
+    if (!r.ok) continue;
+    out[i]!.tokens += amount(r.inputTokens) + amount(r.outputTokens);
     if (r.check || checks.has(r.jobId)) continue;
     const seen = first.get(r.jobId);
     if (seen === undefined || r.ts < seen) first.set(r.jobId, r.ts);
