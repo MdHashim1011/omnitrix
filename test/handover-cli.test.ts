@@ -111,6 +111,20 @@ describe('omnitrix handover', () => {
     expect(brief).not.toContain('ABCDEFGHIJKLMNOPQRSTUVWX');
   });
 
+  it('never picks an account that may train on prompts by itself, also with private protection off', () => {
+    realSession();
+    writeConfig([codex({ trainsOnData: true }), weakGemini()], { protectPrivate: false });
+    const r = handover([]);
+    expect(r.status, r.stderr).toBe(0);
+    expect(runs().map((x) => x.tool)).toEqual(['gemini']);
+    fs.rmSync(record);
+    writeConfig([codex({ trainsOnData: true })], { protectPrivate: false });
+    const alone = handover([]);
+    expect(alone.status).toBe(1);
+    expect(alone.stderr).toMatch(/codex-main may train on prompts, and the brief is private work/);
+    expect(runs()).toEqual([]);
+  });
+
   it('prints the brief with --print, and neither saves it nor starts anything', () => {
     realSession();
     writeConfig([codex()]);

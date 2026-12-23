@@ -1225,6 +1225,7 @@ program
       return;
     }
     let pick: { account: Account; model?: string } | undefined;
+    let kept: string | undefined;
     if (o.use) {
       const a = findAccount(cfg, o.use);
       if (!a) return die(`no account "${o.use}"`);
@@ -1239,12 +1240,17 @@ program
       for (const c of candidates) {
         const a = findAccount(cfg, c.accountId);
         if (a && canTakeOver(a) && installed(a)) {
+          // the router lets these through once private protection is off, but nobody chose this account
+          if (a.trainsOnData) {
+            kept ??= `${a.id} may train on prompts, and the brief is private work`;
+            continue;
+          }
           pick = { account: a, model: c.model };
           break;
         }
       }
     }
-    if (!pick) return die(`no Codex, Gemini or Qwen account is ready to take over. Run "omnitrix handover --print" and paste the brief into any assistant, or add an account with "omnitrix add codex --login"`);
+    if (!pick) return die(`no Codex, Gemini or Qwen account is ready to take over${kept ? ` (${kept})` : ''}. Run "omnitrix handover --print" and paste the brief into any assistant, or add an account with "omnitrix add codex --login"`);
     const saved = saveBrief(brief, path.basename(file, '.jsonl'));
     process.stderr.write(`Brief saved to ${saved}\nStarting ${pick.account.id}${pick.model && pick.model !== 'default' ? ` (${pick.model})` : ''} in ${cwd}. When Claude is back, ask it to read the brief and check the changes.\n`);
     try {

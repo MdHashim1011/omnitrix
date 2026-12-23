@@ -560,7 +560,7 @@ export function redact(text: string): string {
     .replace(/(Bearer\s+)[A-Za-z0-9._\-]{12,}/gi, '$1***')
     // Basic carries the user name and password, only encoded
     .replace(/(Basic\s+)[A-Za-z0-9+/]{8,}={0,2}/gi, '$1***')
-    .replace(/("?(api[_-]?key|authorization|x-api-key|token|password|passwd|secret)"?\s*[:=]\s*"?)[^"\s,}]{8,}/gi, '$1***')
+    .replace(/(["']?(api[_-]?key|secret[_-]?(?:access[_-]?)?key|authorization|x-api-key|token|password|passwd|secret)["']?\s*[:=]\s*["']?)[^"\s,}]{8,}/gi, '$1***')
     // the password in an address such as https://user:password@host
     .replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)[^\s@/]+@/gi, '$1***@');
 }

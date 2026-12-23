@@ -306,6 +306,11 @@ describe('environment of agent CLIs, after review', () => {
     expect(env.PLAIN_URL).toBe('https://example.com/x');
   });
 
+  it('drops the settings that would give OpenCode the config of the parent', () => {
+    const env = childEnv({ PATH: '/bin', OPENCODE_CONFIG: '/home/me/opencode.json', OPENCODE_CONFIG_DIR: '/home/me/oc', OPENCODE_CONFIG_CONTENT: '{}' }, { OPENCODE_CONFIG_CONTENT: '{"own":1}' });
+    expect(env).toEqual({ PATH: '/bin', OPENCODE_CONFIG_CONTENT: '{"own":1}' });
+  });
+
   it('drops settings whose value carries a password as a named field', () => {
     const env = childEnv({
       PATH: '/bin',
