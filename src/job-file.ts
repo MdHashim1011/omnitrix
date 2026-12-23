@@ -13,13 +13,20 @@ const isText = (v: unknown): v is string => typeof v === 'string';
 const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isTexts = (v: unknown): v is string[] => Array.isArray(v) && v.every(isText);
 const isOneOf = (...names: string[]) => (v: unknown) => isText(v) && names.includes(v);
-/** null counts as left out: JSON has no other way to write a number that is not finite. */
-const optional = (test: (v: unknown) => boolean) => (v: unknown) => v === undefined || v === null || test(v);
-/** An object whose named fields pass their tests; other fields are not looked at. */
-const shape = (tests: Record<string, (v: unknown) => boolean>) => (v: unknown) => isObject(v) && Object.entries(tests).every(([k, test]) => test(v[k]));
+const optional = (test: (v: unknown) => boolean) => (v: unknown) => v === undefined || test(v);
+/**
+ * An object whose named fields pass their tests; other fields are not looked at. A named field that is null is
+ * deleted first and so counts as left out: JSON has no other way to write a number that is not finite.
+ */
+const shape = (tests: Record<string, (v: unknown) => boolean>) => (v: unknown) =>
+  isObject(v) && Object.entries(tests).every(([k, test]) => {
+    if (v[k] === null) delete v[k];
+    return test(v[k]);
+  });
 const listOf = (test: (v: unknown) => boolean) => (v: unknown) => Array.isArray(v) && v.every(test);
 
 const text = optional(isText);
+const flag = optional((v) => typeof v === 'boolean');
 const number = optional(isTime);
 
 const isTask = shape({
@@ -48,7 +55,7 @@ const OPTIONAL: Record<string, (v: unknown) => boolean> = {
 const VERIFY: Record<string, (v: unknown) => boolean> = {
   commit: isText, outside: isTexts,
   lockfiles: listOf(shape({
-    file: isText, added: isTexts, removed: isTexts, changed: listOf(shape({ name: isText, from: isText, to: isText })),
+    file: isText, supported: (v) => typeof v === 'boolean', unreadable: flag, deleted: flag, additiveOnly: flag, added: isTexts, removed: isTexts, changed: listOf(shape({ name: isText, from: isText, to: isText })),
     total: optional(shape({ added: isTime, changed: isTime, removed: isTime })),
   })),
   test: shape({

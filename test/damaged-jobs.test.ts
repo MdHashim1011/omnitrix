@@ -279,3 +279,69 @@ describe('omnitrix clean', () => {
     expect(clean.status).toBe(0);
   });
 });
+
+describe('any wrong value in any field of a record', () => {
+  const now = Date.now();
+  const full = (): Record<string, any> => sound(BAD, {
+    task: { title: 't', type: 'code', prompt: 'p', repo: 'C:/none', files: ['a'], test: ['npm', 'test'], acceptance: 'a', copyGroup: 'g', outputSchema: { type: 'object' }, privacy: 'private' },
+    outputFile: 'x', outputChars: 5000, usage: { inputTokens: 1, outputTokens: 2, costUsd: 0.1 },
+    attempts: [{ accountId: 'a', model: 'm', startedAt: now, endedAt: now, ok: false, error: 'e', errorKind: 'server' }, { accountId: 'b', model: 'm', startedAt: now, endedAt: now, ok: true }],
+    worktree: { path: 'x', branch: 'b', diffStat: '1 file', gitDir: 'g' }, movedFrom: { use: 'a', reason: 'busy', attempts: 0 }, rebased: { at: now, onto: 'c' },
+    structured: { status: 'invalid', errors: ['e'] }, check: { status: 'pass', jobId: 'jcheck001', by: 'a/m', note: 'ok' }, escalatedTo: 'jmissing1', escalatedFrom: 'jmissing2',
+    verify: {
+      files: ['a'], commit: 'c', outside: ['a'],
+      lockfiles: Array.from({ length: 21 }, () => ({ ...lockfile, unreadable: true, additiveOnly: false, deleted: false, added: ['x@1'], removed: ['y@1'], changed: [{ name: 'n', from: '1', to: '2' }], total: { added: 200, changed: 1, removed: 1 } })),
+      test: { command: 'npm test', status: 'passed', exitCode: 0, output: 'o', durationMs: 5, runner: 'r', at: now, left: ['l'], leftAt: now },
+    },
+  });
+  const bases: Record<string, () => Record<string, any>> = {
+    done: full,
+    failed: () => ({ ...full(), status: 'failed', error: 'e' }),
+    queued: () => ({ ...full(), status: 'queued', owner: OWNER, pid: process.pid, waitingFor: 'a seat', waitingUntil: now + 3600_000, restWaitSince: now, restWaitedMs: 1 }),
+    running: () => ({ ...full(), status: 'running', owner: OWNER, pid: process.pid, lastOutputAt: now }),
+  };
+  /** Every field, at any depth; of a list only the first entry. */
+  const paths = (v: any, at: string[] = []): string[][] => (v && typeof v === 'object' ? (Array.isArray(v) ? ['0'] : Object.keys(v)).filter((k) => k in v).flatMap((k) => [[...at, k], ...paths(v[k], [...at, k])]) : []);
+  const ask = async (client: Client, ids: string[]): Promise<any> => client.callTool({ name: 'get_results', arguments: { job_ids: ids, wait_seconds: 0 } });
+
+  it('is in a record that gives every field get_results can take from one', async () => {
+    const client = await connect();
+    try {
+      const { tools } = await client.listTools();
+      const job = (tools.find((t) => t.name === 'get_results')!.outputSchema as any).properties.jobs.items;
+      const seen = { job: new Set<string>(), verify: new Set<string>() };
+      for (const base of Object.values(bases)) {
+        put(BAD, base());
+        const [got] = (await ask(client, [BAD])).structuredContent.jobs;
+        for (const k of Object.keys(got)) seen.job.add(k);
+        for (const k of Object.keys(got.verify)) seen.verify.add(k);
+      }
+      // what is left comes from git or from the reader itself, not from a field of the record
+      expect(Object.keys(job.properties).filter((k) => !seen.job.has(k))).toEqual(['damaged']);
+      expect(Object.keys(job.properties.verify.properties).filter((k) => !seen.verify.has(k)).sort()).toEqual(['also_changed', 'behind', 'changed_since_check', 'more']);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it.each(Object.keys(bases))('never costs the result of the other job (%s)', async (name) => {
+    const client = await connect();
+    const lost: string[] = [];
+    try {
+      for (const where of paths(bases[name]!())) {
+        if (where.length === 1 && where[0] === 'id') continue;
+        for (const value of [undefined, null, 'x', '', -1.5, true, [], {}, [null], [5], { a: null }]) {
+          const record = bases[name]!();
+          const last = where.at(-1)!;
+          where.slice(0, -1).reduce((o, k) => o[k], record as any)[last] = value;
+          put(BAD, record);
+          const got = await ask(client, [BAD, GOOD]);
+          if (got.isError || !got.structuredContent.jobs.some((j: any) => j.job_id === GOOD && j.result === `answer of ${GOOD}`)) lost.push(`${where.join('.')} = ${JSON.stringify(value)}`);
+        }
+      }
+    } finally {
+      await client.close();
+    }
+    expect(lost).toEqual([]);
+  }, 120_000);
+});
