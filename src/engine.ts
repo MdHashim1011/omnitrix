@@ -935,6 +935,7 @@ export class Engine {
         if (problem) throw new Error(`task "${t.title}": output_schema cannot be used: ${problem}`);
       }
       if (t.toFile && t.type === 'code') throw new Error(`task "${t.title}": to_file is for a text that the worker answers with, and a code task answers with a branch`);
+      if (t.toFile && t.outputSchema !== undefined) throw new Error(`task "${t.title}": to_file and output_schema cannot be combined: to_file saves the answer as the worker wrote it, which can hold words around the JSON. Leave out to_file for data, and output_schema for a text`);
       if (fresh && t.skill !== undefined) {
         const { error } = workerSkill(t.skill, t.repo);
         if (error) throw new Error(`task "${t.title}": ${error}`);

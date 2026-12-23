@@ -94,13 +94,14 @@ describe('a task with to_file', () => {
   });
 
   it('keeps the option for the stronger attempt of an escalation', async () => {
-    const { call } = await connect((n) => (n === 1 ? 'not json' : JSON.stringify({ text: TEXT })));
-    const schema = { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] };
-    const res = await call('dispatch', { wait: true, tasks: [{ ...task, to_file: true, escalate: true, output_schema: schema }] });
+    const body = TEXT.slice(0, 8000);
+    // the first text, a check that fails it, the text of the stronger model and a check that passes it
+    const { call } = await connect((n) => ['Thin.', 'FAIL\ntoo thin', body, 'PASS\nfine'][n - 1]!);
+    const res = await call('dispatch', { wait: true, tasks: [{ ...task, to_file: true, escalate: true, check: true, acceptance: 'complete' }] });
     const [cheap, strong] = res.structuredContent.results.jobs;
     expect(cheap.escalated_to).toBe(strong.job_id);
-    expect(strong.structured.status).toBe('valid');
-    expect(JSON.parse(fs.readFileSync(strong.file, 'utf8'))).toEqual({ text: TEXT });
+    expect(strong.check.status).toBe('pass');
+    expect(fs.readFileSync(strong.file, 'utf8')).toBe(body);
     expect(JSON.stringify(res.structuredContent).length).toBeLessThan(5000);
   });
 
@@ -117,6 +118,14 @@ describe('a task with to_file', () => {
     expect(res.content[0].text).toContain('to_file');
     const preview = await call('route_preview', { tasks: [{ ...task, type: 'code', repo: process.cwd(), to_file: true }] });
     expect(preview.content[0].text).toContain('dispatch would refuse it');
+    expect(p.calls).toHaveLength(0);
+  });
+
+  it('is refused together with output_schema, whose answer may hold more than the JSON', async () => {
+    const { call, p } = await connect();
+    const res = await call('dispatch', { tasks: [{ ...task, to_file: true, output_schema: { type: 'object' } }] });
+    expect(res.isError).toBe(true);
+    expect(res.content[0].text).toMatch(/to_file and output_schema cannot be combined/);
     expect(p.calls).toHaveLength(0);
   });
 });
