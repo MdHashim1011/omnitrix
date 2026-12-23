@@ -110,6 +110,19 @@ describe('omnitrix clean and work in an old checkout', () => {
     expect(fs.existsSync(one.dir)).toBe(false);
   });
 
+  it('keeps a file that git ignores when nothing was noted about what the test left', async () => {
+    const { dir, record } = await oldJob('jnoleft001');
+    fs.writeFileSync(path.join(dir, '.env'), 'mine');
+    await later();
+    // the record was saved after the file came, for example at the end of a second run of the test
+    const job = readJson<Job | null>(record, null)!;
+    writeJson(record, { ...job, updatedAt: Date.now(), verify: { ...job.verify!, test: { command: 'npm test', status: 'passed' } } });
+    await later();
+    const r = cleanOld({ days: 0 });
+    expect(r).toMatchObject({ jobs: 0, trees: 0, held: [{ path: dir }] });
+    expect(r.held[0]!.reason).toContain('.env');
+  });
+
   it('goes by the times of the files when the git folder of the checkout is gone', async () => {
     const same = await oldJob('jnogit0001');
     const changed = await oldJob('jnogit0002');

@@ -99,8 +99,9 @@ export function cleanOld(o: { days: number; branches?: boolean; dryRun?: boolean
 function userWork(job: Job, tree: string, repo: string | undefined): string | undefined {
   const test = job.verify?.test;
   const ended = Math.max(job.rebased?.at ?? 0, job.attempts?.at(-1)?.endedAt ?? 0);
-  // an interrupted test, or one run before omnitrix noted when a test ended, wrote its files before the last save
-  const from = test?.leftAt ?? (test || !ended ? job.updatedAt : ended);
+  // Without a note of when the test ended, its files cannot be told from the user's, so all that came after the
+  // worker counts. That keeps a few checkouts too many rather than losing a file.
+  const from = test?.leftAt ?? (ended || job.updatedAt);
   const gitDir = job.worktree?.gitDir;
   try {
     // only through the git folder omnitrix made for the checkout, as for a rebase
