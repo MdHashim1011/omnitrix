@@ -138,6 +138,24 @@ describe('omnitrix test', () => {
   });
 });
 
+describe('omnitrix test and an empty answer', () => {
+  it('records the tokens that the provider counted for it', async () => {
+    const api = await mockProvider(() => ({ json: chatReply('', { prompt_tokens: 40, completion_tokens: 60 }) }));
+    cleanups.push(api.close);
+    writeConfig([account({ id: 'a', baseUrl: api.url, local: true, models: [makeModel('m', { inputPrice: 1000, outputPrice: 1000 })] })]);
+    expect((await runAsync('test', 'a')).code).toBe(1);
+    expect(readLedger()).toMatchObject([{ accountId: 'a', ok: false, errorKind: 'server', inputTokens: 40, outputTokens: 60, costUsd: 0.1, costEstimated: true }]);
+  });
+
+  it('records nothing when the provider counted nothing', async () => {
+    const api = await mockProvider(() => ({ json: chatReply('', { prompt_tokens: 0, completion_tokens: 0 }) }));
+    cleanups.push(api.close);
+    writeConfig([account({ id: 'a', baseUrl: api.url, local: true })]);
+    expect((await runAsync('test', 'a')).code).toBe(1);
+    expect(readLedger()).toEqual([]);
+  });
+});
+
 describe('omnitrix test on a team account', () => {
   it('sends nothing once the budget of the team is used up', () => {
     writeConfig([]);

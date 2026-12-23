@@ -624,20 +624,24 @@ async function testAccount(id: string, o: { model?: string }): Promise<boolean> 
     try {
       const r = await runDriver({ account: acc, model, prompt: 'Reply with the single word OK.', timeoutMs: 180_000, maxOutputTokens: 64 });
       const ms = Date.now() - t0;
+      const costUsd = r.costUsd ?? estimateCost(acc.models.find((m) => m.id === model), r.inputTokens, r.outputTokens);
+      const answered = !!r.text.trim();
+      const rec: UsageRecord = { ts: Date.now(), accountId: id, model, inputTokens: r.inputTokens, outputTokens: r.outputTokens, ok: answered, ...(answered ? {} : { errorKind: 'server' as const }), latencyMs: ms, costUsd, ...(r.costUsd === undefined && costUsd !== undefined ? { costEstimated: true } : {}) };
+      // the provider charges for an empty answer all the same when it counted tokens for it
+      if (answered || r.inputTokens || r.outputTokens || costUsd) {
+        // a test on a team account spends the team's money like any other request
+        const team = acc.team && cfg.settings.team ? loadTeam(cfg.settings.team) : undefined;
+        const tagged = team?.team ? { ...rec, user: team.membership.user, team: team.team.name } : rec;
+        recordUsage(tagged);
+        if (team?.team?.auditDir) shareRecord(team.team.auditDir, team.membership.user, tagged);
+      }
       // an empty answer means the model cannot do chat work as it is, so it is not counted as a success
-      if (!r.text.trim()) {
+      if (!answered) {
         console.log(`answered in ${(ms / 1000).toFixed(1)}s, but the answer was empty`);
         if (!o.model) continue;
         fail(`${model} gave an empty answer; it may need more output room, or it may not suit chat tasks`);
         return false;
       }
-      const costUsd = r.costUsd ?? estimateCost(acc.models.find((m) => m.id === model), r.inputTokens, r.outputTokens);
-      const rec = { ts: Date.now(), accountId: id, model, inputTokens: r.inputTokens, outputTokens: r.outputTokens, ok: true, latencyMs: ms, costUsd, ...(r.costUsd === undefined && costUsd !== undefined ? { costEstimated: true } : {}) };
-      // a test on a team account spends the team's money like any other request
-      const team = acc.team && cfg.settings.team ? loadTeam(cfg.settings.team) : undefined;
-      const tagged = team?.team ? { ...rec, user: team.membership.user, team: team.team.name } : rec;
-      recordUsage(tagged);
-      if (team?.team?.auditDir) shareRecord(team.team.auditDir, team.membership.user, tagged);
       saveHealth({ [id]: { state: 'ready', measured: r.rate ? { ...r.rate, at: Date.now(), source: 'response headers' } : undefined } });
       console.log(`ok in ${(ms / 1000).toFixed(1)}s: "${r.text.trim().slice(0, 60)}"`);
       if (r.rate?.remainingRequests !== undefined) console.log(`provider says ${r.rate.remainingRequests} requests left in this window`);
@@ -1207,7 +1211,7 @@ program
 
 program
   .command('handover')
-  .description("when Claude's limit is used up, carry the current Claude Code task on in Codex, Gemini or Qwen, from a brief of the session")
+  .description("when Claude's limit is used up, carry the current Claude Code task on in Codex, Gemini or Qwen, from a brief of the session; an account flagged as possibly training on prompts, as Gemini is by default, is not used")
   .option('--print', 'print the brief and start nothing')
   .option('--use <account>', 'the worker account to start (default: the installed Codex, Gemini or Qwen account that ranks first for private code work)')
   .option('--session <id>', 'a Claude Code session id or .jsonl file (default: the newest session of this folder or a folder above it)')
@@ -1248,7 +1252,7 @@ program
       if (!a) return die(`no account "${o.use}"`);
       if (!canTakeOver(a)) return die(`${a.id} cannot take over a task: use an enabled Codex, Gemini or Qwen account`);
       // the brief holds private work, so the rules that keep it from such accounts apply when one is named too
-      if (a.trainsOnData) return die(`${a.id} may train on prompts, and the brief is private work`);
+      if (a.trainsOnData) return die(`${a.id} may train on prompts, and the brief is private work; if its terms rule that out, say so with "omnitrix set ${a.id} --no-trains-on-data"`);
       if (cfg.settings.bannedProviders.includes(a.provider)) return die(`${a.provider} is banned in your settings`);
       pick = { account: a };
     } else {
@@ -1450,6 +1454,11 @@ program
     const ledger = readLedger(Date.now() - 32 * 24 * 3600_000);
     const answered = new Set(ledger.filter((r) => r.ok).map((r) => r.accountId));
     for (const a of cfg.accounts) {
+      // the router never uses it, so nothing about it is wrong
+      if (!a.enabled) {
+        console.log(`note  ${a.id}: disabled, so not checked; "omnitrix enable ${a.id}" switches it on`);
+        continue;
+      }
       if (a.driver === 'cli') {
         const tool = CLI_TOOLS[providerTool(a.provider)];
         ok(!!tool && !!resolveCommand(tool.command), `${a.id}: ${tool?.command ?? a.provider} installed`);
@@ -1461,9 +1470,9 @@ program
       // A key and a model list do not prove that requests work, so the last real request counts too.
       // doctor itself sends nothing, so it never spends anyone's quota.
       const h = health[a.id];
-      // A used-up quota or a short network rest ends by itself, so it is a note and leaves the exit code alone;
+      // A used-up quota, a rate limit or a short network rest ends by itself, so it is a note and leaves the exit code alone;
       // a rest with no end needs a person, like a refused sign-in.
-      const resting = h && (h.state === 'offline' || h.state === 'exhausted') && h.until !== undefined && h.until > Date.now();
+      const resting = h && (h.state === 'offline' || h.state === 'exhausted' || h.state === 'cooling') && h.until !== undefined && h.until > Date.now();
       const broken = h && (h.state === 'auth_error' || h.state === 'disabled' || ((h.state === 'offline' || h.state === 'exhausted') && h.until === undefined));
       const why = h ? redact(h.reason ?? h.state).slice(0, 160) : '';
       if (resting) console.log(`note  ${a.id}: resting until ${new Date(h.until!).toLocaleString()}: ${why}`);
