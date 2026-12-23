@@ -27,7 +27,7 @@ import { diffLock, isLockfile, MAX_LOCKFILE } from './lockfile.js';
 import { findProgram, outsideFiles, runTest } from './verify.js';
 import { answerFormat, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
-import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, fileText, filledSubmodules, finishWorktree, factsFor, headKept, isGitRepo, oneCommit, readCheckouts, rebaseBranch, removeScratch, sameStart, type GitCache, type RebaseOutcome } from './worktree.js';
+import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, fileText, filledSubmodules, finishWorktree, factsFor, headKept, oneCommit, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, type GitCache, type RebaseOutcome } from './worktree.js';
 
 const MAX_ATTEMPTS = 3;
 // A model the provider no longer serves (or gives this plan no allowance for) is dropped from the account,
@@ -926,7 +926,8 @@ export class Engine {
       // found now, before a worker spends quota on a change whose test could never start
       if (fresh && t.test && !findProgram(t.test[0]!)) throw new Error(`task "${t.title}": the test program "${t.test[0]}" was not found; give a program on PATH, such as npm, or the full path of one that exists`);
       // checked last, since it starts git
-      if (fresh && t.repo && !isGitRepo(t.repo)) throw new Error(`task "${t.title}": "repo" is not a git repository: ${t.repo}`);
+      const noRepo = fresh && t.repo ? repoProblem(t.repo) : undefined;
+      if (noRepo) throw new Error(`task "${t.title}": ${noRepo}`);
     }
   }
 
@@ -2210,7 +2211,8 @@ export class Engine {
       const edit = job.task.type === 'code';
       let cwd: string | undefined;
       if (job.task.repo) {
-        if (!isGitRepo(job.task.repo)) throw new DriverError(`not a git repository: ${job.task.repo}`, 'bad_request');
+        const noRepo = repoProblem(job.task.repo);
+        if (noRepo) throw new DriverError(noRepo, 'bad_request');
         if (edit) {
           worktree = createWorktree(job.task.repo, job.id);
           cwd = worktree.path;

@@ -47,6 +47,22 @@ describe('a repo that is not a git repository', () => {
     expect(jobFiles()).toEqual([]);
   });
 
+  it('is told apart from a computer without Git', () => {
+    writeConfig([{ ...agent(), enabled: false }]);
+    const engine = new Engine();
+    const real = gitRepo();
+    const oldPath = process.env.PATH;
+    process.env.PATH = tempDir('omnitrix-refuse-nogit-');
+    try {
+      const ask = () => engine.dispatch([{ title: 'c', type: 'code', prompt: 'p', repo: real }]);
+      expect(ask).toThrow(/Git was not found.*https:\/\/git-scm\.com/);
+      expect(ask).not.toThrow(/not a git repository/);
+    } finally {
+      process.env.PATH = oldPath;
+    }
+    expect(jobFiles()).toEqual([]);
+  });
+
   it('is accepted when it is one', () => {
     writeConfig([{ ...agent(), enabled: false }]);
     const engine = new Engine();

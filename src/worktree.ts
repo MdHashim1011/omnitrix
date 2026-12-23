@@ -1,4 +1,4 @@
-import { gitAsync, gitSync } from './programs.js';
+import { gitAsync, gitProgram, gitSync } from './programs.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { files, homeDir, redact, sayName } from './store.js';
@@ -24,6 +24,13 @@ function git(cwd: string, args: string[]) {
 export function isGitRepo(dir: string): boolean {
   const r = gitSync(['rev-parse', '--is-inside-work-tree'], { cwd: dir, encoding: 'utf8', windowsHide: true });
   return r.status === 0 && r.stdout.trim() === 'true';
+}
+
+/** Why no task can use this folder as its repo, or undefined when one can. Without Git, no folder looks like one. */
+export function repoProblem(dir: string): string | undefined {
+  if (isGitRepo(dir)) return undefined;
+  if (!gitProgram()) return 'Git was not found, and a task with "repo" needs it. Install it from https://git-scm.com, then restart Claude Code or the terminal so that omnitrix finds it on PATH';
+  return `"repo" is not a git repository: ${dir}`;
 }
 
 /**

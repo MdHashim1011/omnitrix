@@ -69,7 +69,7 @@ If you only want Claude to hand work to Codex, the official Codex plugin is the 
 
 ## Installation
 
-omnitrix requires Node.js 20 or later.
+omnitrix requires Node.js 20 or later. Tasks that edit code also need Git and an agent CLI such as Codex; an API account in the OpenAI format edits code through OpenCode, so it needs that installed.
 
 ```bash
 npm install -g omnitrix
