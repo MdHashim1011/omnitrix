@@ -1438,7 +1438,8 @@ export class Engine {
 
   /**
    * What a retry or an escalation of a job avoids: its model on every account that offers it, since a model that failed
-   * fails there too. Only when no other model could ever take the task is it left the same model on another account.
+   * fails there too. When no other model can take the task now or after a short rest, only the account and model that
+   * failed are avoided, so that the job runs instead of failing at once.
    */
   private avoidFailed(task: TaskSpec, job: Job): string[] {
     const cfg = this.config();
@@ -1446,7 +1447,9 @@ export class Engine {
     const same = cfg.accounts.flatMap((a) => a.models.filter((m) => modelName(a.provider, m.id) === name).map((m) => `${a.id}/${m.id}`));
     const avoid = [...new Set([...(task.avoid ?? []), `${job.accountId}/${job.model}`])];
     const all = [...new Set([...avoid, ...same])];
-    return route({ ...task, avoid: all }, { ...this.routeContext(cfg), health: {}, usage: {}, blocked: {} }).candidates.length ? all : avoid;
+    const ctx = { ...this.routeContext(cfg), now: Date.now() };
+    const { candidates, rejected } = route({ ...task, avoid: all }, ctx);
+    return candidates.length || this.nextChance({ task: { ...task, avoid: all } }, ctx, rejected, new Set()) !== undefined ? all : avoid;
   }
 
   /**
@@ -2031,7 +2034,7 @@ export class Engine {
    * task, is not waited for. A resting account hides the rests of its models, so each look ahead also adds the
    * rests it uncovers.
    */
-  private nextChance(job: Job, ctx: RouteContext, rejected: Rejected[], tried: Set<string>, othersOnly = false): number | undefined {
+  private nextChance(job: Pick<Job, 'task' | 'restWaitedMs' | 'restWaitSince' | 'waitingUntil'>, ctx: RouteContext, rejected: Rejected[], tried: Set<string>, othersOnly = false): number | undefined {
     // the same moment the router just used, so a rest that ends in between is not missed
     const now = ctx.now ?? Date.now();
     // waiting for the other accounts instead of the Claude account has no time limit, like waiting for a busy one
