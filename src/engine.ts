@@ -731,20 +731,24 @@ export class Engine {
     // the floor comes from the other accounts, or the Claude account would set it above all of them
     const others = all.filter((c) => !c.lastResort);
     const minFit = Math.max(0, ...(others.length ? others : all).map(fitOf)) - CHECKER_MARGIN;
-    const ranked = all.filter((c) => fitOf(c) >= minFit).map((c) => ({ account: c.accountId, key: `${c.accountId}/${c.model}`, last: !!c.lastResort }));
-    const picks: string[] = [];
+    const ranked = all.filter((c) => fitOf(c) >= minFit).map((c) => ({ account: c.accountId, key: `${c.accountId}/${c.model}`, name: modelName(cfg.accounts.find((a) => a.id === c.accountId)?.provider, c.model), last: !!c.lastResort }));
+    const picks: typeof ranked = [];
+    // two answers of one model are not independent, whichever accounts gave them
+    const taken = (c: (typeof ranked)[number]) => picks.length >= copies || picks.some((p) => p.name === c.name);
     const accounts = new Set<string>();
     // the Claude subscription account makes a copy only when the other accounts' models run out
-    for (const c of ranked) if (picks.length < copies && !c.last && !accounts.has(c.account)) { picks.push(c.key); accounts.add(c.account); }
-    for (const c of ranked) if (picks.length < copies && !c.last && !picks.includes(c.key)) picks.push(c.key);
-    for (const c of ranked) if (picks.length < copies && !picks.includes(c.key)) picks.push(c.key);
+    for (const c of ranked) if (!taken(c) && !c.last && !accounts.has(c.account)) { picks.push(c); accounts.add(c.account); }
+    for (const c of ranked) if (!taken(c) && !c.last) picks.push(c);
+    for (const c of ranked) if (!taken(c)) picks.push(c);
     if (picks.length < 2) return [task];
+    // every account's spelling of a picked model, since a copy that moves must not end on another copy's model
+    const spellings = cfg.accounts.flatMap((a) => a.models.map((m) => ({ key: `${a.id}/${m.id}`, name: modelName(a.provider, m.id) })));
     const copyGroup = randomBytes(6).toString('hex');
     return picks.map((pick, i) => ({
       copyGroup,
       ...task,
       title: `${task.title.slice(0, 190)} [${i + 1}/${picks.length}]`,
-      avoid: [...(task.avoid ?? []), ...picks.filter((p) => p !== pick)],
+      avoid: [...(task.avoid ?? []), ...spellings.filter((m) => m.name !== pick.name && picks.some((p) => p.name === m.name)).map((m) => m.key)],
       minFit: Math.max(task.minFit ?? 0, minFit),
     }));
   }
