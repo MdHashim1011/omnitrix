@@ -9,8 +9,8 @@ import { branchExists, branchMerged, branchTip, deleteBranch, filledSubmodules, 
 
 /** `added` marks the branch of unwanted work that is kept because it holds a commit omnitrix did not make. */
 export type Branch = { repo: string; name: string; added?: boolean };
-/** `held` are old checkouts left in place because the user has worked in them. */
-export type CleanResult = { jobs: number; trees: number; held: { path: string; reason: string }[]; deleted: Branch[]; kept: Branch[]; stuck: number; temps: number };
+/** `held` are old checkouts left in place because the user has worked in them, or, when `busy`, because they could not be deleted. */
+export type CleanResult = { jobs: number; trees: number; held: { path: string; reason: string; busy?: boolean }[]; deleted: Branch[]; kept: Branch[]; stuck: number; temps: number };
 
 /** Whether a finished job is old enough and no longer in use, so that clean may remove it. */
 function removable(job: Job, cutoff: number): boolean {
@@ -38,12 +38,13 @@ export function cleanOld(o: { days: number; branches?: boolean; dryRun?: boolean
   const out: CleanResult = { jobs: 0, trees: 0, held: [], deleted: [], kept: [], stuck: 0, temps: 0 };
   // Read-only copies are not on any job record; one left by a process that died is removed once it is old. They go
   // before the records, which name the repository whose git must forget them.
+  const stay = new Set<string>();
   for (const name of fs.existsSync(files.worktrees()) ? fs.readdirSync(files.worktrees()) : []) {
     const dir = path.join(files.worktrees(), name);
     const id = /^(j[0-9a-z]{4,40})-ro(-[0-9a-z]+)?$/.exec(name)?.[1];
     if (!id || changedAt(dir) >= cutoff) continue;
-    out.trees++;
-    if (!o.dryRun) pruneWorktree(dir, repoOf(readJson<Job | null>(path.join(files.jobs(), `${id}.json`), null)));
+    if (!o.dryRun && !prune(dir, repoOf(readJson<Job | null>(path.join(files.jobs(), `${id}.json`), null)), out)) stay.add(id);
+    else out.trees++;
   }
   for (const name of fs.existsSync(files.jobs()) ? fs.readdirSync(files.jobs()) : []) {
     const file = path.join(files.jobs(), name);
@@ -60,7 +61,7 @@ export function cleanOld(o: { days: number; branches?: boolean; dryRun?: boolean
     }
     const seen = readJson<Job | null>(file, null);
     // a record that is not omnitrix's own for this file name could point anywhere, so it is left alone
-    if (!seen || `${seen.id}.json` !== name || !JOB_ID.test(seen.id) || !removable(seen, cutoff)) continue;
+    if (!seen || `${seen.id}.json` !== name || !JOB_ID.test(seen.id) || stay.has(seen.id) || !removable(seen, cutoff)) continue;
     // A rebase runs for up to an hour on a job last changed long ago, replaces its checkout and saves the job
     // again. Clean holds the job's rebase claim while it removes the job, so no rebase starts in between, and
     // reads the job again once it holds it: a rebase that ended a moment ago may have saved it anew.
@@ -150,6 +151,17 @@ function repoOf(job: Job | null): string | undefined {
   return typeof repo === 'string' && path.isAbsolute(repo) && !networkPath(repo) ? repo : undefined;
 }
 
+/** Deletes a checkout. One that cannot be deleted, as while a program uses it, is listed and does not stop the clean. */
+function prune(dir: string, repo: string | undefined, out: CleanResult): boolean {
+  try {
+    pruneWorktree(dir, repo);
+    return true;
+  } catch (err) {
+    out.held.push({ path: dir, reason: err instanceof Error ? err.message : String(err), busy: true });
+    return false;
+  }
+}
+
 function removeJob(job: Job, file: string, o: { branches?: boolean; dryRun?: boolean }, out: CleanResult): void {
   const repo = repoOf(job);
   // only a worktree inside omnitrix's own folder is ever deleted
@@ -163,7 +175,10 @@ function removeJob(job: Job, file: string, o: { branches?: boolean; dryRun?: boo
   if (o.dryRun) {
     if (tree) out.trees++;
   } else {
-    if (tree && pruneWorktree(tree, repo)) out.trees++;
+    const there = !!tree && fs.existsSync(tree);
+    // the record and the branch stay too, so that a later clean can remove all three
+    if (tree && !prune(tree, repo, out)) return;
+    if (there) out.trees++;
   }
   // only the branch omnitrix made for this job, in a repository given by absolute path, is ever touched
   const branch = job.worktree?.branch === `omnitrix/${job.id}` ? job.worktree.branch : undefined;

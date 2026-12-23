@@ -2,8 +2,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { cleanOld } from '../src/clean.js';
 import { files, writeJson } from '../src/store.js';
-import { createWorktree, discardWorktree, rebaseBranch } from '../src/worktree.js';
+import { createScratch, createWorktree, discardWorktree, rebaseBranch } from '../src/worktree.js';
 import { tempHome } from './helpers.js';
 
 const git = (cwd: string, ...args: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8', windowsHide: true });
@@ -48,9 +49,35 @@ function job(id: string) {
   writeJson(path.join(files.jobs(), `${id}.json`), { id, task: { title: 't', type: 'code', prompt: 'p', repo }, status: 'done', verdict: 'rejected', createdAt: old, updatedAt: old, attempts: [{ accountId: 'a', model: 'm', startedAt: old, endedAt: Date.now() + 60_000, ok: true }], worktree: { path: wt.path, branch: wt.branch, gitDir: wt.gitDir }, verify: { files: ['b.txt'], commit } });
   return wt;
 }
+const hasRecord = (id: string) => fs.existsSync(path.join(files.jobs(), `${id}.json`));
 
 // only Windows refuses to delete a folder that is the current folder of a program
 describe.runIf(process.platform === 'win32')('a checkout that a program uses', () => {
+  it('does not stop clean, which keeps that job whole and removes the others', async () => {
+    const one = job('jbusy1');
+    const two = job('jbusy2');
+    const close = await standIn(one.path);
+    const out = cleanOld({ days: 14, branches: true });
+    expect(out).toMatchObject({ jobs: 1, trees: 1, held: [{ path: one.path, busy: true, reason: expect.stringMatching(/^a program uses this folder/) }], deleted: [{ name: two.branch }] });
+    expect([hasRecord('jbusy1'), hasRecord('jbusy2')]).toEqual([true, false]);
+    expect(git(repo, 'branch', '--list', one.branch).stdout).toContain(one.branch);
+    expect(fs.readdirSync(one.path).sort()).toEqual(['.git', 'a.txt', 'b.txt']);
+    await close();
+    expect(cleanOld({ days: 14, branches: true })).toMatchObject({ jobs: 1, trees: 1, held: [], deleted: [{ name: one.branch }] });
+  }, 90_000);
+
+  it('does not stop clean when it is a read-only copy, whose job record stays to name the repository', async () => {
+    const copy = createScratch(repo, 'jbusy3');
+    fs.utimesSync(copy.path, old / 1000, old / 1000);
+    writeJson(path.join(files.jobs(), 'jbusy3.json'), { id: 'jbusy3', task: { title: 't', type: 'review', prompt: 'p', repo }, status: 'failed', createdAt: old, updatedAt: old, attempts: [] });
+    const close = await standIn(copy.path);
+    expect(cleanOld({ days: 14 })).toMatchObject({ jobs: 0, trees: 0, held: [{ path: copy.path, busy: true }] });
+    expect(hasRecord('jbusy3')).toBe(true);
+    await close();
+    expect(cleanOld({ days: 14 })).toMatchObject({ jobs: 1, trees: 1, held: [] });
+    expect(git(repo, 'worktree', 'list').stdout).not.toContain('jbusy3');
+  }, 90_000);
+
   it('is left complete by a refused rebase, and the next rebase works once the program is closed', async () => {
     const wt = job('jbusy4');
     git(repo, 'commit', '-q', '--allow-empty', '-m', 'two');

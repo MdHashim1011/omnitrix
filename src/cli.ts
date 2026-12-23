@@ -1459,9 +1459,15 @@ program
     const { jobs, trees, held, deleted, kept, stuck, temps } = cleanOld(o);
     const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
     console.log(`${o.dryRun ? 'would remove' : 'removed'} ${count(jobs, 'old job', 'old jobs')} and ${count(trees, 'worktree', 'worktrees')}${temps ? `, and ${count(temps, 'leftover temp file', 'leftover temp files')}` : ''}`);
-    if (held.length) {
-      console.log(`${o.dryRun ? 'would keep' : 'kept'} ${count(held.length, 'worktree that holds', 'worktrees that hold')} work that is not part of its job; once you have saved or discarded it, run clean again:`);
-      for (const h of held) console.log(`  ${h.path}: ${h.reason}`);
+    const work = held.filter((h) => !h.busy);
+    const busy = held.filter((h) => h.busy);
+    if (work.length) {
+      console.log(`${o.dryRun ? 'would keep' : 'kept'} ${count(work.length, 'worktree that holds', 'worktrees that hold')} work that is not part of its job; once you have saved or discarded it, run clean again:`);
+      for (const h of work) console.log(`  ${h.path}: ${h.reason}`);
+    }
+    if (busy.length) {
+      console.log(`kept ${count(busy.length, 'worktree', 'worktrees')} that could not be deleted, with the job; run clean again later:`);
+      for (const h of busy) console.log(`  ${h.path}: ${h.reason}`);
     }
     if (o.branches) {
       console.log(`${o.dryRun ? 'would delete' : 'deleted'} ${count(deleted.length, 'branch', 'branches')}, ${o.dryRun ? 'would keep' : 'kept'} ${kept.length} that are not merged${stuck ? `, could not delete ${stuck}` : ''}`);
