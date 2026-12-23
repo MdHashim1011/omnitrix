@@ -184,6 +184,73 @@ process.stdin.on('data',d=>stdin+=d);process.stdin.on('end',()=>{
     expect(await retried()).toBe('cc');
   }, 60_000);
 
+  it('goes back to the same model elsewhere when the other model turns out not to work', async () => {
+    const record = fakeClaude();
+    const api = await mockProvider(() => ({ json: chatReply('ok') }));
+    const down = await mockProvider(() => ({ status: 503, json: { error: { message: 'down' } } }));
+    cleanups.push(api.close, down.close);
+    const cc = claude({ profileDir: path.join(home, 'profiles', 'cc') });
+    const same = [weak({ id: 'one', baseUrl: api.url }), weak({ id: 'two', baseUrl: api.url })];
+    const other = (id: string, over: Partial<Account>) => weak({ id, models: [makeModel(`model-of-${id}`)], ...over });
+    const retried = async (accounts: Account[]) => {
+      saveHealth(Object.fromEntries(accounts.map((a) => [a.id, { state: 'ready' as const }])));
+      writeConfig(accounts);
+      const engine = new Engine();
+      const [first] = engine.dispatch([task({ use: 'one' })]);
+      await engine.wait([first!.id], 20);
+      const [again] = await engine.wait([engine.retry(first!.id, 'wrong')!.id], 15);
+      if (again!.status === 'queued') engine.cancel(again!.id);
+      return again!.attempts.map((a) => a.accountId);
+    };
+    // no key is set for it
+    expect(await retried([...same, other('keyless', { baseUrl: api.url, apiKey: 'env:OMNITRIX_NO_SUCH_KEY' })])).toEqual(['keyless', 'two']);
+    // its API is down, so it only rests for a while
+    expect(await retried([...same, other('down', { baseUrl: down.url })])).toEqual(['down', 'two']);
+    // the user's own Claude limit still comes last
+    expect(await retried([cc, ...same, other('broken', { baseUrl: down.url })])).toEqual(['broken', 'two']);
+    expect(runs(record)).toEqual([]);
+  }, 90_000);
+
+  it('tries each account once when a retry is too long for all of them', async () => {
+    let long = false;
+    const api = await mockProvider(() => (long ? { status: 400, json: { error: { code: 'context_length_exceeded', message: 'maximum context length exceeded' } } } : { json: chatReply('ok') }));
+    cleanups.push(api.close);
+    writeConfig([weak({ id: 'one', baseUrl: api.url }), weak({ id: 'two', baseUrl: api.url }), weak({ id: 'other', baseUrl: api.url, models: [makeModel('another')] })]);
+    const engine = new Engine();
+    const [first] = engine.dispatch([task({ use: 'one' })]);
+    await engine.wait([first!.id], 20);
+    long = true;
+    const [again] = await engine.wait([engine.retry(first!.id, 'wrong')!.id], 20);
+    expect([again!.status, again!.attempts.map((a) => a.accountId)]).toEqual(['failed', ['other', 'two']]);
+  }, 60_000);
+
+  it('sends a second retry to the account that has not tried yet', async () => {
+    const api = await mockProvider(() => ({ json: chatReply('ok') }));
+    cleanups.push(api.close);
+    writeConfig([weak({ id: 'one', baseUrl: api.url }), weak({ id: 'two', baseUrl: api.url }), weak({ id: 'other', baseUrl: api.url, models: [makeModel('another')] })]);
+    const engine = new Engine();
+    const [first] = engine.dispatch([task({ use: 'one' })]);
+    await engine.wait([first!.id], 20);
+    const [second] = await engine.wait([engine.retry(first!.id, 'wrong')!.id], 20);
+    const [third] = await engine.wait([engine.retry(second!.id, 'wrong too')!.id], 20);
+    expect([second, third].map((j) => [j!.status, j!.accountId])).toEqual([['done', 'other'], ['done', 'two']]);
+    // every account has given an answer that was rejected, so there is none left
+    const [fourth] = await engine.wait([engine.retry(third!.id, 'still wrong')!.id], 20);
+    expect(fourth).toMatchObject({ status: 'failed', attempts: [] });
+  }, 60_000);
+
+  it('never sends a retry to a model that the task itself avoids', async () => {
+    const api = await mockProvider(() => ({ json: chatReply('ok') }));
+    cleanups.push(api.close);
+    const two = weak({ id: 'two', baseUrl: api.url });
+    writeConfig([weak({ id: 'one', baseUrl: api.url }), two, weak({ id: 'nokey', baseUrl: api.url, models: [makeModel('another')], apiKey: 'env:OMNITRIX_NO_SUCH_KEY' })]);
+    const engine = new Engine();
+    const [first] = engine.dispatch([task({ use: 'one', avoid: [`two/${two.models[0]!.id}`] })]);
+    await engine.wait([first!.id], 20);
+    const [again] = await engine.wait([engine.retry(first!.id, 'wrong')!.id], 20);
+    expect([again!.status, again!.attempts.map((a) => a.accountId)]).toEqual(['failed', ['nokey']]);
+  }, 60_000);
+
   it('gives a retry another model when only Claude accounts are left', async () => {
     const record = fakeClaude();
     writeConfig([claude({ id: 'c1', profileDir: path.join(home, 'profiles', 'c1') }), claude({ id: 'c2', profileDir: path.join(home, 'profiles', 'c2'), models: [makeModel('sonnet')] })]);

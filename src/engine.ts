@@ -1534,6 +1534,44 @@ export class Engine {
   }
 
   /**
+   * avoidFailed leaves a model out on every account when another model seems able to take the task. That one may turn
+   * out not to work: its key is missing, its program is not installed, its API is down. A retry or an escalation may
+   * then use a rejected model on an account that neither it nor the jobs before it have tried. Returns whether the
+   * task was changed. `claudeLeft` says that only the user's own Claude subscription could still take it: then the
+   * task is changed only if that brings in an account that spares the subscription.
+   */
+  private widenRetry(job: Job, ctx: RouteContext, tried: Set<string>, claudeLeft: boolean, rejected: Rejected[]): boolean {
+    const chain: Job[] = [];
+    for (let id = job.retryOf ?? job.escalatedFrom; id && chain.length < 50; ) {
+      const j = this.getJob(id);
+      if (!j) break;
+      chain.push(j);
+      id = j.retryOf ?? j.escalatedFrom;
+    }
+    if (!chain.length || !job.task.avoid?.length) return false;
+    const cfg = this.config();
+    const nameOf = (accountId: string | undefined, model: string) => modelName(cfg.accounts.find((a) => a.id === accountId)?.provider, model);
+    // what the user or a fault put on the list stays, and so does whatever one of these jobs has tried
+    const stay = new Set([...(chain.at(-1)!.task.avoid ?? []), ...[job, ...chain].flatMap((j) => j.attempts.map((a) => `${a.accountId}/${a.model}`))]);
+    const rejectedNames = new Set(chain.map((j) => nameOf(j.accountId, j.model ?? '')));
+    const avoid = job.task.avoid.filter((x) => {
+      const [account, model] = splitUse(x);
+      return stay.has(x) || !model || !rejectedNames.has(nameOf(account, model));
+    });
+    if (avoid.length === job.task.avoid!.length) return false;
+    const task = { ...job.task, avoid };
+    if (claudeLeft) {
+      const wider = route(task, ctx);
+      if (!wider.candidates.some((c) => !c.lastResort && !tried.has(c.accountId)) && this.nextChance({ ...job, task }, ctx, wider.rejected, tried, true) === undefined) return false;
+      // before the first attempt, the other model may only be resting for a moment
+    } else if (!job.attempts.length && this.nextChance(job, ctx, rejected, tried) !== undefined) return false;
+    job.task = task;
+    job.updatedAt = Date.now();
+    this.saveJob(job);
+    return true;
+  }
+
+  /**
    * Reject a finished job and send its task again with the reason attached. The new job avoids every model
    * already rejected for this task, and the worker sees the reason but not the rejected answer, which would
    * only anchor it to the same mistake.
@@ -2026,6 +2064,11 @@ export class Engine {
       // the Claude subscription account shares the lead's limit: while another account could take the job, the
       // job waits for that one, however long, rather than spend it
       const others = fresh.some((c) => !c.lastResort);
+      // the other model that a retry was meant for did not work after all, so the first one may be used elsewhere
+      if (!others && this.widenRetry(job, ctx!, tried, fresh.length > 0, rejected)) {
+        queued.push(job);
+        continue;
+      }
       // and when it is the only one left because the others rest for a short while, the job waits for them too
       const back = fresh.length && !others ? this.nextChance(job, ctx!, rejected, tried, true) : undefined;
       if (back !== undefined) {
