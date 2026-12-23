@@ -139,10 +139,11 @@ Check every finding against the code before you act on it, and rate each copy.
   "check": true,
   "escalate": true,
   "to_file": true,
+  "size": "large",
   "files": ["<first source>", "<second source>"],
-  "prompt": "Write <document> for <audience>, based only on the listed files. <Structure, length and tone>. Do not state anything the files do not support. After the draft, add a list headed Sources that gives, for each factual statement, the file it comes from.",
-  "acceptance": "Follows the requested structure and length, and its Sources list ties every factual statement to one of the listed files."
+  "prompt": "Write <document> for <audience>, based only on the listed files. <Structure, length and tone>. Do not state anything the files do not support; leave out what they do not say. End with <last section>.",
+  "acceptance": "Follows the requested structure and length, ends with <last section>, and holds nothing that is not part of the document."
 }
 ```
 
-Leave out `to_file` for a short text that you will edit in full. Collect the original job id: if the check fails, `get_results` also returns the stronger attempt. Review the draft against the sources before you use it, and rate both attempts.
+With `to_file` everything the worker writes lands in the file, so ask for nothing beside the document. For a short text that you will edit in full, leave out `to_file` and ask for a list headed Sources after the draft, which gives the file behind each factual statement. Collect the original job id: if the check fails, `get_results` also returns the stronger attempt. Review the draft against the sources before you use it, and rate both attempts.
