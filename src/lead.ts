@@ -138,7 +138,7 @@ export function describeLead(q: LeadQuota | undefined, now = Date.now()): string
   }
   // said while Claude can still say it: once the limit is spent, Claude cannot tell the user anything
   if (!q.stale && q.windows.some((w) => w.usedPercent >= NEARLY_OUT)) {
-    line += '. Tell the user now: if your limit runs out mid-task, they can type "omnitrix handover" in a terminal in the project folder, and a connected Codex, Gemini or Qwen account carries on from a brief of this session, without retyping the task';
+    line += '. Tell the user now: if your limit runs out mid-task, they can type "omnitrix handover" in a terminal in the project folder, and a connected Codex, Gemini or Qwen account that is not flagged as possibly training on prompts (Gemini is by default) carries on from a brief of this session, without retyping the task';
   }
   return line;
 }

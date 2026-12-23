@@ -164,7 +164,7 @@ describe('what the MCP instructions tell Claude', () => {
   });
 
   it('keep the privacy levels ahead of the workflow', () => {
-    const at = INSTRUCTIONS.indexOf('Mark anything confidential as privacy "private" (no providers that train on prompts) or "secret" (local models only)');
+    const at = INSTRUCTIONS.indexOf('Mark anything confidential as privacy "private" (no accounts flagged as possibly training on prompts) or "secret" (local models only)');
     expect(at).toBeGreaterThan(0);
     expect(at).toBeLessThan(how);
   });

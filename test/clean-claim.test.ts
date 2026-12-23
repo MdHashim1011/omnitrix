@@ -45,7 +45,8 @@ function oldJob(id: string): { record: string; tree: string; claim: string } {
   fs.mkdirSync(tree, { recursive: true });
   fs.writeFileSync(path.join(tree, 'work.txt'), 'w');
   const record = path.join(files.jobs(), `${id}.json`);
-  writeJson(record, { id, task: { title: 't', type: 'code', prompt: 'p' }, status: 'done', createdAt: old, updatedAt: old, attempts: [], worktree: { path: tree, branch: `omnitrix/${id}` } });
+  // the files are made now, so the work has to end now too for clean to take them for the job's own
+  writeJson(record, { id, task: { title: 't', type: 'code', prompt: 'p' }, status: 'done', createdAt: old, updatedAt: old, attempts: [{ accountId: 'a', model: 'm', startedAt: old, endedAt: Date.now() + 60_000, ok: true }], worktree: { path: tree, branch: `omnitrix/${id}` } });
   return { record, tree, claim: path.join(files.jobs(), `${id}.rebasing`) };
 }
 

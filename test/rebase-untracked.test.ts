@@ -229,6 +229,66 @@ describe('a rebase and the files git does not track in the checkout', () => {
     expect(out).toMatchObject({ status: 'up_to_date', verify: { test: { status: 'passed' } } });
   }, 60_000);
 
+  it('knows what an interrupted test left once it ran again in a checkout without other files', async () => {
+    const r = makeRepo();
+    const { job } = await codeJob(r.dir, builds);
+    for (const left of ['build', 'ignored']) fs.rmSync(path.join(job.worktree!.path, left), { recursive: true });
+    const again = rewrite(job.id, (record) => { record.verify.test = { command: 'x', status: 'interrupted' }; });
+    expect((await again.rebase(job.id)).status).toBe('up_to_date');
+    r.commit('README.md', 'v2');
+    expect((await again.rebase(job.id)).status).toBe('rebased');
+  }, 60_000);
+
+  it('does not take the files of the user for what an interrupted test left when it runs again', async () => {
+    const r = makeRepo();
+    const { job } = await codeJob(r.dir, builds);
+    const dir = job.worktree!.path;
+    fs.writeFileSync(path.join(dir, 'notes.txt'), 'mine');
+    writeLater(path.join(dir, '.env'), 'KEY=mine');
+    const again = rewrite(job.id, (record) => { record.verify.test = { command: 'x', status: 'interrupted' }; });
+    expect((await again.rebase(job.id)).status).toBe('up_to_date');
+    r.commit('README.md', 'v2');
+    const out = await again.rebase(job.id);
+    expect(out.status === 'not_possible' && out.reason).toMatch(/notes\.txt/);
+    expect(fs.readFileSync(path.join(dir, '.env'), 'utf8')).toBe('KEY=mine');
+    fs.rmSync(path.join(dir, 'notes.txt'));
+    fs.rmSync(path.join(dir, 'build'), { recursive: true });
+    const env = await again.rebase(job.id);
+    expect(env.status === 'not_possible' && env.reason).toMatch(/\.env/);
+  }, 90_000);
+
+  it('refuses while the checkout is at a commit that no branch holds', async () => {
+    const r = makeRepo();
+    const { engine, job } = await codeJob(r.dir);
+    const dir = job.worktree!.path;
+    gitIn(dir, 'switch', '-q', '--detach');
+    fs.writeFileSync(path.join(dir, 'more.txt'), 'mine');
+    gitIn(dir, 'add', 'more.txt');
+    gitIn(dir, 'commit', '-q', '-m', 'mine');
+    r.commit('README.md', 'v2');
+    const out = await engine.rebase(job.id);
+    expect(out.status === 'not_possible' && out.reason).toMatch(/no branch holds/);
+    expect(fs.existsSync(path.join(dir, 'more.txt'))).toBe(true);
+    gitIn(dir, 'branch', 'mine');
+    expect((await engine.rebase(job.id)).status).toBe('rebased');
+  }, 90_000);
+
+  it('says so when git cannot put the new checkout on the branch, and then keeps a commit made there', async () => {
+    const r = makeRepo();
+    const { engine, job } = await codeJob(r.dir);
+    // git puts a branch into one checkout only, unless told otherwise
+    const mine = `${r.dir}-mine`;
+    cleanups.push(() => fs.rmSync(mine, { recursive: true, force: true, maxRetries: 3 }));
+    expect(gitIn(r.dir, 'worktree', 'add', '-q', '--force', mine, job.worktree!.branch).status).toBe(0);
+    r.commit('README.md', 'v2');
+    expect(await engine.rebase(job.id)).toMatchObject({ status: 'rebased', detached: true });
+    const dir = engine.getJob(job.id)!.worktree!.path;
+    gitIn(dir, 'commit', '-q', '--allow-empty', '-m', 'mine');
+    r.commit('README.md', 'v3');
+    const out = await engine.rebase(job.id);
+    expect(out.status === 'not_possible' && out.reason).toMatch(/no branch holds/);
+  }, 90_000);
+
   it('goes ahead for a branch of one commit that the user moved with git', async () => {
     const r = makeRepo();
     const { job } = await codeJob(r.dir);

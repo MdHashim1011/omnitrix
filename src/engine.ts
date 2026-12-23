@@ -25,7 +25,7 @@ import { diffLock, isLockfile, MAX_LOCKFILE } from './lockfile.js';
 import { findProgram, outsideFiles, runTest } from './verify.js';
 import { answerFormat, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
-import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, fileText, filledSubmodules, finishWorktree, factsFor, isGitRepo, oneCommit, readCheckouts, rebaseBranch, removeScratch, sameStart, type GitCache, type RebaseOutcome } from './worktree.js';
+import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, fileText, filledSubmodules, finishWorktree, factsFor, headKept, isGitRepo, oneCommit, readCheckouts, rebaseBranch, removeScratch, sameStart, type GitCache, type RebaseOutcome } from './worktree.js';
 
 const MAX_ATTEMPTS = 3;
 // A model the provider no longer serves (or gives this plan no allowance for) is dropped from the account,
@@ -214,11 +214,21 @@ function knownRoute(t: TaskSpec, settings: Config['settings']): void {
  * The task's route when it keeps the task on this computer: whatever passes the task's text on to another
  * account takes the same route. A route that no longer exists counts too, since nobody can say what it kept.
  */
-function localRoute(t: TaskSpec, settings: Config['settings']): string | undefined {
+function localRoute(t: TaskSpec, cfg: Config): string | undefined {
   // an escalating task names none: it goes to the strongest models when it fails, so its text is not kept here
   if (t.route === undefined) return undefined;
-  const via = routeDef(t.route, settings);
-  return !via || via.local ? t.route : undefined;
+  const via = routeDef(t.route, cfg.settings);
+  if (!via || via.local) return t.route;
+  // a route that names only accounts on this computer keeps the task here as well; another local one may still take it
+  return via.use?.length && via.use.every((u) => onThisComputer(u, cfg)) ? (routeDef('local', cfg.settings)?.local ? 'local' : t.route) : undefined;
+}
+
+/** Whether all that a route's target can serve runs on this computer. One that is no longer there serves nothing. */
+function onThisComputer(use: string, cfg: Config): boolean {
+  const account = cfg.accounts.find((a) => a.id === use || use.startsWith(`${a.id}/`));
+  if (!account) return true;
+  const models = use === account.id ? account.models.map((m) => m.id) : [use.slice(account.id.length + 1)];
+  return !!account.local && loopback(account.baseUrl) && !models.some((m) => /[-:]cloud$/i.test(m));
 }
 
 /** A model's name without the account's own spelling of it; a CLI's "default" is its provider's model. */
@@ -424,8 +434,11 @@ export class Engine {
   /** sizes in bytes of local Ollama models per "account/model", read with each check of the local servers */
   private localSizes: Record<string, number> = {};
 
-  /** Ask each local server whether it answers, at most every 30 s, so the pool never shows a stopped one as ready. */
-  async checkLocal(): Promise<void> {
+  /**
+   * Ask each local server whether it answers, at most every 30 s, so the pool never shows a stopped one as ready.
+   * With `save` false only this engine takes note, for a command that shows something and changes nothing.
+   */
+  async checkLocal(save = true): Promise<void> {
     const now = Date.now();
     const due = this.config().accounts.filter((a) => a.enabled && a.local && a.baseUrl && now - (this.localProbedAt.get(a.id) ?? 0) >= LOCAL_PROBE_MS);
     await Promise.all(due.map(async (a) => {
@@ -441,8 +454,8 @@ export class Engine {
       const h = disk && (disk.at ?? 0) > (this.health[a.id]?.at ?? 0) ? disk : this.health[a.id];
       const ours = h?.state === 'offline' && h.reason?.startsWith(PROBE_REASON);
       const idle = !h || h.state === 'ready' || h.state === 'busy' || ((h.until ?? 0) <= Date.now() && h.state !== 'auth_error' && h.state !== 'disabled');
-      if (!up && (idle || ours)) this.setHealth(a.id, { state: 'offline', until: Date.now() + 60_000, reason: `${PROBE_REASON} ${a.baseUrl}`, measured: h?.measured });
-      else if (up && ours) this.setHealth(a.id, { state: 'ready', measured: h?.measured });
+      if (!up && (idle || ours)) this.setHealth(a.id, { state: 'offline', until: Date.now() + 60_000, reason: `${PROBE_REASON} ${a.baseUrl}`, measured: h?.measured }, save);
+      else if (up && ours) this.setHealth(a.id, { state: 'ready', measured: h?.measured }, save);
     }));
   }
 
@@ -785,7 +798,7 @@ export class Engine {
     const earlier = hasHistory(prev.task) ? prev.task.prompt.slice(-FOLLOW_UP_TASK_CHARS) : prev.task.prompt.slice(0, FOLLOW_UP_TASK_CHARS);
     const prompt = ['## Earlier task', earlier, '', '## Your earlier answer', answer, '', '## Follow-up', t.prompt].join('\n');
     // the earlier task and answer stay on this computer when their own task did, whatever this one names
-    const route = localRoute(prev.task, this.config().settings) ?? t.route;
+    const route = localRoute(prev.task, this.config()) ?? t.route;
     return { ...t, prompt, privacy, route, use: t.use ?? `${prev.accountId}/${prev.model}` };
   }
 
@@ -818,7 +831,7 @@ export class Engine {
       const key = `${c.accountId} ${minFit}`;
       if (tried.has(key)) continue;
       tried.add(key);
-      const check: TaskSpec = { title: 'check', type: 'review', prompt: '', privacy: t.privacy, route: localRoute(t, cfg.settings), size: 'small', avoid: [c.accountId], textOnly: true, minFit };
+      const check: TaskSpec = { title: 'check', type: 'review', prompt: '', privacy: t.privacy, route: localRoute(t, cfg), size: 'small', avoid: [c.accountId], textOnly: true, minFit };
       if (route(check, ctx).candidates.length) return true;
     }
     return false;
@@ -1028,7 +1041,7 @@ export class Engine {
    * Moves a finished code job's branch onto the repository's current HEAD, so Claude reviews and tests the
    * code it would merge, then checks the result again: changed files, lockfiles and the task's test.
    */
-  async rebase(id: string): Promise<{ status: 'rebased'; onto: string; verify: JobVerify } | { status: 'up_to_date'; verify?: JobVerify } | { status: 'conflict'; files: string[] } | { status: 'not_possible'; reason: string }> {
+  async rebase(id: string): Promise<{ status: 'rebased'; onto: string; verify: JobVerify; detached?: boolean } | { status: 'up_to_date'; verify?: JobVerify } | { status: 'conflict'; files: string[] } | { status: 'not_possible'; reason: string }> {
     // only a real job id may become the name of a claim file
     if (typeof id !== 'string' || !JOB_ID.test(id)) return { status: 'not_possible', reason: `no job "${id}"` };
     // A second rebase of the same job would remove the checkout the first one is testing in, and the first one
@@ -1108,7 +1121,7 @@ export class Engine {
     this.saveRebase(job, out, verify);
     // a cancel that came as the test ended; `omnitrix rebase` exits now and would not read it
     if (job.task.test) fs.rmSync(this.cancelNote(job.id), { force: true });
-    return { status: 'rebased', onto: out.onto, verify };
+    return { status: 'rebased', onto: out.onto, verify, ...(out.detached ? { detached: true } : {}) };
   }
 
   /** Why a rebase, which replaces the job's checkout, would lose something in it; and what changed since the check. */
@@ -1123,22 +1136,30 @@ export class Engine {
     if (edits.length) return { reason: `its checkout has changes that are not committed (${sayNames(edits)}); add them to the job's own commit (git commit --amend) or discard them first` };
     // a rebase moves the last commit of the branch only, so a commit added after the job's own would leave that one behind
     if (since?.branchMoved && !oneCommit(repo, branch) && !sameStart(repo, branch, job.verify?.commit)) return { reason: `its branch ${branch} no longer holds just the one commit omnitrix made, and a rebase would lose the others; make them one commit, or rebase the branch with git` };
-    // The old checkout goes with every file git does not track there. What the job's last test left there is
-    // its build output; anything else may be a file the user put there.
+    // a commit made there on no branch is in neither the edits nor the branch
+    if (gitDir && fs.existsSync(where) && !headKept(repo, branch, where, gitDir)) return { reason: 'its checkout is at a commit that no branch holds, and a rebase would lose it; put it on a branch (git branch <name>) first' };
     if (untracked && gitDir && fs.existsSync(where)) {
       let strays: string[];
       try {
-        const left = new Set(job.verify?.test?.left ?? []);
-        strays = untrackedFiles(where, gitDir).filter((f) => !left.has(f));
-        // and whatever came after the test, or after the worker when there was none, ignored files included
-        const from = job.verify?.test?.leftAt ?? Math.max(job.rebased?.at ?? 0, job.attempts.at(-1)?.endedAt ?? 0);
-        if (from) strays = [...new Set([...strays, ...newerThan(where, gitDir, from)])];
+        strays = this.strays(job, where, gitDir);
       } catch (err) {
         return { reason: `its checkout could not be checked for files git does not track (${err instanceof Error ? err.message : err})` };
       }
       if (strays.length) return { reason: `its checkout holds files git does not track that its test did not leave (${sayNames(strays)}), and the rebase would remove them; move or delete them first` };
     }
     return { since };
+  }
+
+  /**
+   * The files git does not track in a job's checkout that its last test did not leave there. What the test left is
+   * its build output; anything else may be a file the user put there. Throws when git cannot answer.
+   */
+  private strays(job: Job, where: string, gitDir: string): string[] {
+    const left = new Set(job.verify?.test?.left ?? []);
+    const strays = untrackedFiles(where, gitDir).filter((f) => !left.has(f));
+    // and whatever came after the test, or after the worker when there was none, ignored files included
+    const from = job.verify?.test?.leftAt ?? Math.max(job.rebased?.at ?? 0, job.attempts.at(-1)?.endedAt ?? 0);
+    return from ? [...new Set([...strays, ...newerThan(where, gitDir, from)])] : strays;
   }
 
   /** Why a rebase would lose files in a submodule's folder, where sinceCheck does not look. */
@@ -1176,10 +1197,19 @@ export class Engine {
   private async testAgain(job: Job, where: string, since: ReturnType<typeof sinceCheck>): Promise<{ status: 'up_to_date'; verify?: JobVerify }> {
     const last = job.verify?.test?.status;
     if (!job.task.test || !since || since.branchMoved || (last !== 'interrupted' && last !== 'cancelled') || !fs.existsSync(where)) return { status: 'up_to_date' };
+    // Files that are there before the test may be the user's. They are not taken for what the test left, so a later
+    // rebase still refuses over them.
+    let others = true;
+    try {
+      others = !job.worktree?.gitDir || this.strays(job, where, job.worktree.gitDir).length > 0;
+    } catch {
+      // not known, so taken as there
+    }
     // a note left for the run that was cancelled would stop this one
     fs.rmSync(this.cancelNote(job.id), { force: true });
     this.saveTest(job, { command: job.task.test.join(' '), status: 'running', runner: OWNER });
-    const verify = this.saveTest(job, await this.rebaseTest(job.id, job.task.test, where, job.worktree?.gitDir));
+    const { left, leftAt, ...test } = await this.rebaseTest(job.id, job.task.test, where, job.worktree?.gitDir);
+    const verify = this.saveTest(job, others ? test : { ...test, left, leftAt });
     fs.rmSync(this.cancelNote(job.id), { force: true });
     return { status: 'up_to_date', verify };
   }
@@ -1407,6 +1437,22 @@ export class Engine {
   }
 
   /**
+   * What a retry or an escalation of a job avoids: its model on every account that offers it, since a model that failed
+   * fails there too. When no other model can take the task now or after a short rest, only the account and model that
+   * failed are avoided, so that the job runs instead of failing at once.
+   */
+  private avoidFailed(task: TaskSpec, job: Job): string[] {
+    const cfg = this.config();
+    const name = modelName(cfg.accounts.find((a) => a.id === job.accountId)?.provider, job.model!);
+    const same = cfg.accounts.flatMap((a) => a.models.filter((m) => modelName(a.provider, m.id) === name).map((m) => `${a.id}/${m.id}`));
+    const avoid = [...new Set([...(task.avoid ?? []), `${job.accountId}/${job.model}`])];
+    const all = [...new Set([...avoid, ...same])];
+    const ctx = { ...this.routeContext(cfg), now: Date.now() };
+    const { candidates, rejected } = route({ ...task, avoid: all }, ctx);
+    return candidates.length || this.nextChance({ task: { ...task, avoid: all } }, ctx, rejected, new Set()) !== undefined ? all : avoid;
+  }
+
+  /**
    * Reject a finished job and send its task again with the reason attached. The new job avoids every model
    * already rejected for this task, and the worker sees the reason but not the rejected answer, which would
    * only anchor it to the same mistake.
@@ -1429,7 +1475,7 @@ export class Engine {
       const { use: _forced, strict: _strict, followUpOf: _built, ...task } = job.task;
       [again] = this.dispatch([{
         ...task,
-        avoid: [...(task.avoid ?? []), `${job.accountId}/${job.model}`],
+        avoid: this.avoidFailed(task, job),
         prompt: `${otherModelPrompt(job.task)}\n\n## An earlier attempt was rejected\n${note}`,
       }], { retryOf: job.id });
       if (again) {
@@ -1685,7 +1731,7 @@ export class Engine {
     // a much weaker model passes what it cannot judge, which is worse than no check
     const worker = this.config().accounts.find((a) => a.id === job.accountId)?.models.find((m) => m.id === job.model);
     const minFit = worker ? fit(worker.skills, 'review') - CHECKER_MARGIN : undefined;
-    const [check] = this.dispatch([{ title: redact(`Check: ${t.title}`).slice(0, 200), type: 'review', prompt, privacy: t.privacy, route: localRoute(t, this.config().settings), size: 'small', avoid: [job.accountId!], textOnly: true, minFit }], { checkOf: job.id });
+    const [check] = this.dispatch([{ title: redact(`Check: ${t.title}`).slice(0, 200), type: 'review', prompt, privacy: t.privacy, route: localRoute(t, this.config()), size: 'small', avoid: [job.accountId!], textOnly: true, minFit }], { checkOf: job.id });
     // with no suitable checker, the check job has already failed and settled this job
     if (job.check?.status === 'pending' && !job.check.jobId) this.setCheck(job, { status: 'pending', jobId: check!.id });
   }
@@ -1724,7 +1770,7 @@ export class Engine {
         [again] = this.dispatch([{
           ...task,
           route: 'deep',
-          avoid: [...(task.avoid ?? []), `${job.accountId}/${job.model}`],
+          avoid: this.avoidFailed({ ...task, route: 'deep' }, job),
           prompt: `${task.prompt}\n\n## An earlier attempt did not pass\n${redact(why)}`,
         }], { escalatedFrom: job.id });
         if (!again) return;
@@ -1824,9 +1870,10 @@ export class Engine {
     }
   }
 
-  private setHealth(accountId: string, h: AccountHealth): void {
+  private setHealth(accountId: string, h: AccountHealth, save = true): void {
     const stamped = { ...h, at: Date.now() };
     this.health[accountId] = stamped;
+    if (!save) return;
     try {
       saveHealth({ [accountId]: stamped });
     } catch (err) {
@@ -1987,7 +2034,7 @@ export class Engine {
    * task, is not waited for. A resting account hides the rests of its models, so each look ahead also adds the
    * rests it uncovers.
    */
-  private nextChance(job: Job, ctx: RouteContext, rejected: Rejected[], tried: Set<string>, othersOnly = false): number | undefined {
+  private nextChance(job: Pick<Job, 'task' | 'restWaitedMs' | 'restWaitSince' | 'waitingUntil'>, ctx: RouteContext, rejected: Rejected[], tried: Set<string>, othersOnly = false): number | undefined {
     // the same moment the router just used, so a rest that ends in between is not missed
     const now = ctx.now ?? Date.now();
     // waiting for the other accounts instead of the Claude account has no time limit, like waiting for a busy one

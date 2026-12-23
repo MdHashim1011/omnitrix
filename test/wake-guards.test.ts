@@ -99,6 +99,11 @@ describe('a process started right after a wake', () => {
     const e = engine();
     await e.wait([job.id], 0);
     expect(onDisk(job.id).verify!.test!.status).toBe('running');
+    settled(e);
+    // the runner is judged gone now, so the test is over
+    const [end] = await e.wait([job.id], 2);
+    expect(end!.verify!.test!.status).toBe('interrupted');
+    expect(onDisk(job.id).verify!.test!.status).toBe('interrupted');
   });
 });
 

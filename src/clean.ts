@@ -3,12 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { claimFile, claimMaybeHeld, releaseClaim } from './claim.js';
 import { ownerMaybeAlive } from './owner.js';
-import { files, homeDir, inside, JOB_ID, networkPath, readJson, withLock } from './store.js';
+import { files, homeDir, inside, JOB_ID, networkPath, readJson, sayNames, withLock } from './store.js';
 import type { Job } from './types.js';
-import { branchExists, branchMerged, deleteBranch, pruneWorktree } from './worktree.js';
+import { branchExists, branchMerged, branchTip, deleteBranch, filledSubmodules, headKept, heldByRef, listedHead, newerInside, newerThan, oneCommit, pruneWorktree, sinceCheck, untrackedFiles } from './worktree.js';
 
-export type Branch = { repo: string; name: string };
-export type CleanResult = { jobs: number; trees: number; deleted: Branch[]; kept: Branch[]; stuck: number; temps: number };
+/** `added` marks the branch of unwanted work that is kept because it holds a commit omnitrix did not make. */
+export type Branch = { repo: string; name: string; added?: boolean };
+/** `held` are old checkouts left in place because the user has worked in them. */
+export type CleanResult = { jobs: number; trees: number; held: { path: string; reason: string }[]; deleted: Branch[]; kept: Branch[]; stuck: number; temps: number };
 
 /** Whether a finished job is old enough and no longer in use, so that clean may remove it. */
 function removable(job: Job, cutoff: number): boolean {
@@ -33,7 +35,7 @@ function changedAt(file: string): number {
 
 export function cleanOld(o: { days: number; branches?: boolean; dryRun?: boolean }): CleanResult {
   const cutoff = Date.now() - o.days * 24 * 3600_000;
-  const out: CleanResult = { jobs: 0, trees: 0, deleted: [], kept: [], stuck: 0, temps: 0 };
+  const out: CleanResult = { jobs: 0, trees: 0, held: [], deleted: [], kept: [], stuck: 0, temps: 0 };
   for (const name of fs.existsSync(files.jobs()) ? fs.readdirSync(files.jobs()) : []) {
     const file = path.join(files.jobs(), name);
     // cancel notes are empty files; one left from a cancel that raced a finishing job is just litter
@@ -90,11 +92,67 @@ export function cleanOld(o: { days: number; branches?: boolean; dryRun?: boolean
   return out;
 }
 
+/**
+ * What the user would lose with a job's checkout, if anything. The branch stays, so what counts is what is in the
+ * checkout alone: edits, files that neither the worker nor the test left, and a commit that is on no branch.
+ */
+function userWork(job: Job, tree: string, repo: string | undefined): string | undefined {
+  const test = job.verify?.test;
+  const ended = Math.max(job.rebased?.at ?? 0, job.attempts?.at(-1)?.endedAt ?? 0);
+  // Without a note of when the test ended, its files cannot be told from the user's, so all that came after the
+  // worker counts. That keeps a few checkouts too many rather than losing a file.
+  const from = test?.leftAt ?? (ended || job.updatedAt);
+  const gitDir = job.worktree?.gitDir;
+  try {
+    // only through the git folder omnitrix made for the checkout, as for a rebase
+    if (repo && fs.existsSync(repo) && gitDir && !networkPath(gitDir) && path.basename(path.dirname(path.resolve(gitDir))) === 'worktrees' && fs.existsSync(gitDir)) {
+      const since = sinceCheck(repo, job.worktree!.branch, job.verify?.commit ?? '', tree, gitDir);
+      if (since) {
+        if (since.uncommitted.length) return `changes that are not committed (${sayNames(since.uncommitted)})`;
+        const left = new Set(test?.left ?? []);
+        const strays = [...new Set([...untrackedFiles(tree, gitDir).filter((f) => !left.has(f)), ...newerThan(tree, gitDir, from)])];
+        if (strays.length) return `files git does not track (${sayNames(strays)})`;
+        const filled = filledSubmodules(tree, gitDir);
+        if (filled.length) return `files in the folder of a submodule (${sayNames(filled)})`;
+        return headKept(repo, job.worktree!.branch, tree, gitDir) ? undefined : 'a commit that is on no branch';
+      }
+    }
+    // The git folder is not on record, as for a job that failed or was cancelled, or the repository is gone. Then the
+    // times of the files decide, which also tells the worker's half-done edits from the user's.
+    const newer = newerInside(tree, '', from);
+    if (newer !== undefined) return `files that are newer than the job (${sayNames([newer])})`;
+    const head = repo && fs.existsSync(repo) ? listedHead(repo, tree) : undefined;
+    return head && !heldByRef(repo!, head) ? 'a commit that is on no branch' : undefined;
+  } catch (err) {
+    return `something that could not be checked (${err instanceof Error ? err.message : err})`;
+  }
+}
+
+/** Whether deleting the branch of unwanted work would lose a commit that omnitrix did not make. */
+function usersCommit(job: Job, repo: string, branch: string): boolean {
+  const tip = branchTip(repo, branch);
+  if (tip && tip === job.verify?.commit) return false;
+  // a finished job without a commit on record is from before omnitrix noted it, and its work is always one commit
+  if (!job.verify?.commit && job.status === 'done' && oneCommit(repo, branch)) return false;
+  // omnitrix commits nothing for a job that failed or was cancelled, so a commit there is somebody's own work
+  try {
+    return !tip || !heldByRef(repo, tip, branch);
+  } catch {
+    return true;
+  }
+}
+
 function removeJob(job: Job, file: string, o: { branches?: boolean; dryRun?: boolean }, out: CleanResult): void {
   // a repository on a network share is never looked at: even a look sends the user's login hash there
   const repo = job.task.repo && path.isAbsolute(job.task.repo) && !networkPath(job.task.repo) ? job.task.repo : undefined;
   // only a worktree inside omnitrix's own folder is ever deleted
   const tree = job.worktree && !networkPath(job.worktree.path) && path.resolve(job.worktree.path) !== path.resolve(files.worktrees()) && inside(job.worktree.path, files.worktrees()) ? job.worktree.path : undefined;
+  const work = tree && fs.existsSync(tree) ? userWork(job, tree, repo) : undefined;
+  if (tree && work) {
+    // the record and the branch stay too, so that a later clean can remove all three
+    out.held.push({ path: tree, reason: work });
+    return;
+  }
   if (o.dryRun) {
     if (tree) out.trees++;
   } else {
@@ -106,8 +164,10 @@ function removeJob(job: Job, file: string, o: { branches?: boolean; dryRun?: boo
   if (o.branches && repo && branch && fs.existsSync(repo) && branchExists(repo, branch)) {
     // rejected or broken work is not wanted; anything else goes only once it is in the repo's history
     const unwanted = job.verdict === 'rejected' || job.status === 'failed' || job.status === 'cancelled';
-    if (!unwanted && !branchMerged(repo, branch)) {
-      out.kept.push({ repo, name: branch });
+    const merged = branchMerged(repo, branch);
+    const added = unwanted && !merged && usersCommit(job, repo, branch);
+    if (!merged && (!unwanted || added)) {
+      out.kept.push({ repo, name: branch, ...(added ? { added } : {}) });
       keepRecord = true;
     } else if (o.dryRun || deleteBranch(repo, branch)) {
       out.deleted.push({ repo, name: branch });

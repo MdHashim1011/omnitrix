@@ -565,7 +565,8 @@ export function redact(text: string): string {
     .replace(/(Bearer\s+)[A-Za-z0-9._\-]{12,}/gi, '$1***')
     // Basic carries the user name and password, only encoded
     .replace(/(Basic\s+)[A-Za-z0-9+/]{8,}={0,2}/gi, '$1***')
-    .replace(/((?:\\?["'])?(api[_-]?key|secret[_-]?(?:access[_-]?)?key|authorization|x-api-key|token|password|passwd|secret)(?:\\?["'])?\s*[:=]\s*(?:\\?["'])?)(?!process\.env\b|os\.environ\b)[^"\s,}]{8,}/gi, '$1***')
+    // a value that is nothing but the name of a variable, as in process.env.NAME, is code and gives nothing away
+    .replace(/((?:\\?["'])?(api[_-]?key|secret[_-]?(?:access[_-]?)?key|authorization|x-api-key|token|password|passwd|secret)(?:\\?["'])?\s*[:=]\s*(?:\\?["'])?)(?!(?:process\.env(?:\.\w+|\[["']\w+["']\])|os\.environ(?:\.get\(["']\w+["']\)|\[["']\w+["']\]))[!;)]*(?:[\s,}]|$))[^"\s,}]{8,}/gi, '$1***')
     // an AWS secret key has a fixed length, so it is also known after a space or a tag, as in "aws configure set"
     .replace(/(secret[_-]?access[_-]?key["'\s>]{1,4})[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])/gi, '$1***')
     // the password in an address such as https://user:password@host
