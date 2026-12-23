@@ -187,6 +187,19 @@ describe('the command line', () => {
     expect(run('model', 'a', 'test-model', '--coding', '10').stdout).toContain('"coding":10');
   });
 
+  it('omnitrix route only shows the ranking: it saves nothing about the local servers it asked', async () => {
+    const up = await mockProvider(() => ({ json: { data: [{ id: 'm' }] } }));
+    cleanups.push(up.close);
+    writeConfig([account({ id: 'stopped', local: true }), account({ id: 'back', local: true, baseUrl: up.url })]);
+    // omnitrix found this one stopped a moment ago, and it has been started since
+    const before = { back: { state: 'offline' as const, until: Date.now() + 60_000, reason: `not answering at ${up.url}`, at: Date.now() - 1000 } };
+    writeJson(files.health(), before);
+    const { out } = await runAsync('route', 'say hello');
+    expect(out).toMatch(/^ 1\. back\//);
+    expect(out).toMatch(/stopped: offline until/);
+    expect(JSON.parse(fs.readFileSync(files.health(), 'utf8'))).toEqual(before);
+  });
+
   it('looks at the local servers before route and run choose', async () => {
     const api = await mockProvider(() => ({ json: chatReply('hello') }));
     cleanups.push(api.close);
@@ -196,7 +209,6 @@ describe('the command line', () => {
     const shown = await runAsync('route', 'say hello');
     expect(shown.out).toMatch(/^ 1\. cloud\//);
     expect(shown.out).toMatch(/stopped: offline until/);
-    fs.rmSync(files.health(), { force: true });
     const ran = await runAsync('run', 'say hello');
     expect(ran.err).toMatch(/^-> cloud\//);
     // the stopped server was never asked: the job has one attempt, on the other account

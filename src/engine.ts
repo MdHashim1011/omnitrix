@@ -434,8 +434,11 @@ export class Engine {
   /** sizes in bytes of local Ollama models per "account/model", read with each check of the local servers */
   private localSizes: Record<string, number> = {};
 
-  /** Ask each local server whether it answers, at most every 30 s, so the pool never shows a stopped one as ready. */
-  async checkLocal(): Promise<void> {
+  /**
+   * Ask each local server whether it answers, at most every 30 s, so the pool never shows a stopped one as ready.
+   * With `save` false only this engine takes note, for a command that shows something and changes nothing.
+   */
+  async checkLocal(save = true): Promise<void> {
     const now = Date.now();
     const due = this.config().accounts.filter((a) => a.enabled && a.local && a.baseUrl && now - (this.localProbedAt.get(a.id) ?? 0) >= LOCAL_PROBE_MS);
     await Promise.all(due.map(async (a) => {
@@ -451,8 +454,8 @@ export class Engine {
       const h = disk && (disk.at ?? 0) > (this.health[a.id]?.at ?? 0) ? disk : this.health[a.id];
       const ours = h?.state === 'offline' && h.reason?.startsWith(PROBE_REASON);
       const idle = !h || h.state === 'ready' || h.state === 'busy' || ((h.until ?? 0) <= Date.now() && h.state !== 'auth_error' && h.state !== 'disabled');
-      if (!up && (idle || ours)) this.setHealth(a.id, { state: 'offline', until: Date.now() + 60_000, reason: `${PROBE_REASON} ${a.baseUrl}`, measured: h?.measured });
-      else if (up && ours) this.setHealth(a.id, { state: 'ready', measured: h?.measured });
+      if (!up && (idle || ours)) this.setHealth(a.id, { state: 'offline', until: Date.now() + 60_000, reason: `${PROBE_REASON} ${a.baseUrl}`, measured: h?.measured }, save);
+      else if (up && ours) this.setHealth(a.id, { state: 'ready', measured: h?.measured }, save);
     }));
   }
 
@@ -1864,9 +1867,10 @@ export class Engine {
     }
   }
 
-  private setHealth(accountId: string, h: AccountHealth): void {
+  private setHealth(accountId: string, h: AccountHealth, save = true): void {
     const stamped = { ...h, at: Date.now() };
     this.health[accountId] = stamped;
+    if (!save) return;
     try {
       saveHealth({ [accountId]: stamped });
     } catch (err) {

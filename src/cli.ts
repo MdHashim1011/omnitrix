@@ -729,7 +729,7 @@ program
   .option('--route <name>', 'use a named route (see omnitrix routes)')
   .action(async (words: string[], o) => {
     const engine = new Engine();
-    await engine.checkLocal();
+    await engine.checkLocal(false);
     const { candidates, rejected } = engine.preview({ title: 'preview', type: o.type, prompt: words.join(' '), privacy: o.privacy, fast: o.fast, route: o.route });
     if (!candidates.length) console.log('nobody can take this task');
     const shown = candidates.slice(0, 8);
