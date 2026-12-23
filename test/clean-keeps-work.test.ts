@@ -135,6 +135,43 @@ describe('omnitrix clean and work in an old checkout', () => {
     expect(fs.existsSync(same.dir)).toBe(false);
   });
 
+  it('keeps a checkout with files in the folder of a submodule, where git does not look', async () => {
+    git(repo, 'update-index', '--add', '--cacheinfo', `160000,${git(repo, 'rev-parse', 'HEAD')},sub`);
+    git(repo, 'commit', '-q', '-m', 'submodule');
+    const { dir } = await oldJob('jsubmod001');
+    fs.mkdirSync(path.join(dir, 'sub'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'sub', 'notes.txt'), 'mine');
+    const r = clean();
+    expect(r).toMatchObject({ trees: 0, held: [{ path: dir }] });
+    expect(r.held[0]!.reason).toMatch(/submodule \(sub\)/);
+  });
+
+  it('keeps a checkout that git cannot read', async () => {
+    const { dir, record } = await oldJob('jbroken001');
+    fs.writeFileSync(path.join(readJson<Job | null>(record, null)!.worktree!.gitDir!, 'index'), 'not an index');
+    const r = clean();
+    expect(r).toMatchObject({ trees: 0, held: [{ path: dir }] });
+    expect(r.held[0]!.reason).toMatch(/could not be checked/);
+    expect(fs.existsSync(dir)).toBe(true);
+  });
+
+  it('counts from the last rebase, which made the checkout anew', async () => {
+    const { dir, record } = await oldJob('jrebased01');
+    fs.writeFileSync(path.join(dir, '.env'), 'from the rebase');
+    await later();
+    writeJson(record, { ...readJson<Job | null>(record, null)!, rebased: { at: Date.now(), onto: 'x' } });
+    expect(clean()).toMatchObject({ trees: 1, held: [] });
+  });
+
+  it('never asks git through a folder that is not the one of a checkout', async () => {
+    const { dir, record } = await oldJob('jplanted01');
+    const job = readJson<Job | null>(record, null)!;
+    writeJson(record, { ...job, worktree: { ...job.worktree!, gitDir: path.join(repo, '.git') } });
+    // the times of the files decide then, and nothing there is new
+    expect(clean()).toMatchObject({ trees: 1, held: [] });
+    expect(fs.existsSync(dir)).toBe(false);
+  });
+
   it('is named by the command', async () => {
     const { dir } = await oldJob('jnamed0001');
     fs.writeFileSync(path.join(dir, 'notes.txt'), 'mine');
