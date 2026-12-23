@@ -17,9 +17,10 @@ import { OUTPUT_SAVE_MS } from './progress.js';
 import { workerSkill } from './worker-skill.js';
 import { MAY_TRAIN, route, splitUse, subscriptionClaude, routeDef, routeList, effectivePrivacy, fit, contextLimitKey, minuteLimitKey, modelHealthKey, answerRoom, answerTokens, loopback, type Candidate, type Rejected, type RouteContext } from './router.js';
 import { freeSeat, seatCosts, seatsTaken, takeSeat, withTeamSeats } from './seats.js';
+import { loadJob, loadUsableJob, unusable } from './job-file.js';
 import { loadStats, recordVerdict } from './stats.js';
 import { recordAccepted } from './setup-time.js';
-import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, networkPath, loadHealth, processAlive, readJson, redact, saveHealth, sayNames, updateHealth, withLock, writeJson } from './store.js';
+import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, networkPath, loadHealth, processAlive, redact, saveHealth, sayNames, updateHealth, withLock, writeJson } from './store.js';
 import { DriverError, type Account, type AccountHealth, type Config, type Effort, type Job, type JobCheck, type JobVerify, type TaskSpec, type TaskType, type UsageRecord } from './types.js';
 import { statsKey } from './models.js';
 import { amount, compactLedger, headroom, LedgerTail, recordUsage, summarize, typicalLatency, type UsageSummary } from './usage.js';
@@ -340,7 +341,7 @@ export class Engine {
     const cutoff = Date.now() - 3 * 24 * 3600_000;
     for (const name of names) {
       if (!name.endsWith('.json')) continue;
-      let job = readJson<Job | null>(path.join(files.jobs(), name), null);
+      let job = loadJob(name.slice(0, -5));
       if (!job) continue;
       // However old, a job whose owner is gone must end, or `omnitrix clean` never removes it or its worktree.
       // updatedAt is left alone so an old crashed job still counts as old for `clean`.
@@ -370,8 +371,8 @@ export class Engine {
     let changed = false;
     try {
       this.withJobLock(job.id, () => {
-        const disk = readJson<Job | null>(path.join(files.jobs(), `${job.id}.json`), null);
-        if (disk && disk.id === job.id) latest = disk;
+        const disk = loadUsableJob(job.id);
+        if (disk) latest = disk;
         if ((latest.status !== 'queued' && latest.status !== 'running') || !this.ownerGone(latest.owner, latest.pid)) return;
         const cancel = cancelled();
         // a crashed job keeps its age for `omnitrix clean`; a cancel is news
@@ -970,9 +971,8 @@ export class Engine {
       return mine;
     }
     // Our copy of another process's job is a snapshot from startup; its file has the current state.
-    const disk = readJson<Job | null>(path.join(files.jobs(), `${id}.json`), null);
-    // a file whose id does not match its name was not written by omnitrix for this job
-    return (disk && disk.id === id ? disk : undefined) ?? mine;
+    const disk = loadJob(id);
+    return disk && unusable(disk) ? (mine ?? disk) : (disk ?? mine);
   }
 
   /**
@@ -1069,8 +1069,7 @@ export class Engine {
   gitFacts(jobs: Job[], cache: GitCache = new Map()): GitCache {
     const names = new Map<string, string[]>();
     for (const j of jobs) {
-      // a job record damaged by hand can hold anything; its own view then says that git could not be asked
-      if (j.status !== 'done' || !j.worktree || typeof j.task.repo !== 'string' || !j.task.repo) continue;
+      if (j.status !== 'done' || !j.worktree || !j.task.repo) continue;
       const repo = path.resolve(j.task.repo);
       const ref = `refs/heads/${j.worktree.branch}`;
       names.set(repo, [...(names.get(repo) ?? []), ref, `${ref}~1`]);
@@ -1285,8 +1284,8 @@ export class Engine {
   private changeLatest(job: Job, change: (latest: Job) => void): Job {
     let latest = job;
     const run = () => {
-      const disk = readJson<Job | null>(path.join(files.jobs(), `${job.id}.json`), null);
-      latest = disk && disk.id === job.id ? disk : job;
+      const disk = loadUsableJob(job.id);
+      latest = disk ?? job;
       change(latest);
       latest.updatedAt = Date.now();
       this.jobs.set(job.id, latest);
@@ -1319,6 +1318,7 @@ export class Engine {
     this.changeLatest(job, (latest) => {
       latest.verify = verify;
       latest.worktree = worktree;
+      if (latest.damaged) latest.damaged = latest.damaged.filter((name) => !name.startsWith('verify'));
       // later than the rebase it replaces even if the clock went back, because saving keeps the newer rebase
       latest.rebased = { at: Math.max(Date.now(), (latest.rebased?.at ?? 0) + 1), onto: out.onto };
       // a check looked at the code before the rebase
@@ -1341,12 +1341,11 @@ export class Engine {
     const found: Job[] = [];
     for (const [n, id] of ids.entries()) {
       const mine = this.jobs.get(id);
-      const j = mine && isMine(mine) ? this.getJob(id) : readJson<Job | null>(path.join(files.jobs(), `${id}.json`), null);
-      // a damaged record, or one a job's test wrote over, must not stop the look at the others or name another job
-      if (!j || j.id !== id || !JOB_ID.test(id)) continue;
+      const j = mine && isMine(mine) ? this.getJob(id) : loadJob(id);
+      if (!j) continue;
       if (n >= 50 && j.createdAt < weekAgo) break;
-      if (j.status !== 'done' || j.verdict === 'rejected' || typeof j.worktree?.branch !== 'string' || !Array.isArray(j.verify?.files)) continue;
-      if (typeof j.task?.repo !== 'string' || path.resolve(j.task.repo) !== repo) continue;
+      if (j.status !== 'done' || j.verdict === 'rejected' || !j.worktree || !j.verify) continue;
+      if (!j.task.repo || path.resolve(j.task.repo) !== repo) continue;
       if (found.push(j) === 50) break;
     }
     return found;
@@ -1367,7 +1366,7 @@ export class Engine {
     // without opening or stat-ing every file.
     for (const id of this.jobIds().sort().reverse().slice(0, limit)) {
       if (all.has(id)) continue;
-      const job = readJson<Job | null>(path.join(files.jobs(), `${id}.json`), null);
+      const job = loadJob(id);
       if (job) all.set(id, job);
     }
     return [...all.values()]
@@ -1805,8 +1804,8 @@ export class Engine {
    */
   private endedElsewhere(job: Job): boolean {
     if (job.status === 'failed' || job.status === 'cancelled') return false;
-    const disk = readJson<Job | null>(path.join(files.jobs(), `${job.id}.json`), null);
-    if (!disk || disk.id !== job.id || (disk.status !== 'failed' && disk.status !== 'cancelled')) return false;
+    const disk = loadUsableJob(job.id);
+    if (!disk || (disk.status !== 'failed' && disk.status !== 'cancelled')) return false;
     job.status = disk.status;
     job.error = disk.error;
     job.updatedAt = Math.max(job.updatedAt, disk.updatedAt);
@@ -1940,8 +1939,8 @@ export class Engine {
 
   /** Takes Claude's verdict and a retry that another process saved for this job, which this copy may lack. */
   private mergeDisk(job: Job): void {
-    const disk = readJson<Job | null>(path.join(files.jobs(), `${job.id}.json`), null);
-    if (!disk || disk.id !== job.id) return;
+    const disk = loadUsableJob(job.id);
+    if (!disk) return;
     // the newest verdict wins; one saved in the same millisecond, or by a version without times, is taken from disk,
     // which is the copy every process shares
     if (disk.verdict && (!job.verdict || (disk.verdictAt ?? 0) >= (job.verdictAt ?? 0))) {
@@ -2253,8 +2252,8 @@ export class Engine {
       // Another process ended the job while it waited here; the save above took that end and wrote nothing. Nothing
       // is started, and the record is taken whole, so no account, model or time from this start shows in it.
       if (job.status !== 'running') {
-        const disk = readJson<Job | null>(path.join(files.jobs(), `${job.id}.json`), null);
-        if (disk?.id === job.id) {
+        const disk = loadUsableJob(job.id);
+        if (disk) {
           for (const k of Object.keys(job)) delete (job as unknown as Record<string, unknown>)[k];
           Object.assign(job, disk);
         } else {

@@ -152,9 +152,10 @@ export function testSeconds(ms: number): number {
 }
 
 /** One line for Claude and the dashboard, such as "changed 2 files, all named in the task; tests passed (npm test, 4 s)". */
-export function verifySummary(v: JobVerify): string {
+/** `lost` says that the list of changed files was damaged in the job's record. */
+export function verifySummary(v: JobVerify, lost = false): string {
   const n = v.files.length;
-  const parts = [n ? `changed ${n} file${n === 1 ? '' : 's'}` : 'changed no files'];
+  const parts = [lost ? 'the changed files are not known' : n ? `changed ${n} file${n === 1 ? '' : 's'}` : 'changed no files'];
   if (v.outside) parts[0] += v.outside.length ? `; ${v.outside.length} not named in the task: ${v.outside.slice(0, 5).map(sayName).join(', ')}${v.outside.length > 5 ? ', ...' : ''}` : n ? ', all named in the task' : '';
   const locks = v.lockfiles ?? [];
   for (const lock of locks.slice(0, 5)) parts.push(describeLock(lock));

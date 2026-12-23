@@ -14,6 +14,7 @@ import { copyAgreements } from './agreement.js';
 import { upgradeCodexModels } from './drivers/index.js';
 import { EFFORTS, TASK_TYPES, type Job, type TaskSpec } from './types.js';
 import { amount, formatTokens, roughSpan, type WindowUse } from './usage.js';
+import { damageNote, unusable } from './job-file.js';
 import { testSeconds, verifySummary } from './verify.js';
 import { describeDelegated } from './value.js';
 import { VERSION } from './version.js';
@@ -158,6 +159,7 @@ const jobOut = z.object({
   branch: z.string().optional(),
   tokens: z.number().optional(),
   error: z.string().optional(),
+  damaged: z.string().optional().describe('which parts of the job record could not be read, so that what is said here about them is missing or incomplete'),
   moved: z.string().optional().describe('the task forced an account or model that could not serve, so omnitrix ran it on another one; this says which and why'),
   progress: z.string().optional().describe('while running: for how long, and when the worker last printed something'),
   waiting: z.string().optional().describe("why the job is still queued: every account that can take it is resting (with the time omnitrix tries again) or busy, or it waits for a seat on an account that is stronger at the task than the free ones, for up to 10 minutes. Call get_results again later; do not resend the task"),
@@ -287,10 +289,6 @@ function noAnswer(job: Job | undefined, id: string, what: string): string | unde
   if (job.status !== 'done') return `job ${id} ended as ${job.status}, so it has no ${what}`;
   return undefined;
 }
-
-// the states list_jobs shows; anything else in a job file is shown as unknown
-const TEST_STATES = new Set(['running', 'passed', 'failed', 'error', 'interrupted', 'cancelled']);
-const CHECK_STATES = new Set(['pending', 'pass', 'fail', 'unclear', 'unavailable']);
 
 /**
  * A page for read_output: omnitrix's own line first, then the worker's text alone. The text can hold anything,
@@ -450,6 +448,8 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, r
     if (j.usage) out.tokens = amount(j.usage.inputTokens) + amount(j.usage.outputTokens);
   }
   if (j.error && j.status !== 'done') out.error = j.error;
+  const damage = unusable(j) ? undefined : damageNote(j);
+  if (damage) out.damaged = damage;
   if (j.movedFrom) out.moved = movedLine(j);
   if (j.status === 'queued' && j.waitingUntil && j.waitingUntil > Date.now()) out.waiting = `every account that can take this task is resting; omnitrix tries again at ${new Date(j.waitingUntil).toLocaleTimeString()}`;
   else if (j.status === 'queued' && j.waitingFor) out.waiting = `waiting for ${j.waitingFor}`;
@@ -473,7 +473,7 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, r
   if (j.verify) {
     const t = j.verify.test;
     // a git call that fails must not read as "nothing to report", which is what an empty answer says
-    let unasked = false;
+    let unasked = !!j.damaged?.some((name) => name === 'task' || name === 'worktree');
     const ask = <T>(read: () => T, none: T): T => {
       try {
         return read();
@@ -493,7 +493,7 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, r
     const outside = j.verify.outside ? few(j.verify.outside) : undefined;
     const left = changed.left + (outside?.left ?? 0);
     out.verify = {
-      summary: verifySummary(j.verify) + (clash ? `; ${clash}` : '') + (late ? `; ${late}` : '') + (after ? `; ${after}` : '') + (unasked ? '; git could not be asked about this branch, so other jobs changing the same files, new commits in the repository and edits made after the check are not known; ask again before merging' : ''),
+      summary: verifySummary(j.verify, j.damaged?.includes('verify.files')) + (clash ? `; ${clash}` : '') + (late ? `; ${late}` : '') + (after ? `; ${after}` : '') + (unasked ? '; git could not be asked about this branch, so other jobs changing the same files, new commits in the repository and edits made after the check are not known; ask again before merging' : ''),
       ...(after ? { changed_since_check: { branch_moved: since!.branchMoved, ...listed('uncommitted', since!.uncommitted) } } : {}),
       ...(moved?.commits ? { behind: { commits: moved.commits, ...listed('files', moved.files) } } : {}),
       ...(j.rebased ? { rebased_onto: j.rebased.onto } : {}),
@@ -878,9 +878,12 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     async ({ limit }) => {
       const jobs = engine.listJobs(limit ?? 20);
       if (!jobs.length) return text('no jobs yet');
-      // the test ran the worker's code as this user, which could rewrite the job file, so only a known state is shown
-      const known = (states: Set<string>, s: unknown) => (typeof s === 'string' && states.has(s) ? s : 'unknown');
-      const state = (j: (typeof jobs)[number]) => `${j.verify?.test ? `  test ${known(TEST_STATES, j.verify.test.status)}` : ''}${j.check ? `  check ${known(CHECK_STATES, j.check.status)}` : ''}`;
+      const lost = (j: Job, part: string) => (j.damaged?.includes(part) ? 'unknown' : undefined);
+      const state = (j: Job) => {
+        const test = j.verify?.test?.status ?? lost(j, 'verify.test');
+        const check = j.check?.status ?? lost(j, 'check');
+        return (test ? `  test ${test}` : '') + (check ? `  check ${check}` : '') + (j.damaged?.length ? `  [damaged record: ${j.damaged.join(', ')}]` : '');
+      };
       const link = (what: string, id?: string) => (typeof id === 'string' && JOB_ID.test(id) ? `  [${what} of ${id}]` : '');
       return text(jobs.map((j) => `${j.id}  ${j.status.padEnd(9)} ${j.accountId ?? '-'}/${j.model ?? '-'}${state(j)}  ${j.task.title}${j.verdict ? `  [${j.verdict}]` : ''}${j.status === 'running' ? `  (${progressLine(j, engine.attemptLimitMs(j)) ?? 'running'})` : ''}${link('check', j.checkOf)}${link('retry', j.retryOf)}`).join('\n'));
     },

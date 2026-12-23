@@ -3,14 +3,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { claimFile, claimMaybeHeld, releaseClaim } from './claim.js';
 import { ownerMaybeAlive } from './owner.js';
-import { files, homeDir, inside, JOB_ID, networkPath, readJson, sayNames, withLock } from './store.js';
+import { loadJob } from './job-file.js';
+import { files, homeDir, inside, JOB_ID, networkPath, sayNames, withLock } from './store.js';
 import type { Job } from './types.js';
 import { branchExists, branchMerged, branchTip, deleteBranch, filledSubmodules, headKept, heldByRef, listedHead, newerInside, newerThan, oneCommit, pruneWorktree, sinceCheck, untrackedFiles } from './worktree.js';
 
 /** `added` marks the branch of unwanted work that is kept because it holds a commit omnitrix did not make. */
 export type Branch = { repo: string; name: string; added?: boolean };
 /** `held` are old checkouts left in place because the user has worked in them, or, when `busy`, because they could not be deleted. */
-export type CleanResult = { jobs: number; trees: number; held: { path: string; reason: string; busy?: boolean }[]; deleted: Branch[]; kept: Branch[]; stuck: number; temps: number };
+export type CleanResult = { jobs: number; trees: number; held: { path: string; reason: string; busy?: boolean }[]; deleted: Branch[]; kept: Branch[]; stuck: number; temps: number; damaged: { path: string; parts: string[] }[] };
 
 /** Whether a finished job is old enough and no longer in use, so that clean may remove it. */
 function removable(job: Job, cutoff: number): boolean {
@@ -35,7 +36,7 @@ function changedAt(file: string): number {
 
 export function cleanOld(o: { days: number; branches?: boolean; dryRun?: boolean }): CleanResult {
   const cutoff = Date.now() - o.days * 24 * 3600_000;
-  const out: CleanResult = { jobs: 0, trees: 0, held: [], deleted: [], kept: [], stuck: 0, temps: 0 };
+  const out: CleanResult = { jobs: 0, trees: 0, held: [], deleted: [], kept: [], stuck: 0, temps: 0, damaged: [] };
   // Read-only copies are not on any job record; one left by a process that died is removed once it is old. They go
   // before the records, which name the repository whose git must forget them.
   const stay = new Set<string>();
@@ -43,7 +44,7 @@ export function cleanOld(o: { days: number; branches?: boolean; dryRun?: boolean
     const dir = path.join(files.worktrees(), name);
     const id = /^(j[0-9a-z]{4,40})-ro(-[0-9a-z]+)?$/.exec(name)?.[1];
     if (!id || changedAt(dir) >= cutoff) continue;
-    if (!o.dryRun && !prune(dir, repoOf(readJson<Job | null>(path.join(files.jobs(), `${id}.json`), null)), out)) stay.add(id);
+    if (!o.dryRun && !prune(dir, repoOf(loadJob(id)), out)) stay.add(id);
     else out.trees++;
   }
   for (const name of fs.existsSync(files.jobs()) ? fs.readdirSync(files.jobs()) : []) {
@@ -59,9 +60,14 @@ export function cleanOld(o: { days: number; branches?: boolean; dryRun?: boolean
       if (!o.dryRun && changedAt(file) < cutoff && !claimMaybeHeld(file) && claimFile(file)) releaseClaim(file);
       continue;
     }
-    const seen = readJson<Job | null>(file, null);
     // a record that is not omnitrix's own for this file name could point anywhere, so it is left alone
-    if (!seen || `${seen.id}.json` !== name || !JOB_ID.test(seen.id) || stay.has(seen.id) || !removable(seen, cutoff)) continue;
+    const seen = name.endsWith('.json') ? loadJob(name.slice(0, -5)) : undefined;
+    if (!seen || !JOB_ID.test(seen.id) || stay.has(seen.id) || !removable(seen, cutoff)) continue;
+    // nobody can tell from a damaged one what its checkout and branch still hold
+    if (seen.damaged) {
+      out.damaged.push({ path: file, parts: seen.damaged });
+      continue;
+    }
     // A rebase runs for up to an hour on a job last changed long ago, replaces its checkout and saves the job
     // again. Clean holds the job's rebase claim while it removes the job, so no rebase starts in between, and
     // reads the job again once it holds it: a rebase that ended a moment ago may have saved it anew.
@@ -70,8 +76,8 @@ export function cleanOld(o: { days: number; branches?: boolean; dryRun?: boolean
     // git call, or one on a computer that just woke, would otherwise lose its checkout.
     if (claimMaybeHeld(claim) || (!o.dryRun && !claimFile(claim))) continue;
     try {
-      const job = o.dryRun ? seen : readJson<Job | null>(file, null);
-      if (!job || job.id !== seen.id || !removable(job, cutoff)) continue;
+      const job = o.dryRun ? seen : loadJob(seen.id);
+      if (!job || job.damaged || !removable(job, cutoff)) continue;
       removeJob(job, file, o, out);
     } finally {
       if (!o.dryRun) releaseClaim(claim);
@@ -146,7 +152,7 @@ function usersCommit(job: Job, repo: string, branch: string): boolean {
 }
 
 /** The repository a job record names, unless it is on a network share: even a look there sends the user's login hash. */
-function repoOf(job: Job | null): string | undefined {
+function repoOf(job: Job | undefined): string | undefined {
   const repo = job?.task?.repo;
   return typeof repo === 'string' && path.isAbsolute(repo) && !networkPath(repo) ? repo : undefined;
 }
@@ -207,7 +213,7 @@ function removeJob(job: Job, file: string, o: { branches?: boolean; dryRun?: boo
   }
   // under the job's own lock, and only as read: a verdict or a note saved since is kept with its record
   withLock(file, () => {
-    if (readJson<Job | null>(file, null)?.updatedAt !== job.updatedAt) return;
+    if (loadJob(job.id)?.updatedAt !== job.updatedAt) return;
     fs.rmSync(path.join(files.outputs(), `${job.id}.md`), { force: true });
     fs.rmSync(file, { force: true });
     out.jobs++;

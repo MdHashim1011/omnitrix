@@ -4,7 +4,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ownerAlive } from './owner.js';
-import { defaultSettings, files, loadConfig, processAlive, readJson, slug } from './store.js';
+import { loadJob } from './job-file.js';
+import { defaultSettings, files, loadConfig, processAlive, slug } from './store.js';
 import type { Job } from './types.js';
 
 const pause = new Int32Array(new SharedArrayBuffer(4));
@@ -79,8 +80,8 @@ function seatHeld(name: string, judgeOwners: boolean): boolean {
   const dash = name.indexOf('-');
   const pid = Number(name.slice(0, dash));
   if (!processAlive(pid)) return false;
-  const job = readJson<Job | null>(path.join(files.jobs(), `${name.slice(dash + 1)}.json`), null);
-  if (!job) return true;
+  const job = loadJob(name.slice(dash + 1));
+  if (!job || job.damaged?.includes('record')) return true;
   if (job.pid !== pid) return false;
   if ((!judgeOwners || ownerAlive(job.owner, job.pid)) && (job.status === 'queued' || job.status === 'running')) return true;
   return requestMayRun(job);

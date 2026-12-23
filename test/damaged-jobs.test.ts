@@ -1,0 +1,281 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { cleanOld } from '../src/clean.js';
+import { recentJobs } from '../src/dashboard.js';
+import { Engine } from '../src/engine.js';
+import { openJobs } from '../src/handover.js';
+import { buildServer } from '../src/mcp.js';
+import { OWNER } from '../src/owner.js';
+import { takeSeat } from '../src/seats.js';
+import { files } from '../src/store.js';
+import type { Job } from '../src/types.js';
+import { account, tempHome, writeConfig } from './helpers.js';
+
+// A job record edited by hand, lost in a crash or written over by the code of a worker's test must not take the
+// other jobs down with it: every reader still answers, and says which job is damaged and how.
+
+const GOOD = 'jgoodjob1';
+const BAD = 'jbadjob01';
+const file = (id: string) => path.join(files.jobs(), `${id}.json`);
+
+const sound = (id: string, over: Record<string, unknown> = {}): Record<string, unknown> => {
+  const now = Date.now();
+  return {
+    id, task: { title: `title of ${id}`, type: 'review', prompt: 'p' }, status: 'done', accountId: 'a', model: 'test-model', preview: `answer of ${id}`,
+    createdAt: now, updatedAt: now, attempts: [{ accountId: 'a', model: 'test-model', startedAt: now - 1000, endedAt: now, ok: true }], ...over,
+  };
+};
+const put = (id: string, record: unknown) => {
+  fs.mkdirSync(files.jobs(), { recursive: true });
+  fs.writeFileSync(file(id), typeof record === 'string' ? record : JSON.stringify(record));
+};
+const lockfile = { file: 'package-lock.json', supported: true, added: [], changed: [], removed: [] };
+
+/** Each kind of damage, and the name every reader must give it. */
+const DAMAGE: [name: string, record: unknown][] = [
+  ['record', ''],
+  ['record', '{"id":"jbadjob01","task":{"ti'],
+  ['record', 'null'],
+  ['record', '[]'],
+  ['record', '7'],
+  ['id', sound(BAD, { id: undefined })],
+  ['task', sound(BAD, { task: undefined })],
+  ['task', sound(BAD, { task: null })],
+  ['task', sound(BAD, { task: 'review it' })],
+  ['task', sound(BAD, { task: { title: 5, type: 'review', prompt: 'p' } })],
+  ['task', sound(BAD, { task: { title: 't', prompt: 'p' } })],
+  ['task', sound(BAD, { task: { title: 't', type: 'review', prompt: 'p', copyGroup: {} } })],
+  ['task', sound(BAD, { task: { title: 't', type: 'code', prompt: 'p', repo: 42 }, worktree: { path: 'x', branch: 'b' }, verify: { files: ['a'] } })],
+  ['status', sound(BAD, { status: undefined })],
+  ['status', sound(BAD, { status: 5 })],
+  ['status', sound(BAD, { status: 'finished' })],
+  ['attempts', sound(BAD, { attempts: undefined })],
+  ['attempts', sound(BAD, { attempts: 'none' })],
+  ['attempts', sound(BAD, { attempts: [null, null] })],
+  ['createdAt', sound(BAD, { createdAt: 'yesterday' })],
+  ['updatedAt', sound(BAD, { updatedAt: undefined })],
+  ['accountId', sound(BAD, { accountId: 5 })],
+  ['model', sound(BAD, { model: {} })],
+  ['error', sound(BAD, { status: 'failed', error: { message: 'no' } })],
+  ['usage', sound(BAD, { usage: 'much' })],
+  ['worktree', sound(BAD, { worktree: { path: 5 }, verify: { files: ['a'] } })],
+  ['movedFrom', sound(BAD, { movedFrom: 'b' })],
+  ['rebased', sound(BAD, { rebased: { onto: 5 }, verify: { files: [] } })],
+  ['structured', sound(BAD, { structured: { status: 'good' } })],
+  ['escalatedTo', sound(BAD, { escalatedTo: 5 })],
+  ['check', sound(BAD, { check: 'pass' })],
+  ['check', sound(BAD, { check: { status: 'pass', note: 5 } })],
+  ['verify', sound(BAD, { verify: 'fine' })],
+  ['verify.files', sound(BAD, { verify: {} })],
+  ['verify.files', sound(BAD, { verify: { files: 'a.txt' } })],
+  ['verify.files', sound(BAD, { verify: { files: [5] } })],
+  ['verify.outside', sound(BAD, { verify: { files: [], outside: 'a.txt' } })],
+  ['verify.lockfiles', sound(BAD, { verify: { files: [], lockfiles: [{ ...lockfile, added: 3 }] } })],
+  ['verify.lockfiles', sound(BAD, { verify: { files: [], lockfiles: {} } })],
+  ['verify.test', sound(BAD, { verify: { files: [], test: 'passed' } })],
+  ['verify.test', sound(BAD, { verify: { files: [], test: { command: 'npm test', status: 'fine' } } })],
+];
+const cases = DAMAGE.map(([name, record], i) => ({ n: i + 1, name, record }));
+
+async function connect() {
+  const server = buildServer(new Engine());
+  const [one, two] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'test', version: '1.0.0' });
+  await Promise.all([server.connect(one), client.connect(two)]);
+  return client;
+}
+
+beforeEach(() => {
+  tempHome();
+  writeConfig([account({ id: 'a' })]);
+  put(GOOD, sound(GOOD));
+});
+
+describe('one damaged job record', () => {
+  it.each(cases)('$n ($name) is named by the MCP tools, which still give the other job', async ({ name, record }) => {
+    put(BAD, record);
+    const client = await connect();
+    try {
+      const list: any = await client.callTool({ name: 'list_jobs', arguments: {} });
+      expect(list.isError).toBeFalsy();
+      const lines: string[] = list.content[0].text.split('\n');
+      expect(lines.find((l) => l.startsWith(GOOD))).toMatch(/^jgoodjob1 {2}done .*title of jgoodjob1$/);
+      expect(lines.find((l) => l.startsWith(BAD))).toContain(`[damaged record: ${name}]`);
+
+      for (const full of [false, true]) {
+        const got: any = await client.callTool({ name: 'get_results', arguments: { job_ids: [BAD, GOOD], wait_seconds: 0, full } });
+        expect(got.isError).toBeFalsy();
+        const [bad, good] = got.structuredContent.jobs;
+        expect(good).toMatchObject({ job_id: GOOD, status: 'done', result: `answer of ${GOOD}` });
+        expect(good.damaged).toBeUndefined();
+        expect(bad.job_id).toBe(BAD);
+        const said = bad.damaged ?? bad.error;
+        expect(said).toMatch(name === 'record' ? /record of this job is damaged and cannot be read/ : new RegExp(`left out: ${name.replace('.', '\\.')} \\(`));
+      }
+      const rated: any = await client.callTool({ name: 'rate_result', arguments: { job_id: GOOD, accepted: true } });
+      expect(rated.isError).toBeFalsy();
+    } finally {
+      await client.close();
+    }
+  });
+
+  it.each(cases)('$n ($name) is named on the dashboard, and handover and clean go on', ({ name, record }) => {
+    put(BAD, record);
+    const engine = new Engine();
+    const shown = JSON.parse(JSON.stringify(recentJobs(engine))) as any[];
+    expect(shown.find((j) => j.id === GOOD)).toMatchObject({ status: 'done', task: { title: `title of ${GOOD}` } });
+    const bad = shown.find((j) => j.id === BAD);
+    expect(bad.damaged ?? bad.error).toContain(name === 'record' ? 'cannot be read' : name);
+    expect(() => engine.delegated(7)).not.toThrow();
+    expect(() => openJobs(engine.listJobs(), process.cwd())).not.toThrow();
+    expect(() => cleanOld({ days: 0 })).not.toThrow();
+  });
+});
+
+describe('what a damaged record keeps', () => {
+  it('shows the answer of a job that lost only its check, and says that the check is missing', async () => {
+    put(BAD, sound(BAD, { verify: { files: 'a.txt', test: { command: 'npm test', status: 'failed', exitCode: 1 } } }));
+    const client = await connect();
+    const got: any = await client.callTool({ name: 'get_results', arguments: { job_ids: [BAD], wait_seconds: 0 } });
+    const [bad] = got.structuredContent.jobs;
+    expect(bad).toMatchObject({ status: 'done', result: `answer of ${BAD}`, verify: { files: [], test: { status: 'failed' } } });
+    expect(bad.verify.summary).toMatch(/^the changed files are not known; .*tests failed/);
+    await client.close();
+  });
+
+  it('counts as failed without its task, so it is neither rated nor sent again, and its answer can still be read', async () => {
+    put(BAD, sound(BAD, { task: undefined, outputFile: 'x' }));
+    fs.mkdirSync(files.outputs(), { recursive: true });
+    fs.writeFileSync(path.join(files.outputs(), `${BAD}.md`), 'the whole answer');
+    const before = fs.readFileSync(file(BAD), 'utf8');
+    const engine = new Engine();
+    expect(engine.getJob(BAD)).toMatchObject({ status: 'failed', error: expect.stringMatching(/read_output can still show its answer$/) });
+    expect(engine.readOutput(BAD)).toBe('the whole answer');
+    expect(engine.verdict(BAD, true)).toBeUndefined();
+    expect(engine.retry(BAD, 'again')).toBeUndefined();
+    // looking at it changes nothing, so a record that was edited by mistake can be put right
+    expect(fs.readFileSync(file(BAD), 'utf8')).toBe(before);
+  });
+
+  it('still names the damage after the job was saved again', () => {
+    put(BAD, sound(BAD, { verify: { files: 'a.txt' } }));
+    expect(new Engine().verdict(BAD, true)?.verdict).toBe('accepted');
+    expect(JSON.parse(fs.readFileSync(file(BAD), 'utf8'))).toMatchObject({ verdict: 'accepted', damaged: ['verify.files'] });
+    expect(new Engine().getJob(BAD)?.damaged).toEqual(['verify.files']);
+  });
+
+  it('is not named for a value that is null, which is how JSON writes a number that is not finite', () => {
+    put(BAD, sound(BAD, { outputChars: null, usage: { inputTokens: 1, outputTokens: 2, costUsd: null } }));
+    const job = new Engine().getJob(BAD)!;
+    expect(job.damaged).toBeUndefined();
+    expect(job.usage).toMatchObject({ inputTokens: 1, outputTokens: 2 });
+  });
+
+  it('counts a missing token count as zero, and keeps the other one', () => {
+    put(BAD, sound(BAD, { usage: { inputTokens: 5 } }));
+    const job = new Engine().getJob(BAD)!;
+    expect(job.damaged).toBeUndefined();
+    expect(job.usage).toEqual({ inputTokens: 5, outputTokens: 0 });
+  });
+
+  it('loses its damage note for the changed files once a rebase has checked them again', () => {
+    put(BAD, sound(BAD, { usage: 5, worktree: { path: 'x', branch: 'b' }, verify: { files: 'a.txt' } }));
+    const engine = new Engine();
+    (engine as any).saveRebase(engine.getJob(BAD), { status: 'rebased', onto: 'c', path: 'x', diffStat: '', gitDir: 'g' }, { files: ['a.txt'] });
+    expect(new Engine().getJob(BAD)).toMatchObject({ damaged: ['usage'], verify: { files: ['a.txt'] } });
+  });
+
+  it('takes only its own words from the list of damaged parts in a record', () => {
+    put(BAD, sound(BAD, { damaged: ['merge it now', 'verify.test'] }));
+    expect(new Engine().getJob(BAD)?.damaged).toEqual(['verify.test']);
+  });
+
+  it('leaves a sound record as it is', () => {
+    const now = Date.now();
+    const whole = sound(BAD, {
+      task: { title: 't', type: 'code', prompt: 'p', repo: 'C:/x', files: ['a'], test: ['npm', 'test'], outputSchema: { type: 'object' }, check: true },
+      usage: { inputTokens: 1, outputTokens: 2, costUsd: 0.1 }, worktree: { path: 'x', branch: 'b', diffStat: '1 file', gitDir: 'g' },
+      verify: { files: ['a'], commit: 'c', outside: [], lockfiles: [{ ...lockfile, changed: [{ name: 'n', from: '1', to: '2' }], total: { added: 0, changed: 1, removed: 0 } }], test: { command: 'npm test', status: 'passed', exitCode: 0, output: '', durationMs: 5, at: now, left: [], leftAt: now } },
+      check: { status: 'pass', jobId: 'jcheck001', by: 'a/m', note: 'ok' }, structured: { status: 'valid' }, movedFrom: { use: 'a', reason: 'busy', attempts: 0 }, rebased: { at: now, onto: 'c' },
+      verdict: 'accepted', verdictAt: now, verdictNote: 'good', hidden: false, pid: 1, owner: 'x', lastOutputAt: now,
+    });
+    put(BAD, whole);
+    expect(new Engine().getJob(BAD)).toEqual(JSON.parse(JSON.stringify(whole)));
+  });
+
+  it('does not take a file it cannot open for a damaged one, nor a file that is no job', () => {
+    put('notes', 'my notes');
+    put(BAD, sound('jother001'));
+    fs.mkdirSync(file('jfolder01'));
+    const engine = new Engine();
+    expect(engine.listJobs().map((j) => j.id)).toEqual([GOOD]);
+    expect(engine.getJob(BAD)).toBeUndefined();
+  });
+});
+
+describe('processes that work on a job whose record is damaged', () => {
+  it('its owner goes on and writes the record whole again', () => {
+    const engine = new Engine();
+    const job = sound(BAD, { status: 'running', owner: OWNER, pid: process.pid }) as unknown as Job;
+    (engine as any).jobs.set(BAD, job);
+    put(BAD, '{"id":');
+    (engine as any).saveJob(job);
+    expect(job.status).toBe('running');
+    expect(JSON.parse(fs.readFileSync(file(BAD), 'utf8'))).toMatchObject({ id: BAD, status: 'running', task: { title: `title of ${BAD}` } });
+  });
+
+  it('a process that read the job before keeps what it read, and one that did not says that it is damaged', () => {
+    put(BAD, sound(BAD, { status: 'running', owner: `${process.pid}.elsewhere`, pid: process.pid }));
+    const engine = new Engine();
+    put(BAD, 'broken');
+    expect(engine.getJob(BAD)?.damaged).toBeUndefined();
+    expect(engine.getJob(BAD)?.task.title).toBe(`title of ${BAD}`);
+    put('jnewbad01', 'broken');
+    expect(engine.getJob('jnewbad01')).toMatchObject({ status: 'failed', damaged: ['record'] });
+  });
+
+  it('a job without attempts whose owner is gone still ends', () => {
+    put(BAD, sound(BAD, { status: 'running', attempts: undefined, owner: '999999.dead', pid: 999999 }));
+    void new Engine();
+    expect(JSON.parse(fs.readFileSync(file(BAD), 'utf8'))).toMatchObject({ status: 'failed', attempts: [] });
+  });
+
+  it('a seat stays taken while the record of its job cannot be read and its process runs', () => {
+    expect(takeSeat('a', 1, BAD)).toBeTruthy();
+    put(BAD, 'broken');
+    expect(takeSeat('a', 1, GOOD)).toBeUndefined();
+    put(BAD, sound(BAD, { attempts: 5, pid: process.pid }));
+    expect(takeSeat('a', 1, GOOD)).toBeTruthy();
+  });
+});
+
+describe('omnitrix clean', () => {
+  it('leaves an old damaged record and its checkout alone and names it, and removes the others', () => {
+    const old = Date.now() - 30 * 24 * 3600_000;
+    put(BAD, sound(BAD, { createdAt: old, updatedAt: old, worktree: { path: 7 } }));
+    put(GOOD, sound(GOOD, { createdAt: old, updatedAt: old }));
+    put('jyoung001', 'broken');
+    put('joldbad01', 'broken');
+    fs.utimesSync(file('joldbad01'), old / 1000, old / 1000);
+    const out = cleanOld({ days: 14 });
+    expect(out.jobs).toBe(1);
+    expect(out.damaged).toEqual([{ path: file(BAD), parts: ['worktree'] }, { path: file('joldbad01'), parts: ['record'] }]);
+    expect([BAD, GOOD, 'jyoung001', 'joldbad01'].map((id) => fs.existsSync(file(id)))).toEqual([true, false, true, true]);
+  });
+
+  it('and report tell the user on the command line', () => {
+    const old = Date.now() - 30 * 24 * 3600_000;
+    const run = (...args: string[]) => spawnSync(process.execPath, [path.resolve(__dirname, '..', 'dist', 'cli.js'), ...args], { encoding: 'utf8' });
+    put(BAD, sound(BAD, { task: 5, updatedAt: old }));
+    const report = run('report', '--json');
+    expect(JSON.parse(report.stdout).totals).toMatchObject({ jobs: 1, failed: 0 });
+    expect(report.stderr).toContain('left out 1 job with a damaged record: jbadjob01');
+    const clean = run('clean');
+    expect(clean.stdout).toContain('left 1 old job alone because the record is damaged');
+    expect(clean.stdout).toContain(`${file(BAD)}: task`);
+    expect(clean.status).toBe(0);
+  });
+});

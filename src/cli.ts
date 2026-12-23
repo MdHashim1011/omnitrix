@@ -22,8 +22,9 @@ import { loadStats } from './stats.js';
 import { PROVIDERS, getProvider } from './providers.js';
 import { renderStatusLine } from './statusline.js';
 import { routeDef, routeList, subscriptionClaude } from './router.js';
-import { deleteSecret, dropHealth, dropModel, ensureHome, files, findAccount, homeDir, homeMayBeShared, inside, JOB_ID, loadConfig, loadHealth, updateConfig, readJson, redact, readSecrets, resolveKey, sayNames, saveConfig, saveHealth, setSecret, uniqueAccountId, updateHealth } from './store.js';
+import { deleteSecret, dropHealth, dropModel, ensureHome, files, findAccount, homeDir, homeMayBeShared, inside, JOB_ID, loadConfig, loadHealth, updateConfig, redact, readSecrets, resolveKey, sayNames, saveConfig, saveHealth, setSecret, uniqueAccountId, updateHealth } from './store.js';
 import { cleanOld } from './clean.js';
+import { loadJob } from './job-file.js';
 import { EFFORTS, DriverError, TASK_TYPES, type Account, type Config, type Job, type Limits, type RouteDef, type TaskType, type UsageRecord } from './types.js';
 import { refreshQuotas } from './quota.js';
 import { amount, formatTokens, readLedger, recordUsage, typicalLatency } from './usage.js';
@@ -42,10 +43,14 @@ function jobsSince(since: number): Job[] {
   } catch {
     // no jobs yet
   }
+  const damaged: string[] = [];
   for (const name of names) {
-    const j = readJson<Job | null>(path.join(files.jobs(), name), null);
-    if (j && typeof j.createdAt === 'number' && j.createdAt >= since && j.task && Array.isArray(j.attempts)) jobs.push(j);
+    const j = loadJob(name.slice(0, -5));
+    if (!j || j.createdAt < since) continue;
+    if (j.damaged?.length) damaged.push(j.id);
+    else jobs.push(j);
   }
+  if (damaged.length) process.stderr.write(`omnitrix: left out ${damaged.length} job${damaged.length === 1 ? '' : 's'} with a damaged record: ${sayNames(damaged)}\n`);
   return jobs;
 }
 
@@ -1456,7 +1461,7 @@ program
   .option('--branches', 'also delete the branches of rejected, failed or cancelled jobs, and of other jobs once merged')
   .option('--dry-run', 'only report what would be deleted')
   .action((o) => {
-    const { jobs, trees, held, deleted, kept, stuck, temps } = cleanOld(o);
+    const { jobs, trees, held, deleted, kept, stuck, temps, damaged } = cleanOld(o);
     const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
     console.log(`${o.dryRun ? 'would remove' : 'removed'} ${count(jobs, 'old job', 'old jobs')} and ${count(trees, 'worktree', 'worktrees')}${temps ? `, and ${count(temps, 'leftover temp file', 'leftover temp files')}` : ''}`);
     const work = held.filter((h) => !h.busy);
@@ -1468,6 +1473,10 @@ program
     if (busy.length) {
       console.log(`kept ${count(busy.length, 'worktree', 'worktrees')} that could not be deleted, with the job; run clean again later:`);
       for (const h of busy) console.log(`  ${h.path}: ${h.reason}`);
+    }
+    if (damaged.length) {
+      console.log(`${o.dryRun ? 'would leave' : 'left'} ${count(damaged.length, 'old job', 'old jobs')} alone because the record is damaged; look at the checkout and the branch of the job yourself, then delete the file:`);
+      for (const d of damaged) console.log(`  ${d.path}: ${d.parts.join(', ')}`);
     }
     if (o.branches) {
       console.log(`${o.dryRun ? 'would delete' : 'deleted'} ${count(deleted.length, 'branch', 'branches')}, ${o.dryRun ? 'would keep' : 'kept'} ${kept.length} that are not merged${stuck ? `, could not delete ${stuck}` : ''}`);

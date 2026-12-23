@@ -364,6 +364,8 @@ export interface Job {
   rebased?: { at: number; onto: string };
   /** the job whose result this job checks */
   checkOf?: string;
+  /** parts of the record that were damaged and left out when it was read (see job-file.ts) */
+  damaged?: string[];
 }
 
 export interface DriverRequest {

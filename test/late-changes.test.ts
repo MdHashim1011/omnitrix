@@ -45,11 +45,16 @@ vi.mock('../src/store.js', async (importOriginal) => {
         locks--;
       }
     }),
-    readJson: (file: string, none: unknown) => {
-      if (path.basename(path.dirname(file)) === 'jobs') reads[locks ? 'locked' : 'free']++;
-      return real.readJson(file, none);
-    },
   };
+});
+
+vi.mock('../src/job-file.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/job-file.js')>();
+  const counted = <T>(read: (id: string) => T) => (id: string) => {
+    reads[locks ? 'locked' : 'free']++;
+    return read(id);
+  };
+  return { ...real, loadJob: counted(real.loadJob), loadUsableJob: counted(real.loadUsableJob) };
 });
 
 const cleanups: (() => unknown)[] = [];
