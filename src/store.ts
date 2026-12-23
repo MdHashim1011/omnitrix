@@ -67,6 +67,11 @@ export function leaves(rel: string): boolean {
   return rel.split(path.sep)[0] === '..' || path.isAbsolute(rel);
 }
 
+/** On Windows a folder outside the user's own takes the permissions of its drive, which often let every user in; file modes do nothing there. */
+export function homeMayBeShared(): boolean {
+  return process.platform === 'win32' && !inside(homeDir(), os.homedir());
+}
+
 /** True when `child` is `parent` or inside it, after following links as far as each path exists. */
 export function inside(child: string, parent: string): boolean {
   try {
@@ -363,7 +368,7 @@ type Secrets = Record<string, string>;
  * is an ordinary entry. A missing file is empty; a file that exists but cannot be read or parsed is an
  * error, because writing over it would erase every key in it.
  */
-function readSecrets(): Secrets {
+export function readSecrets(): Secrets {
   let text: string;
   try {
     text = fs.readFileSync(files.secrets(), 'utf8');
@@ -560,7 +565,9 @@ export function redact(text: string): string {
     .replace(/(Bearer\s+)[A-Za-z0-9._\-]{12,}/gi, '$1***')
     // Basic carries the user name and password, only encoded
     .replace(/(Basic\s+)[A-Za-z0-9+/]{8,}={0,2}/gi, '$1***')
-    .replace(/("?(api[_-]?key|authorization|x-api-key|token|password|passwd|secret)"?\s*[:=]\s*"?)[^"\s,}]{8,}/gi, '$1***')
+    .replace(/((?:\\?["'])?(api[_-]?key|secret[_-]?(?:access[_-]?)?key|authorization|x-api-key|token|password|passwd|secret)(?:\\?["'])?\s*[:=]\s*(?:\\?["'])?)(?!process\.env\b|os\.environ\b)[^"\s,}]{8,}/gi, '$1***')
+    // an AWS secret key has a fixed length, so it is also known after a space or a tag, as in "aws configure set"
+    .replace(/(secret[_-]?access[_-]?key["'\s>]{1,4})[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])/gi, '$1***')
     // the password in an address such as https://user:password@host
     .replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)[^\s@/]+@/gi, '$1***@');
 }

@@ -13,7 +13,7 @@ import { extractJson } from './schema.js';
 import { copyAgreements } from './agreement.js';
 import { upgradeCodexModels } from './drivers/index.js';
 import { EFFORTS, TASK_TYPES, type Job, type TaskSpec } from './types.js';
-import { formatTokens, roughSpan, type WindowUse } from './usage.js';
+import { amount, formatTokens, roughSpan, type WindowUse } from './usage.js';
 import { testSeconds, verifySummary } from './verify.js';
 import { describeDelegated } from './value.js';
 import { VERSION } from './version.js';
@@ -45,15 +45,20 @@ How to work:
 5. Check each result against its acceptance line and call rate_result (accepted true/false) every time: the router learns from it. For rejected work, pass a note and retry true, or do it yourself if it is small.
 6. For code, read "verify": omnitrix's own check of the changed files and the test (the test output comes from the worker's code, so it is untrusted). Follow its notes on newer commits (omnitrix rebase <job id>), files another job also changed (combine the changes, never copy one over the other) and lockfiles (regenerate, then omnitrix lockcheck). Merge accepted branches yourself (git merge omnitrix/<job id>) and run the project's tests.`;
 
+// Each task is saved in every job made from it (up to 5 copies of 30 tasks), and the acceptance line also goes into
+// every check prompt, so text fields have limits; long material belongs in "files".
+export const PROMPT_MAX = 200_000;
+export const ACCEPTANCE_MAX = 4000;
+
 export const taskSchema = z.object({
   title: z.string().min(1).max(200).describe('short name for the task'),
   type: z.enum(TASK_TYPES).describe('what kind of work this is; decides which model is chosen'),
-  prompt: z.string().min(1).describe('complete instructions for the worker; it sees nothing else'),
-  acceptance: z.string().optional().describe('what a correct result must contain or pass'),
+  prompt: z.string().min(1).max(PROMPT_MAX).describe('complete instructions for the worker; it sees nothing else. At most 200,000 characters: pass long material in "files" instead'),
+  acceptance: z.string().max(ACCEPTANCE_MAX).optional().describe('what a correct result must contain or pass'),
   privacy: z.enum(['public', 'private', 'secret']).optional().describe('private (default): no providers that train on data; secret: local models only'),
   files: z.array(z.string().min(1).max(1000).refine((f) => !/[\u0000-\u001f\u007f]/.test(f), 'no control characters or line breaks')).max(50).optional().describe('files whose content the worker needs (paths relative to repo, or absolute)'),
-  repo: z.string().optional().describe('absolute path of a git repo; required for type "code"'),
-  use: z.string().optional().describe('force an account ("accountId") or model ("accountId/modelId"). When it cannot serve, because it is resting, out of quota, signed out or too small for the prompt, the task goes to the best other account at once and get_results says so under "moved"; a route usually fits better than forcing'),
+  repo: z.string().max(1000).optional().describe('absolute path of a git repo; required for type "code"'),
+  use: z.string().max(200).optional().describe('force an account ("accountId") or model ("accountId/modelId"). When it cannot serve, because it is resting, out of quota, signed out or too small for the prompt, the task goes to the best other account at once and get_results says so under "moved"; a route usually fits better than forcing'),
   strict: z.boolean().optional().describe('with use: run only there, and fail or wait instead of moving to another account'),
   size: z.enum(['small', 'medium', 'large']).optional(),
   effort: z.enum(EFFORTS).optional().describe('how hard a reasoning model should think: low, medium or high. Higher is slower and uses more quota. Leave it unset unless the task is clearly easier or harder than its type suggests: on ChatGPT (Codex) accounts omnitrix then picks low for bulk, writing, code_snippet and vision, medium for code and long_context, and high for review and reasoning, unless the user set a level for the account'),
@@ -62,9 +67,9 @@ export const taskSchema = z.object({
   skill: z.string().regex(SKILL_NAME, 'not a skill name').optional().describe('the folder name of a Claude skill of the user or of the project in repo, such as a writing style or a review checklist: the worker gets the text of its SKILL.md, not its other files'),
   web: z.boolean().optional().describe('the task needs web pages: it goes only to an account that can search the web and open them (Codex; Claude Code on your own limit comes last), and the worker names the page behind each fact. Not for code or secret tasks. Searches leave this computer, so put nothing confidential in the prompt or files'),
   route: z.string().min(1).max(40).optional().describe('a named route from pool_status "routes": fast, deep (strongest models), cheap (free and plan-included first), local (this computer only), claude (the Claude subscription of the user, only when the user asks for it), or one the user defined. It changes how this task is ranked; quota, privacy and past results still apply'),
-  escalate: z.boolean().optional().describe('try free and low-cost models first; when check finds that the result fails its acceptance line, or the test of a code task fails, omnitrix runs the task once more on the strongest models and tells that worker why. Needs check, or test for a code task; cannot be combined with use, route, copies or follow_up_of. get_results on the first job waits for the second and returns both'),
+  escalate: z.boolean().optional().describe('try free and low-cost models first; when check finds that the result fails its acceptance line, the answer does not match output_schema, or the test of a code task fails, omnitrix runs the task once more on the strongest models and tells that worker why. Needs check, output_schema, or test for a code task; cannot be combined with use, route, copies or follow_up_of. get_results on the first job waits for the second and returns both'),
   output_schema: z.record(z.string(), z.unknown()).optional().describe('a JSON Schema for the answer, for tasks other than code. The worker is asked for only that JSON, and get_results says in "structured" whether the answer matched it, lists what is wrong if not, and gives the parsed value. Local $ref only'),
-  follow_up_of: JOB_ID_ARG.optional().describe('the id of a finished job, other than a code job, to continue: the same model gets that task and its own answer before this prompt, so a follow-up question needs no repetition. Without a privacy level it keeps the earlier task\'s; with one, the stricter of the two applies. If that model cannot serve now (it rests, is out of quota or signed out, or failed in this job), the job moves once to another model the task allows; if the task itself rules that model out, for example through a stricter privacy level, the job fails. With strict true it waits or fails instead'),
+  follow_up_of: JOB_ID_ARG.optional().describe('the id of a finished job, other than a code job, to continue: the same model gets that task and its own answer before this prompt, so a follow-up question needs no repetition. Without a privacy level it keeps the earlier task\'s; with one, the stricter of the two applies. After a task on route local it stays on this computer. If that model cannot serve now (it rests, is out of quota or signed out, or failed in this job), the job moves once to another model the task allows; if the task itself rules that model out, for example through a stricter privacy level, the job fails. With strict true it waits or fails instead'),
   copies: z.number().int().min(2).max(5).optional().describe('not for code tasks: send the task to this many different models, preferring different accounts, and get one job per copy (titles end in [1/3] and so on) to compare. Fewer copies are made when fewer models qualify. Each copy uses its own quota. With an output_schema whose answer lists findings with a file, function or line, get_results lines up by place the findings the copies share under "agreement" when it is given all of the copies\' job ids together'),
   test: z.array(z.string().min(1).max(500).refine((a) => !a.includes('\0'), 'no null characters')).min(1).max(30).optional().describe('code tasks only: a test command as the program and its arguments, such as ["npm", "install-test"] or ["pytest", "-q"]. The worktree is a fresh copy without installed packages, so for Node.js use ["npm", "install-test"], which installs them first. The program must be a plain program name found on PATH or an existing absolute path, so not "./node_modules/.bin/vitest" or a shell line; for a .cmd program on Windows, arguments may not contain " or %. omnitrix runs it in the job\'s worktree after the worker finishes and reports the result in "verify". It runs the worker\'s code on this computer without a sandbox, with no keys in its environment and its own home folder, so give one only for repositories whose tests the user would run'),
 });
@@ -80,9 +85,12 @@ const accountOut = z.object({
   percentUsed: z.number().nullable(),
   source: z.enum(['measured', 'estimated', 'untracked']),
   quota: z.array(z.string()).describe('each tracked window, for example "5 hours: 94% left (resets Wed, 5:02 am)"'),
-  requestsToday: z.number(),
+  requestsToday: z.number().describe('requests in the last 24 hours that count against a limit: the answered ones, those that a limit refused, and those the provider billed without an answer'),
+  answeredToday: z.number().describe('requests in the last 24 hours that were answered'),
   failedToday: z.number().optional().describe('requests in the last 24 hours that failed; left out when none did'),
   tokensToday: z.number(),
+  untokenedToday: z.number().optional().describe('answered requests in the last 24 hours whose provider reported no token count, so tokensToday leaves them out; left out when there are none'),
+  costEstimated: z.boolean().optional().describe('true when part of costToday is estimated from the prices set in omnitrix'),
   costToday: z.number(),
   remainingRequests: z.number().nullable().describe('what the provider itself last said is left'),
   until: z.number().nullable().describe('epoch ms when a cooling or exhausted account is back'),
@@ -119,6 +127,7 @@ const poolOut = z.object({
     stale: z.boolean(),
     source: z.enum(['statusline', 'app']).describe('statusline: the Claude Code status line in the terminal; app: figures Claude passed on from the Claude app'),
   }).nullable().optional().describe("Claude's own plan usage as the Claude Code status line last saw it; null when it has not reported any"),
+  lead_unsaved: z.boolean().optional().describe('true when the claude_usage figures of this call could not be saved, so "lead" may hold older ones'),
 });
 
 
@@ -265,6 +274,14 @@ function pageOf(out: string, offset: number, length: number): { text: string; st
   return { text: out.slice(start, end), start, end };
 }
 
+/** Why a job has no answer to rate or read, or undefined when it has finished with one. */
+function noAnswer(job: Job | undefined, id: string, what: string): string | undefined {
+  if (!job) return `no job with id ${id}`;
+  if (job.status === 'queued' || job.status === 'running') return `job ${id} has not finished yet (it is ${job.status}); call get_results to wait for it`;
+  if (job.status !== 'done') return `job ${id} ended as ${job.status}, so it has no ${what}`;
+  return undefined;
+}
+
 // the states list_jobs shows; anything else in a job file is shown as unknown
 const TEST_STATES = new Set(['running', 'passed', 'failed', 'error', 'interrupted', 'cancelled']);
 const CHECK_STATES = new Set(['pending', 'pass', 'fail', 'unclear', 'unavailable']);
@@ -317,7 +334,7 @@ export function describeAccount(a: PoolAccountView): string {
   }
   if (u.measured?.remainingRequests !== undefined) bits.push(`provider says ${u.measured.remainingRequests} requests left`);
   // a rolling day, and failures shown, so the line matches `omnitrix usage`
-  bits.push(`last 24 h: ${u.requestsToday} answered${u.failedToday ? `, ${u.failedToday} failed` : ''}, ${formatTokens(u.tokensToday)} tokens${u.untokenedToday ? ` (${u.untokenedToday} answers reported none)` : ''}${u.costToday ? `, ${u.costEstimated ? 'about ' : ''}$${u.costToday.toFixed(3)}` : ''}`);
+  bits.push(`last 24 h: ${u.answeredToday} answered${u.failedToday ? `, ${u.failedToday} failed` : ''}, ${formatTokens(u.tokensToday)} tokens${u.untokenedToday ? ` (${u.untokenedToday} answers reported none)` : ''}${u.costToday ? `, ${u.costEstimated ? 'about ' : ''}$${u.costToday.toFixed(3)}` : ''}`);
   if (a.until) bits.push(`back at ${new Date(a.until).toLocaleTimeString()}`);
   if (a.reason) bits.push(a.reason);
   bits.push(`runs ${a.seats} job${a.seats === 1 ? '' : 's'} at once${a.running ? `, ${a.running} running` : ''}`);
@@ -326,7 +343,34 @@ export function describeAccount(a: PoolAccountView): string {
   return '- ' + bits.join(' | ');
 }
 
+/** The part of omnitrix's own look at a finished job that still runs, if any: its test or its second-model check. */
+const stillChecking = (j: Job) => (j.verify?.test?.status === 'running' ? 'test' : j.check?.status === 'pending' ? 'check' : undefined);
+
 const MAX_NESTING = 200;
+
+// With full true, get_results gives each job at most one page of read_output, and the whole call at most this
+// much: the reply carries every view twice (text and structured), and several outputs of a few hundred
+// thousand characters would fill Claude's context or pass the client's limit for one answer.
+export const FULL_CAP = 40_000;
+export const FULL_BUDGET = 100_000;
+
+/** The room for full outputs and values in one get_results call. Each job not looked at yet keeps its share of it. */
+export interface FullRoom {
+  left: number;
+  waiting: number;
+  share: number;
+}
+
+const FULL_SHARE = 2000;
+
+export function fullRoom(jobs: number): FullRoom {
+  return { left: FULL_BUDGET, waiting: jobs, share: Math.min(FULL_SHARE, Math.floor(FULL_BUDGET / Math.max(1, jobs))) };
+}
+
+/** How many characters the current job may still add. */
+function fitsIn(room: FullRoom | undefined): number {
+  return room ? Math.max(0, Math.min(FULL_CAP, room.left - room.waiting * room.share)) : FULL_CAP;
+}
 
 /** True when arrays and objects inside `value` go more than `max` levels deep; found without recursion. */
 function nestedDeeper(value: unknown, max: number): boolean {
@@ -341,7 +385,7 @@ function nestedDeeper(value: unknown, max: number): boolean {
 }
 
 /** The format check for get_results, with the parsed value when it is small enough for a preview. */
-function structuredView(j: Job, full: boolean, engine: Engine): Record<string, unknown> {
+function structuredView(j: Job, full: boolean, engine: Engine, room?: FullRoom): Record<string, unknown> {
   const s = j.structured!;
   if (s.status !== 'valid') return { status: s.status, errors: s.errors };
   const found = extractJson(engine.readOutput(j.id) ?? '');
@@ -351,6 +395,8 @@ function structuredView(j: Job, full: boolean, engine: Engine): Record<string, u
   if (nestedDeeper(found.value, MAX_NESTING)) return { status: s.status, note: 'the value is nested too deeply to send here; call read_output for the answer' };
   const size = JSON.stringify(found.value).length;
   if (!full && size > engine.config().settings.resultPreviewChars) return { status: s.status, note: `the value is ${size} characters; call get_results with full true for it` };
+  if (full && size > fitsIn(room)) return { status: s.status, note: `the value is ${size} characters, more than this answer can hold; call read_output for the answer` };
+  if (full && room) room.left -= size;
   return { status: s.status, value: found.value };
 }
 
@@ -365,7 +411,8 @@ function movedLine(j: Job): string {
   return `${m.use} could not take it (${m.reason}), so omnitrix ${where}`;
 }
 
-export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache) {
+export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, room?: FullRoom) {
+  if (room) room.waiting--;
   const out: Record<string, unknown> = {
     job_id: j.id,
     title: j.task.title,
@@ -375,12 +422,20 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache) {
   };
   if (j.status === 'done') {
     const whole = full ? engine.readOutput(j.id) : undefined;
-    out.result = whole ?? j.preview;
-    if (whole === undefined && (j.outputChars ?? 0) > (j.preview?.length ?? 0)) {
-      out.truncated = full ? `${j.outputChars} chars in total, but the full output is no longer saved; this is the preview` : `${j.outputChars} chars in total; call read_output for the rest`;
+    // the user can set previews longer than a page, so with full true they are held to the same room
+    // a job file can be edited by hand, and one bad field must not fail the whole reply
+    const said = whole ?? (typeof j.preview === 'string' ? j.preview : undefined);
+    const total = Math.max(amount(j.outputChars), said?.length ?? 0);
+    const end = full && said !== undefined ? pageOf(said, 0, fitsIn(room)).end : said?.length ?? 0;
+    out.result = said?.slice(0, end);
+    if (whole !== undefined) {
+      if (end < whole.length) out.truncated = `${whole.length} characters in total; this is the first ${end} characters; call read_output with offset ${end} for the rest`;
+    } else if (total > end) {
+      out.truncated = full ? `${total} chars in total, but the full output is no longer saved; this is ${end < (said?.length ?? 0) ? 'the start of ' : ''}the preview` : `${total} chars in total; call read_output for the rest`;
     }
+    if (full && room) room.left -= end;
     if (j.worktree) out.branch = j.worktree.branch;
-    if (j.usage) out.tokens = j.usage.inputTokens + j.usage.outputTokens;
+    if (j.usage) out.tokens = amount(j.usage.inputTokens) + amount(j.usage.outputTokens);
   }
   if (j.error && j.status !== 'done') out.error = j.error;
   if (j.movedFrom) out.moved = movedLine(j);
@@ -389,7 +444,7 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache) {
   const progress = j.status === 'running' ? progressLine(j, engine.attemptLimitMs(j)) : undefined;
   if (progress) out.progress = progress;
   if (j.attempts.length > 1) out.attempts = j.attempts.map((a) => `${a.accountId}/${a.model}: ${a.ok ? 'ok' : a.errorKind ?? (j.status === 'running' && a.endedAt === undefined ? 'running' : 'failed')}`);
-  if (j.structured) out.structured = structuredView(j, full, engine);
+  if (j.structured) out.structured = structuredView(j, full, engine, room);
   if (j.escalatedTo) out.escalated_to = j.escalatedTo;
   if (j.escalatedFrom) out.escalated_from = j.escalatedFrom;
   if (j.check) out.check = { status: j.check.status, job_id: j.check.jobId, by: j.check.by, note: j.check.note };
@@ -481,7 +536,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
           window: z.enum(['5 hours', '7 days']).describe('"5 hours" for the 5-hour limit, "7 days" for the weekly limit of all models'),
           used_percent: z.number().min(0).max(100),
           resets_at: z.string().max(40).optional().describe('when the window resets, as an ISO date and time'),
-        })).min(1).max(2).optional()
+        })).min(1).max(2).refine((ws) => new Set(ws.map((w) => w.window)).size === ws.length, 'give each window at most once').optional()
           .describe("your own Claude plan usage, copied from a tool of the Claude app that reads it (such as get_usage), where the status line does not run. omnitrix saves it so that you, the user and the dashboard see it. Only pass figures that tool just gave you"),
       }),
       outputSchema: poolOut,
@@ -489,12 +544,15 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
     async ({ claude_usage }) => {
+      let unsaved = false;
       if (claude_usage) {
         const now = Date.now();
         // a window whose reset time has passed was read before it reset, so its figure no longer holds
         const current = claude_usage.filter((w) => !(w.resets_at && Date.parse(w.resets_at) <= now));
-        saveLeadQuota(current.map((w) => ({ name: w.window, usedPercent: w.used_percent, resetsAt: appTime(w.resets_at, now) })), now, 'app');
+        // the figures are extra: a home folder that cannot be written must not cost Claude the pool
+        unsaved = !saveLeadQuota(current.map((w) => ({ name: w.window, usedPercent: w.used_percent, resetsAt: appTime(w.resets_at, now) })), now, 'app');
       }
+      const unsavedLine = unsaved ? 'The Claude usage you passed in claude_usage could not be saved, so the line above does not show it.' : '';
       // Wait briefly for fresh quota; a slow Codex keeps reading in the background and the saved numbers are used meanwhile.
       await Promise.all([refreshQuotas(engine.config().accounts, 60_000, 5_000), engine.checkLocal()]);
       const pool = engine.pool();
@@ -502,9 +560,9 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       const dashboard = await runningDashboard();
       const leadQuota = loadLeadQuota();
       const lead = leadOut(leadQuota);
-      if (!pool.length) return text(`No accounts yet. The user can add some with: omnitrix init --apply, or omnitrix add <provider> (run "omnitrix providers" for the list).\n${describeLead(leadQuota)}`, { ready: 0, total: 0, accounts: [], dashboard, lead });
+      if (!pool.length) return text(`No accounts yet. The user can add some with: omnitrix init --apply, or omnitrix add <provider> (run "omnitrix providers" for the list).\n${describeLead(leadQuota)}${unsavedLine ? `\n${unsavedLine}` : ''}`, { ready: 0, total: 0, accounts: [], dashboard, lead, ...(unsaved ? { lead_unsaved: true } : {}) });
       const ready = pool.filter((a) => a.state === 'ready' || a.state === 'busy').length;
-      const lines = [`${ready}/${pool.length} accounts available`, describeLead(leadQuota), ...(team ? [describeTeam(team)] : []), ...pool.map(describeAccount)];
+      const lines = [`${ready}/${pool.length} accounts available`, describeLead(leadQuota), ...(unsavedLine ? [unsavedLine] : []), ...(team ? [describeTeam(team)] : []), ...pool.map(describeAccount)];
       const accounts = pool.map((a) => ({
         id: a.id,
         label: a.label,
@@ -517,8 +575,11 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
         source: a.usage.source,
         quota: a.usage.windows.map((w) => describeWindow(w)),
         requestsToday: a.usage.requestsToday,
+        answeredToday: a.usage.answeredToday,
         ...(a.usage.failedToday ? { failedToday: a.usage.failedToday } : {}),
         tokensToday: a.usage.tokensToday,
+        ...(a.usage.untokenedToday ? { untokenedToday: a.usage.untokenedToday } : {}),
+        ...(a.usage.costEstimated ? { costEstimated: true } : {}),
         costToday: a.usage.costToday,
         remainingRequests: a.usage.measured?.remainingRequests ?? null,
         until: a.until ?? null,
@@ -546,7 +607,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       // Elsewhere the dashboard still opens at the first dispatch, as before.
       const next = process.env.CLAUDE_CODE_ENTRYPOINT === 'claude-desktop' ? await askNote() : undefined;
       if (next) lines.unshift(next);
-      return text(lines.join('\n'), { ready, total: pool.length, accounts, ...(team ? { team } : {}), dashboard, ...(dashboard ? { dashboard_open: pages > 0 } : {}), ...(update ? { update } : {}), delegated, lead, routes, ...(next ? { next } : {}) });
+      return text(lines.join('\n'), { ready, total: pool.length, accounts, ...(team ? { team } : {}), dashboard, ...(dashboard ? { dashboard_open: pages > 0 } : {}), ...(update ? { update } : {}), delegated, lead, ...(unsaved ? { lead_unsaved: true } : {}), routes, ...(next ? { next } : {}) });
     },
   );
 
@@ -571,7 +632,15 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
           lines.push(`  dispatch would refuse it: ${refused}`);
           continue;
         }
-        const { candidates, rejected } = engine.previewTask(t);
+        // one task that cannot be routed, for example because a file it reads is damaged, leaves the others' previews
+        let preview: ReturnType<Engine['previewTask']>;
+        try {
+          preview = engine.previewTask(t);
+        } catch (err) {
+          lines.push(`  could not be previewed: ${err instanceof Error ? err.message : String(err)}`);
+          continue;
+        }
+        const { candidates, rejected } = preview;
         if (!candidates.length) lines.push('  nobody can take it: ' + rejected.slice(0, 6).map((r) => `${r.accountId}: ${r.reason}`).join('; '));
         candidates.slice(0, 3).forEach((c, i) => lines.push(`  ${i + 1}. ${c.accountId}/${c.model}  score ${c.score.toFixed(2)}  (${c.why.join(', ')})`));
       }
@@ -637,7 +706,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       inputSchema: z.object({
         job_ids: z.array(JOB_ID_ARG).min(1).max(MAX_JOBS),
         wait_seconds: z.number().int().min(0).max(3600).optional().describe('how long to wait for unfinished jobs. Leave it out in Claude Code: the call then lasts until the jobs end, goes on in the background after two minutes in the main conversation, and its result is brought to you. Other clients wait 45 seconds by default and at most 110'),
-        full: z.boolean().optional().describe('return complete outputs whatever their length (uses more context)'),
+        full: z.boolean().optional().describe(`return complete outputs instead of previews (uses more context): up to ${FULL_CAP.toLocaleString('en-US')} characters of each, and ${FULL_BUDGET.toLocaleString('en-US')} in all; "truncated" then says where read_output goes on`),
       }),
       outputSchema: resultsOut,
       annotations: { readOnlyHint: true },
@@ -645,23 +714,31 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     (collect = async ({ job_ids: named, wait_seconds, full, early, spent = 0 }, ctx) => {
       // a job named twice is one job: counted twice, it would be reported and rated twice
       const job_ids = [...new Set(named)];
-      const asked = await engine.wait(job_ids, waitFor(wait_seconds) - spent, ctx.mcpReq.signal, early);
       // a job that escalated brings its stronger attempt along, so one call returns both
-      const extra = asked.flatMap((j) => (j.escalatedTo && !job_ids.includes(j.escalatedTo) ? [engine.getJob(j.escalatedTo)] : [])).filter((j): j is Job => !!j);
-      const jobs = [...asked, ...extra];
+      const withStronger = (asked: Job[]) => [...asked, ...asked.flatMap((j) => (j.escalatedTo && !job_ids.includes(j.escalatedTo) ? [engine.getJob(j.escalatedTo)] : [])).filter((j): j is Job => !!j)];
+      const git: GitCache = new Map();
+      await engine.readCheckouts(withStronger(await engine.wait(job_ids, waitFor(wait_seconds) - spent, ctx.mcpReq.signal, early)), git);
+      // a check or test can end, and escalate its job, while git reads, so the jobs are looked up again
+      const jobs = withStronger(job_ids.map((id) => engine.getJob(id)).filter((j): j is Job => !!j));
       const missing = job_ids.filter((id) => !jobs.some((j) => j.id === id));
       // one set of git answers for the whole call: the jobs ask git mostly the same questions about each other
-      const git = engine.gitFacts(jobs);
+      engine.gitFacts(jobs, git);
+      // the stronger attempt of an escalation is the answer Claude needs, so it is given the room first
+      // the short results that come whole without "full" have room of their own, counted in wholeResults
+      const room = full ? fullRoom(jobs.length) : undefined;
       const whole = wholeResults(jobs);
-      const views = jobs.map((j) => jobView(j, !!full || whole.has(j.id), engine, git));
+      const viewed = new Map([...jobs].sort((a, b) => Number(!!b.escalatedFrom) - Number(!!a.escalatedFrom)).map((j) => [j.id, jobView(j, !!full || whole.has(j.id), engine, git, room)]));
+      const views = jobs.map((j) => viewed.get(j.id)!);
       const agree = copyAgreements(jobs, (id) => engine.readOutput(id));
       const sharedCount = agree.reduce((n, g) => n + g.shared, 0);
       const agreeNote = agree.length
         ? `Copies compared in "agreement": more than one copy reported a finding at ${sharedCount} place${sharedCount === 1 ? '' : 's'}. The comparison is by place only, so read what each copy says there, and check a finding that only one copy reports before you act on it.\n\n`
         : '';
-      const pending = jobs.filter((j) => j.status === 'queued' || j.status === 'running' || j.check?.status === 'pending' || j.verify?.test?.status === 'running').length;
+      const pending = jobs.filter((j) => j.status === 'queued' || j.status === 'running' || stillChecking(j)).length;
       // A report from another computer: 59 jobs, none rated, so the router had learned nothing from any of them.
-      const unrated = jobs.filter((j) => j.status === 'done' && !j.verdict).length;
+      // Not while its check or test runs: the result is not complete yet, and a verdict given now keeps a task with
+      // escalate from its stronger attempt.
+      const unrated = jobs.filter((j) => j.status === 'done' && !j.verdict && !j.checkOf && !stillChecking(j)).length;
       const head =
         (pending
           ? `${pending} still working; call get_results again for them${jobs.some((j) => j.task.copyGroup && j.task.outputSchema) ? ', together with the finished copies of the same task, so that their findings can be compared' : ''}.\n\n`
@@ -670,7 +747,8 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       const miss = missing.length ? `\nunknown job ids: ${missing.join(', ')}` : '';
       const ask = await askNote();
       const next = ((ask ? ask + ' ' : '') + head + agreeNote).replace(/\s+/g, ' ').trim();
-      const body = JSON.stringify(views, null, 2) + (agree.length ? `\n\n"agreement": ${JSON.stringify(agree, null, 2)}` : '');
+      // not indented: with a line for each number of a nested value, the text would be many times the size counted above
+      const body = JSON.stringify(views) + (agree.length ? `\n\n"agreement": ${JSON.stringify(agree, null, 2)}` : '');
       return text((ask ? ask + '\n\n' : '') + head + agreeNote + body + miss, { jobs: views, pending, unknown: missing, ...(agree.length ? { agreement: agree } : {}), ...(next ? { next } : {}) });
     }),
   );
@@ -685,7 +763,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     },
     async ({ job_id, offset, length }) => {
       const out = engine.readOutput(job_id);
-      if (out === undefined) return fail(`no output for job ${job_id}`);
+      if (out === undefined) return fail(noAnswer(engine.getJob(job_id), job_id, 'output') ?? `the output of job ${job_id} is no longer saved; get_results shows its preview`);
       // an empty page would read as an empty answer
       if (offset && offset >= out.length) return fail(`offset ${offset} is past the end of the output of job ${job_id} (${out.length} characters)`);
       return readPage(job_id, out, offset ?? 0, length ?? 12000);
@@ -696,7 +774,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     'rate_result',
     {
       title: 'Rate a result',
-      description: 'Tell omnitrix whether a finished job was good enough. The router uses this to choose better models next time. With accepted false and retry true, the task is sent again to a model not yet rejected for it, with your note attached; collect the new job with get_results. The retry may go to any account that the privacy level of the task allows (a forced "use" is not kept), and a task with check true is checked again.',
+      description: 'Tell omnitrix whether a finished job was good enough. The router uses this to choose better models next time. Wait until the check or test of the job has ended: a verdict settles the job, so a task with escalate true then gets no stronger attempt. With accepted false and retry true, the task is sent again to a model not yet rejected for it, with your note attached; collect the new job with get_results. The retry may go to any account that the privacy level of the task allows (a forced "use" is not kept), and a task with check true is checked again.',
       inputSchema: z.object({
         job_id: JOB_ID_ARG,
         accepted: z.boolean(),
@@ -707,10 +785,15 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     async ({ job_id, accepted, note, retry }) => {
       if (retry && accepted) return fail('retry only applies to a rejected result');
       if (retry && !note?.trim()) return fail('a retry needs a note saying what was wrong, so the next worker can avoid it');
-      const job = retry ? engine.getJob(job_id) : engine.verdict(job_id, accepted, note);
-      if (!job || job.status !== 'done' || !job.model) return fail(`job ${job_id} is not a finished job`);
-      if (!retry) return text(`recorded: ${job.model} ${accepted ? 'accepted' : 'rejected'} for ${job.task.type}`);
-      if (job.checkOf) return fail(`job ${job_id} is a check of another job; retry that job instead`);
+      const found = engine.getJob(job_id);
+      const why = noAnswer(found, job_id, 'result to rate') ?? (found!.model ? undefined : `job ${job_id} does not say which model answered, so it cannot be rated`);
+      if (why) return fail(why);
+      // a verdict on a check would count for the checker's model, not for the work Claude meant to rate
+      if (found!.checkOf) return fail(`job ${job_id} is a check of job ${found!.checkOf}; rate job ${found!.checkOf} instead`);
+      const early = found!.task.escalate && !found!.escalatedTo ? stillChecking(found!) : undefined;
+      const job = retry ? found! : engine.verdict(job_id, accepted, note);
+      if (!job) return fail(`job ${job_id} changed while it was being rated, so nothing was recorded; call get_results and try again`);
+      if (!retry) return text(`recorded: ${job.model} ${accepted ? 'accepted' : 'rejected'} for ${job.task.type}${early && !job.escalatedTo ? `. Its ${early} was still running, and your verdict settles the job, so no stronger attempt follows even if the ${early} fails${accepted ? '' : '; to send the task again, call rate_result with retry true and a note'}` : ''}`);
       if (job.retriedAs) return fail(`job ${job_id} was already retried as ${job.retriedAs}; rate that job instead`);
       if (job.escalatedTo) return fail(`job ${job_id} was already sent to a stronger model as ${job.escalatedTo}; rate that job instead`);
       const again = engine.retry(job_id, note!.trim());
@@ -727,7 +810,18 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       description: 'Stop a queued or running job, or the test or check still running for a job that has finished; get_results then reports the job as finished.',
       inputSchema: z.object({ job_id: JOB_ID_ARG }),
     },
-    async ({ job_id }) => (engine.cancel(job_id) ? text(`cancelling ${job_id}`) : fail(`job ${job_id} is not running`)),
+    async ({ job_id }) => {
+      const job = engine.getJob(job_id);
+      if (!job) return fail(`no job with id ${job_id}`);
+      if (engine.cancel(job_id)) return text(`cancelling ${job_id}`);
+      // the job may have ended meanwhile, so its state is read again
+      const now = engine.getJob(job_id) ?? job;
+      const stronger = now.escalatedTo ? engine.getJob(now.escalatedTo) : undefined;
+      const going = [now, stronger].find((j) => j && (j.status === 'queued' || j.status === 'running' || j.verify?.test?.status === 'running'));
+      return fail(going
+        ? `the cancel request for job ${going.id}${going === now ? '' : `, the stronger attempt of job ${job_id},`} could not be saved, so it has not been stopped; try again`
+        : `job ${job_id} has already finished (${now.status}), and no test or check of it is running`);
+    },
   );
 
   server.registerTool(
@@ -744,7 +838,8 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       // the test ran the worker's code as this user, which could rewrite the job file, so only a known state is shown
       const known = (states: Set<string>, s: unknown) => (typeof s === 'string' && states.has(s) ? s : 'unknown');
       const state = (j: (typeof jobs)[number]) => `${j.verify?.test ? `  test ${known(TEST_STATES, j.verify.test.status)}` : ''}${j.check ? `  check ${known(CHECK_STATES, j.check.status)}` : ''}`;
-      return text(jobs.map((j) => `${j.id}  ${j.status.padEnd(9)} ${j.accountId ?? '-'}/${j.model ?? '-'}${state(j)}  ${j.task.title}${j.verdict ? `  [${j.verdict}]` : ''}${j.status === 'running' ? `  (${progressLine(j, engine.attemptLimitMs(j)) ?? 'running'})` : ''}`).join('\n'));
+      const link = (what: string, id?: string) => (typeof id === 'string' && JOB_ID.test(id) ? `  [${what} of ${id}]` : '');
+      return text(jobs.map((j) => `${j.id}  ${j.status.padEnd(9)} ${j.accountId ?? '-'}/${j.model ?? '-'}${state(j)}  ${j.task.title}${j.verdict ? `  [${j.verdict}]` : ''}${j.status === 'running' ? `  (${progressLine(j, engine.attemptLimitMs(j)) ?? 'running'})` : ''}${link('check', j.checkOf)}${link('retry', j.retryOf)}`).join('\n'));
     },
   );
 

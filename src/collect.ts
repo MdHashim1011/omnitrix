@@ -48,7 +48,8 @@ export const MAX_JOBS = 50;
 export function wholeResults(jobs: Job[], room = INLINE_CHARS): Set<string> {
   const whole = new Set<string>();
   // an answer checked against a schema goes along twice, as text and as the parsed value
-  const size = (j: Job) => (j.outputChars ?? 0) * (j.structured ? 2 : 1);
+  // a job file can be edited by hand: a length that is not known keeps the job's preview
+  const size = (j: Job) => (Number.isSafeInteger(j.outputChars) && j.outputChars! >= 0 ? j.outputChars! : Infinity) * (j.structured ? 2 : 1);
   const done = jobs.filter((j) => j.status === 'done').sort((a, b) => size(a) - size(b));
   for (const j of done) {
     room -= size(j);

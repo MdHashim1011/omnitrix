@@ -34,7 +34,7 @@ describe('MCP server (real stdio process)', () => {
     writeJson(path.join(files.jobs(), `${id}.json`), {
       id, status: 'done', createdAt: Date.now(), updatedAt: Date.now(), attempts: [], accountId: 'worker', model: 'test-model', preview: 'done',
       task: { title: 'edit', type: 'code', prompt: 'p', repo: '/r', files: ['a.ts'] },
-      verify: { files: ['a.ts', 'b.ts'], outside: ['b.ts'], test: { command: 'npm test', status: 'failed', exitCode: 1, output: 'boom', durationMs: 2000 } },
+      verify: { files: ['a.ts', 'b.ts'], commit: 'c'.repeat(40), outside: ['b.ts'], test: { command: 'npm test', status: 'failed', exitCode: 1, output: 'boom', durationMs: 2000 } },
     });
     const res: any = await client.callTool({ name: 'get_results', arguments: { job_ids: [id], wait_seconds: 0 } });
     expect(res.isError).toBeFalsy();

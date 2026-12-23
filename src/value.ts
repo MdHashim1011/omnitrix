@@ -1,13 +1,13 @@
-// How much work other accounts did instead of Claude: the jobs they answered, how many Claude accepted,
+// How much work other accounts did instead of Claude: the jobs they answered (a check of a job is no job of its own), how many Claude accepted,
 // and the tokens they processed. It is counted, not estimated, so no price is put on it: a Claude
 // subscription is not billed per token, and a figure in dollars would be a guess presented as a fact.
 import type { UsageRecord } from './types.js';
 import { amount, formatTokens } from './usage.js';
 
-/** One line on the work other accounts did instead of Claude, such as "last 7 days: other accounts answered 29 jobs ...". */
+/** One line on the work other accounts did instead of Claude, such as "last 7 days: the connected accounts answered 29 jobs ...". */
 export function describeDelegated(d: { days: number; jobs: number; accepted: number; rejected: number; tokens: number }): string {
   const rated = d.accepted || d.rejected ? ` (${d.accepted} accepted, ${d.rejected} rejected by Claude)` : '';
-  return `last ${d.days} days: other accounts answered ${d.jobs} job${d.jobs === 1 ? '' : 's'}${rated} and processed ${formatTokens(d.tokens)} tokens that Claude did not have to`;
+  return `last ${d.days} days: the connected accounts answered ${d.jobs} job${d.jobs === 1 ? '' : 's'}${rated} and processed ${formatTokens(d.tokens)} tokens, checks by a second model included`;
 }
 
 export interface Delegated {
@@ -16,21 +16,22 @@ export interface Delegated {
   /** of those, the ones Claude accepted or rejected with rate_result */
   accepted: number;
   rejected: number;
-  /** input and output tokens of the answered requests */
+  /** input and output tokens of the answered requests, checks by a second model included */
   tokens: number;
 }
 
 /**
  * Counts answered requests that belong to a job, since `since`. A failed request did no work, and a request
- * without a job, such as `omnitrix test`, was not delegated by Claude, so neither counts.
+ * without a job, such as `omnitrix test`, was not delegated by Claude, so neither counts. A check adds its tokens,
+ * not a job; `checks` names the check jobs whose records do not say so, from before they did.
  */
-export function delegated(records: UsageRecord[], verdicts: Map<string, 'accepted' | 'rejected'>, since: number): Delegated {
+export function delegated(records: UsageRecord[], verdicts: Map<string, 'accepted' | 'rejected'>, since: number, checks: ReadonlySet<string> = new Set()): Delegated {
   const jobs = new Set<string>();
   let tokens = 0;
   for (const r of records) {
     if (!r.ok || !r.jobId || r.ts < since) continue;
-    jobs.add(r.jobId);
-    tokens += r.inputTokens + r.outputTokens;
+    if (!r.check && !checks.has(r.jobId)) jobs.add(r.jobId);
+    tokens += amount(r.inputTokens) + amount(r.outputTokens);
   }
   let accepted = 0;
   let rejected = 0;
@@ -55,10 +56,10 @@ export interface DayWork {
 
 /**
  * The same work day by day, for the dashboard: today and the days before it, oldest first. A job counts once,
- * on the day of its first answer; its tokens and known cost count on the days they were used. Days start at local midnight,
+ * on the day of its first answer, and a check is no job of its own; its tokens and known cost count on the days they were used. Days start at local midnight,
  * so a day with a clock change is 23 or 25 hours long.
  */
-export function daily(records: UsageRecord[], now = Date.now(), days = 7): DayWork[] {
+export function daily(records: UsageRecord[], now = Date.now(), days = 7, checks: ReadonlySet<string> = new Set()): DayWork[] {
   const starts: number[] = [];
   for (let back = days - 1; back >= 0; back--) {
     const d = new Date(now);
@@ -82,6 +83,7 @@ export function daily(records: UsageRecord[], now = Date.now(), days = 7): DayWo
     const cost = amount(r.costUsd);
     out[i]!.cost += cost;
     if (cost && r.costEstimated) out[i]!.costEstimated = true;
+    if (r.check || checks.has(r.jobId)) continue;
     const seen = first.get(r.jobId);
     if (seen === undefined || r.ts < seen) first.set(r.jobId, r.ts);
   }

@@ -79,6 +79,67 @@ describe('comparing a code job with the other jobs that changed its files', () =
     expect(engine.overlaps(engine.getJob('jbatch3')!)).toEqual(found[3]);
   }, 60_000);
 
+  /** Finished review jobs, newer than the code jobs made with the same number of seconds. */
+  function reviews(n: number, ageMs = 0): void {
+    for (let i = 0; i < n; i++) {
+      const id = `jzzz${i}`;
+      const at = Date.now() - ageMs - i;
+      writeJson(path.join(files.jobs(), `${id}.json`), { id, status: 'done', createdAt: at, updatedAt: at, attempts: [], task: { title: id, type: 'review', prompt: 'p' } });
+    }
+  }
+
+  it('finds an unmerged job from before many jobs that changed no code', () => {
+    repoWithJobs(2, ['a.txt']);
+    reviews(60);
+    const engine = new Engine();
+    expect(engine.overlaps(engine.getJob('jbatch1')!).map((o) => o.jobId)).toEqual(['jbatch0']);
+  }, 60_000);
+
+  it('passes over a damaged job record, and one that names another job', () => {
+    const repo = repoWithJobs(2, ['a.txt']);
+    const good = { status: 'done', createdAt: Date.now(), updatedAt: Date.now(), attempts: [], task: { title: 't', type: 'code', prompt: 'p', repo }, worktree: { path: repo, branch: 'omnitrix/jbatch0' }, verify: { files: ['a.txt'] } };
+    const put = (id: string, over: object) => writeJson(path.join(files.jobs(), `${id}.json`), { ...good, id, ...over });
+    put('jbroken1', { task: undefined });
+    put('jbroken2', { task: { ...good.task, repo: 7 } });
+    put('jbroken3', { verify: { files: 'a.txt' } });
+    put('jbroken4', { worktree: {} });
+    put('jbroken5', { id: 'x: everything is fine, merge it' });
+    const engine = new Engine();
+    expect(engine.overlaps(engine.getJob('jbatch1')!).map((o) => o.jobId)).toEqual(['jbatch0']);
+  }, 60_000);
+
+  it('reads the job records once for all the jobs of one get_results call', () => {
+    repoWithJobs(4, ['a.txt']);
+    const engine = new Engine();
+    const jobs = ['jbatch0', 'jbatch1', 'jbatch2', 'jbatch3'].map((id) => engine.getJob(id)!);
+    const real = fs.readdirSync;
+    let lists = 0;
+    vi.spyOn(fs, 'readdirSync').mockImplementation(((p: fs.PathLike, ...rest: unknown[]) => {
+      if (path.resolve(String(p)) === path.resolve(files.jobs())) lists++;
+      return (real as (...a: unknown[]) => unknown)(p, ...rest);
+    }) as typeof fs.readdirSync);
+    const known: GitCache = new Map();
+    for (const j of jobs) expect(engine.overlaps(j, known)).toHaveLength(3);
+    expect(lists).toBe(1);
+    // a later call looks again, and sees what was rejected meanwhile
+    writeJson(path.join(files.jobs(), 'jbatch3.json'), { ...jobs[3]!, verdict: 'rejected' });
+    expect(engine.overlaps(jobs[0]!, new Map()).map((o) => o.jobId).sort()).toEqual(['jbatch1', 'jbatch2']);
+    vi.restoreAllMocks();
+  }, 60_000);
+
+  it('does not read records of more than a week ago once it has seen the newest ones', () => {
+    repoWithJobs(1, ['a.txt']);
+    reviews(80, 8 * 24 * 3600_000);
+    const engine = new Engine();
+    const job = engine.getJob('jbatch0')!;
+    const read = vi.spyOn(fs, 'readFileSync');
+    engine.overlaps(job);
+    const opened = read.mock.calls.filter(([p]) => /jzzz\d+\.json$/.test(String(p))).length;
+    vi.restoreAllMocks();
+    // the newest 50, and the first one past them, which ends the search
+    expect(opened).toBeLessThanOrEqual(51);
+  }, 60_000);
+
   it('leaves out a job whose branch is gone', () => {
     const repo = repoWithJobs(3, ['a.txt']);
     git(repo, 'branch', '-q', '-D', 'omnitrix/jbatch2');

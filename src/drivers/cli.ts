@@ -448,8 +448,9 @@ const SECRET_NAME = /(KEY|TOKEN|SECRET|PASSW|CREDENTIAL|_AUTH|AUTH_|COOKIE|SESSI
 // Headers set in a variable (ANTHROPIC_CUSTOM_HEADERS, OTEL_EXPORTER_OTLP_HEADERS) carry "Authorization: Bearer ...".
 const SECRET_FIELD = /(?:^|[;?&,\s"'{])[\w.-]*?(?:password|passwd|pwd|secret|token|api_?key|access_?key|account_?key|authorization)["']?\s*[=:]/i;
 // Settings that would point a CLI at the parent's provider or session instead of the account's own login.
+// OPENCODE_CONFIG, OPENCODE_CONFIG_DIR and OPENCODE_CONFIG_CONTENT name settings, with MCP servers and plugins.
 // Qwen Code reads QWEN_HOME (and QWEN_RUNTIME_DIR, which follows it) before the home folder its profile sets.
-const PARENT_SETTING = /^(.*_BASE_URL|CLAUDECODE|CLAUDE_CODE_.*|GOOGLE_GENAI_USE_VERTEXAI|GOOGLE_CLOUD_PROJECT|GOOGLE_CLOUD_LOCATION|CODEX_HOME|GEMINI_CLI_.*|QWEN_HOME|QWEN_RUNTIME_DIR)$/i;
+const PARENT_SETTING = /^(.*_BASE_URL|CLAUDECODE|CLAUDE_CODE_.*|GOOGLE_GENAI_USE_VERTEXAI|GOOGLE_CLOUD_PROJECT|GOOGLE_CLOUD_LOCATION|CODEX_HOME|GEMINI_CLI_.*|OPENCODE_CONFIG.*|QWEN_HOME|QWEN_RUNTIME_DIR)$/i;
 
 // Names are kept for the life of the process, so a config file that cannot be read for a moment never lets one through.
 const keyNamesSeen = new Set<string>();

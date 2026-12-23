@@ -58,14 +58,14 @@ describe('the report of past jobs', () => {
     expect(r.totals.jobs).toBe(3);
   });
 
-  it('says how many failed jobs were pinned to one account, so they could not move elsewhere', () => {
+  it('says how many failed jobs were still pinned to one account when they ended', () => {
     // seen in real use: every failure in a month was a test probe pinned with "use", none a routed job
     const pinned = (over: Partial<Job> = {}) => job({ status: 'failed', ...over, task: { title: 't', type: 'writing', prompt: 'p', use: 'gemini-main/models/x' } });
     const r = buildReport([pinned(), pinned(), pinned({ status: 'done' }), job({ status: 'failed' }), job()], NOW - 30 * 86400_000);
     expect(r.totals).toMatchObject({ failed: 3, failedPinned: 2 });
-    expect(formatReport(r, 30)).toContain('2 of the 3 failed jobs were pinned to one account or model with "use", so omnitrix could not send them elsewhere.');
+    expect(formatReport(r, 30)).toContain('2 of the 3 failed jobs were still pinned to one account or model with "use" when they ended.');
     const all = buildReport([pinned(), pinned()], NOW - 30 * 86400_000);
-    expect(formatReport(all, 30)).toContain('All 2 failed jobs were pinned to one account or model with "use"');
+    expect(formatReport(all, 30)).toContain('All 2 failed jobs were still pinned to one account or model with "use"');
     // nothing pinned, nothing said
     expect(formatReport(buildReport([job({ status: 'failed' })], 0), 30)).not.toContain('pinned');
   });

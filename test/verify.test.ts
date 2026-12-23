@@ -83,7 +83,7 @@ describe('the check omnitrix makes of a code job', () => {
     expect(done!.verify!.lockfiles).toEqual([
       { file: 'package-lock.json', supported: true, added: ['b@1.0.0'], changed: [{ name: 'a', from: '1.0.0', to: '2.0.0' }], removed: [], additiveOnly: false },
     ]);
-    expect(verifySummary(done!.verify!)).toContain('package-lock.json: 1 added, 1 changed (a 1.0.0 -> 2.0.0)');
+    expect(verifySummary(done!.verify!)).toContain('package-lock.json: 1 added (b@1.0.0), 1 changed (a 1.0.0 -> 2.0.0)');
   });
 
   it('leaves the lockfile check out when a job changes no lockfile', async () => {

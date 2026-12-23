@@ -20,6 +20,7 @@ const RULES: Rule[] = [
   { kind: 'size', match: /\b(nano|tiny|0\.5b|1b|1\.5b|2b|3b|4b)\b/, set: SMALL },
   { kind: 'size', match: /\b(7b|8b|9b|12b|14b|mini|small|lite|haiku|luna)\b/, set: MEDIUM },
   { kind: 'tier', match: /\b(flash|turbo|instant|fast)\b/, set: { coding: 7, reasoning: 6, writing: 7, longContext: 7, speed: 9 } },
+  { kind: 'tier', match: /\b(flash|turbo)-lite\b/, set: { coding: 6, reasoning: 5, writing: 6 } },
   { kind: 'size', match: /\b(32b|70b|72b|large|medium)\b/, set: LARGE },
   { kind: 'tier', match: /\b(pro|max|plus|ultra|opus|sonnet|sol|terra|astra|k2|k3|v4|glm-5|grok-4|m2|m3|qwen3)\b/, set: { coding: 8, reasoning: 8, writing: 8, longContext: 8, speed: 6 } },
   { kind: 'tier', match: /(opus|fable|astra|v4-pro|grok-4\.6|glm-5\.3|kimi-k3|qwen3\.8-max)/, set: { coding: 9, reasoning: 9, writing: 9, longContext: 9, speed: 5 } },
@@ -111,7 +112,7 @@ export function isChatModel(id: string): boolean {
   if (/(embed|embedding|whisper|tts|audio|moderation|rerank|dall-e|image-gen|transcribe|guard)/i.test(id)) return false;
   // code-completion models (NVIDIA lists starcoder2) and reward models that only score answers do not chat
   if (/(starcoder|santacoder|codegen\b|-reward\b|\breward-)/i.test(id)) return false;
-  // Gemini lists music (lyria), image output (-image, nano-banana), voice sessions (-live, realtime), research
-  // and computer-use agents and attributed QA beside its chat models; none of them answer a chat request
-  return !/(lyria|nano-banana|-image(-preview)?$|-live\b|realtime|deep-research|computer-use|\baqa$)/i.test(id);
+  // Gemini lists music (lyria), image output (-image, nano-banana), voice sessions (-live, realtime), worlds (genie),
+  // research, robot and computer-use agents and attributed QA beside its chat models; none of them answer a chat request
+  return !/(lyria|nano-banana|-image(-preview)?$|-live\b|realtime|deep-research|computer-use|\bgenie-|-robotics-|\baqa$)/i.test(id);
 }

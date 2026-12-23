@@ -87,6 +87,20 @@ describe('results that come back whole', () => {
     expect(got.structuredContent.jobs[0].truncated).toBeUndefined();
   });
 
+  it('keeps the preview when the length in a job file is missing or damaged', () => {
+    for (const chars of [undefined, -5, 'many', NaN]) expect([...wholeResults([job('x', chars as number), job('y', 100)])]).toEqual(['y']);
+  });
+
+  it('gives a short result whole beside many others, whose room for full outputs it does not need', async () => {
+    const long = `${'word '.repeat(1200)}THE END`;
+    const { call } = await start((c) => ({ json: chatReply(JSON.stringify(c.body).includes('write long') ? long : 'ok') }));
+    const ids = [];
+    for (const n of [30, 20]) ids.push(...(await call('dispatch', { tasks: Array.from({ length: n }, (_, i) => task(n === 30 && i === 0 ? 'long' : `t${n}-${i}`)) })).structuredContent.job_ids);
+    const got = await call('get_results', { job_ids: ids, wait_seconds: 60 });
+    expect(got.structuredContent.pending).toBe(0);
+    expect(got.structuredContent.jobs[0].result).toMatch(/THE END$/);
+  }, 90_000);
+
   it('keeps the preview for a result that is too long', async () => {
     const { call } = await start(() => ({ json: chatReply(`${'word '.repeat(INLINE_CHARS / 5 + 10)}THE END`) }));
     const sent = await call('dispatch', { tasks: [task('a')] });
@@ -107,7 +121,7 @@ describe('a dispatch that waits', () => {
     expect(sent.structuredContent.results.jobs.map((j: any) => j.result)).toEqual(['ready', 'ready']);
     // Claude Code shows Claude only the structured part, so what to do next stands there
     expect(sent.structuredContent.next).toMatch(/rate_result/);
-    expect(sent.content[0].text).toContain('"result": "ready"');
+    expect(sent.content[0].text).toContain('"result":"ready"');
     expect(sent.content[0].text).not.toMatch(/Call get_results with these job ids/);
   });
 
@@ -131,8 +145,11 @@ describe('a dispatch that waits', () => {
   // schema becomes an error without the job ids, and Claude would send the whole batch again.
   it('gives the job ids and no error when a job file holds a state no answer allows', async () => {
     const { engine, call } = await start(() => ({ json: chatReply('ready') }));
-    const real = engine.wait.bind(engine);
-    engine.wait = async (...a) => (await real(...a)).map((j) => ({ ...j, verify: { files: [], test: { command: 't', status: 'hacked' } } }) as any);
+    const real = engine.getJob.bind(engine);
+    engine.getJob = (id) => {
+      const j = real(id);
+      return j?.status === 'done' ? ({ ...j, verify: { files: [], test: { command: 't', status: 'hacked' } } } as any) : j;
+    };
     const sent = await call('dispatch', { wait: true, tasks: [task('a')] });
     expect(sent.isError).toBeFalsy();
     expect(sent.structuredContent.job_ids).toHaveLength(1);

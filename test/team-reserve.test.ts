@@ -110,3 +110,39 @@ describe('team budgets and requests running in other processes', () => {
     expect(preview.rejected.some((r) => r.accountId === 'acme-api' && /budget/.test(r.reason))).toBe(false);
   });
 });
+
+describe('what a request on a team account costs', () => {
+  it('counts the attached files in what a running request may cost', () => {
+    writeConfig([account({ id: 'mine', priority: 5000 })]);
+    joinTeam({ prices: { 'team-model': { input: 10, output: 8 } } });
+    const big = path.join(madeDir('omnitrix-attached-'), 'notes.txt');
+    fs.writeFileSync(big, 'x'.repeat(300_000));
+    const engine = new Engine() as unknown as { config(): ReturnType<typeof loadConfig>; seatFor(...a: unknown[]): string | undefined };
+    const cfg = engine.config();
+    const acc = cfg.accounts.find((a) => a.id === 'acme-api')!;
+    const seat = engine.seatFor(acc, cfg, { id: 'jattached1', task: { title: 't', type: 'writing', prompt: 'p', files: [big] } }, 'team-model')!;
+    // 75,000 tokens in at $10 a million and 16,000 out at $8
+    expect(Number(fs.readFileSync(seat, 'utf8'))).toBeCloseTo(0.878, 3);
+  });
+
+  it('counts an empty answer at the price of the model when the provider names no cost', async () => {
+    const api = await mockProvider(() => ({ json: chatReply('', { prompt_tokens: 100_000, completion_tokens: 0 }) }));
+    try {
+      writeConfig([]);
+      joinTeam();
+      const engine = new Engine();
+      const original = engine.config.bind(engine);
+      engine.config = () => {
+        const cfg = original();
+        for (const a of cfg.accounts) if (a.team) a.baseUrl = api.url;
+        return cfg;
+      };
+      const [job] = engine.dispatch([{ title: 't', type: 'writing', prompt: 'q' }]);
+      await engine.wait([job!.id], 20_000);
+      const lines = fs.readFileSync(files.ledger(), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      expect(lines[0]).toMatchObject({ ok: false, costUsd: 0.2, costEstimated: true });
+    } finally {
+      await api.close();
+    }
+  }, 30_000);
+});

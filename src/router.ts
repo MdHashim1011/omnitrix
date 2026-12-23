@@ -149,7 +149,7 @@ function timing(usage: UsageSummary | undefined, room: number, now: number): { f
 /** The routes everyone has. A route of the user's own with the same name replaces one of these. */
 export const BUILTIN_ROUTES: Record<string, RouteDef> = {
   fast: { description: 'models that answered quickly before; for small lookups and quick drafts', fast: true },
-  deep: { description: 'the strongest models, ranked by strength alone; for hard reviews, reasoning and tricky code', mode: 'quality' },
+  deep: { description: 'the strongest models, whatever they cost; for hard reviews, reasoning and tricky code', mode: 'quality' },
   cheap: { description: 'free, local and plan-included models first; for bulk work and first drafts', mode: 'saver' },
   local: { description: 'models on this computer only; nothing leaves the machine', local: true },
   claude: { description: 'the user\'s own Claude subscription through Claude Code, when added; it spends the same Claude limit as you, so only when the user asks for it', claude: true },

@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ownerAlive } from './owner.js';
-import { files, processAlive, readJson, slug } from './store.js';
+import { defaultSettings, files, loadConfig, processAlive, readJson, slug } from './store.js';
 import type { Job } from './types.js';
 
 const pause = new Int32Array(new SharedArrayBuffer(4));
@@ -67,10 +67,11 @@ function breakIfStale(lock: string): void {
 }
 
 /**
- * A seat still counts while its process is alive and its job has not moved on. Checking the job record
- * as well frees a seat whose pid was reused by an unrelated process. The owner's heartbeat is judged only when
- * `judgeOwners` is true: right after the computer wakes from sleep every heartbeat looks old, so the caller
- * passes false until its own beat has run on time again, and a live pid then keeps its seat.
+ * A seat still counts while its process is alive and its job has not moved on, or while that process may still be
+ * making the job's latest request. Checking the job record as well frees a seat whose pid was reused by an
+ * unrelated process. The owner's heartbeat is judged only when `judgeOwners` is true: right after the computer
+ * wakes from sleep every heartbeat looks old, so the caller passes false until its own beat has run on time
+ * again, and a live pid then keeps its seat.
  */
 function seatHeld(name: string, judgeOwners: boolean): boolean {
   // the lock, and a seat still being written, are not seats
@@ -80,7 +81,32 @@ function seatHeld(name: string, judgeOwners: boolean): boolean {
   if (!processAlive(pid)) return false;
   const job = readJson<Job | null>(path.join(files.jobs(), `${name.slice(dash + 1)}.json`), null);
   if (!job) return true;
-  return job.pid === pid && (!judgeOwners || ownerAlive(job.owner, job.pid)) && (job.status === 'queued' || job.status === 'running');
+  if (job.pid !== pid) return false;
+  if ((!judgeOwners || ownerAlive(job.owner, job.pid)) && (job.status === 'queued' || job.status === 'running')) return true;
+  return requestMayRun(job);
+}
+
+/** What a request may take beyond the job's time limit before its process stops it and frees the seat. */
+const STOP_MS = 60_000;
+
+/**
+ * Whether the job's latest request may still be running in its process. An owner whose heartbeat is old, because
+ * a long synchronous step held up its event loop, still makes its request, and another process that takes it for
+ * gone ends the job on disk; the owner sees that end only on its next tick and frees the seat once the request
+ * has stopped. Until then the request still runs on the account. No request outlives the job's time limit, so a
+ * pid that another program took after a crash frees the seat once that time is over.
+ */
+function requestMayRun(job: Job): boolean {
+  const last = job.attempts?.at(-1);
+  if (!last || last.endedAt !== undefined || !Number.isFinite(last.startedAt)) return false;
+  let limitSec = defaultSettings.jobTimeoutSec;
+  try {
+    const set = loadConfig().settings.jobTimeoutSec;
+    if (Number.isFinite(set) && set > 0) limitSec = set;
+  } catch {
+    // an unreadable config: the default limit
+  }
+  return Date.now() - last.startedAt < limitSec * 1000 + STOP_MS;
 }
 
 /**

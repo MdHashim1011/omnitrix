@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { behindReader, recentJobs, sinceCheckReader } from '../src/dashboard.js';
 import { Engine } from '../src/engine.js';
 import { jobView } from '../src/mcp.js';
 import { makeModel } from '../src/models.js';
@@ -21,7 +22,7 @@ vi.mock('../src/programs.js', async (importOriginal) => {
     ...real,
     gitSync: (args: string[], options?: object) => {
       calls.push(args);
-      if (failing && args.includes(failing)) {
+      if (failing && (args.includes(failing) || args.join(' ').endsWith(failing))) {
         return { pid: 0, output: [null, '', failText], stdout: '', stderr: failText, status: 128, signal: null };
       }
       return (real.gitSync as (a: string[], o?: object) => unknown)(args, options);
@@ -107,6 +108,16 @@ describe('looking up object ids', () => {
     expect(ids.get('HEAD')).toMatch(/^[0-9a-f]{40,64}$/);
     expect(ids.get('refs/heads/no-such-branch')).toBe('');
   });
+
+  it('finds a file whose name holds a line break, and keeps the answers for the names after it in place', () => {
+    const r = makeRepo();
+    const blob = gitIn(r.dir, 'rev-parse', 'HEAD:README.md').stdout.trim();
+    const names = ['a\nb.txt', 'c\rd.txt'];
+    // Windows cannot hold such a file, but git can
+    const tree = spawnSync('git', ['mktree', '-z'], { cwd: r.dir, encoding: 'utf8', input: [...names, 'plain.txt'].map((n) => `100644 blob ${blob}\t${n}\0`).join('') }).stdout.trim();
+    const ids = objectIds(r.dir, [`${tree}:${names[0]}`, `${tree}:no\nsuch`, `${tree}:${names[1]}`, 'refs/heads/no-such-branch', `${tree}:plain.txt`]);
+    expect([...ids.values()]).toEqual([blob, '', blob, '', blob]);
+  });
 });
 
 describe('a finished code job when git cannot be asked about it', () => {
@@ -183,10 +194,37 @@ describe('a finished code job when git cannot be asked about it', () => {
     expect(calls.filter((a) => a.includes('--batch-check=%(objectname)'))).toHaveLength(1);
   }, 60_000);
 
+  it('says in get_results and on the dashboard that later edits are not reported when its commit could not be read', async () => {
+    fakeCodex();
+    writeConfig([account({ id: 'cx', provider: 'codex', driver: 'cli', models: [makeModel('default')], profileDir: path.join(home, 'profiles', 'cx') })]);
+    const engine = new Engine();
+    cleanups.push(() => engine.close());
+    const [dispatched] = engine.dispatch([{ title: 'add hello', type: 'code', prompt: 'write hello.txt', repo: makeRepo().dir, files: ['hello.txt'] }]);
+    failing = `rev-parse --verify --quiet refs/heads/omnitrix/${dispatched!.id}`;
+    const [job] = await engine.wait([dispatched!.id], 30);
+    failing = undefined;
+    expect(job).toMatchObject({ status: 'done', verify: { files: ['hello.txt'] } });
+    expect(job!.verify!.commit).toBeUndefined();
+    const view = jobView(job!, false, engine, engine.gitFacts([job!])) as { verify: { summary: string } };
+    expect(view.verify.summary).toMatch(/no record of which commit it checked/);
+    expect((recentJobs(engine)[0]!.verify as { summary: string }).summary).toMatch(/no record of which commit it checked/);
+  }, 60_000);
+
+  it('says on the dashboard that the branch was not compared, for as long as git cannot answer', async () => {
+    const { engine } = await editedJob();
+    const row = (sinceMs = 0) => recentJobs(engine, 30, behindReader(engine, 0), sinceCheckReader(engine, sinceMs))[0]!;
+    failing = 'rev-list';
+    expect(row()).toMatchObject({ gitUnread: true, behind: undefined, sinceCheck: { files: ['hello.txt'] } });
+    failing = 'status';
+    expect(row()).toMatchObject({ gitUnread: true, behind: { commits: 1 }, sinceCheck: undefined });
+    failing = undefined;
+    expect(row()).toMatchObject({ gitUnread: undefined, behind: { commits: 1 }, sinceCheck: { files: ['hello.txt'] } });
+  }, 60_000);
+
   it('says nothing of the kind when git answers', async () => {
     const { engine, job } = await editedJob();
     const view = jobView(engine.getJob(job.id)!, false, engine, engine.gitFacts([job])) as { verify: { summary: string } };
-    expect(view.verify.summary).not.toMatch(/git could not/);
+    expect(view.verify.summary).not.toMatch(/git could not|no record/);
     expect(view.verify.summary).toMatch(/hello\.txt/);
   }, 60_000);
 });

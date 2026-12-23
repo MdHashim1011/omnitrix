@@ -23,28 +23,31 @@ type Behind = { commits: number; files: string[] };
  * How far the repository moved past each finished code job, read with git at most once per `ttlMs` for each
  * job, because the page is rebuilt every second. Rejected jobs are left out: nobody will merge them.
  */
-export function behindReader(engine: Engine, ttlMs = 30_000): (j: Job) => Behind | undefined {
+export function behindReader(engine: Engine, ttlMs = 30_000): (j: Job) => Behind | Unread | undefined {
   return gitReader((j) => engine.behind(j), ttlMs);
 }
 
 type SinceCheck = { branchMoved: boolean; uncommitted: string[] };
 
 /** Whether each finished code job's branch or checkout changed after omnitrix checked it, read like behindReader. */
-export function sinceCheckReader(engine: Engine, ttlMs = 30_000): (j: Job) => SinceCheck | undefined {
+export function sinceCheckReader(engine: Engine, ttlMs = 30_000): (j: Job) => SinceCheck | Unread | undefined {
   return gitReader((j) => engine.changedSinceCheck(j), ttlMs);
 }
 
-function gitReader<T>(read: (j: Job) => T | undefined, ttlMs: number): (j: Job) => T | undefined {
-  const cache = new Map<string, { at: number; value: T | undefined }>();
+/** Git could not answer, which must not look like an answer with nothing to report. */
+type Unread = 'unread';
+
+function gitReader<T>(read: (j: Job) => T | undefined, ttlMs: number): (j: Job) => T | Unread | undefined {
+  const cache = new Map<string, { at: number; value: T | Unread | undefined }>();
   return (j) => {
     if (j.status !== 'done' || !j.worktree || !j.task.repo || j.verdict === 'rejected') return undefined;
     const hit = cache.get(j.id);
     if (hit && Date.now() - hit.at < ttlMs) return hit.value;
-    let value: T | undefined;
+    let value: T | Unread | undefined;
     try {
       value = read(j);
     } catch {
-      value = undefined;
+      value = 'unread';
     }
     cache.set(j.id, { at: Date.now(), value });
     // jobs fall off the page; their readings go too
@@ -95,7 +98,7 @@ export function overheadReader(ttlMs = 10 * 60_000, measure: (dir: string, since
 }
 
 /** The newest jobs for the page. A second check is shown on the job it checks, not as a job of its own. */
-export function recentJobs(engine: Engine, limit = 30, behindOf?: (j: Job) => Behind | undefined, sinceOf?: (j: Job) => SinceCheck | undefined): Record<string, unknown>[] {
+export function recentJobs(engine: Engine, limit = 30, behindOf?: (j: Job) => Behind | Unread | undefined, sinceOf?: (j: Job) => SinceCheck | Unread | undefined): Record<string, unknown>[] {
   const jobs = engine.listJobs(limit * 2).filter((j) => !j.checkOf && !j.hidden).slice(0, limit);
   const spend = engine.jobSpend(jobs);
   return jobs.map((j) => ({
@@ -117,11 +120,14 @@ export function recentJobs(engine: Engine, limit = 30, behindOf?: (j: Job) => Be
     // omnitrix's own check of a code job, as one line; a failed test or files outside the task stand out
     verify: j.verify ? { summary: verifySummary(j.verify), warn: !!j.verify.outside?.length || (!!j.verify.test && j.verify.test.status !== 'passed' && j.verify.test.status !== 'running') } : undefined,
     check: j.check ? { status: j.check.status, by: j.check.by, note: j.check.note?.slice(0, 400) } : undefined,
-    behind: moved(behindOf?.(j)),
-    sinceCheck: changed(sinceOf?.(j)),
+    behind: moved(known(behindOf?.(j))),
+    sinceCheck: changed(known(sinceOf?.(j))),
+    gitUnread: behindOf?.(j) === 'unread' || sinceOf?.(j) === 'unread' || undefined,
     rebased: !!j.rebased,
   }));
 }
+
+const known = <T>(answer: T | Unread | undefined): T | undefined => (answer === 'unread' ? undefined : answer);
 
 function moved(b: Behind | undefined): { commits: number; files: string[]; more: number } | undefined {
   if (!b?.commits) return undefined;
@@ -143,6 +149,8 @@ export function dashboardFile(port: number): string {
 const LOOK_MS = 1000;
 const SLOW_MS = 5000;
 const ALIVE_MS = 5000;
+// no reason is given: an error text would name the user's folders
+const UNREADABLE_EVENT = 'event: unreadable\ndata: 1\n\n';
 // After a tab is opened, it takes a moment to connect; a second setup in that time must not open another.
 const OPEN_GRACE_MS = 20_000;
 // More pages than anyone keeps open; a program opening streams without end is turned away.
@@ -195,6 +203,9 @@ export function startDashboard(port: number): { url: string; server: http.Server
   const engine = new Engine();
   const viewers = new Set<http.ServerResponse>();
   let latest = '';
+  // set while the state cannot be read, for example because config.json is damaged; the pages say so instead of "Live"
+  let unreadable = false;
+  let misses = 0;
   let slowAt = 0;
   let openedAt = 0;
   // a page that cannot hold a live stream asks for the state every few seconds; it is an open page too
@@ -209,7 +220,10 @@ export function startDashboard(port: number): { url: string; server: http.Server
   const overheadOf = overheadReader();
   const state = () => {
     const order = loadCardOrder();
-    return { version: VERSION, installed: installedVersion(), order, accounts: inCardOrder(engine.pool(), order) };
+    // an agent CLI that was given an API key has no sign-in to repeat, so its card names the key, as for an API account
+    const keyed = new Set(engine.config().accounts.filter((a) => a.driver !== 'cli' || a.apiKey).map((a) => a.id));
+    const accounts = inCardOrder(engine.pool(), order).map((a) => (keyed.has(a.id) ? { ...a, keyed: true } : a));
+    return { version: VERSION, installed: installedVersion(), order, accounts };
   };
   // what the page shows, the same in the live stream and in /api/status
   const live = () => ({ ...state(), jobs: recentJobs(engine, 30, behindOf, sinceOf), delegated: engine.delegated(7), daily: engine.dailyWork(), overhead: overheadOf(), lead: leadOut(loadLeadQuota()) });
@@ -251,15 +265,23 @@ export function startDashboard(port: number): { url: string; server: http.Server
     try {
       body = snapshot();
     } catch {
-      return; // a file half-written by another process; the next look reads it whole
+      // once can be a file half-written by another process, which the next look reads whole
+      if (++misses >= 2 && !unreadable) {
+        unreadable = true;
+        for (const res of viewers) send(res, UNREADABLE_EVENT);
+      }
+      return;
     }
-    if (body === latest) return;
+    misses = 0;
+    // after a gap the pages get the state even when it did not change, so that they say "Live" again
+    if (body === latest && !unreadable) return;
+    unreadable = false;
     latest = body;
     for (const res of viewers) send(res, `data: ${body}\n\n`);
   };
   const lookTimer = setInterval(look, LOOK_MS);
   const aliveTimer = setInterval(() => {
-    for (const res of viewers) send(res, `event: alive\ndata: ${Date.now()}\n\n`);
+    for (const res of viewers) send(res, unreadable ? UNREADABLE_EVENT : `event: alive\ndata: ${Date.now()}\n\n`);
   }, ALIVE_MS);
   lookTimer.unref();
   aliveTimer.unref();
@@ -306,11 +328,17 @@ export function startDashboard(port: number): { url: string; server: http.Server
       if (!viewers.size || !latest) {
         try {
           latest = snapshot();
+          unreadable = false;
+          misses = 0;
+          // the pages already open need it too: the next look sees no change and sends nothing
+          for (const other of viewers) send(other, `data: ${latest}\n\n`);
         } catch {
-          latest = latest || '';
+          unreadable = true;
         }
       }
-      if (latest) res.write(`data: ${latest}\n\n`);
+      // an old state is not sent: the page would show it as read just now
+      if (unreadable) res.write(UNREADABLE_EVENT);
+      else res.write(`data: ${latest}\n\n`);
       viewers.add(res);
       slowChecks();
       res.on('close', () => viewers.delete(res));
@@ -319,7 +347,14 @@ export function startDashboard(port: number): { url: string; server: http.Server
     if (req.url === '/api/status') {
       polledAt = Date.now();
       slowChecks();
-      json(res, { ...live(), now: Date.now() });
+      let now: ReturnType<typeof live>;
+      try {
+        now = live();
+      } catch {
+        res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end('{"unreadable":true}');
+        return;
+      }
+      json(res, { ...now, now: Date.now() });
       return;
     }
     // The page's two actions: removing finished jobs from its list, and keeping the order the owner dragged the
@@ -440,8 +475,11 @@ export function serveDashboard(port: number): void {
       ensureHome();
       writeJson(dashboardFile(port), { pid: process.pid, port, version: VERSION, startedAt: Date.now(), background });
       isRecorded = true;
-    } catch {
-      // the dashboard works without it; `omnitrix dashboard --stop` then cannot find it
+    } catch (err) {
+      // In a terminal the dashboard works without it, and Ctrl+C stops it. In the background nothing could stop it
+      // again, so it ends; the command that started it says why (ensureDashboard).
+      process.stderr.write(`could not write ${dashboardFile(port)}: ${(err as Error).message}\n`);
+      if (background) process.exit(1);
     }
     console.log(`dashboard: ${d.url}`);
   });
@@ -487,7 +525,7 @@ export const PAGE = /* html */ `<!doctype html>
   --focus:#6ea3f2;color-scheme:dark;
 }}
 *{box-sizing:border-box}
-html{scroll-padding-top:72px}
+html{scroll-padding-top:96px}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--font);-webkit-font-smoothing:antialiased}
 a{color:var(--accent)}
 :focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:4px}
@@ -607,7 +645,7 @@ footer{font-size:12.5px;letter-spacing:.005em;color:var(--ink-3);margin-top:28px
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .kpi-sub span{text-wrap:balance}
 @media (max-width:900px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:720px){.wrap{padding:6px 16px 40px}header{margin:0 -16px 16px;padding:12px 16px}html{scroll-padding-top:112px}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi b{font-size:22px}.job{grid-template-columns:auto minmax(0,1fr)}.job .r{grid-column:2;text-align:left;white-space:normal}.job details{grid-column:1/3}.job .vf{grid-column:2/3}.kpi:has(.days){grid-column:1/-1}}
+@media (max-width:720px){.wrap{padding:6px 16px 40px}header{margin:0 -16px 16px;padding:12px 16px}html{scroll-padding-top:132px}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi b{font-size:22px}.job{grid-template-columns:auto minmax(0,1fr)}.job .r{grid-column:2;text-align:left;white-space:normal}.job details{grid-column:1/3}.job .vf{grid-column:2/3}.kpi:has(.days){grid-column:1/-1}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 @media (max-height:500px){header{position:static}html{scroll-padding-top:0}}
 @media (prefers-reduced-transparency:reduce),(prefers-contrast:more){header{background:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none;border-bottom:1px solid var(--line)}}
@@ -623,11 +661,11 @@ footer{font-size:12.5px;letter-spacing:.005em;color:var(--ink-3);margin-top:28px
   <div class="sr" id="announce" role="status"></div>
 </header>
 <main>
-  <section class="kpis" id="kpis" aria-label="Summary for the last 24 hours"></section>
+  <section class="kpis" id="kpis" aria-label="Summary"></section>
   <section aria-labelledby="acc-h"><h2 id="acc-h">Accounts <small id="acc-sub"></small></h2><p id="order-msg" class="note warn"></p><div class="grid" id="accounts"></div></section>
   <section aria-labelledby="job-h"><div class="jobs-h"><h2 id="job-h" tabindex="-1">Recent jobs <small>newest first</small></h2><button type="button" class="hide" id="clear-failed" hidden>Remove failed jobs</button></div><p id="hide-msg" class="note" role="status"></p><div id="jobs"></div></section>
 </main>
-<footer>This page shows status and keeps the order you give the accounts; that order does not change which account omnitrix picks. Change accounts and settings with the omnitrix command.</footer>
+<footer>On this page you can order and rename the accounts and remove jobs from the list. The order does not change which account omnitrix picks. Change accounts and settings with the omnitrix command.</footer>
 </div>
 <script>
 var esc=function(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
@@ -658,7 +696,7 @@ function icon(name){
   return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+p+'</svg>';
 }
 var STATES={ready:['Ready','s-ok'],busy:['Working','s-busy'],cooling:['Resting','s-warn'],exhausted:['Out of quota','s-bad'],offline:['Offline','s-warn'],auth_error:['Needs sign-in','s-bad'],disabled:['Turned off','s-idle']};
-var SOURCES={provider:'Read from the provider',counted:'Counted by omnitrix on this PC against the limits you set'};
+var SOURCES={provider:'Read from the provider',counted:'Counted by omnitrix on this PC against the limits set in omnitrix'};
 function sourceOf(w,stale){return w.source==='provider'?SOURCES.provider+(w.readAt&&!stale?', '+ago(w.readAt):''):SOURCES.counted}
 function leftOf(w){return w.unit==='percent'?Math.max(0,Math.min(100,w.remaining)):(w.limit>0?Math.max(0,Math.min(100,w.remaining/w.limit*100)):0)}
 // held: an empty window of the same account, or the provider's own limit, that stops this one being used.
@@ -669,10 +707,12 @@ function windowHtml(w,held,from){
   // providers report whole percents, so a little use shows as 100% left; say so instead of looking unused
   var amount=pct?(left>=100&&w.used===0?'under 1% used':Math.round(left)+'% left'):fmt(w.remaining)+' of '+fmt(w.limit)+' '+esc(w.unit)+' left';
   var label=esc(w.name)+(pct?'':' ('+esc(w.unit)+')');
-  var reset=w.resetsAt?'<div class="when">Resets in '+esc(span(w.resetsAt-Date.now()))+', '+esc(clock(w.resetsAt))+'</div>':'';
+  var reset=w.resetsAt?'<div class="when">Resets in '+esc(span(w.resetsAt-Date.now()))+', '+esc(clock(w.resetsAt))+'</div>'
+    // a count over a rolling window has no reset; its oldest request leaves it
+    :left<=0&&w.opensAt>Date.now()?'<div class="when">Has room again in '+esc(span(w.opensAt-Date.now()))+', '+esc(clock(w.opensAt))+'</div>':'';
   var spoken=amount;
   if(cls==='held'){
-    var until=held.name?'the '+held.name+' limit resets'+(held.resetsAt?', '+clock(held.resetsAt):''):'the provider lets this account work again';
+    var until=held.name?'the '+held.name+' limit '+(held.resetsAt?'resets, '+clock(held.resetsAt):held.opensAt?'has room again, '+clock(held.opensAt):'resets'):'the provider lets this account work again';
     spoken+=', not usable until '+until;
     reset='<div class="when">Not usable until '+esc(until)+'</div>';
   }
@@ -686,24 +726,25 @@ var GRIP='<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" ar
 var DOTS='<svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="9" r="1.6"/><circle cx="9" cy="9" r="1.6"/><circle cx="14.5" cy="9" r="1.6"/></svg>';
 function cardHtml(a,open,movable){
   var u=a.usage, st=STATES[a.state]||['Unknown','s-idle'];
+  if(a.state==='auth_error'&&a.keyed)st=['Access refused','s-bad'];
   var ico=a.local?'chip':a.driver==='cli'?'terminal':'cloud';
-  var facts=[a.owner?'<span class="who">Owned by '+esc(a.owner)+'</span>':'','<code>'+esc(a.id)+'</code>',u.plan?esc(u.plan)+' plan':'',a.local?'Runs on this PC':'',a.trainsOnData?'Public tasks only':'',a.claudeLimit?'Uses your Claude limit, so last in line':'',a.advisor?'Advisor '+esc(a.advisor):'',a.running?a.running+' job'+(a.running>1?'s':'')+' running':''];
+  var facts=[a.owner?'<span class="who">Owned by '+esc(a.owner)+'</span>':'','<code>'+esc(a.id)+'</code>',u.plan?esc(u.plan)+' plan':'',a.local?(a.onThisPc?'Runs on this PC':'Runs on a local server'):'',a.trainsOnData?'May train on prompts':'',a.claudeLimit?'Uses your Claude limit, so last in line':'',a.advisor?'Advisor '+esc(a.advisor):'',a.running?a.running+' job'+(a.running>1?'s':'')+' running':''];
   var sub=facts.filter(Boolean).join(' · ');
   var notes='';
   if(a.state!=='ready'&&a.state!=='busy'){
-    var DEFAULT={exhausted:'No quota left in the current window',offline:'omnitrix cannot reach this account',cooling:'Taking a short break after errors',auth_error:'Not signed in',disabled:'Turned off in omnitrix'};
+    var DEFAULT={exhausted:'No quota left in the current window',offline:'omnitrix cannot reach this account',cooling:'Taking a short break after errors',auth_error:a.keyed?'The provider refused access':'Not signed in',disabled:'Turned off in omnitrix'};
     // the engine's own reasons are lower case ("rate limited"); here they start a sentence. Provider
     // messages pass through untouched, since they may begin with a name like "openai".
     var why=String(a.reason||DEFAULT[a.state]||'').replace(/[.]+$/,'');
     if(/^(rate limited|provider error|no answer|every model is paused)/.test(why))why=why.charAt(0).toUpperCase()+why.slice(1);
     var back=a.until?' Back in '+esc(span(a.until-Date.now()))+', '+esc(clock(a.until))+'.':'';
-    var fix=a.state==='auth_error'?' Run <code>omnitrix login '+esc(a.id)+'</code> to sign in again.':a.state==='disabled'?' Run <code>omnitrix enable '+esc(a.id)+'</code> to turn it on.':'';
+    var fix=a.state==='auth_error'&&a.keyed?' Check its API key, then run <code>omnitrix test '+esc(a.id)+'</code> to use it again.':a.state==='auth_error'?' Run <code>omnitrix login '+esc(a.id)+'</code> to sign in again.':a.state==='disabled'?' Run <code>omnitrix enable '+esc(a.id)+'</code> to turn it on.':'';
     var text=(why?esc(why)+'.':'')+back+fix;
     if(text)notes+='<div class="note '+(st[1]==='s-bad'?'bad':st[1]==='s-warn'?'warn':'')+'">'+text+'</div>';
     // bars counted by omnitrix can show room while the provider refuses with a limit of its own; when one of
     // them is empty, that limit of omnitrix's own is the reason, and the provider has not said anything
     if((a.state==='exhausted'||a.state==='cooling')&&u.source==='estimated'&&u.windows.length&&u.windows.every(function(w){return w.remaining>0}))
-      notes+='<div class="note">The bars count only the limits set in omnitrix. The provider stopped this account with a limit of its own, given above.</div>';
+      notes+='<div class="note">The bars count only the limits set in omnitrix. They do not show why this account is resting; the reason is given above.</div>';
   }
   var paused=a.pausedModels||[];
   if(paused.length)notes+='<div class="note warn">Resting after errors: '+esc(paused.join(', '))+'.'+(paused.length<(a.models||[]).length?' omnitrix uses the other models meanwhile.':'')+'</div>';
@@ -713,20 +754,22 @@ function cardHtml(a,open,movable){
     var left=[m.remainingRequests!=null?fmt(m.remainingRequests)+' requests':'',m.remainingTokens!=null?fmt(m.remainingTokens)+' tokens':''].filter(Boolean).join(' and ');
     said='<div class="note">The provider&#39;s last reply, '+esc(ago(m.at))+', said '+esc(left)+' left'+(m.resetAt&&m.resetAt>Date.now()?' until '+esc(clock(m.resetAt)):'')+'.</div>';
   }
-  var empty=u.windows.filter(function(w){return leftOf(w)<=0});
+  // the one that opens last comes first: it is what holds the other windows up
+  var opens=function(w){return w.opensAt||w.resetsAt||Infinity};
+  var empty=u.windows.filter(function(w){return leftOf(w)<=0}).sort(function(a,b){return opens(a)===opens(b)?0:opens(b)>opens(a)?1:-1});
   var mixed=u.windows.some(function(w){return w.source!==u.windows[0].source});
   var quota=u.windows.length?u.windows.map(function(w){return windowHtml(w,empty.filter(function(o){return o!==w})[0]||(a.state==='exhausted'?{}:null),mixed?sourceOf(w,u.stale):'')}).join('')
-    :a.local?'<div class="note">No usage limit. It runs on this PC.</div>'
+    :a.local?'<div class="note">No usage limit. It runs on '+(a.onThisPc?'this PC':'a local server')+'.</div>'
     :a.state==='auth_error'||a.state==='disabled'?''
     // a reading drops out once its window resets; until the next one, say so rather than that there is none
-    :a.driver==='cli'&&u.updatedAt?'<div class="note">The last reading of this plan&#39;s limits, from '+esc(clock(u.updatedAt))+', has passed its reset time. omnitrix reads them again when the account is next used.</div>'
-    :a.driver==='cli'?'<div class="note">This plan does not publish its limits, so omnitrix shows what it has sent below.</div>'
+    :a.driver==='cli'&&u.updatedAt?'<div class="note">The last reading of this plan&#39;s limits, from '+esc(clock(u.updatedAt))+', has passed its reset time. omnitrix keeps trying to read them while this page is open.</div>'
+    :a.driver==='cli'?'<div class="note">omnitrix has no reading of the limits of this plan, so it shows what it has sent below.</div>'
     :said?''
     :'<div class="note">No limit is known for this account, so omnitrix cannot show what is left. To track one, run <code>omnitrix set '+esc(a.id)+' --rpd 1000</code> with your real daily limit.</div>';
   notes+=said;
   // answers whose provider gave no token count are not counted as zero tokens
   var untok=u.untokenedToday||0;
-  var tokens=untok&&untok>=u.requestsToday?'<span>tokens not reported</span>'
+  var tokens=untok&&untok>=u.answeredToday?'<span>tokens not reported</span>'
     :'<span><b>'+fmt(u.tokensToday)+'</b> tokens'+(untok?', '+untok+' answer'+(untok>1?'s':'')+' without a count':'')+'</span>';
   var cost=u.costToday?'<span'+(u.costEstimated?' title="Estimated from the prices set in omnitrix"':'')+'><b>'+about(u.costToday,u.costEstimated)+'</b></span>':'';
   var models=a.models||[], shown=models.slice(0,40);
@@ -736,7 +779,7 @@ function cardHtml(a,open,movable){
     +'<div class="head"><div class="title">'+grip+icon(ico)+'<div><div class="name"><h3>'+esc(a.label)+'</h3></div><div class="sub">'+sub+'</div></div></div>'
     +'<div class="side"><span class="state '+st[1]+'"><i aria-hidden="true"></i>'+st[0]+'</span><button type="button" class="more" data-menu="'+esc(a.id)+'" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for '+esc(a.label)+'" title="Actions">'+DOTS+'</button></div></div>'
     +(quota?'<div>'+quota+'</div>':'')+notes
-    +'<div class="stats"><span class="lbl" title="Every request to this account in the last 24 hours: jobs, failed attempts, second-model checks and omnitrix test, including jobs no longer in the list below">Last 24 h, all requests</span><span><b>'+u.requestsToday+'</b> answered</span>'+(u.failedToday?'<span class="warn"><b>'+u.failedToday+'</b> failed</span>':'')+tokens+cost
+    +'<div class="stats"><span class="lbl" title="Requests to this account that omnitrix recorded in the last 24 hours: jobs, failed attempts, second-model checks and answered tests, including jobs no longer in the list below">Last 24 h, all requests</span><span><b>'+u.answeredToday+'</b> answered</span>'+(u.failedToday?'<span class="warn"><b>'+u.failedToday+'</b> failed</span>':'')+tokens+cost
     +(u.windows.length&&!mixed?'<span class="prov">'+esc(sourceOf(u.windows[0],u.stale))+'</span>':'')+'</div>'
     +(u.stale&&u.updatedAt?'<div class="note warn">omnitrix could not read these numbers again. They are from '+esc(clock(u.updatedAt))+' and may be out of date.</div>':'')
     +modelHtml+'</article>';
@@ -749,7 +792,7 @@ function leadHtml(l){
   var notes=l.stale?'<div class="note warn">These figures are from '+esc(clock(l.seen_at))+'. '+(l.source==='app'?'They update when Claude checks the pool in the Claude app':'They update only while a Claude Code session is open in the terminal')+', so they may be out of date.</div>':'';
   if(high)notes+='<div class="note warn">'+(l.stale?'Claude was running low when last seen.':'Claude is running low.')+' omnitrix asks it to hand more work to the other accounts.</div>';
   return '<article class="card" aria-label="Claude, the lead">'
-    +'<div class="head"><div class="title">'+icon('lead')+'<div><h3>Claude</h3><div class="sub">The lead: plans the work and checks every result</div></div></div><span class="state s-busy"><i aria-hidden="true"></i>Lead</span></div>'
+    +'<div class="head"><div class="title">'+icon('lead')+'<div><h3>Claude</h3><div class="sub">The lead: plans the work and reviews the results</div></div></div><span class="state s-busy"><i aria-hidden="true"></i>Lead</span></div>'
     +'<div>'+wins+'</div>'+notes
     +'<div class="stats"><span class="prov">'+(l.source==='app'?'From the Claude app, passed on by Claude':'From the Claude Code status line')+(l.stale?'':', updated '+esc(ago(l.seen_at)))+'</span></div></article>';
 }
@@ -764,7 +807,7 @@ function jobHtml(j,open){
   return '<li class="job"><span class="state '+st[1]+'"><i aria-hidden="true"></i>'+st[0]+'</span>'
     +'<div><div class="t">'+esc(j.task.title)+'</div><div class="m">'+esc(j.task.type)+(j.accountId?' · '+esc(j.accountId)+(j.model?' / '+esc(j.model):''):'')+(j.effort?' · <span'+(j.effortAuto?' title="omnitrix chose this effort from the kind of task"':'')+'>'+esc(j.effort)+' effort'+(j.effortAuto?' (auto)':'')+'</span>':'')+(j.escalatedTo?' · sent on to a stronger model':'')+'</div></div>'
     +'<div class="r">'+[tokens,ago(j.createdAt)].filter(Boolean).join(' · ')+(verdict?'<div>'+verdict+'</div>':'')+(j.status==='done'||j.status==='failed'||j.status==='cancelled'?'<div><button type="button" class="hide" data-hide="'+esc(j.id)+'" aria-label="Remove '+esc(j.task.title)+' from this list">Remove</button></div>':'')+'</div>'+err
-    +(j.verify?'<div class="vf'+(j.verify.warn?' warn':'')+'">Checked by omnitrix'+(j.rebased?' after a rebase':'')+': '+esc(j.verify.summary)+'</div>':'')+sinceHtml(j)+behindHtml(j)+checkHtml(j.check)+'</li>';
+    +(j.verify?'<div class="vf'+(j.verify.warn?' warn':'')+'">Checked by omnitrix'+(j.rebased?' after a rebase':'')+': '+esc(j.verify.summary)+'</div>':'')+sinceHtml(j)+behindHtml(j)+(j.gitUnread?'<div class="vf warn">Git could not be asked about this branch, so newer commits and edits made after the check are not known.</div>':'')+checkHtml(j.check)+'</li>';
 }
 // the branch or the checkout changed after omnitrix checked the job, so its check may not cover the code a merge takes
 function sinceHtml(j){
@@ -793,36 +836,40 @@ function checkHtml(c){
     :'Second check not run:'+note;
   return '<div class="vf'+(c.status==='fail'||c.status==='unclear'?' warn':'')+'">'+text+'</div>';
 }
-var last=0, wasStale=null, lastRaw='', drawnMinute=-1, started=Date.now(), connected=false, savedAt=0, down=false;
+var last=0, wasStale=null, lastRaw='', drawnMinute=-1, started=Date.now(), connected=false, savedAt=0, down=false, unread=0;
 var localOrder=null, localUntil=0, saving=false, wanted=null, sorting=null, held=null, heldLive=false, heldTimer=0, settleUntil=0, drawnCards='', drawnKpis='', drawnJobs='';
 function tick(){
   var el=document.getElementById('fresh'), t=document.getElementById('fresh-text');
   // a stream that dropped counts as lost at once; a quiet one only after it missed its signs of life
-  var stale=connected?(down||Date.now()-last>15000):Date.now()-started>8000;
+  // the server answers but cannot read its files; it says so again every few seconds, so a silence means that it is gone
+  var blind=!!unread&&Date.now()-unread<=15000;
+  var stale=blind||(connected?(down||Date.now()-last>15000):Date.now()-started>8000);
   el.className='fresh'+(stale?' stale':'');
-  t.textContent=!connected&&!last?(stale?'Cannot reach omnitrix. Trying again. If this stays, run omnitrix dashboard in a terminal.':'Connecting')
-    :!connected?(stale?'Cannot reach omnitrix. Trying again. Showing data from '+new Date(savedAt).toLocaleTimeString()+'.':'Connecting. Showing data from '+new Date(savedAt).toLocaleTimeString()+'.')
+  t.textContent=blind?'omnitrix cannot read its data. Run omnitrix doctor in a terminal to see why.'+(last||savedAt?' Showing data from '+clock(last||savedAt)+'.':'')
+    :!connected&&!last?(stale?'Cannot reach omnitrix. Trying again. If this stays, run omnitrix dashboard in a terminal.':'Connecting')
+    :!connected?(stale?'Cannot reach omnitrix. Trying again. Showing data from '+clock(savedAt)+'.':'Connecting. Showing data from '+clock(savedAt)+'.')
     :stale?'Connection lost. Trying again. Showing data from '+new Date(last).toLocaleTimeString()+'.':'Live, updated '+ago(last);
-  // screen readers hear only a change between live and unreachable, not every second of the clock
-  if(stale!==wasStale){document.getElementById('announce').textContent=stale?'omnitrix cannot be reached':(last?'omnitrix is live':'');wasStale=stale}
+  // screen readers hear only a change between live, unreadable and unreachable, not every second of the clock
+  var now=blind?'blind':stale;
+  if(now!==wasStale){document.getElementById('announce').textContent=blind?'omnitrix cannot read its data':stale?'omnitrix cannot be reached':(last?'omnitrix is live':'');wasStale=now}
 }
 function draw(d){
   var focused=document.activeElement&&document.activeElement.closest?document.activeElement.closest('details[data-key]'):null;
   var focusKey=focused?focused.getAttribute('data-key'):null;
   var open={};document.querySelectorAll('details[data-key]').forEach(function(x){if(x.open)open[x.getAttribute('data-key')]=true});
-  document.getElementById('ver').textContent='v'+d.version+(d.installed&&d.installed!==d.version?' · '+d.installed+' is installed: run omnitrix dashboard to switch':'');
+  document.getElementById('ver').textContent='v'+d.version+(d.installed&&d.installed!==d.version?' · '+d.installed+' is installed: to switch, run omnitrix dashboard --stop and then omnitrix dashboard':'');
   var acc=d.accounts, ready=acc.filter(function(a){return a.state==='ready'||a.state==='busy'}).length;
   var sum=function(k){return acc.reduce(function(s,a){return s+(a.usage[k]||0)},0)};
   var attention=acc.filter(function(a){return a.enabled&&a.state!=='ready'&&a.state!=='busy'}).length;
   var kpisHtml='<div class="kpi"><span>Accounts ready</span><b>'+ready+' of '+acc.length+'</b>'+(attention?'<em>'+attention+' need'+(attention>1?'':'s')+' attention</em>':'')+'</div>'
-    +[['Requests, last 24 h',String(sum('requestsToday'))]]
+    +[['Requests, last 24 h',String(sum('answeredToday')+sum('failedToday'))]]
     .map(function(k){return '<div class="kpi"><span>'+k[0]+'</span><b>'+esc(k[1])+'</b></div>'}).join('')
     // the work other accounts did instead of Claude, counted from the usage log
-    +(function(g,o,w){g=g||{jobs:0,tokens:0,accepted:0};return '<div class="kpi"><span>Done by other accounts, 7 days</span><b>'+g.jobs+' job'+(g.jobs===1?'':'s')+'</b><small>'+esc(fmt(g.tokens))+' tokens'+(g.accepted?', '+g.accepted+' accepted':'')+'</small>'+dayChart(w)
+    +(function(g,o,w){g=g||{jobs:0,tokens:0,accepted:0};return '<div class="kpi"><span>Done by connected accounts, 7 days</span><b>'+g.jobs+' job'+(g.jobs===1?'':'s')+'</b><small>'+esc(fmt(g.tokens))+' tokens'+(g.accepted?', '+g.accepted+' accepted':'')+'</small>'+dayChart(w)
       // Claude's own part, from Claude Code's session files (omnitrix overhead); absent until measured
       +(o&&o.calls?'<div class="kpi-sub" title="Output tokens of Claude&#39;s replies that called omnitrix, and an estimate of the omnitrix results it read, over the same 7 days. Claude&#39;s plan limit also counts all its other work, so it is much higher"><span>Claude, omnitrix calls only</span><span><b>'+esc(fmt(o.outputTokens))+'</b> written &middot; about <b>'+esc(fmt(o.resultTokens))+'</b> read</span></div>':'')
       // all of Claude's work in the same days, which is what its plan limit counts
-      +(o&&o.requests?'<div class="kpi-sub" title="Every request Claude Code sent Claude in the same 7 days, with or without omnitrix. Each step of a session reads the whole conversation again, which is most of what it reads"><span>Claude, all work</span><span><b>'+esc(fmt(o.allOutputTokens))+'</b> written &middot; <b>'+esc(fmt(o.allInputTokens))+'</b> read</span><span>'+esc(o.requests.toLocaleString('en-US'))+' requests, '+esc(o.omnitrixRequests?Math.max(1,Math.round(100*o.omnitrixRequests/o.requests))+'%':'none')+' with omnitrix</span></div>':'')
+      +(o&&o.requests?'<div class="kpi-sub" title="Every request Claude Code sent Claude in the same 7 days, with or without omnitrix. Each step of a session reads the whole conversation again"><span>Claude, all work</span><span><b>'+esc(fmt(o.allOutputTokens))+'</b> written &middot; <b>'+esc(fmt(o.allInputTokens))+'</b> read</span><span>'+esc(o.requests.toLocaleString('en-US'))+' requests, '+esc(o.omnitrixRequests?Math.max(1,Math.round(100*o.omnitrixRequests/o.requests))+'%':'none')+' with omnitrix</span></div>':'')
       +'</div>'})(d.delegated,d.overhead,d.daily)
     +'<div class="kpi"><span>Known cost, last 24 h</span><b>'+esc(about(sum('costToday'),acc.some(function(a){return a.usage.costEstimated})))+'</b></div>';
   // written only when it changed, as the cards are, so a screen reader reading it keeps its place
@@ -836,7 +883,7 @@ function draw(d){
   var activeBtn=document.activeElement&&document.activeElement.closest?document.activeElement.closest('.grip,.more'):null;
   var btnKey=activeBtn?btnKeyOf(activeBtn):null, quiet=!!activeBtn&&activeBtn.classList.contains('quiet');
   var cardsHtml=leadHtml(d.lead)+(acc.length?cards.map(function(a){return cardHtml(a,open,acc.length>1)}).join('')
-    :'<div class="empty"><h3>Connect your first account</h3>omnitrix has no accounts yet. In a terminal:<ol><li><code>omnitrix init --apply</code> connects the AI tools, API keys and local models it finds on this PC</li><li><code>omnitrix providers</code> lists what you can connect</li><li><code>omnitrix add ollama</code> adds models on this PC</li><li><code>omnitrix setup-claude</code> connects omnitrix to Claude Code</li></ol></div>');
+    :'<div class="empty"><h3>Connect your first account</h3>omnitrix has no accounts yet. In a terminal:<ol><li><code>omnitrix init --apply</code> connects most AI tools, API keys and local models it finds on this PC</li><li><code>omnitrix providers</code> lists what you can connect</li><li><code>omnitrix add ollama</code> adds models on this PC</li><li><code>omnitrix setup-claude</code> connects omnitrix to Claude Code</li></ol></div>');
   // rebuilt only when something on the cards changed, so a card the owner just moved is not redrawn mid-motion
   if(cardsHtml!==drawnCards){
     document.getElementById('accounts').innerHTML=cardsHtml;drawnCards=cardsHtml;
@@ -852,20 +899,25 @@ function draw(d){
 // Draws a new state, and the same state again once a minute so times such as "5 min ago" stay right.
 function show(raw,live){
   var minute=Math.floor(Date.now()/60000);
-  if(live){last=Date.now();connected=true}
+  var d=null;
+  // an answer that is no state, such as an error page, proves nothing about the data
+  if(raw!==lastRaw){try{d=JSON.parse(raw)}catch(e){tick();return}}
+  if(live){last=Date.now();connected=true;unread=0}
   // While a card is being moved, or is still sliding into place, the newest state waits and is drawn after.
   // This comes first, so a state that returns to the one on screen also replaces an older one that waits.
   if(sorting||renaming||menu||Date.now()<settleUntil){held=raw;heldLive=heldLive||live;tick();if(!sorting&&!renaming&&!menu)release();return}
   // drawn now, so a state held back earlier is older and must not be drawn over this one later
   held=null;heldLive=false;clearTimeout(heldTimer);
   if(raw===lastRaw&&minute===drawnMinute){tick();return}
-  var d;try{d=JSON.parse(raw)}catch(e){return}
+  if(!d)d=JSON.parse(raw);
   lastRaw=raw;drawnMinute=minute;
   if(live){try{localStorage.setItem('omnitrix-state',raw);localStorage.setItem('omnitrix-state-at',String(Date.now()))}catch(e){}}
   draw(d);
 }
 // The last state this browser saw is drawn at once, then the live stream takes over.
 try{var saved=localStorage.getItem('omnitrix-state');savedAt=Number(localStorage.getItem('omnitrix-state-at'))||0;if(saved)show(saved,false)}catch(e){}
+// The server cannot read its data. A state that waits for a card to settle is older than this, so it is not live either.
+function cannotRead(){unread=Date.now();down=false;heldLive=false;tick()}
 var stream=null;
 var polling=false;
 function connect(){
@@ -880,11 +932,17 @@ function connect(){
   // a sign of life redraws what is on screen, for times such as 5 min ago; a newer state that waits is kept, not
   // replaced by the older one on screen
   stream.addEventListener('alive',function(){down=false;last=Date.now();connected=true;if(lastRaw&&!held)show(lastRaw,false);tick()});
-  stream.onerror=function(){down=true;tick()};
+  stream.addEventListener('unreadable',function(){got=true;cannotRead()});
+  stream.onerror=function(){down=true;unread=0;tick()};
 }
 async function poll(){
   polling=true;
-  try{show(await (await fetch('/api/status',{cache:'no-store'})).text(),true)}catch(e){tick()}
+  try{
+    var r=await fetch('/api/status',{cache:'no-store'});
+    if(r.ok)show(await r.text(),true);
+    else if((await r.json()).unreadable)cannotRead();
+    else tick();
+  }catch(e){tick()}
   setTimeout(poll,4000);
 }
 // The browser retries a dropped stream by itself; if it gives up, for example while the server restarts, start a new one.
@@ -898,7 +956,7 @@ async function hide(body){
     if(r.status===403){msg.textContent='omnitrix restarted since this page loaded. Reload the page, then try again.';return}
     if(!r.ok)throw new Error(String(r.status));
     var n=(await r.json()).hidden;msg.textContent=n?'Removed '+n+' job'+(n===1?'':'s')+' from the list.':'Nothing to remove.';fadeLater(msg);
-  }catch(e){msg.textContent='Could not remove: omnitrix did not answer.'
+  }catch(e){msg.textContent='Could not remove: omnitrix did not answer or reported an error.'
   // an answer that removed nothing changes no job and so no list, so the Remove buttons are given back here
   }finally{drawnJobs='';document.querySelectorAll('button[data-hide]').forEach(function(x){x.disabled=false})}
 }
@@ -955,7 +1013,7 @@ async function flush(){
     if(r.status===403){undo('omnitrix restarted since this page loaded. Reload the page, then arrange the accounts again.');return}
     if(!r.ok)throw new Error(String(r.status));
     msg.textContent='';localUntil=Date.now()+2000;
-  }catch(e){undo('Could not save the new order, because omnitrix did not answer. The accounts are back in their saved order.');return}
+  }catch(e){undo('Could not save the new order, because omnitrix did not answer or reported an error. The accounts are back in their saved order.');return}
   flush();
 }
 function undo(text){

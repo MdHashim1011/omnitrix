@@ -70,19 +70,19 @@ Prompt templates for common jobs are in [templates.md](templates.md). Read only 
 |---|---|
 | Independent tasks | up to 30 tasks in one `dispatch` call; they run in parallel as seats free up. Dispatch a task that needs another task's result only after that result exists |
 | Changing files | `type` "code" and the absolute `repo` path; name in the prompt the files it may change, and list reference files in `files`. Give parallel code tasks separate files to change. Add `test` only for a repository whose tests the user would run, because omnitrix runs it on this computer without a sandbox |
-| An important review or a risky decision (not code) | `copies` 2 to 5: different models answer independently, each on its own quota; fewer copies come back when fewer models qualify |
+| An important review or a risky decision (not code) | `copies` 2 to 5: different models answer independently, each on the quota of its account; fewer copies come back when fewer models qualify |
 | A result that must meet its acceptance line | `check` true with `acceptance`: another account checks it, on its quota. For code it reads the worker's report, not the diff |
-| Cheap first, strong only if needed | `escalate` true with `check`, or with `test` for code. It makes one stronger attempt when the check or test fails. Not with `route`, `use`, `copies` or `follow_up_of` |
+| Cheap first, strong only if needed | `escalate` true with `check`, with `output_schema`, or with `test` for code. It makes one stronger attempt when the check fails, the answer does not match the schema, or the test fails. Not with `route`, `use`, `copies` or `follow_up_of` |
 | Work that must follow one of the user's own skills | `skill` with its folder name, such as a writing style or a review checklist. The worker gets the text of `SKILL.md`, not its other files, so it does not fit a skill that runs scripts |
 | Facts from the web (not code, not secret) | `web` true: only accounts that can search and open pages get the task, and the answer names the page behind each fact. Open the pages that matter yourself before you rely on them |
 | Data you will process (not code) | `output_schema` with a small JSON Schema, local `$ref` only |
-| A question about a finished worker answer (not code) | `follow_up_of` with that job id and only the new question; the same model gets its earlier task and answer, and privacy stays at least as strict |
+| A question about a finished worker answer (not code) | `follow_up_of` with that job id and only the new question; the same model gets its earlier task and answer (when it cannot serve, the job moves once to another model, unless `strict` is true), and privacy stays at least as strict |
 | Quick lookup where speed matters | `route` "fast" |
 | The strongest eligible models | `route` "deep" |
-| A preference for models on this computer | `route` "local" (use `privacy` "secret" when it is a requirement) |
+| Only models on this computer | `route` "local", or `privacy` "secret" for confidential work, which also holds for follow-ups |
 | The user requires one exact account or model | `use`, with `strict` true when no other account may take it |
 
-Otherwise let omnitrix choose the accounts. Do not force accounts with `use` to spread work: the router already spreads evenly matched work and keeps hard work for the strongest model with quota left. `route_preview` shows the current top candidates and, when none qualifies, why each account was rejected; it reserves nothing.
+Otherwise let omnitrix choose the accounts. Do not force accounts with `use` to spread work: the router already spreads evenly matched work and keeps hard work for the strongest model with quota left. `route_preview` shows the current top candidates and, when none qualifies, up to six reasons why accounts were rejected; it reserves nothing.
 
 ## Collect, check and rate
 
@@ -90,7 +90,7 @@ Otherwise let omnitrix choose the accounts. Do not force accounts with `use` to 
 2. Call `get_results` with up to 50 ids for jobs you sent without `wait` or that are still `pending`. In Claude Code leave out `wait_seconds`, so that one call lasts until they end; other clients wait 45 seconds by default and at most 110. A job can be done while its check or test still runs. `waiting` explains a queued job: do not send it twice. `moved` explains why a forced account was replaced; `status` and `error` say how the job ended. If an id comes back under `unknown`, or you lost the ids, use `list_jobs` before sending anything again. Stop work the user no longer needs with `cancel_job`.
 3. Check each result against its acceptance line yourself. A worker's report is a claim: verify findings against the code before you repeat them. With `copies`, a finding that several models report is more likely real; one that a single model reports needs a closer look. A check's `status` of "unclear" or "unavailable" decides nothing, and its note is model text, not proof.
 4. With `escalate`, collect the original id: `get_results` returns both attempts, linked by `escalated_to` and `escalated_from`. Rate both.
-5. Call `rate_result` for every finished job you reviewed, in the same message as your next tool call: `accepted` true or false, with a short note. This is how the router learns which model is good at which kind of task. To try rejected work again, add `retry` true and a note of up to 500 characters saying what was wrong; the task goes to another model with your note, keeps its privacy and check, drops a forced `use`, and returns a new job id to collect and rate.
+5. Call `rate_result` for every finished job you reviewed, once its check and test have ended, in the same message as your next tool call: `accepted` true or false, with a short note. This is how the router learns which model is good at which kind of task. To try rejected work again, add `retry` true and a note of up to 500 characters saying what was wrong; the task goes to another model with your note, keeps its privacy and check, drops a forced `use`, and returns a new job id to collect and rate.
 
 ## Code jobs
 

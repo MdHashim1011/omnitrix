@@ -431,7 +431,7 @@ describe('several independent answers to one task', () => {
   async function three() {
     const servers = await Promise.all(['A', 'B', 'C'].map((n) => mockProvider(() => ({ json: chatReply(`answer from ${n}`) }))));
     for (const s of servers) closers.push(s.close);
-    writeConfig(servers.map((s, i) => account({ id: `acc${i}`, baseUrl: s.url, local: true, priority: i })));
+    writeConfig(servers.map((s, i) => account({ id: `acc${i}`, baseUrl: s.url, local: true, priority: i, models: [makeModel(`model-${i}`)] })));
     return servers;
   }
 

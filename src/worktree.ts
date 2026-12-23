@@ -1,14 +1,23 @@
-import { gitSync } from './programs.js';
+import { gitAsync, gitSync } from './programs.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { files, homeDir, sayName } from './store.js';
+import { files, homeDir, redact, sayName } from './store.js';
 
 // a worker can change tens of thousands of files; a list cut short by the default 1 MiB buffer would read as no list
 const MAX_GIT_OUTPUT = 256 * 1024 * 1024;
 
+/**
+ * What git printed, on one line and without keys: it repeats file names and filter output the worker chose. Of a
+ * long text the end is kept, where git names the reason, after its warnings and without its advice.
+ */
+function quoted(said: string): string {
+  const s = redact(said.replace(/^hint:.*(\r?\n|$)/gm, '').trim());
+  return sayName(s.length > 300 ? `...${s.slice(-290)}` : s);
+}
+
 function git(cwd: string, args: string[]) {
   const r = gitSync(args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT });
-  if (r.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${(r.stderr || r.stdout || '').trim()}`);
+  if (r.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${quoted(r.stderr || r.stdout || '')}`);
   return r.stdout.trim();
 }
 
@@ -94,9 +103,7 @@ export function createScratch(repo: string, jobId: string): { path: string; root
 
 /** Remove a throwaway copy made by createScratch. */
 export function removeScratch(root: string, dir: string): void {
-  removeWorktree(root, dir);
-  fs.rmSync(dir, { recursive: true, force: true });
-  gitSync(['worktree', 'prune'], { cwd: root, windowsHide: true });
+  removeCheckout(root, dir);
 }
 
 /** Agent settings a repository can carry: hooks, MCP servers, plugins and permission overrides. */
@@ -110,6 +117,77 @@ export function stripAgentConfig(dir: string): void {
   for (const name of AGENT_CONFIG) {
     fs.rmSync(path.join(dir, name), { recursive: true, force: true });
   }
+}
+
+interface Submodule {
+  /** one character per byte, since git's names need not be UTF-8 */
+  name: string;
+  id: string;
+  /** left out of the checkout by a sparse checkout */
+  sparse: boolean;
+  /** a merge that stopped left more than one commit for it */
+  conflict: boolean;
+}
+
+/** The submodules git records in a worker's checkout. */
+function submodules(dir: string, gitDir: string): Submodule[] {
+  const r = gitSync([...workerGit(dir, gitDir), 'ls-files', '-t', '--stage', '-z'], { cwd: dir, encoding: 'latin1', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT, timeout: GIT_TIMEOUT_MS });
+  if (r.status !== 0 || r.error) throw new Error('git could not list the submodules in the checkout');
+  const found = new Map<string, Submodule>();
+  for (const line of r.stdout.split('\0')) {
+    // "<tag> 160000 <id> <stage>", a tab and the name
+    const m = /^(\S) 160000 ([0-9a-f]+) (\d)\t([^]*)$/.exec(line);
+    if (m) found.set(m[4]!, { name: m[4]!, id: m[2]!, sparse: m[1] === 'S', conflict: m[3] !== '0' });
+  }
+  return [...found.values()];
+}
+
+/**
+ * Stages everything in a worker's checkout, as `git add -A` does, without looking inside submodules. For one that
+ * git already knows, `add` looks for edits inside it, and that runs the commands its own settings name, which the
+ * worker wrote. So `add` passes over them, and then only the commit each is at is taken.
+ */
+function stageAll(dir: string, gitDir: string, safe: string[]): void {
+  const links = submodules(dir, gitDir).filter((l) => !l.sparse);
+  if (!links.length) {
+    git(dir, [...safe, 'add', '-A']);
+    return;
+  }
+  const index = (args: string[], lines: string[]) => {
+    if (!lines.length) return undefined;
+    const r = gitSync([...safe, 'update-index', '-z', ...args], { cwd: dir, encoding: 'latin1', windowsHide: true, input: Buffer.from(lines.join('\0') + '\0', 'latin1') });
+    return r.status === 0 && !r.error ? undefined : new Error(`git update-index ${args.join(' ')} failed: ${quoted(r.stderr || '')}`);
+  };
+  const must = (failed: Error | undefined) => {
+    if (failed) throw failed;
+  };
+  // the mark below needs one entry for each
+  must(index(['--index-info'], links.filter((l) => l.conflict).map((l) => `160000 ${l.id} 0\t${l.name}`)));
+  must(index(['--skip-worktree', '--stdin'], links.map((l) => l.name)));
+  // without the setting, git takes the mark off again in a sparse checkout, because the folder is there
+  git(dir, [...safe, '-c', 'sparse.expectFilesOutsideOfPatterns=true', 'add', '-A']);
+  // one whose parent folder became a file is gone from the index now
+  const passed = new Set(links.map((l) => l.name));
+  const left = submodules(dir, gitDir).map((l) => l.name).filter((n) => passed.has(n));
+  must(index(['--no-skip-worktree', '--stdin'], left));
+  // one that cannot be read keeps the commit it had, and must not keep the others from being taken
+  if (index(['--remove', '--stdin'], left)) for (const n of left) index(['--remove', '--stdin'], [n]);
+}
+
+/**
+ * The submodules whose folder in the checkout holds anything, such as a repository the worker made or fetched
+ * there. An unfetched one is an empty folder. Git lists nothing inside them, and what they hold may be nowhere else.
+ */
+export function filledSubmodules(dir: string, gitDir: string): string[] {
+  return submodules(dir, gitDir).map((l) => l.name).filter((f) => {
+    try {
+      return fs.readdirSync(Buffer.concat([Buffer.from(dir + path.sep), Buffer.from(f, 'latin1')])).length > 0;
+    } catch (err) {
+      // gone, or a file in its place, which git reports like any other change
+      if (['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '')) return false;
+      throw new Error('the folder of a submodule in the checkout could not be read');
+    }
+  }).map((f) => Buffer.from(f, 'latin1').toString());
 }
 
 /** Commit whatever the worker changed and report a short diff summary. */
@@ -138,10 +216,11 @@ export function finishWorktree(dir: string, message: string, gitDir?: string, st
     for (const [flag, files] of marks) {
       if (!files.length) continue;
       const r = gitSync([...safe, 'update-index', flag, '-z', '--stdin'], { cwd: dir, encoding: 'utf8', windowsHide: true, input: files.join('\0') + '\0' });
-      if (r.status !== 0) throw new Error(`git update-index ${flag} failed: ${(r.stderr || '').trim()}`);
+      if (r.status !== 0) throw new Error(`git update-index ${flag} failed: ${quoted(r.stderr || '')}`);
     }
   }
-  git(dir, [...safe, 'add', '-A']);
+  if (gitDir) stageAll(dir, gitDir, safe);
+  else git(dir, [...safe, 'add', '-A']);
   // the files removed by stripAgentConfig must not show up as deletions; one call for all of them, since each
   // git process costs a fifth of a second on Windows, and names that do not exist are no error
   gitSync([...safe, 'reset', '-q', 'HEAD', '--', ...AGENT_CONFIG], { cwd: dir, windowsHide: true });
@@ -164,28 +243,37 @@ export function changedFiles(dir: string, gitDir?: string): string[] {
   // a submodule set to be ignored still counts: its pointer is a change like any other
   const out = gitSync([...workerGit(dir, gitDir), 'diff', '--name-only', '--no-renames', '--ignore-submodules=none', '-z', 'HEAD~1', 'HEAD', '--'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT });
   // an empty list would read as "changed nothing outside the task", so a list that cannot be made is an error
-  if (out.status !== 0 || out.error) throw new Error(`the changed files could not be listed: ${(out.error?.message ?? out.stderr ?? '').trim().slice(0, 300)}`);
+  if (out.status !== 0 || out.error) throw new Error(`the changed files could not be listed: ${quoted(out.error?.message ?? out.stderr ?? '')}`);
   return out.stdout.split('\0').filter(Boolean);
 }
 
-export function removeWorktree(repoRoot: string, dir: string): void {
-  gitSync(['worktree', 'remove', '--force', dir], { cwd: repoRoot, windowsHide: true, timeout: GIT_TIMEOUT_MS });
+/**
+ * Delete a checkout omnitrix made and have git forget it. "git worktree prune" is never used for that: it also
+ * forgets every worktree of the user whose folder is out of reach just now, for example on an unplugged drive.
+ */
+function removeCheckout(root: string, dir: string): void {
+  // from the repository, never from inside the checkout, whose .git the worker could have changed
+  const remove = () => gitSync(['worktree', 'remove', '--force', dir], { cwd: root, windowsHide: true, timeout: GIT_TIMEOUT_MS }).status === 0;
+  const removed = remove();
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  // git refuses a checkout whose .git file is damaged, but forgets one that is not there
+  if (!removed) remove();
 }
 
 /** Throw away a worker's copy and its branch (used before retrying a job on another account). */
 export function discardWorktree(repoRoot: string, dir: string, branch: string): void {
-  removeWorktree(repoRoot, dir);
-  gitSync(['branch', '-D', branch], { cwd: repoRoot, windowsHide: true });
   try {
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    removeCheckout(repoRoot, dir);
   } catch {
     // a process the worker left behind can still hold a file on Windows; `omnitrix clean` removes it later
   }
+  gitSync(['branch', '-D', branch], { cwd: repoRoot, windowsHide: true });
 }
 
-/** A file's text at a revision of the worker's branch, or undefined when it does not exist there. */
-export function fileText(dir: string, rev: string, file: string, gitDir?: string): string | undefined {
-  const out = gitSync([...workerGit(dir, gitDir), 'cat-file', 'blob', `${rev}:${file}`], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
+/** A file's text at a revision of the worker's branch, undefined when it does not exist there, null when it is larger than max bytes. */
+export function fileText(dir: string, rev: string, file: string, gitDir: string | undefined, max: number): string | undefined | null {
+  const out = gitSync([...workerGit(dir, gitDir), 'cat-file', 'blob', `${rev}:${file}`], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: max });
+  if ((out.error as NodeJS.ErrnoException | undefined)?.code === 'ENOBUFS') return null;
   return out.status === 0 ? out.stdout : undefined;
 }
 
@@ -197,17 +285,20 @@ export function fileText(dir: string, rev: string, file: string, gitDir?: string
  */
 export function objectIds(repo: string, names: string[]): Map<string, string> {
   const ids = new Map<string, string>();
-  // git reads one name per line, so a name holding a line break would shift every answer after it; it is left out
-  const batch = [...new Set(names)].filter((n) => !/[\r\n]/.test(n));
-  for (const n of names) ids.set(n, '');
+  const batch = [...new Set(names)];
   if (!batch.length) return ids;
-  const out = gitSync(['-c', 'core.fsmonitor=false', 'cat-file', '--batch-check=%(objectname)'], { cwd: repo, encoding: 'utf8', input: `${batch.join('\n')}\n`, windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: GIT_TIMEOUT_MS });
-  const lines = (out.stdout ?? '').split('\n');
+  // Git reads one name per line, so a name holding a line break would shift every answer after it. Such a name is
+  // rare and needs -Z, which git has only since 2.42; an older one fails the call, which the caller then reports.
+  const nul = batch.some((n) => /[\r\n]/.test(n));
+  const end = nul ? '\0' : '\n';
+  const out = gitSync(['-c', 'core.fsmonitor=false', 'cat-file', ...(nul ? ['-Z'] : []), '--batch-check=%(objectname)'], { cwd: repo, encoding: 'utf8', input: batch.join(end) + end, windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: GIT_TIMEOUT_MS });
+  const lines = (out.stdout ?? '').split(end);
   // A failed call prints nothing, which would read as every name missing: no branch, so nothing to compare and nothing
   // to keep. It is an error instead, and the caller says the check could not be made.
   if (out.status !== 0 || out.error) throw gitFailed('look up object ids', out);
-  // a name git cannot find comes back as "<name> missing", which is not an object id
-  batch.forEach((n, i) => ids.set(n, /^[0-9a-f]{40,64}$/.test(lines[i] ?? '') ? lines[i]! : ''));
+  // a name git cannot find comes back as "<name> missing", which is not an object id; the commit of a submodule,
+  // which this repository does not hold, as "<id> submodule"
+  batch.forEach((n, i) => ids.set(n, /^([0-9a-f]{40,64})(?: submodule)?$/.exec(lines[i] ?? '')?.[1] ?? ''));
   return ids;
 }
 
@@ -227,25 +318,22 @@ export function deleteBranch(repo: string, branch: string): boolean {
 /**
  * Remove a finished job's checkout but keep its branch, so accepted work can still be merged later. git is asked
  * in the repository the job record names, never through the checkout's own .git file: the worker could have
- * pointed that at any other repository. Without a repository the folder is only deleted, and git forgets the
- * missing checkout at the next prune in its repository.
+ * pointed that at any other repository. Without a repository the folder is only deleted, and git's own
+ * maintenance forgets it later. A checkout deleted by hand is forgotten here, so that its branch can be deleted.
  */
 export function pruneWorktree(dir: string, repo?: string): boolean {
-  if (!fs.existsSync(dir)) return false;
-  if (repo && fs.existsSync(repo)) {
-    removeWorktree(repo, dir);
-    gitSync(['worktree', 'prune'], { cwd: repo, windowsHide: true, timeout: GIT_TIMEOUT_MS });
-  }
-  fs.rmSync(dir, { recursive: true, force: true });
-  return true;
+  const there = fs.existsSync(dir);
+  if (repo && fs.existsSync(repo)) removeCheckout(repo, dir);
+  else fs.rmSync(dir, { recursive: true, force: true });
+  return there;
 }
 
 // a git call that hangs (a lock, a network file system) must not hold up get_results or a rebase for ever
 const GIT_TIMEOUT_MS = 60_000;
 
-function gitFailed(what: string, r: { error?: Error; stderr?: string | Buffer }): Error {
-  const said = (r.error?.message ?? String(r.stderr ?? '')).trim();
-  return new Error(`git could not ${what}${said ? ` (git said ${sayName(said.slice(0, 200))})` : ''}`);
+function gitFailed(what: string, r: { error?: Error; stderr?: string | Buffer; stdout?: string | Buffer }): Error {
+  const said = (r.error?.message ?? String(r.stderr || r.stdout || '')).trim();
+  return new Error(`git could not ${what}${said ? ` (git said ${quoted(said)})` : ''}`);
 }
 
 function tryGit(cwd: string, args: string[], timeout: number | undefined = GIT_TIMEOUT_MS): { ok: boolean; out: string } {
@@ -266,6 +354,10 @@ export class GitFacts {
   private readonly ids = new Map<string, string>();
   private merged?: Set<string>;
   private readonly moved = new Map<string, Moved | undefined>();
+  /** `git status` of checkouts read ahead by readCheckouts; undefined for one git could not read */
+  readonly checkouts = new Map<string, string | undefined>();
+  /** the job record each of those was read for, as recordOf in engine.ts writes it */
+  readonly readFor = new Map<string, string>();
   // A git that failed once in this look is not asked again: each call can wait the whole time limit, and a
   // get_results for many jobs asks many questions.
   private failed?: Error;
@@ -341,6 +433,13 @@ export function behind(repo: string, branch: string, facts = new GitFacts(repo))
   return facts.movedSince(base);
 }
 
+/** Whether a branch is still one commit on top of the commit that the job's own `commit` was made on, as after an amend. */
+export function sameStart(repo: string, branch: string, commit: string | undefined): boolean {
+  if (!commit || !/^[0-9a-f]{40,64}$/.test(commit)) return false;
+  const [now, then] = [`refs/heads/${branch}~1`, `${commit}~1`].map((rev) => tryGit(repo, ['rev-parse', '--verify', '--quiet', rev]));
+  return now!.ok && then!.ok && !!now!.out && now!.out === then!.out;
+}
+
 /** The commit a branch points at, read in the repository itself; undefined when the branch is gone. */
 export function branchTip(repo: string, branch: string): string | undefined {
   const tip = tryGit(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
@@ -350,8 +449,9 @@ export function branchTip(repo: string, branch: string): string | undefined {
 /**
  * What changed after omnitrix checked a job at `commit`: whether the branch now points elsewhere, and which
  * tracked files in the job's checkout differ from its commit. A merge takes only the commit, while the test ran
- * in the checkout. Untracked files are left out, because a test's build output is untracked too. Undefined when
- * the branch is gone.
+ * in the checkout. Untracked files are left out, because a test's build output is untracked too, and so are edits
+ * inside a repository nested in the checkout: looking for those would run commands its own settings name, which
+ * the worker wrote. A new commit there still shows. Undefined when the branch is gone.
  */
 export function sinceCheck(repo: string, branch: string, commit: string, dir: string, gitDir: string | undefined, facts = new GitFacts(repo)): { branchMoved: boolean; uncommitted: string[] } | undefined {
   const ref = `refs/heads/${branch}`;
@@ -360,15 +460,42 @@ export function sinceCheck(repo: string, branch: string, commit: string, dir: st
   let uncommitted: string[] = [];
   // only with the git folder recorded when the checkout was made, never through the worker's own .git file
   if (gitDir && fs.existsSync(dir)) {
-    const r = gitSync(['--no-optional-locks', ...workerGit(dir, gitDir), 'status', '--porcelain=v1', '-z', '--untracked-files=no', '--no-renames'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: GIT_TIMEOUT_MS });
+    let out: string | undefined;
+    if (facts.checkouts.has(dir)) out = facts.checkouts.get(dir);
+    else {
+      const r = gitSync(statusArgs(dir, gitDir), { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: GIT_TIMEOUT_MS });
+      if (r.status === 0 && !r.error) out = r.stdout;
+    }
     // no answer is not "no edits": a rebase would replace the checkout and lose them
     // what git prints there comes from the worker's checkout, so it is left out
-    if (r.status !== 0 || r.error) throw new Error('git could not read the state of the checkout');
-    uncommitted = r.stdout.split('\0').filter(Boolean).map((line) => line.slice(3))
+    if (out === undefined) throw new Error('git could not read the state of the checkout');
+    uncommitted = out.split('\0').filter(Boolean).map((line) => line.slice(3))
       // omnitrix removed these before the worker ran; their absence is not a change
       .filter((f) => !AGENT_CONFIG.some((name) => f === name || f.startsWith(`${name}/`)));
   }
   return { branchMoved: tip !== commit, uncommitted };
+}
+
+const statusArgs = (dir: string, gitDir: string) => ['--no-optional-locks', ...workerGit(dir, gitDir), 'status', '--porcelain=v1', '-z', '--untracked-files=no', '--no-renames', '--ignore-submodules=dirty'];
+
+/**
+ * Reads the state of several checkouts for sinceCheck, a few at a time and without holding up this process:
+ * each `git status` reads a whole checkout, and get_results may name fifty jobs.
+ */
+export async function readCheckouts(list: { dir: string; gitDir: string; facts: GitFacts }[], atOnce = 4): Promise<void> {
+  const left = list.filter((c) => fs.existsSync(c.dir));
+  const next = async (): Promise<void> => {
+    for (let c = left.shift(); c; c = left.shift()) {
+      let out: string | undefined;
+      try {
+        out = await gitAsync(statusArgs(c.dir, c.gitDir), { cwd: c.dir, timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
+      } catch {
+        // kept as unread, which sinceCheck reports
+      }
+      c.facts.checkouts.set(c.dir, out);
+    }
+  };
+  await Promise.all(Array.from({ length: atOnce }, next));
 }
 
 /** At most this many names are kept of what a test left; a rebase refuses over any further ones. */
@@ -386,25 +513,60 @@ export function untrackedFiles(dir: string, gitDir: string): string[] {
 }
 
 /**
+ * The first file in a folder git does not track, at any depth, that came or changed after `since`; without one, the
+ * first such folder, since a folder moved in keeps the times of its files.
+ */
+function newerInside(dir: string, folder: string, since: number): string | undefined {
+  const folders = [folder];
+  let newer: string | undefined;
+  while (folders.length) {
+    const at = folders.pop()!;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(path.join(dir, at), { withFileTypes: true });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw err; // a folder that cannot be read may hold the user's files
+    }
+    for (const e of entries) {
+      const f = `${at}${e.name}`;
+      const changed = changedAfter(path.join(dir, f), since);
+      // a link is not followed: what it leads to stays when the checkout goes
+      if (e.isDirectory()) {
+        folders.push(`${f}/`);
+        if (changed) newer ??= f;
+      } else if (changed) return f;
+    }
+  }
+  return newer;
+}
+
+function changedAfter(file: string, since: number): boolean {
+  const s = fs.lstatSync(file, { throwIfNoEntry: false });
+  // a copied file keeps its old modification time, but not its creation or change time
+  return !!s && Math.floor(Math.max(s.mtimeMs, s.ctimeMs, s.birthtimeMs)) > since;
+}
+
+/**
  * The files and folders in a job's checkout that git does not track, ignored ones included, that were made or
- * changed after `since`. A folder whose every file is untracked is listed once, and is newer when an entry
- * directly in it was added or removed. Throws when git cannot answer.
+ * changed after `since`. Of a folder in which git tracks nothing, only the first such file or folder at any depth
+ * is given. Throws when git cannot answer or such a folder cannot be read.
  */
 export function newerThan(dir: string, gitDir: string, since: number): string[] {
   // no --exclude-standard: the worker wrote the .gitignore files, and a file the user keeps out of git, such as
   // a .env, is lost with the checkout all the same
   const r = gitSync(['--no-optional-locks', ...workerGit(dir, gitDir), 'ls-files', '--others', '--directory', '-z'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT, timeout: GIT_TIMEOUT_MS });
   if (r.status !== 0 || r.error) throw new Error('git could not list the files it does not track in the checkout');
-  return r.stdout.split('\0').filter(Boolean).filter((f) => {
-    let s: fs.Stats;
-    try {
-      s = fs.lstatSync(path.join(dir, f));
-    } catch {
-      return false;
-    }
-    // a copied file keeps its old modification time, but not its creation or change time
-    return Math.floor(Math.max(s.mtimeMs, s.ctimeMs, s.birthtimeMs)) > since;
+  // agent settings that the repository tracks are named by neither this list nor sinceCheck
+  const settings = AGENT_CONFIG.filter((name) => fs.lstatSync(path.join(dir, name), { throwIfNoEntry: false }));
+  // git names a folder it tracks nothing in once, and that folder's own time says nothing about what is deeper
+  const found = [...r.stdout.split('\0').filter(Boolean), ...settings].flatMap((f) => {
+    const file = path.join(dir, f.replace(/\/$/, ''));
+    // a link is not followed, also when git names it as a folder
+    const inside = fs.lstatSync(file, { throwIfNoEntry: false })?.isDirectory() ? newerInside(dir, f.endsWith('/') ? f : `${f}/`, since) : undefined;
+    return inside ?? (changedAfter(file, since) ? f : []);
   });
+  return [...new Set(found)];
 }
 
 export type RebaseOutcome =
@@ -414,14 +576,11 @@ export type RebaseOutcome =
   | { status: 'not_possible'; reason: string };
 
 function dropCheckout(root: string, dir: string): boolean {
-  // from the repository, never from inside the checkout, whose .git the worker could have changed
-  gitSync(['worktree', 'remove', '--force', dir], { cwd: root, windowsHide: true });
   try {
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    removeCheckout(root, dir);
   } catch {
     // reported below
   }
-  gitSync(['worktree', 'prune'], { cwd: root, windowsHide: true });
   return !fs.existsSync(dir);
 }
 
@@ -429,8 +588,9 @@ function dropCheckout(root: string, dir: string): boolean {
  * Moves a job's one commit onto the repository's current HEAD. The rebase runs in a new checkout made for
  * it, without hooks, because the job's own checkout was in the worker's hands. On a conflict it is undone
  * and nothing changes; on success the branch moves and the new checkout takes the old one's place.
+ * `keep` is asked right before the old checkout is removed, and answers why it must stay, if it must.
  */
-export function rebaseBranch(repo: string, jobId: string, branch: string, oldPath: string): RebaseOutcome {
+export function rebaseBranch(repo: string, jobId: string, branch: string, oldPath: string, keep?: () => string | undefined): RebaseOutcome {
   // one git process for all four answers, one line each, in the order asked
   const [root, onto, tip, base, extra] = git(repo, ['rev-parse', '--show-toplevel', 'HEAD', `refs/heads/${branch}`, `refs/heads/${branch}~1`]).split(/\r?\n/);
   if (!root || !onto || !tip || !base || extra !== undefined) throw new Error(`git rev-parse gave an unexpected answer for ${branch}`);
@@ -447,7 +607,7 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
   const add = run(root, [...workerGit(root, undefined), 'worktree', 'add', '--detach', tmp, tip]);
   if (add.status !== 0) {
     dropCheckout(root, tmp);
-    return { status: 'not_possible', reason: `a checkout for the rebase could not be made: ${(add.stderr || '').trim().slice(0, 300)}` };
+    return { status: 'not_possible', reason: gitFailed('make a checkout for the rebase', add).message };
   }
   const safe = workerGit(tmp, undefined);
   const hasIdentity = tryGit(tmp, ['config', 'user.email']).out !== '';
@@ -459,7 +619,7 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
     const conflicts = tryGit(tmp, ['diff', '--name-only', '--diff-filter=U', '-z']).out.split('\0').filter(Boolean);
     // removing the temporary checkout also drops the stopped rebase, which lives in that checkout's own git folder
     dropCheckout(root, tmp);
-    if (!conflicts.length) return { status: 'not_possible', reason: `git rebase failed: ${(r.stderr || r.stdout || '').trim().slice(0, 300)}` };
+    if (!conflicts.length) return { status: 'not_possible', reason: gitFailed('rebase the branch', r).message };
     return { status: 'conflict', files: conflicts };
   }
   const newTip = git(tmp, ['rev-parse', 'HEAD']);
@@ -467,6 +627,11 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
   if (newTip === onto) {
     dropCheckout(root, tmp);
     return { status: 'not_possible', reason: "its change is already in the repository's HEAD" };
+  }
+  const reason = keep?.();
+  if (reason) {
+    dropCheckout(root, tmp);
+    return { status: 'not_possible', reason };
   }
   if (!dropCheckout(root, oldPath)) {
     dropCheckout(root, tmp);

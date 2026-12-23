@@ -13,6 +13,7 @@ export interface ReportRow {
   rejected: number;
   /** median time from the start to the end of the successful run, in seconds; null when none ended */
   medianSeconds: number | null;
+  /** tokens of the answers of finished jobs, and of every attempt of failed ones */
   tokens: number;
   /** verdicts of the second model's check on these jobs */
   checksPassed: number;
@@ -40,8 +41,9 @@ function median(values: number[]): number | null {
   return s.length % 2 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2;
 }
 
-/** Finished and failed jobs created since the given time. Checks are counted on the job they checked, not as jobs. */
-export function buildReport(jobs: Job[], since: number): Report {
+/** Finished and failed jobs created since the given time. Checks are counted on the job they checked, not as jobs.
+ *  `spend` gives the tokens recorded for a job over all its attempts, for failed jobs, which have no answer to count. */
+export function buildReport(jobs: Job[], since: number, spend?: Map<string, { tokens: number }>): Report {
   const groups = new Map<string, { row: ReportRow; times: number[] }>();
   const spent = { acceptedTokens: 0, rejectedTokens: 0, failedTokens: 0 };
   let failedPinned = 0;
@@ -63,7 +65,8 @@ export function buildReport(jobs: Job[], since: number): Report {
     if (j.status === 'failed' && j.task.use) failedPinned++;
     if (j.verdict === 'accepted') r.accepted++;
     if (j.verdict === 'rejected') r.rejected++;
-    const used = j.usage ? j.usage.inputTokens + j.usage.outputTokens : 0;
+    const answer = j.usage ? j.usage.inputTokens + j.usage.outputTokens : 0;
+    const used = j.status === 'failed' ? spend?.get(j.id)?.tokens || answer : answer;
     r.tokens += used;
     if (j.status === 'failed') spent.failedTokens += used;
     else if (j.verdict === 'accepted') spent.acceptedTokens += used;
@@ -96,12 +99,15 @@ function time(s: number | null): string {
   return s < 60 ? `${Math.round(s)} s` : `${Math.round(s / 6) / 10} min`;
 }
 
+/** For a phrase such as "the last 7 days"; one day reads "the last day". */
+export const dayCount = (days: number): string => (days === 1 ? 'day' : `${days} days`);
+
 /** The report as a table for the terminal. */
 export function formatReport(r: Report, days: number): string {
   const t = r.totals;
-  if (!t.jobs) return `No finished jobs in the last ${days} days.`;
+  if (!t.jobs) return `No finished jobs in the last ${dayCount(days)}.`;
   const unrated = t.jobs - t.failed - t.accepted - t.rejected;
-  const lines = [`Last ${days} days: ${t.jobs} jobs, ${t.accepted} accepted, ${t.rejected} rejected, ${Math.max(0, unrated)} not rated, ${t.failed} failed; ${tokens(t.tokens)} tokens on the workers' accounts`];
+  const lines = [`Last ${dayCount(days)}: ${t.jobs} job${t.jobs === 1 ? '' : 's'}, ${t.accepted} accepted, ${t.rejected} rejected, ${Math.max(0, unrated)} not rated, ${t.failed} failed; ${tokens(t.tokens)} tokens`];
   // where the workers' tokens went: work Claude kept, and work it threw away or that failed
   if (t.tokens) {
     const unratedTokens = t.tokens - t.acceptedTokens - t.rejectedTokens - t.failedTokens;
@@ -109,8 +115,8 @@ export function formatReport(r: Report, days: number): string {
   }
   // a pinned job is not routed, so its failure says nothing about routing
   if (t.failedPinned) {
-    const who = t.failedPinned === t.failed ? `All ${t.failed} failed jobs were` : `${t.failedPinned} of the ${t.failed} failed jobs were`;
-    lines.push(`${who} pinned to one account or model with "use", so omnitrix could not send them elsewhere.`);
+    const who = t.failedPinned === t.failed ? t.failed === 1 ? 'The failed job was' : `All ${t.failed} failed jobs were` : `${t.failedPinned} of the ${t.failed} failed jobs were`;
+    lines.push(`${who} still pinned to one account or model with "use" when ${t.failedPinned === 1 ? 'it' : 'they'} ended.`);
   }
   lines.push('');
   const table = [['model', 'type', 'jobs', 'accepted', 'failed', 'median time', 'tokens', 'check pass/fail']];
