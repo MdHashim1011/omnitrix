@@ -24,7 +24,7 @@ const ACTS = new Set([...AGENT_CONFIG, '.git', '.husky', '.gitattributes', '.git
 const SHORT_NAME = /~\d+(\.|$)/;
 /** A name as the disk may read it: Windows drops the end from a colon on, and dots and spaces there; macOS drops characters that do not show. */
 const plainName = (part: string) => part.replace(/\p{Default_Ignorable_Code_Point}/gu, '').replace(/:.*$/s, '').replace(/[. ]+$/, '').toLowerCase();
-const actsAlone = (file: string) => file.split('/').some((part) => SHORT_NAME.test(plainName(part)) || ACTS.has(plainName(part)));
+const actsAlone = (file: string) => file.split('/').some((part) => ACTS.has(plainName(part)));
 
 /** The folder that the user's own settings name for git hooks. Asked without workerGit, which sets another one. */
 function hooksFolder(root: string): string | undefined {
@@ -47,6 +47,8 @@ function refusal(job: Job, since: Since, root: string, hooks: string | undefined
   if (!now) return 'its branch is gone';
   if (now.branchMoved) return `its branch changed after omnitrix checked it; review it and merge it yourself (git merge ${job.worktree.branch})`;
   if (now.uncommitted.length) return `its checkout holds edits that are on no commit (${sayNames(now.uncommitted)})`;
+  const short = job.verify.files.filter((f) => f.split('/').some((part) => SHORT_NAME.test(plainName(part))));
+  if (short.length) return `Windows can read a name with ~ and a number as the short name of another file (${sayNames(short)}); if the name is right, merge the branch yourself (git merge ${job.worktree.branch})`;
   const acts = job.verify.files.filter((f) => actsAlone(f) || (hooks !== undefined && inside(path.join(root, f), hooks)));
   if (acts.length) return `it changes files that git or a coding agent acts on by itself, or names that can stand for such a file (${sayNames(acts)}); read them and merge the branch yourself (git merge ${job.worktree.branch})`;
   return undefined;
@@ -124,6 +126,8 @@ function combine(jobs: Job[], since: Since, dryRun: boolean): ApplyOutcome {
   const links = throughLinks(root, changed);
   if (links.length) return no(`${sayNames(links)} is a link in the folder, and the change would be written where it leads. Nothing was changed`);
   const mine = inTheWay(root, changed);
+  const folders = mine.filter((at) => fs.lstatSync(path.join(root, at)).isDirectory());
+  if (folders.length) return no(`${sayNames(folders)} is a folder now, and the change puts a file in its place; make that change by hand. Nothing was changed`);
   if (mine.length) return no(`${sayNames(mine)} would be replaced, and git does not track what is there now. Nothing was changed`);
   // From here to the end no other git command, nor a second apply, may write here: a file put back after a failure
   // could otherwise be one that the other has just written.

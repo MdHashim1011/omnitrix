@@ -95,8 +95,9 @@ function refused(jobs: Job[], why: RegExp) {
 const ACTS = /acts on by itself/;
 
 describe('omnitrix apply refuses names that Windows reads as another name', () => {
+  it.each(['CLAUDE~1/settings.json', 'sub/GITATT~1', 'MCP~1.JSO', 'CLAU1A~1/x', 'git~1/hooks/x', 'a~1.txt'])('%s, and says why', (name) => refused([job('jaaaa1', { [name]: '{}\n' })], /short name of another file/));
+
   it.each([
-    'CLAUDE~1/settings.json', 'sub/GITATT~1', 'MCP~1.JSO', 'CLAU1A~1/x', 'git~1/hooks/x',
     '.claude./settings.json', '.Claude /settings.json', '.mcp.json::$DATA', '.gitattributes. .', '.claude::$INDEX_ALLOCATION/settings.json', '.cl\u200caude/settings.json',
   ])('%s', (name) => refused([job('jaaaa1', { [name]: '{}\n' })], ACTS));
 
@@ -292,6 +293,9 @@ describe('omnitrix apply and what the user did in the folder', () => {
     fs.rmSync(at('a.txt'));
     refused([job('jaaaa1', { 'a.txt': 'A\n' })], /a\.txt.*deleted/);
   });
+
+  it('refuses to turn a tracked folder into a file, and says so', () =>
+    refused([job('jaaaa1', { 'folder/c.txt': null, folder: 'f\n' })], /folder is a folder now.*by hand/));
 
   it('takes a job that deletes the file that the user deleted too', () => {
     fs.rmSync(at('a.txt'));

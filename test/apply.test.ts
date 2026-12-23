@@ -160,7 +160,7 @@ describe('omnitrix apply', () => {
     write('x', 'mine\n');
     write('y/mine.txt', 'mine\n');
     refused([one], /cannot apply: x would be replaced/);
-    refused([two], /cannot apply: y would be replaced/);
+    refused([two], /cannot apply: y is a folder now/);
     expect(read('x')).toBe('mine\n');
     expect(read('y/mine.txt')).toBe('mine\n');
   });
