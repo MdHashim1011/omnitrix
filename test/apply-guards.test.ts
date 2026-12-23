@@ -322,6 +322,23 @@ describe('omnitrix apply puts back what a failed write changed', () => {
     expect(fs.existsSync(at('new'))).toBe(false);
   });
 
+  it('and does not say that a file is back when a git filter hides that it holds the change', () => {
+    write('.gitattributes', 'a.txt filter=once\n');
+    // git reads a file again, through the filter, when it is as new as the index
+    fs.utimesSync(at('a.txt'), 1e9, 1e9);
+    commit();
+    const one = job('jaaaa1', changes);
+    // what is in the folder never gives the content that git holds
+    git(['config', 'filter.once.clean', 'sed s/^/x/']);
+    instead = half;
+    const out = describeApply(applyJobs([one], fine));
+    expect(read('a.txt')).toBe('A\n');
+    expect(read('b.txt')).toBe('b.txt\n');
+    expect(out).toContain('What else had been written was put back. Git finds neither');
+    expect(out).toMatch(/left as they are: a\.txt\..* a git filter .* may still hold the change/);
+    expect(out).not.toContain('Nothing was changed');
+  });
+
   it('and puts back a file that the change turns into a folder', () => {
     const one = job('jaaaa1', { 'a.txt': null, 'a.txt/x.txt': 'x\n' });
     instead = (args) => {

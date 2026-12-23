@@ -172,8 +172,8 @@ function combine(jobs: Job[], since: Since, dryRun: boolean): ApplyOutcome {
       // the new times and sizes of the files put back; without them git would call those files changed
       held.publish();
       const rest = [
-        left.length ? `Part of the change was written, and these files could not be put back: ${sayNames(left, 20)}. Close the programs that use them, then look at git status` : 'What had been written was put back',
-        ...(theirs.length ? [`These files hold neither their earlier content nor the change, as after an edit that was saved meanwhile, and were left as they are: ${sayNames(theirs, 20)}. Look at them, then run the command again`] : []),
+        left.length ? `Part of the change was written, and these files could not be put back: ${sayNames(left, 20)}. Close the programs that use them, then look at git status` : `What ${theirs.length ? 'else ' : ''}had been written was put back`,
+        ...(theirs.length ? [`Git finds neither the earlier content nor the change in some files, so they were left as they are: ${sayNames(theirs, 20)}. You may have saved an edit meanwhile, or a git filter changes the content each time, and then a file may still hold the change. Look at them, then run the command again`] : []),
         ...(left.length || theirs.length ? [] : ['Nothing was changed']),
       ].join('. ');
       return no(`${done.status === 0 ? 'the index of the repository could not be replaced' : gitFailed('put the changes into the checkout', done).message}. ${rest}`);
@@ -319,7 +319,8 @@ function inTheWay(root: string, status: Map<string, string>): string[] {
  * Notes which of the changed files and folders are there now. The function it returns puts them back after git stopped
  * half way, as it does at a file that another program holds open on Windows, or at one that the user saved just now.
  * Only a file that is missing or holds exactly what the change brings is put back, and git compares, since filters and
- * line endings count. Any other content is somebody's work: it stays, and `theirs` names it. `left` names the files
+ * line endings count. Any other content is taken for somebody's work: it stays, and `theirs` names it. That can also be
+ * the change itself, when a filter does not give the same content back. `left` names the files
  * that should have been put back and were not. Nothing in here throws: the answer matters most then.
  */
 function keep(root: string, changed: Map<string, string>, before: string, tree: string, held: Held, run: Run): () => { left: string[]; theirs: string[] } {
