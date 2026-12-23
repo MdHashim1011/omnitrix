@@ -22,7 +22,7 @@ import { loadStats } from './stats.js';
 import { PROVIDERS, getProvider } from './providers.js';
 import { renderStatusLine } from './statusline.js';
 import { routeDef, routeList, subscriptionClaude } from './router.js';
-import { deleteSecret, dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, loadHealth, updateConfig, readJson, redact, readSecrets, resolveKey, sayNames, saveConfig, saveHealth, setSecret, uniqueAccountId } from './store.js';
+import { deleteSecret, dropModel, ensureHome, files, findAccount, homeDir, homeMayBeShared, inside, JOB_ID, loadConfig, loadHealth, updateConfig, readJson, redact, readSecrets, resolveKey, sayNames, saveConfig, saveHealth, setSecret, uniqueAccountId } from './store.js';
 import { cleanOld } from './clean.js';
 import { EFFORTS, DriverError, TASK_TYPES, type Account, type Config, type Job, type Limits, type RouteDef, type TaskType, type UsageRecord } from './types.js';
 import { refreshQuotas } from './quota.js';
@@ -1431,6 +1431,7 @@ program
     ok(major >= 20, `node ${process.versions.node} (needs 20+)`);
     ensureHome();
     ok(fs.existsSync(homeDir()), `data folder ${homeDir()}`);
+    if (homeMayBeShared()) console.log('note  the data folder is outside your user folder, so other people who use this computer may be able to read the keys in it; check its permissions, or unset OMNITRIX_HOME');
     const cfg = loadConfig();
     ok(cfg.accounts.length > 0, cfg.accounts.length ? `${cfg.accounts.length} account${cfg.accounts.length === 1 ? '' : 's'}` : `0 accounts: ${NO_ACCOUNTS.replace('no accounts yet. Run', 'run')}`);
     // resolveKey reads a damaged secrets file as "no key", so its own error is shown once here

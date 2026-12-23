@@ -177,6 +177,91 @@ describe('a rebase and the files git does not track in the checkout', () => {
     expect(out.status === 'not_possible' && out.reason).toMatch(/ignored\//);
   }, 40_000);
 
+  it('refuses for a file deeper in an ignored folder, new or changed after the test', async () => {
+    const r = makeRepo();
+    // git names only the top folder, whose own time does not change with what happens further down
+    const deep = [process.execPath, '-e', "const fs=require('fs');fs.mkdirSync('ignored/a/b',{recursive:true});fs.writeFileSync('ignored/a/b/built.txt','z')"];
+    const { engine, job } = await codeJob(r.dir, deep);
+    r.commit('README.md', 'v2');
+    const dir = path.join(job.worktree!.path, 'ignored', 'a', 'b');
+    writeLater(path.join(dir, 'built.txt'), 'changed by hand');
+    const edited = await engine.rebase(job.id);
+    expect(edited.status === 'not_possible' && edited.reason).toMatch(/ignored\/a\/b\/built\.txt/);
+    fs.writeFileSync(path.join(dir, 'built.txt'), 'z');
+    fs.utimesSync(path.join(dir, 'built.txt'), 0, 0);
+    const mine = path.join(dir, 'a-mine.txt');
+    writeLater(mine, 'mine');
+    const out = await engine.rebase(job.id);
+    expect(out.status === 'not_possible' && out.reason).toMatch(/ignored\/a\/b\/a-mine\.txt/);
+    expect(fs.readFileSync(mine, 'utf8')).toBe('mine');
+  }, 60_000);
+
+  it('refuses when a commit was added to the branch, and goes on once it is one commit', async () => {
+    const r = makeRepo();
+    const { engine, job } = await codeJob(r.dir);
+    const dir = job.worktree!.path;
+    const mine = (...a: string[]) => expect(gitIn(dir, ...a).status).toBe(0);
+    fs.writeFileSync(path.join(dir, 'hello.txt'), 'hi, changed');
+    r.commit('README.md', 'v2');
+    const edited = await engine.rebase(job.id);
+    expect(edited.status === 'not_possible' && edited.reason).toMatch(/not committed .*--amend/);
+    fs.writeFileSync(path.join(dir, 'hello.txt'), 'hi');
+    fs.writeFileSync(path.join(dir, 'more.txt'), 'more');
+    mine('add', 'more.txt');
+    mine('commit', '-q', '-m', 'more');
+    const tip = gitIn(r.dir, 'rev-parse', job.worktree!.branch).stdout;
+    const two = await engine.rebase(job.id);
+    expect(two.status === 'not_possible' && two.reason).toMatch(/one commit/);
+    expect(gitIn(r.dir, 'rev-parse', job.worktree!.branch).stdout).toBe(tip);
+    mine('reset', '-q', '--soft', 'HEAD~2');
+    mine('commit', '-q', '-m', 'both');
+    expect((await engine.rebase(job.id)).status).toBe('rebased');
+    expect(gitIn(r.dir, 'ls-tree', '--name-only', job.worktree!.branch).stdout.split('\n')).toEqual(expect.arrayContaining(['hello.txt', 'more.txt']));
+  }, 90_000);
+
+  it('runs an interrupted test again over the files that its last run left', async () => {
+    const r = makeRepo();
+    const { job } = await codeJob(r.dir, builds);
+    const later = new Date(Date.now() + 1000);
+    fs.utimesSync(path.join(job.worktree!.path, 'ignored', 'cache.txt'), later, later);
+    const again = rewrite(job.id, (record) => { record.verify.test = { command: 'x', status: 'interrupted' }; });
+    const out = await again.rebase(job.id);
+    expect(out).toMatchObject({ status: 'up_to_date', verify: { test: { status: 'passed' } } });
+  }, 60_000);
+
+  it('goes ahead for a branch of one commit that the user moved with git', async () => {
+    const r = makeRepo();
+    const { job } = await codeJob(r.dir);
+    const dir = job.worktree!.path;
+    r.commit('README.md', 'v2');
+    expect(gitIn(dir, 'rebase', '-q', gitIn(r.dir, 'rev-parse', 'HEAD').stdout.trim()).status).toBe(0);
+    r.commit('README.md', 'v3');
+    expect((await new Engine().rebase(job.id)).status).toBe('rebased');
+  }, 90_000);
+
+  it('goes ahead for a branch of one commit whose record names no commit', async () => {
+    const r = makeRepo();
+    const { job } = await codeJob(r.dir);
+    const old = rewrite(job.id, (record) => { delete record.verify.commit; });
+    r.commit('README.md', 'v4');
+    expect((await old.rebase(job.id)).status).toBe('rebased');
+  }, 90_000);
+
+  it('refuses for agent settings the repository tracks when they were changed after the job', async () => {
+    const r = makeRepo();
+    fs.mkdirSync(path.join(r.dir, '.claude'));
+    r.commit('.claude/settings.json', '{}');
+    const { engine, job } = await codeJob(r.dir);
+    r.commit('README.md', 'v2');
+    const file = path.join(job.worktree!.path, '.claude', 'settings.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    writeLater(file, '{"mine":true}');
+    const out = await engine.rebase(job.id);
+    expect(out.status === 'not_possible' && out.reason).toMatch(/\.claude\/settings\.json/);
+    fs.rmSync(path.dirname(file), { recursive: true });
+    expect((await engine.rebase(job.id)).status).toBe('rebased');
+  }, 90_000);
+
   it('refuses for an ignored file put there after a job without a test', async () => {
     const r = makeRepo();
     const { engine, job } = await codeJob(r.dir);

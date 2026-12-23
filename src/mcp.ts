@@ -64,7 +64,7 @@ export const taskSchema = z.object({
   route: z.string().min(1).max(40).optional().describe('a named route from pool_status "routes": fast, deep (strongest models), cheap (free and plan-included first), local (this computer only), claude (the Claude subscription of the user, only when the user asks for it), or one the user defined. It changes how this task is ranked; quota, privacy and past results still apply'),
   escalate: z.boolean().optional().describe('try free and low-cost models first; when check finds that the result fails its acceptance line, the answer does not match output_schema, or the test of a code task fails, omnitrix runs the task once more on the strongest models and tells that worker why. Needs check, output_schema, or test for a code task; cannot be combined with use, route, copies or follow_up_of. get_results on the first job waits for the second and returns both'),
   output_schema: z.record(z.string(), z.unknown()).optional().describe('a JSON Schema for the answer, for tasks other than code. The worker is asked for only that JSON, and get_results says in "structured" whether the answer matched it, lists what is wrong if not, and gives the parsed value. Local $ref only'),
-  follow_up_of: JOB_ID_ARG.optional().describe('the id of a finished job, other than a code job, to continue: the same model gets that task and its own answer before this prompt, so a follow-up question needs no repetition. Without a privacy level it keeps the earlier task\'s; with one, the stricter of the two applies. If that model cannot serve now (it rests, is out of quota or signed out, or failed in this job), the job moves once to another model the task allows; if the task itself rules that model out, for example through a stricter privacy level, the job fails. With strict true it waits or fails instead'),
+  follow_up_of: JOB_ID_ARG.optional().describe('the id of a finished job, other than a code job, to continue: the same model gets that task and its own answer before this prompt, so a follow-up question needs no repetition. Without a privacy level it keeps the earlier task\'s; with one, the stricter of the two applies. After a task on route local it stays on this computer. If that model cannot serve now (it rests, is out of quota or signed out, or failed in this job), the job moves once to another model the task allows; if the task itself rules that model out, for example through a stricter privacy level, the job fails. With strict true it waits or fails instead'),
   copies: z.number().int().min(2).max(5).optional().describe('not for code tasks: send the task to this many different models, preferring different accounts, and get one job per copy (titles end in [1/3] and so on) to compare. Fewer copies are made when fewer models qualify. Each copy uses its own quota. With an output_schema whose answer lists findings with a file, function or line, get_results lines up by place the findings the copies share under "agreement" when it is given all of the copies\' job ids together'),
   test: z.array(z.string().min(1).max(500).refine((a) => !a.includes('\0'), 'no null characters')).min(1).max(30).optional().describe('code tasks only: a test command as the program and its arguments, such as ["npm", "install-test"] or ["pytest", "-q"]. The worktree is a fresh copy without installed packages, so for Node.js use ["npm", "install-test"], which installs them first. The program must be a plain program name found on PATH or an existing absolute path, so not "./node_modules/.bin/vitest" or a shell line; for a .cmd program on Windows, arguments may not contain " or %. omnitrix runs it in the job\'s worktree after the worker finishes and reports the result in "verify". It runs the worker\'s code on this computer without a sandbox, with no keys in its environment and its own home folder, so give one only for repositories whose tests the user would run'),
 });
@@ -403,7 +403,7 @@ function movedLine(j: Job): string {
   return `${m.use} could not take it (${m.reason}), so omnitrix ${where}`;
 }
 
-export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, room?: FullRoom, recent?: () => Job[]) {
+export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, room?: FullRoom) {
   if (room) room.waiting--;
   const out: Record<string, unknown> = {
     job_id: j.id,
@@ -450,7 +450,7 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, r
         return none;
       }
     };
-    const also = ask(() => engine.overlaps(j, git, recent), []);
+    const also = ask(() => engine.overlaps(j, git), []);
     const clash = clashNote(also);
     const moved = ask(() => engine.behind(j, git), undefined);
     const late = moved?.commits ? behindNote(moved, j.id, t?.status === 'running' || j.check?.status === 'pending') : '';
@@ -680,12 +680,9 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       const missing = job_ids.filter((id) => !jobs.some((j) => j.id === id));
       // one set of git answers for the whole call: the jobs ask git mostly the same questions about each other
       engine.gitFacts(jobs, git);
-      // the jobs each code job is compared with, read from disk once for the call and only when one needs them
-      let list: Job[] | undefined;
-      const recent = () => (list ??= engine.listJobs(50));
       // the stronger attempt of an escalation is the answer Claude needs, so it is given the room first
       const room = fullRoom(jobs.length);
-      const viewed = new Map([...jobs].sort((a, b) => Number(!!b.escalatedFrom) - Number(!!a.escalatedFrom)).map((j) => [j.id, jobView(j, !!full, engine, git, room, recent)]));
+      const viewed = new Map([...jobs].sort((a, b) => Number(!!b.escalatedFrom) - Number(!!a.escalatedFrom)).map((j) => [j.id, jobView(j, !!full, engine, git, room)]));
       const views = jobs.map((j) => viewed.get(j.id)!);
       const agree = copyAgreements(jobs, (id) => engine.readOutput(id));
       const sharedCount = agree.reduce((n, g) => n + g.shared, 0);
@@ -796,7 +793,8 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       // the test ran the worker's code as this user, which could rewrite the job file, so only a known state is shown
       const known = (states: Set<string>, s: unknown) => (typeof s === 'string' && states.has(s) ? s : 'unknown');
       const state = (j: (typeof jobs)[number]) => `${j.verify?.test ? `  test ${known(TEST_STATES, j.verify.test.status)}` : ''}${j.check ? `  check ${known(CHECK_STATES, j.check.status)}` : ''}`;
-      return text(jobs.map((j) => `${j.id}  ${j.status.padEnd(9)} ${j.accountId ?? '-'}/${j.model ?? '-'}${state(j)}  ${j.task.title}${j.verdict ? `  [${j.verdict}]` : ''}`).join('\n'));
+      const link = (what: string, id?: string) => (typeof id === 'string' && JOB_ID.test(id) ? `  [${what} of ${id}]` : '');
+      return text(jobs.map((j) => `${j.id}  ${j.status.padEnd(9)} ${j.accountId ?? '-'}/${j.model ?? '-'}${state(j)}  ${j.task.title}${j.verdict ? `  [${j.verdict}]` : ''}${link('check', j.checkOf)}${link('retry', j.retryOf)}`).join('\n'));
     },
   );
 

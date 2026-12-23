@@ -67,6 +67,11 @@ export function leaves(rel: string): boolean {
   return rel.split(path.sep)[0] === '..' || path.isAbsolute(rel);
 }
 
+/** On Windows a folder outside the user's own takes the permissions of its drive, which often let every user in; file modes do nothing there. */
+export function homeMayBeShared(): boolean {
+  return process.platform === 'win32' && !inside(homeDir(), os.homedir());
+}
+
 /** True when `child` is `parent` or inside it, after following links as far as each path exists. */
 export function inside(child: string, parent: string): boolean {
   try {
