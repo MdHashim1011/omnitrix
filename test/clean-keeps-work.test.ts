@@ -110,6 +110,16 @@ describe('omnitrix clean and work in an old checkout', () => {
     expect(fs.existsSync(one.dir)).toBe(false);
   });
 
+  it('removes what the test wrote after the worker had ended, also where git ignores it', async () => {
+    const { dir, record } = await oldJob('jbuilt0001');
+    fs.mkdirSync(path.join(dir, 'build'));
+    fs.writeFileSync(path.join(dir, 'build', 'out.js'), 'x');
+    await later();
+    const job = readJson<Job | null>(record, null)!;
+    writeJson(record, { ...job, verify: { ...job.verify!, test: { command: 'npm test', status: 'passed', left: [], leftAt: Date.now() } } });
+    expect(clean()).toMatchObject({ jobs: 1, trees: 1, held: [] });
+  });
+
   it('keeps a file that is older than the end of the test but not on the list of what the test left', async () => {
     const { dir, record } = await oldJob('jlisted001');
     fs.writeFileSync(path.join(dir, 'notes.txt'), 'mine');
