@@ -219,6 +219,34 @@ describe('a rebase and the files git does not track in the checkout', () => {
     expect(gitIn(r.dir, 'ls-tree', '--name-only', job.worktree!.branch).stdout.split('\n')).toEqual(expect.arrayContaining(['hello.txt', 'more.txt']));
   }, 90_000);
 
+  it('runs an interrupted test again over the files that its last run left', async () => {
+    const r = makeRepo();
+    const { job } = await codeJob(r.dir, builds);
+    const later = new Date(Date.now() + 1000);
+    fs.utimesSync(path.join(job.worktree!.path, 'ignored', 'cache.txt'), later, later);
+    const again = rewrite(job.id, (record) => { record.verify.test = { command: 'x', status: 'interrupted' }; });
+    const out = await again.rebase(job.id);
+    expect(out).toMatchObject({ status: 'up_to_date', verify: { test: { status: 'passed' } } });
+  }, 60_000);
+
+  it('goes ahead for a branch of one commit that the user moved with git', async () => {
+    const r = makeRepo();
+    const { job } = await codeJob(r.dir);
+    const dir = job.worktree!.path;
+    r.commit('README.md', 'v2');
+    expect(gitIn(dir, 'rebase', '-q', gitIn(r.dir, 'rev-parse', 'HEAD').stdout.trim()).status).toBe(0);
+    r.commit('README.md', 'v3');
+    expect((await new Engine().rebase(job.id)).status).toBe('rebased');
+  }, 90_000);
+
+  it('goes ahead for a branch of one commit whose record names no commit', async () => {
+    const r = makeRepo();
+    const { job } = await codeJob(r.dir);
+    const old = rewrite(job.id, (record) => { delete record.verify.commit; });
+    r.commit('README.md', 'v4');
+    expect((await old.rebase(job.id)).status).toBe('rebased');
+  }, 90_000);
+
   it('refuses for agent settings the repository tracks when they were changed after the job', async () => {
     const r = makeRepo();
     fs.mkdirSync(path.join(r.dir, '.claude'));
