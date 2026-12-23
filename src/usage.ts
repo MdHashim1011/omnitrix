@@ -362,8 +362,11 @@ export function summarize(account: Account, records: UsageRecord[], health: Acco
     }
     return now + spanMs;
   };
-  const add = (name: string, used: number, limit: number | undefined, unit: WindowUse['unit'], horizonMs: number, spanMs: number, resets?: number) => {
-    if (!limit || limit <= 0) return;
+  const add = (name: string, used: number, set: number | undefined, unit: WindowUse['unit'], horizonMs: number, spanMs: number, resets?: number) => {
+    // A limit edited by hand can be text, or a number so large that it reads as endless. Either one made all of
+    // pool_status fail, which promises numbers.
+    const limit = Number(set);
+    if (!(limit > 0) || limit === Infinity) return;
     const remaining = Math.max(0, limit - used);
     const perMs = paced ? (unit === 'tokens' ? hourTokens : hour) / HOUR : 0;
     const opensAt = remaining > 0 ? undefined : resets ?? opens(used, limit, unit, spanMs);

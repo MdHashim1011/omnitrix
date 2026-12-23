@@ -26,6 +26,18 @@ function seed(id: string, over: Record<string, unknown>) {
 }
 
 describe('pool_status with damaged or unsavable data', () => {
+  it('shows an account whose limits were edited to a number without end or to text', async () => {
+    tempHome();
+    writeConfig([account({ id: 'a', limits: { requestsPerDay: 987654, requestsPerWeek: '50' as unknown as number, tokensPerDay: 'many' as unknown as number } })]);
+    fs.writeFileSync(files.config(), fs.readFileSync(files.config(), 'utf8').replace('987654', '1e400'));
+    const { client } = await connect();
+    const res: any = await client.callTool({ name: 'pool_status', arguments: {} });
+    expect(res.isError).toBeFalsy();
+    // the limit that can still be read holds
+    expect(res.structuredContent.accounts[0].windows).toEqual([expect.objectContaining({ name: '7 days', limit: 50, remaining: 50 })]);
+    await client.close();
+  });
+
   it('counts a usage line without token counts as no tokens', async () => {
     tempHome();
     writeConfig([account({ id: 'a' })]);
