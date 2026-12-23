@@ -100,6 +100,22 @@ it('keeps the last question of a long follow-up that was retried', async () => {
   expect(engine.getJob(third.id)!.task.prompt).toContain('WHICH COLOUR IS IT?');
 }, 60_000);
 
+it('does not send a rejected or failed task to the same model on another account', async () => {
+  const p = await provider(() => ({ json: chatReply('not json') }));
+  const strong = { coding: 9, reasoning: 9, writing: 9, longContext: 9, vision: 9, speed: 9 };
+  const weak = { coding: 5, reasoning: 5, writing: 5, longContext: 5, vision: 5, speed: 5 };
+  const api = (id: string, model: string, skills: typeof strong) => account({ id, local: true, baseUrl: p.url, models: [makeModel(model, { skills })] });
+  writeConfig([api('a1', 'gpt-x', strong), api('a2', 'openai/GPT-x', strong), api('a3', 'other', weak)]);
+  const engine = new Engine();
+  const [first] = engine.dispatch([{ ...task, use: 'a1' }]);
+  await engine.wait([first!.id], 10);
+  const again = engine.retry(first!.id, 'wrong')!;
+  expect((await engine.wait([again.id], 10))[0]!.accountId).toBe('a3');
+  const [cheap] = engine.dispatch([{ ...task, avoid: ['a3'], escalate: true, outputSchema: { type: 'object' } }]);
+  await engine.wait([cheap!.id], 10);
+  expect(engine.getJob(engine.getJob(cheap!.id)!.escalatedTo!)!.task.avoid).toEqual(expect.arrayContaining(['a1/gpt-x', 'a2/openai/GPT-x']));
+}, 40_000);
+
 it('does not say that every account rests once a job waits for a busy one', async () => {
   let release = false;
   const slow = await provider(() => ({ json: chatReply('ok'), delayMs: release ? 0 : 6000 }));
