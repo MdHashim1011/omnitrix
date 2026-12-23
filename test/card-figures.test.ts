@@ -80,7 +80,7 @@ const consts = ['STATES', 'SOURCES', 'GRIP', 'DOTS'].map((n) => line(new RegExp(
 const page = new Function(`${vars.join('\n')}\n${consts.join('\n')}\n${['icon', 'sourceOf', 'leftOf', 'windowHtml', 'cardHtml'].map(cut).join('\n')}\nreturn { cardHtml };`)() as {
   cardHtml: (a: Record<string, unknown>, open: Record<string, boolean>, movable: boolean) => string;
 };
-const base = { windows: [], source: 'untracked', requestsToday: 3, failedToday: 0, tokensToday: 900, untokenedToday: 0, costToday: 0 };
+const base = { windows: [], source: 'untracked', requestsToday: 3, answeredToday: 3, failedToday: 0, tokensToday: 900, untokenedToday: 0, costToday: 0 };
 const card = (usage: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
   page.cardHtml({ id: 'a', label: 'A', state: 'ready', driver: 'openai', models: ['m'], usage: { ...base, ...usage }, ...extra }, {}, false);
 const counted = { name: '24 hours', unit: 'requests', used: 3, limit: 100, remaining: 97, source: 'counted' };

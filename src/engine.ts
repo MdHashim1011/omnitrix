@@ -475,6 +475,11 @@ export class Engine {
     }
   }
 
+  /** Why the team's budgets keep an account from being used now, or undefined. */
+  teamBlock(id: string, cfg = this.config()): string | undefined {
+    return findAccount(cfg, id)?.team ? this.teamBlocks(cfg, this.records())?.[id] : undefined;
+  }
+
   private team(cfg: Config) {
     return cfg.settings.team ? loadTeam(cfg.settings.team) : undefined;
   }
@@ -593,17 +598,22 @@ export class Engine {
     if (hit && hit.days === days && Date.now() - hit.at < 15_000) return hit.value;
     const since = Date.now() - days * 24 * 3600_000;
     const verdicts = new Map<string, 'accepted' | 'rejected'>();
-    for (const j of this.listJobs(1000)) if (j.verdict && j.createdAt >= since - 24 * 3600_000) verdicts.set(j.id, j.verdict);
-    const value = { days, ...delegated([...this.records().values()].flat(), verdicts, since) };
-    this.delegatedCache = { days, at: Date.now(), value };
+    const checks = new Set<string>();
+    for (const j of this.listJobs(1000)) {
+      if (j.checkOf) checks.add(j.id);
+      else if (j.verdict && j.createdAt >= since - 24 * 3600_000) verdicts.set(j.id, j.verdict);
+    }
+    const value = { days, ...delegated([...this.records().values()].flat(), verdicts, since, checks) };
+    this.delegatedCache = { days, at: Date.now(), value, checks };
     return value;
   }
 
-  private delegatedCache?: { days: number; at: number; value: Delegated & { days: number } };
+  private delegatedCache?: { days: number; at: number; value: Delegated & { days: number }; checks: Set<string> };
 
   /** The same work day by day for the last 7 days, for the dashboard only: Claude reads the totals. */
   dailyWork(): DayWork[] {
-    return daily([...this.records().values()].flat());
+    this.delegated();
+    return daily([...this.records().values()].flat(), Date.now(), 7, this.delegatedCache?.checks);
   }
 
   pool(): PoolAccountView[] {
@@ -2023,7 +2033,7 @@ export class Engine {
 
       // the provider's own figure when it gives one, otherwise the model's price per million tokens
       const costUsd = result.costUsd ?? estimateCost(account.models.find((m) => m.id === cand.model), result.inputTokens, result.outputTokens);
-      this.record(account, { ts: Date.now(), accountId: account.id, model: cand.model, jobId: job.id, inputTokens: result.inputTokens, outputTokens: result.outputTokens, ok: true, latencyMs: Date.now() - t0, costUsd, ...(result.costUsd === undefined && costUsd !== undefined ? { costEstimated: true } : {}) }, cfg);
+      this.record(account, { ts: Date.now(), accountId: account.id, model: cand.model, jobId: job.id, inputTokens: result.inputTokens, outputTokens: result.outputTokens, ok: true, latencyMs: Date.now() - t0, costUsd, ...(result.costUsd === undefined && costUsd !== undefined ? { costEstimated: true } : {}), ...(job.checkOf ? { check: true } : {}) }, cfg);
       // Codex saves its model list on its first run, so the next task can choose among the real models
       if (cand.model === 'default' && account.provider === 'codex') {
         try {

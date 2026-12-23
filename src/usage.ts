@@ -248,7 +248,9 @@ export interface WindowUse {
 export interface UsageSummary {
   accountId: string;
   requestsToday: number;
-  /** requests in the last 24 hours that got no answer, such as timeouts, which requestsToday leaves out */
+  /** of those, the ones that were answered; the rest were refused by a limit, or billed without an answer */
+  answeredToday: number;
+  /** requests in the last 24 hours that got no answer: refusals and faults such as timeouts */
   failedToday: number;
   tokensToday: number;
   /** answers in the last 24 hours whose provider reported no token use, so tokensToday leaves them out */
@@ -307,6 +309,7 @@ export function summarize(account: Account, records: UsageRecord[], health: Acco
   let dayCost = 0;
   let dayCostEstimated = false;
   let untokened = 0;
+  let answered = 0;
   let monthTokens = 0;
   let hour = 0;
   let hourTokens = 0;
@@ -323,7 +326,10 @@ export function summarize(account: Account, records: UsageRecord[], health: Acco
     // until the real time caught up with it; a few minutes allow for drift between processes.
     if (r.ts > now + 5 * MIN) continue;
     if (!r.ok && r.ts >= now - DAY) failed++;
-    if (r.ok && r.ts >= now - DAY && !r.inputTokens && !r.outputTokens) untokened++;
+    if (r.ok && r.ts >= now - DAY) {
+      answered++;
+      if (!r.inputTokens && !r.outputTokens) untokened++;
+    }
     // failed calls that never reached the model do not count against a quota; one the provider billed, such as
     // an empty answer, does
     const billed = amount(r.inputTokens) + amount(r.outputTokens) > 0 || amount(r.costUsd) > 0;
@@ -408,6 +414,7 @@ export function summarize(account: Account, records: UsageRecord[], health: Acco
   return {
     accountId: account.id,
     requestsToday: day,
+    answeredToday: answered,
     failedToday: failed,
     tokensToday: dayTokens,
     untokenedToday: untokened,

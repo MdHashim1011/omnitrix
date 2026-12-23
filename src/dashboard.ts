@@ -765,7 +765,7 @@ function cardHtml(a,open,movable){
   notes+=said;
   // answers whose provider gave no token count are not counted as zero tokens
   var untok=u.untokenedToday||0;
-  var tokens=untok&&untok>=u.requestsToday?'<span>tokens not reported</span>'
+  var tokens=untok&&untok>=u.answeredToday?'<span>tokens not reported</span>'
     :'<span><b>'+fmt(u.tokensToday)+'</b> tokens'+(untok?', '+untok+' answer'+(untok>1?'s':'')+' without a count':'')+'</span>';
   var cost=u.costToday?'<span'+(u.costEstimated?' title="Estimated from the prices set in omnitrix"':'')+'><b>'+about(u.costToday,u.costEstimated)+'</b></span>':'';
   var models=a.models||[], shown=models.slice(0,40);
@@ -775,7 +775,7 @@ function cardHtml(a,open,movable){
     +'<div class="head"><div class="title">'+grip+icon(ico)+'<div><div class="name"><h3>'+esc(a.label)+'</h3></div><div class="sub">'+sub+'</div></div></div>'
     +'<div class="side"><span class="state '+st[1]+'"><i aria-hidden="true"></i>'+st[0]+'</span><button type="button" class="more" data-menu="'+esc(a.id)+'" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for '+esc(a.label)+'" title="Actions">'+DOTS+'</button></div></div>'
     +(quota?'<div>'+quota+'</div>':'')+notes
-    +'<div class="stats"><span class="lbl" title="Requests to this account that omnitrix recorded in the last 24 hours: jobs, failed attempts, second-model checks and answered tests, including jobs no longer in the list below">Last 24 h, all requests</span><span><b>'+u.requestsToday+'</b> answered</span>'+(u.failedToday?'<span class="warn"><b>'+u.failedToday+'</b> failed</span>':'')+tokens+cost
+    +'<div class="stats"><span class="lbl" title="Requests to this account that omnitrix recorded in the last 24 hours: jobs, failed attempts, second-model checks and answered tests, including jobs no longer in the list below">Last 24 h, all requests</span><span><b>'+u.answeredToday+'</b> answered</span>'+(u.failedToday?'<span class="warn"><b>'+u.failedToday+'</b> failed</span>':'')+tokens+cost
     +(u.windows.length&&!mixed?'<span class="prov">'+esc(sourceOf(u.windows[0],u.stale))+'</span>':'')+'</div>'
     +(u.stale&&u.updatedAt?'<div class="note warn">omnitrix could not read these numbers again. They are from '+esc(clock(u.updatedAt))+' and may be out of date.</div>':'')
     +modelHtml+'</article>';

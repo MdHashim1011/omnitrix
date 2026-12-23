@@ -80,9 +80,12 @@ const accountOut = z.object({
   percentUsed: z.number().nullable(),
   source: z.enum(['measured', 'estimated', 'untracked']),
   quota: z.array(z.string()).describe('each tracked window, for example "5 hours: 94% left (resets Wed, 5:02 am)"'),
-  requestsToday: z.number(),
+  requestsToday: z.number().describe('requests in the last 24 hours that count against a limit: the answered ones, and those that a limit refused'),
+  answeredToday: z.number().describe('requests in the last 24 hours that were answered'),
   failedToday: z.number().optional().describe('requests in the last 24 hours that failed; left out when none did'),
   tokensToday: z.number(),
+  untokenedToday: z.number().optional().describe('answered requests in the last 24 hours whose provider reported no token count, so tokensToday leaves them out; left out when there are none'),
+  costEstimated: z.boolean().optional().describe('true when part of costToday is estimated from the prices set in omnitrix'),
   costToday: z.number(),
   remainingRequests: z.number().nullable().describe('what the provider itself last said is left'),
   until: z.number().nullable().describe('epoch ms when a cooling or exhausted account is back'),
@@ -323,7 +326,7 @@ export function describeAccount(a: PoolAccountView): string {
   }
   if (u.measured?.remainingRequests !== undefined) bits.push(`provider says ${u.measured.remainingRequests} requests left`);
   // a rolling day, and failures shown, so the line matches `omnitrix usage`
-  bits.push(`last 24 h: ${u.requestsToday} answered${u.failedToday ? `, ${u.failedToday} failed` : ''}, ${formatTokens(u.tokensToday)} tokens${u.untokenedToday ? ` (${u.untokenedToday} answers reported none)` : ''}${u.costToday ? `, ${u.costEstimated ? 'about ' : ''}$${u.costToday.toFixed(3)}` : ''}`);
+  bits.push(`last 24 h: ${u.answeredToday} answered${u.failedToday ? `, ${u.failedToday} failed` : ''}, ${formatTokens(u.tokensToday)} tokens${u.untokenedToday ? ` (${u.untokenedToday} answers reported none)` : ''}${u.costToday ? `, ${u.costEstimated ? 'about ' : ''}$${u.costToday.toFixed(3)}` : ''}`);
   if (a.until) bits.push(`back at ${new Date(a.until).toLocaleTimeString()}`);
   if (a.reason) bits.push(a.reason);
   bits.push(`runs ${a.seats} job${a.seats === 1 ? '' : 's'} at once${a.running ? `, ${a.running} running` : ''}`);
@@ -551,8 +554,11 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
         source: a.usage.source,
         quota: a.usage.windows.map((w) => describeWindow(w)),
         requestsToday: a.usage.requestsToday,
+        answeredToday: a.usage.answeredToday,
         ...(a.usage.failedToday ? { failedToday: a.usage.failedToday } : {}),
         tokensToday: a.usage.tokensToday,
+        ...(a.usage.untokenedToday ? { untokenedToday: a.usage.untokenedToday } : {}),
+        ...(a.usage.costEstimated ? { costEstimated: true } : {}),
         costToday: a.usage.costToday,
         remainingRequests: a.usage.measured?.remainingRequests ?? null,
         until: a.until ?? null,
