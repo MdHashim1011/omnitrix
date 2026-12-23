@@ -357,6 +357,22 @@ describe('omnitrix apply puts back what a failed write changed', () => {
     expect(text).toMatch(/no git program is running.*delete.*half of a change/);
   });
 
+  it('and removes the copies of the index that a killed call left, but no others', () => {
+    const one = job('jaaaa1', changes);
+    const gone = spawnSync(process.execPath, ['-e', '']).pid;
+    const left = [gone, process.pid].flatMap((pid) => ['', '.lock', '.check', '.check.lock'].map((end) => `index.omnitrix-${pid}${end}`));
+    // the parent of the test runs; the other names are not the command's own
+    const stay = [`index.omnitrix-${process.ppid}`, `index.omnitrix-${gone}.txt`, 'index.omnitrix-old', `my-index.omnitrix-${gone}`];
+    for (const name of [...left, ...stay]) write(`.git/${name}`, 'x');
+    // while another command holds the index nothing is touched
+    write('.git/index.lock', '');
+    expect(applyJobs([one], fine).status).toBe('not_possible');
+    expect(fs.readdirSync(at('.git'))).toEqual(expect.arrayContaining([...left, ...stay]));
+    fs.rmSync(at('.git/index.lock'));
+    expect(applyJobs([one], fine).status).toBe('applied');
+    expect(fs.readdirSync(at('.git')).filter((f) => f.includes('omnitrix-')).sort()).toEqual([...stay].sort());
+  });
+
   it('and says so when the index could not be copied', () => {
     const one = job('jaaaa1', changes);
     const copy = vi.spyOn(fs, 'copyFileSync').mockImplementation(() => {

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { networkPath } from './netpath.js';
 import { gitSync } from './programs.js';
-import { inside, sayName, sayNames } from './store.js';
+import { inside, processAlive, sayName, sayNames } from './store.js';
 import type { Job } from './types.js';
 import { AGENT_CONFIG, branchTip, gitFailed, workerGit } from './worktree.js';
 
@@ -196,6 +196,7 @@ function holdIndex(index: string): Held | undefined {
     if ((err as NodeJS.ErrnoException).code === 'EEXIST') return undefined;
     throw err;
   }
+  removeLeftovers(index);
   const file = `${index}.omnitrix-${process.pid}`;
   const check = `${file}.check`;
   const release = () => {
@@ -234,6 +235,24 @@ function holdIndex(index: string): Held | undefined {
     return false;
   };
   return { file, check, reset, publish, release };
+}
+
+/**
+ * Removes the copies of the index, and git's locks on them, that a killed call left. Called with the index locked, so no
+ * other call has copies in use; one whose process still runs is left alone all the same. The own process id can only
+ * be a used one that came back, and its old lock would stop this call.
+ */
+function removeLeftovers(index: string): void {
+  try {
+    const folder = path.dirname(index);
+    for (const name of fs.readdirSync(folder)) {
+      if (!name.startsWith(`${path.basename(index)}.omnitrix-`)) continue;
+      const pid = Number(/\.omnitrix-(\d+)(\.check)?(\.lock)?$/.exec(name)?.[1]);
+      if (pid && (pid === process.pid || !processAlive(pid))) fs.rmSync(path.join(folder, name), { force: true });
+    }
+  } catch {
+    // they do no harm; the next call tries again
+  }
 }
 
 /** Each changed file with its status letter, from what `git diff --name-status -z` prints: the two in turn. */
