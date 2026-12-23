@@ -273,6 +273,13 @@ describe('omnitrix clean --branches and commits of the user', () => {
     expect(clean({ branches: true })).toMatchObject({ jobs: 2, kept: [], held: [], deleted: [{ name: 'omnitrix/jrejected1' }, { name: 'omnitrix/jrejected2' }] });
   });
 
+  it('keeps the branch of a rejected job whose commit the user amended', async () => {
+    const { dir, branch } = await oldJob('jamended1', { verdict: 'rejected' });
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'repaired\n');
+    git(dir, 'commit', '-qa', '--amend', '--no-edit');
+    expect(clean({ branches: true })).toMatchObject({ deleted: [], kept: [{ name: branch, added: true }] });
+  });
+
   it('keeps a branch with several commits when no commit was recorded', async () => {
     const { dir, branch } = await oldJob('jrejected3', { verdict: 'rejected', verify: undefined });
     repair(dir);

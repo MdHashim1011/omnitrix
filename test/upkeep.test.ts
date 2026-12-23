@@ -114,7 +114,8 @@ describe('omnitrix clean --branches', () => {
       worktree: { path: path.join(files.worktrees(), id), branch: `omnitrix/${id}` }, ...over,
     });
     branch('jrejected', false); job('jrejected', { verdict: 'rejected' });
-    branch('jfailed', false); job('jfailed', { status: 'failed' });
+    // omnitrix commits nothing for a job that failed, so its branch has no commit of its own
+    git(repo, 'branch', 'omnitrix/jfailed'); job('jfailed', { status: 'failed' });
     branch('jmerged', true); job('jmerged', { verdict: 'accepted' });
     branch('junmerged', false); job('junmerged', { verdict: 'accepted' });
     branch('junrated', false); job('junrated', {});
