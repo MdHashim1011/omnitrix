@@ -25,10 +25,10 @@ export interface Candidate {
   accountId: string;
   model: string;
   score: number;
-  /** how well this model does this kind of task, from its skills and the share of its work that Claude accepted,
-   * without quota, timing, cost or pins; the queue compares it to decide whether a job waits for a stronger
-   * account. Only a rejection lowers it: if accepted work raised it, the first account to have a result accepted
-   * would count as clearly stronger than an equal one, which then got no work and could never catch up */
+  /** how well this model does this kind of task, from its skills and Claude's past verdicts, without quota,
+   * timing, cost or pins; the queue compares it to decide whether a job waits for a stronger account. Verdicts
+   * only lower it, when most work was rejected: if accepted work raised it, the first account to have a result
+   * accepted would count as clearly stronger than an equal one, which then got no work and could never catch up */
   strength: number;
   /** the score before a busy account is halved, so the queue can tell which busy account would rank first */
   rank: number;
@@ -283,7 +283,7 @@ export function route(task: TaskSpec, ctx: RouteContext, fastest?: number): { ca
       // verdicts saved before versions were recorded still count until the version has its own
       const exact = acceptanceFactor(ctx.stats, statsKey(model), task.type, now);
       const acc = exact.samples || !model.digest ? exact : acceptanceFactor(ctx.stats, model.id, task.type, now);
-      const strength = f * acc.kept;
+      const strength = f * Math.min(1, acc.factor);
       let score = mode === 'quality' ? f * f : f;
       const basis = basisOf(model);
       why.push(`fit ${f.toFixed(2)}${basis === 'untested' ? ' (untested scores)' : basis === 'estimated' ? ' (estimated scores)' : ''}`);

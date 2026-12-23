@@ -72,8 +72,9 @@ describe('accuracy first: the strongest account gets hard work', () => {
     const strength = (ok: number, bad: number) =>
       route(task('review'), { ...ctx(), stats: { 'gpt-6.2-sol|review': { ok, bad, at: now } } }).candidates.find((c) => c.accountId === 'chatgpt')!.strength;
     expect(strength(6, 0)).toBeCloseTo(strength(0, 0), 5);
-    expect(strength(6, 2)).toBeCloseTo(strength(0, 0) * 0.8, 5);
-    expect(strength(0, 8)).toBeCloseTo(strength(0, 0) * 0.2, 5);
+    // mostly accepted work is no reason to call it weaker than a model that nobody has rated
+    expect(strength(6, 2)).toBeCloseTo(strength(0, 0), 5);
+    expect(strength(0, 8)).toBeCloseTo(strength(0, 0) * 0.6, 5);
   });
 });
 
@@ -128,6 +129,14 @@ describe('a batch of tasks over the pool', () => {
     const jobs = engine.dispatch(reading());
     const done = await engine.wait(jobs.map((j) => j.id), 20);
     expect(done.map((j) => j.accountId)).toEqual(['chatgpt', 'chatgpt', 'chatgpt']);
+  });
+
+  it('keeps hard work on the stronger account after a few rejections', async () => {
+    const engine = await pool(1);
+    for (let i = 0; i < 8; i++) recordVerdict('gpt-6.2-sol', 'review', i < 6);
+    const jobs = engine.dispatch(Array.from({ length: 4 }, (_, i) => ({ ...task('review'), title: `review ${i}` })));
+    const done = await engine.wait(jobs.map((j) => j.id), 20);
+    expect(done.map((j) => j.accountId)).toEqual(['chatgpt', 'chatgpt', 'chatgpt', 'chatgpt']);
   });
 
   it('spreads hard work too when finishing soon was asked for', async () => {
