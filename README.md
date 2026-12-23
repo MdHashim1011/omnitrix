@@ -17,6 +17,24 @@ omnitrix is built for the frontier-model subscriptions and API keys you already 
 
 You can monitor the pool without leaving Claude Code. The status line shows up to four accounts with their remaining quota, their status or, when no limit is known, their number of requests in the last 24 hours, and omnitrix instructs Claude to check the same data before it assigns work. Claude reads short results instead of performing every step itself, which uses less of your Claude usage limit.
 
+## Quick start
+
+You need Node.js 20 or later, Claude Code with its `claude` command on your PATH, and at least one other AI account: an agent CLI such as Codex, an API key in its usual environment variable, or a local model server that is running. Tasks that edit code also need Git and an agent CLI (see [Installation](#installation)).
+
+```bash
+npm install -g omnitrix
+omnitrix init --apply
+omnitrix setup-claude
+```
+
+`init --apply` connects the AI tools, API keys and local models it finds, and `setup-claude` connects omnitrix to Claude Code. The last lines of `init --apply` name each account that still needs a sign-in, such as `omnitrix login codex`. Run those commands too, even if you already use Codex, because omnitrix keeps a separate profile for each account.
+
+If you use the [plugin](#installation) instead, you need only `npx omnitrix init --apply` and the sign-ins it names, also with `npx` in front.
+
+Then restart Claude Code and name omnitrix in your first request, with a file of your own project, so that you see it work once: "Use omnitrix to review src/cart.js".
+
+A Gemini or Mistral account takes only tasks marked public, because those providers may train on prompts and every task is private unless it says otherwise. If one of them is your only account, read [Privacy](#privacy) first.
+
 ## A real run
 
 The recording below replays one real run in Claude Code, with the waiting shown six times faster. Claude splits a request into three tasks. Codex writes the code on its own git branch, and omnitrix runs the project's tests on it. Gemini reviews a file and then checks the work Codex did. A local Ollama model drafts the changelog. Claude reviews each result before it merges the branch. The three workers used 137,597 tokens on their own accounts, while Claude read fewer than 3,000 characters of their results.
@@ -151,13 +169,7 @@ Cursor reads this entry from `~/.cursor/mcp.json`, or from `.cursor/mcp.json` in
 
 This was checked on 24 November 2026 with OpenCode 1.19.6 on Windows: `opencode mcp list` showed omnitrix as connected, and with OpenCode's free DeepSeek V4.1 Flash model as the lead, `opencode run` read the pool, dispatched a task that omnitrix routed to a local Ollama model, collected the answer and rated it, and the rating was saved in omnitrix's job record. The lead model has to handle tool calls well; a 3B local model as the lead printed its tool calls as text instead of making them. In another app, its own model takes Claude's place as the lead, and that app does not update the figures for Claude's own limit, because they come from the Claude Code status line or the Claude app; `pool_status` shows the last ones that were saved.
 
-## Quick start
-
-```bash
-omnitrix init
-omnitrix init --apply
-omnitrix setup-claude
-```
+### What `omnitrix init` does
 
 `omnitrix init` lists the agent CLIs that omnitrix supports and finds on your PATH, the API keys set in the usual environment variable of each provider (for example `DEEPSEEK_API_KEY`), and the local model servers that answer at their default addresses. It also shows which of them are already connected. Without `--apply`, it does not create or change anything. With `--apply`, it connects each new one in the same way as `omnitrix add <provider>` with no other options, except an API account whose key the provider refuses. It shows only the names of environment variables, never their values. For API keys, it stores a reference to the environment variable rather than the key itself, so the variable must also be set where Claude Code starts omnitrix. With `--apply`, when it finishes, it opens the dashboard in your default browser, even if nothing is connected yet; use `--no-open` to skip this. In the terminal of the Claude desktop app it prints the address instead. Without `--apply` it starts nothing, and only mentions `omnitrix dashboard`. It does not open a second tab when one is already open, and it does not start the dashboard when `CI` or `OMNITRIX_NO_BROWSER=1` is set.
 
@@ -165,7 +177,9 @@ It lists some tools without adding them: Claude Code, because Claude Code leads 
 
 When `omnitrix init --apply` connects the first accounts on a computer, it records in `setup.json`, in omnitrix's data folder, when it started and when it finished. The first time Claude then accepts a job that was dispatched after setup began, omnitrix adds that time and the job's id, so the time from setup to the first useful result can be measured. `omnitrix doctor` shows both on one line. The record is never replaced, and it does not leave your computer.
 
-To connect accounts one at a time instead:
+### Connecting accounts one at a time
+
+Instead of `omnitrix init --apply`, you can add each account yourself:
 
 ```bash
 omnitrix providers
@@ -178,7 +192,9 @@ omnitrix setup-claude
 
 These commands list the available providers, add your local Ollama models and a DeepSeek key, sign in to Codex with your ChatGPT plan, confirm that DeepSeek responds, and register omnitrix with Claude Code as an MCP server and a status line, add the delegation reminder hook and install the delegation skill.
 
-Restart Claude Code and give it a substantial task, such as "add tests for the billing module and document the API". Claude receives the omnitrix tools along with brief instructions on when to delegate work. Those instructions ask Claude to hand a step to the pool without being asked when it means reading or summarizing more than about 5 files or 500 lines that Claude will not edit itself, reading a log longer than about 200 lines, writing a first draft longer than about 100 lines, making the same change in many files, or getting a review. Small changes, work that needs the conversation's context, the plan and the final review stay with Claude. Claude Code keeps only the first 4,096 characters of a server's instructions, so they are kept shorter than that.
+### When Claude hands work over
+
+Claude Code reads the omnitrix tools when it starts, so restart it after the setup. Claude receives the omnitrix tools along with brief instructions on when to delegate work. Those instructions ask Claude to hand a step to the pool without being asked when it means reading or summarizing more than about 5 files or 500 lines that Claude will not edit itself, reading a log longer than about 200 lines, writing a first draft longer than about 100 lines, making the same change in many files, or getting a review. Small changes, work that needs the conversation's context, the plan and the final review stay with Claude. Claude Code keeps only the first 4,096 characters of a server's instructions, so they are kept shorter than that.
 
 ## How tasks are routed
 
