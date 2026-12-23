@@ -22,13 +22,13 @@ It fits if you work in Claude Code, often reach your Claude limit, and have at l
 It does not fit if:
 
 - You have only a Claude plan. Claude Code's own subagents are simpler, although they use the same limit.
-- Your tasks are small. omnitrix tells Claude to do small changes itself.
+- Your tasks are small. Handing over one small task can use more of your Claude limit than doing it. See [the trials](https://github.com/MdHashim1011/omnitrix/blob/main/docs/benchmarks.md#when-handing-over-pays).
 - You want to drive several agents by hand in one window. [T3 Code](https://github.com/pingdotgg/t3code) does that well.
 - You need one API address for other applications. Use a gateway such as OpenRouter.
 
 ## Quick start
 
-You need [Node.js](https://nodejs.org) 20 or later, Claude Code with its `claude` command, and one other AI account. Tasks that edit code also need Git and a coding tool such as Codex.
+You need [Node.js](https://nodejs.org) 20 or later, Claude Code with its `claude` command, and one other AI account. Tasks that edit code also need Git and a coding tool such as Codex (`npm install -g @openai/codex`).
 
 1. Install omnitrix in a terminal:
 
@@ -89,6 +89,7 @@ These are small samples from my own use.
 - In 30 days to 24 November 2026, other accounts used 2.7 million tokens on work that Claude accepted. For this, Claude wrote 58,000 tokens and read about 22,000 tokens of results.
 - In 30 days to 23 November 2026, Claude accepted all 8 Codex code jobs that it rated, but only 6 of 13 reviews by Gemini's free models.
 - In one week, only 3% of Claude's requests called omnitrix. Most of the limit still went into Claude's own work in long sessions.
+- In two small trials, handing over the only task of a session cost Claude more than doing it alone.
 
 How much longer a Claude limit lasts with omnitrix has not been measured. `omnitrix report` and `omnitrix overhead` show your own figures. [More measurements](https://github.com/MdHashim1011/omnitrix/blob/main/docs/benchmarks.md)
 
@@ -125,7 +126,7 @@ Planned next: friend nodes, where a friend runs a small agent on their own compu
 
 ## Documentation
 
-[Installation](https://github.com/MdHashim1011/omnitrix/blob/main/docs/installation.md) · [Accounts](https://github.com/MdHashim1011/omnitrix/blob/main/docs/accounts.md) · [Models](https://github.com/MdHashim1011/omnitrix/blob/main/docs/models.md) · [Handing work over](https://github.com/MdHashim1011/omnitrix/blob/main/docs/delegating.md) · [Routing](https://github.com/MdHashim1011/omnitrix/blob/main/docs/routing.md) · [Code jobs](https://github.com/MdHashim1011/omnitrix/blob/main/docs/code-jobs.md) · [Quotas and waiting](https://github.com/MdHashim1011/omnitrix/blob/main/docs/quotas.md) · [Local models](https://github.com/MdHashim1011/omnitrix/blob/main/docs/local-models.md) · [Dashboard](https://github.com/MdHashim1011/omnitrix/blob/main/docs/dashboard.md) · [Hand-over](https://github.com/MdHashim1011/omnitrix/blob/main/docs/handover.md) · [Team mode](https://github.com/MdHashim1011/omnitrix/blob/main/docs/team.md) · [Commands](https://github.com/MdHashim1011/omnitrix/blob/main/docs/commands.md) · [All pages](https://github.com/MdHashim1011/omnitrix/blob/main/docs/README.md)
+[All pages](https://github.com/MdHashim1011/omnitrix/blob/main/docs/README.md), among them [Accounts](https://github.com/MdHashim1011/omnitrix/blob/main/docs/accounts.md), [Handing work over](https://github.com/MdHashim1011/omnitrix/blob/main/docs/delegating.md), [Code jobs](https://github.com/MdHashim1011/omnitrix/blob/main/docs/code-jobs.md), [Quotas and waiting](https://github.com/MdHashim1011/omnitrix/blob/main/docs/quotas.md) and [Team mode](https://github.com/MdHashim1011/omnitrix/blob/main/docs/team.md).
 
 To work on omnitrix itself, see [CONTRIBUTING.md](https://github.com/MdHashim1011/omnitrix/blob/main/CONTRIBUTING.md). To report a security problem, see [SECURITY.md](https://github.com/MdHashim1011/omnitrix/blob/main/SECURITY.md).
 

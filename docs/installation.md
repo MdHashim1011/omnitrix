@@ -9,7 +9,7 @@
 - At least one other AI account: an agent CLI such as Codex, an API key, or a local model server that is running.
 - For tasks that edit code: Git and an agent CLI such as Codex. An API account in the OpenAI format edits code through [OpenCode](https://opencode.ai), so it needs that installed.
 
-An agent CLI is a program in the terminal that can read and edit files with an AI model, such as Codex or Gemini CLI.
+An agent CLI is a program in the terminal that can read and edit files with an AI model, such as Codex or Gemini CLI. To use a ChatGPT plan, install Codex first: `npm install -g @openai/codex`.
 
 ## Install from npm
 
@@ -36,7 +36,7 @@ Problems with PowerShell or `EACCES`: see [Troubleshooting](troubleshooting.md).
 - It adds the [reminder hook](delegating.md#the-reminder-hook).
 - It installs the [delegation skill](delegating.md#the-delegation-skill) as `omnitrix-delegation` in Claude Code's personal skills folder. Every run replaces that copy, so it follows updates.
 
-`--no-statusline`, `--no-hook` and `--no-skill` skip a step. `--scope user|project|local` chooses where the server is registered. `--dry-run` only prints what would be done. Before its first change to Claude Code's settings, the command keeps a copy of them next to the file.
+`--no-statusline`, `--no-hook` and `--no-skill` skip a step. `--scope user|project|local` chooses where the server is registered. `--dry-run` only prints what would be done. If you already had a settings file for Claude Code, the first run keeps a copy of it next to it, as `settings.json.bak-omnitrix`.
 
 ## Install as a Claude Code plugin
 

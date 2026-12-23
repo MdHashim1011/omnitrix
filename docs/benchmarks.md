@@ -71,6 +71,26 @@ The command also shows how many of Claude's requests only read files or searched
 - The command and the dashboard keep only the totals.
 - The file format of Claude Code is not documented. Lines in a form that omnitrix does not know are left out rather than guessed. When it finds omnitrix calls, it also reports how many files it could not read.
 
+## When handing over pays
+
+Two small trials on 24 December 2026 compared Claude doing a task alone with Claude handing it over. All jobs ran on Codex, and Claude accepted them all.
+
+The unit is weighted tokens: input, plus 1.25 times cache writes, 0.1 times cache reads and 5 times output. That is an assumption about cost, not a published rule for the plan limit. The figures are adjusted to a conversation of 60,000 tokens and partly estimated.
+
+| Task | Claude alone | Handed over | Handed over, first use in a session |
+|---|---|---|---|
+| Review of about 15,000 characters of code, with 2 copies | 61,500 | 69,700 (13% more) | about 81,000 (about 33% more) |
+| First draft of a test file for about 90 lines of code | 32,800 | 23,200 (29% less) | about 41,000 (about 24% more) |
+
+What this suggests:
+
+- One small task alone in a session does not save any of Claude's limit. The first use costs about 17,500 weighted tokens, because Claude has to load the tools and the skill.
+- Several drafts in one session can save some.
+- A review buys quality rather than limit. Claude has to read the source again to check the findings. In this trial the two copies found ten different points in two files. Nine held up, and each copy missed two that the other one had.
+- Every request reads the conversation again, so handing over in one call matters more than the size of the answer.
+
+Limits: one run each, by one person, with different files for each way. Differences below about 15% mean nothing here. Larger tasks were not tried.
+
 ## The benchmark
 
 Reports and ratings depend on the tasks that one person happened to send. `omnitrix bench` runs the same 20 tasks on each route or account that you name, so results can be compared between models and between releases.

@@ -9,7 +9,7 @@ omnitrix doctor        # check the setup, sends nothing
 omnitrix test <id>     # send one small request to an account
 ```
 
-`doctor` shows whether an account is stopped by a sign-in problem or resting, and whether its key is there. It does not check disabled accounts, and it exits with code 1 when any check fails. `omnitrix test --all` checks every enabled account in turn and also exits with code 1 when any fails, so it suits a weekly scheduled check.
+`doctor` shows whether a request of an account was refused because of its sign-in, whether the account is resting, and whether its key is there. `omnitrix list` shows accounts that nobody has signed in yet. Only `omnitrix test` proves that an account works. It does not check disabled accounts, and it exits with code 1 when any check fails. `omnitrix test --all` checks every enabled account in turn and also exits with code 1 when any fails, so it suits a weekly scheduled check.
 
 ## PowerShell says that running scripts is disabled
 
@@ -18,6 +18,22 @@ Run the commands in Command Prompt instead. The [default execution policy](https
 ## npm ends with `EACCES` on macOS or Linux
 
 Follow [npm's guide](https://docs.npmjs.com/resolving-eacces-permissions-errors-when-installing-packages-globally), which recommends installing Node.js with a version manager.
+
+## `setup-claude` does not find Claude Code
+
+The `claude` command is not on your PATH. Install the Claude Code CLI and run `omnitrix setup-claude` again, or use the [plugin](installation.md#install-as-a-claude-code-plugin) instead.
+
+## `init` finds nothing
+
+Connect one of these first, then run `omnitrix init --apply` again in a new terminal:
+
+- a ChatGPT plan: install Codex with `npm install -g @openai/codex`
+- an API key: see [Setting an API key](installation.md#setting-an-api-key). `omnitrix providers --free` lists providers with a free tier
+- a local model: install and start Ollama, and pull a model
+
+## Codex is not installed
+
+omnitrix can list a Codex account although the program is missing. Install it with `npm install -g @openai/codex`, then run `omnitrix login codex`.
 
 ## Claude does not use omnitrix
 
@@ -65,4 +81,4 @@ See [Local models](local-models.md#long-prompts-that-a-server-cuts).
 
 - In the terminal of the Claude desktop app, the command prints the address instead. Ask Claude to show the dashboard.
 - Nothing opens while `CI` or `OMNITRIX_NO_BROWSER=1` is set.
-- If port 4590 is taken by another program, choose another one with `omnitrix dashboard --port <n>`.
+- If port 4590 is taken by another program, choose another one with `omnitrix dashboard --port <n>`. Stop that one with the same `--port` and `--stop`.

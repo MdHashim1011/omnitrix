@@ -16,6 +16,8 @@ Claude receives the omnitrix tools together with short instructions. They ask Cl
 
 Claude keeps small changes that take three requests or fewer, work that needs the context of the conversation, the plan and the final review.
 
+In small trials, one small task alone in a session cost Claude more when it was handed over. See [When handing over pays](benchmarks.md#when-handing-over-pays).
+
 Claude Code keeps only the first 4,096 characters of the instructions of a server, so they are shorter than that. The details are in the [skill](#the-delegation-skill).
 
 ## Plugin commands

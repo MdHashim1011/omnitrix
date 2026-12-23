@@ -26,6 +26,10 @@ These commands:
 
 `omnitrix providers --free` lists only the providers with a free tier, free credits or a free allowance, plus local servers.
 
+Did `omnitrix init --apply` already add Codex? Then only sign in, with `omnitrix login codex`. Do not add it again for the same plan, because a second account shares the limits of the first.
+
+`--key-env` takes the name of the variable, such as `DEEPSEEK_API_KEY`, never the key itself.
+
 ## Commands by account type
 
 | Account type | Command |
