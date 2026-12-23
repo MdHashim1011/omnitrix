@@ -139,11 +139,36 @@ describe('omnitrix apply puts back what a failed write changed', () => {
     const one = job('jaaaa1', changes);
     instead = (args) => (args.includes('checkout-index') ? { status: 1, stdout: '', stderr: 'no' } : half(args));
     const out = describeApply(applyJobs([one], fine));
-    expect(out).toMatch(/could not be put back/);
-    expect(out).toContain('a.txt');
-    expect(out).toContain('b.txt');
+    expect(out).toMatch(/could not be put back: a\.txt, b\.txt\./);
     expect(out).not.toMatch(/Nothing was changed|folder\/e\.txt|d\.txt/);
     expect(fs.existsSync(at('new'))).toBe(false);
+  });
+
+  it('and never says that nothing was changed when git could not restore, also for files whose changes git was told to ignore', () => {
+    git(['update-index', '--assume-unchanged', 'a.txt', 'b.txt']);
+    const one = job('jaaaa1', changes);
+    instead = (args) => (args.includes('checkout-index') ? { status: 1, stdout: '', stderr: 'no' } : half(args));
+    const out = describeApply(applyJobs([one], fine));
+    expect(out).toMatch(/could not be put back: a\.txt, b\.txt/);
+    expect(out).not.toContain('Nothing was changed');
+  });
+
+  it('and names a new file that it could not remove', () => {
+    const one = job('jaaaa1', changes);
+    // a folder in its place, which is never removed with what is in it
+    instead = (args) => {
+      const r = half(args);
+      if (r) write('folder/e.txt/x', 'x\n');
+      return r;
+    };
+    expect(describeApply(applyJobs([one], fine))).toMatch(/could not be put back: folder\/e\.txt\./);
+    expect(read('folder/e.txt/x')).toBe('x\n');
+  });
+
+  it('and names every file when git cannot say which ones differ', () => {
+    const one = job('jaaaa1', changes);
+    instead = (args) => (args.includes('diff-files') && !args.includes('--diff-filter=D') ? { status: 128, stdout: '', stderr: 'no' } : half(args));
+    expect(describeApply(applyJobs([one], fine))).toMatch(/could not be put back: a\.txt, b\.txt, folder\/c\.txt\./);
   });
 
   it('and keeps an empty folder that was there before', () => {

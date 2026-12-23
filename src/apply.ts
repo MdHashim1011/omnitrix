@@ -231,12 +231,14 @@ function keep(root: string, changed: Map<string, string>, run: (args: string[], 
     for (const file of added) remove(() => fs.rmSync(path.join(root, file), { force: true }));
     // the deepest first; a folder that is not empty stays
     for (const folder of [...folders].sort((a, b) => b.length - a.length)) remove(() => fs.rmdirSync(path.join(root, folder)));
-    if (old.length) run(['checkout-index', '-f', '-z', '--stdin'], root, `${old.join('\0')}\0`);
+    const restored = !old.length || run(['checkout-index', '-f', '-z', '--stdin'], root, `${old.join('\0')}\0`).status === 0;
     run(['update-index', '-q', '--refresh']);
     const differ = run(['diff-files', '--name-only', '-z']);
     // when git cannot say which files differ, none of them can be called restored
     const wrong = differ.status === 0 ? new Set(differ.stdout.split('\0')) : new Set(old);
-    return [...old.filter((file) => wrong.has(file) || !there(file)), ...added.filter(there)];
+    const left = [...old.filter((file) => wrong.has(file)), ...added.filter(there)];
+    // git leaves files marked "assume unchanged" out of that list, so after a failure an empty list proves nothing
+    return restored || left.length ? left : old;
   };
 }
 
