@@ -557,12 +557,30 @@ function learnKeys(): void {
   for (const name of keyEnvNames) known(process.env[name] || undefined);
 }
 
+/**
+ * Hides each private key from its first line to its last. One expression for both would read a text with many
+ * first lines and no last line again and again.
+ */
+function hidePrivateKeys(text: string): string {
+  const first = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
+  const last = /-----END [A-Z ]*PRIVATE KEY-----/g;
+  let out = '';
+  let at = 0;
+  for (let begin = first.exec(text); begin; begin = first.exec(text)) {
+    last.lastIndex = first.lastIndex;
+    if (!last.test(text)) break;
+    out += `${text.slice(at, begin.index)}-----PRIVATE KEY***-----`;
+    at = last.lastIndex;
+    first.lastIndex = at;
+  }
+  return out + text.slice(at);
+}
+
 export function redact(text: string): string {
   learnKeys();
   let out = text;
   for (const key of knownKeys) out = out.split(key).join('***');
-  return out
-    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '-----PRIVATE KEY***-----')
+  return hidePrivateKeys(out)
     .replace(/\b(ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}/g, '$1_***')
     .replace(/\bAKIA[0-9A-Z]{16}\b/g, 'AKIA***')
     .replace(/\b(xox[abprs])-[A-Za-z0-9-]{10,}/g, '$1-***')
@@ -578,5 +596,5 @@ export function redact(text: string): string {
     // an AWS secret key has a fixed length, so it is also known after a space or a tag, as in "aws configure set"
     .replace(/(secret[_-]?access[_-]?key["'\s>]{1,4})[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])/gi, '$1***')
     // the password in an address such as https://user:password@host
-    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)[^\s@/]+@/gi, '$1***@');
+    .replace(/((?<=[a-z0-9+.-]):\/\/[^\s:/@]+:)[^\s@/]+@/gi, '$1***@');
 }
