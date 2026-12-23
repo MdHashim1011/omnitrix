@@ -2670,6 +2670,18 @@ export function attachedSize(task: TaskSpec): number {
   return total;
 }
 
+/**
+ * The text of a file, in the encoding its byte order mark names, without the mark. Windows PowerShell 5.1 saves
+ * UTF-16 when a user sends output to a file with ">", and read as UTF-8 that is full of null characters, which also
+ * keep a key from being found. A file without a mark is read as UTF-8.
+ */
+function decodeText(buf: Buffer): string {
+  if (buf[0] === 0xff && buf[1] === 0xfe) return buf.toString('utf16le', 2);
+  // a file cut or damaged in the middle of a character has an odd byte at the end, which swap16 does not take
+  if (buf[0] === 0xfe && buf[1] === 0xff) return Buffer.from(buf.subarray(2, buf.length - (buf.length % 2))).swap16().toString('utf16le');
+  return buf.toString('utf8', buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf ? 3 : 0);
+}
+
 /** The start of a file, at most `bytes` long, so that a file of several gigabytes is not loaded whole. */
 function readStart(file: string, bytes: number): string {
   const fd = fs.openSync(file, 'r');
@@ -2681,7 +2693,7 @@ function readStart(file: string, bytes: number): string {
       if (n === 0) break;
       got += n;
     }
-    return buf.subarray(0, got).toString('utf8');
+    return decodeText(buf.subarray(0, got));
   } finally {
     fs.closeSync(fd);
   }
@@ -2791,7 +2803,8 @@ export function buildPrompt(task: TaskSpec, account: Account, cwd: string | unde
           parts.push(`### ${f}`, '(could not read this file)');
           continue;
         }
-        if (body.length > budget) body = body.slice(0, Math.max(0, budget)) + '\n[...cut: file too long...]';
+        // half of a character outside the basic plane, such as an emoji, would be no valid text
+        if (body.length > budget) body = body.slice(0, Math.max(0, budget)).replace(/[\ud800-\udbff]$/, '') + '\n[...cut: file too long...]';
         budget -= body.length;
         if (numbered) body = numberLines(body);
         // a file with its own code fences, such as a README, must not close this block early

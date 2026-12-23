@@ -360,6 +360,43 @@ describe('file contents in a worker prompt', () => {
     expect(p).toContain('### ' + path.join(d, 'ticks.js') + '\n```\n`x`x');
   });
 
+  const promptWith = (name: string, bytes: Buffer) => {
+    const f = path.join(dir(), name);
+    fs.writeFileSync(f, bytes);
+    return buildPrompt({ title: 't', type: 'writing', prompt: 'p', files: [f] }, account({ id: 'a' }), undefined);
+  };
+  const le = (text: string) => Buffer.from(text, 'utf16le');
+  const be = (text: string) => Buffer.from(text, 'utf16le').swap16();
+  const marked = (mark: number[], bytes: Buffer) => Buffer.concat([Buffer.from(mark), bytes]);
+
+  it('reads the encodings that a byte order mark names, and hides keys in them', () => {
+    const text = 'Grüße 😀\r\nkey ghp_abcdefghijklmnopqrstuvwxyz0123456789\r\nend\r\n';
+    for (const [name, bytes] of [['le.log', marked([0xff, 0xfe], le(text))], ['be.log', marked([0xfe, 0xff], be(text))], ['utf8.log', marked([0xef, 0xbb, 0xbf], Buffer.from(text))], ['plain.log', Buffer.from(text)]] as const) {
+      const p = promptWith(name, bytes);
+      expect(p, name).toContain('```\nGrüße 😀\r\nkey ghp_***\r\nend\r\n\n```');
+      expect(p, name).not.toMatch(/[\u0000\ufeff\ufffd]/);
+    }
+  });
+
+  it('reads UTF-16 with an odd number of bytes, and a file that is only a mark', () => {
+    for (const [mark, bytes] of [[[0xff, 0xfe], le('one two')], [[0xfe, 0xff], be('one two')]] as const) {
+      expect(promptWith('odd.log', marked([...mark], Buffer.concat([bytes, Buffer.from([0x41])])))).toContain('```\none two\n```');
+      expect(promptWith('empty.log', Buffer.from(mark))).toContain('```\n\n```');
+    }
+  });
+
+  it('cuts a long UTF-16 file by its characters, and never inside one', () => {
+    // one character more than the limit of 400,000 allows, so that the cut falls into an emoji
+    const text = `a${'😀'.repeat(300_000)}`;
+    for (const bytes of [marked([0xff, 0xfe], le(text)), marked([0xfe, 0xff], be(text)), Buffer.from(text)]) {
+      const p = promptWith('long.log', bytes);
+      expect(p).toContain('[...cut: file too long...]');
+      const body = p.slice(p.indexOf('```\n') + 4, p.indexOf('\n[...cut'));
+      expect(body.length).toBe(399_999);
+      expect(body).toBe(`a${'😀'.repeat(199_999)}`);
+    }
+  });
+
   it('keeps a file that holds its own code fences inside one block', () => {
     const d = dir();
     fs.writeFileSync(path.join(d, 'README.md'), 'Run:\n```\nnpm test\n```\nDone.\n');
