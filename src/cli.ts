@@ -1393,15 +1393,19 @@ program
   .option('--branches', 'also delete the branches of rejected, failed or cancelled jobs, and of other jobs once merged')
   .option('--dry-run', 'only report what would be deleted')
   .action((o) => {
-    const { jobs, trees, deleted, kept, stuck, temps } = cleanOld(o);
+    const { jobs, trees, held, deleted, kept, stuck, temps } = cleanOld(o);
     const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
     console.log(`${o.dryRun ? 'would remove' : 'removed'} ${count(jobs, 'old job', 'old jobs')} and ${count(trees, 'worktree', 'worktrees')}${temps ? `, and ${count(temps, 'leftover temp file', 'leftover temp files')}` : ''}`);
+    if (held.length) {
+      console.log(`${o.dryRun ? 'would keep' : 'kept'} ${count(held.length, 'worktree that holds', 'worktrees that hold')} work that is not part of its job; once you have saved or discarded it, run clean again:`);
+      for (const h of held) console.log(`  ${h.path}: ${h.reason}`);
+    }
     if (o.branches) {
       console.log(`${o.dryRun ? 'would delete' : 'deleted'} ${count(deleted.length, 'branch', 'branches')}, ${o.dryRun ? 'would keep' : 'kept'} ${kept.length} that are not merged${stuck ? `, could not delete ${stuck}` : ''}`);
       // Work copied with "git checkout <branch> -- <file>" never counts as merged, so a kept branch is named, under its
       // repository: only the user knows whether it is still needed.
       for (const repo of [...new Set([...deleted, ...kept].map((b) => b.repo))].sort()) {
-        const names = (list: typeof kept) => list.filter((b) => b.repo === repo).map((b) => b.name).sort().join(', ');
+        const names = (list: typeof kept) => list.filter((b) => b.repo === repo).map((b) => `${b.name}${b.added ? ' (has a commit omnitrix did not make)' : ''}`).sort().join(', ');
         console.log(`  ${repo}`);
         if (names(deleted)) console.log(`    ${o.dryRun ? 'would delete' : 'deleted'} ${names(deleted)}`);
         if (names(kept)) console.log(`    ${o.dryRun ? 'would keep' : 'kept'} ${names(kept)}`);

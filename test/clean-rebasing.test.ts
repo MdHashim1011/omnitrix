@@ -20,11 +20,12 @@ function oldJob(id: string): { record: string; tree: string } {
   fs.mkdirSync(tree, { recursive: true });
   fs.writeFileSync(path.join(tree, 'work.txt'), 'w');
   const record = path.join(files.jobs(), `${id}.json`);
-  writeJson(record, { id, task: { title: 't', type: 'code', prompt: 'p' }, status: 'done', createdAt: old, updatedAt: old, attempts: [], worktree: { path: tree, branch: `omnitrix/${id}` } });
+  // the files are made now, so the work has to end now too for clean to take them for the job's own
+  writeJson(record, { id, task: { title: 't', type: 'code', prompt: 'p' }, status: 'done', createdAt: old, updatedAt: old, attempts: [{ accountId: 'a', model: 'm', startedAt: old, endedAt: Date.now() + 60_000, ok: true }], worktree: { path: tree, branch: `omnitrix/${id}` } });
   return { record, tree };
 }
 
-const clean = () => spawnSync(process.execPath, [cli, 'clean'], { env: { ...process.env, OMNITRIX_HOME: home }, encoding: 'utf8' });
+const clean = (...args: string[]) => spawnSync(process.execPath, [cli, 'clean', ...args], { env: { ...process.env, OMNITRIX_HOME: home }, encoding: 'utf8' });
 
 describe('omnitrix clean and a rebase', () => {
   // A rebase can run for up to an hour on a job last changed long ago, and saves the record again at its end.
@@ -43,8 +44,9 @@ describe('omnitrix clean and a rebase', () => {
   it('cleans a job whose rebase test runner is gone, though the job owner lives', () => {
     const { record, tree } = oldJob('jrunner1');
     const job = readJson<Record<string, unknown>>(record, {});
-    writeJson(record, { ...job, pid: process.pid, verify: { files: [], outside: [], test: { command: 't', status: 'running', runner: '2000000000.deadbeef' } } });
-    expect(clean().status).toBe(0);
+    // without a note of when the test ended, what came after the last save of the record would be kept
+    writeJson(record, { ...job, updatedAt: Date.now() + 1, pid: process.pid, verify: { files: [], outside: [], test: { command: 't', status: 'running', runner: '2000000000.deadbeef' } } });
+    expect(clean('--days', '0').status).toBe(0);
     expect(fs.existsSync(record)).toBe(false);
     expect(fs.existsSync(tree)).toBe(false);
   });

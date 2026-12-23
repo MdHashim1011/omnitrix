@@ -453,6 +453,15 @@ export function branchTip(repo: string, branch: string): string | undefined {
 }
 
 /**
+ * The commit that a checkout's own HEAD is on when no branch, tag or other ref of the repository holds it, as after a
+ * commit made on a detached HEAD: it is lost with the checkout. Throws when git cannot answer.
+ */
+export function looseHead(repo: string, gitDir: string): string | undefined {
+  const head = git(repo, ['--git-dir', gitDir, 'rev-parse', '--verify', 'HEAD^{commit}']).trim();
+  return git(repo, ['for-each-ref', '--count=1', '--format=%(refname)', '--contains', head]).trim() ? undefined : head;
+}
+
+/**
  * What changed after omnitrix checked a job at `commit`: whether the branch now points elsewhere, and which
  * tracked files in the job's checkout differ from its commit. A merge takes only the commit, while the test ran
  * in the checkout. Untracked files are left out, because a test's build output is untracked too, and so are edits
@@ -522,7 +531,7 @@ export function untrackedFiles(dir: string, gitDir: string): string[] {
  * The first file in a folder git does not track, at any depth, that came or changed after `since`; without one, the
  * first such folder, since a folder moved in keeps the times of its files.
  */
-function newerInside(dir: string, folder: string, since: number): string | undefined {
+export function newerInside(dir: string, folder: string, since: number): string | undefined {
   const folders = [folder];
   let newer: string | undefined;
   while (folders.length) {
