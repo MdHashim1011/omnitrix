@@ -8,6 +8,9 @@ function headers(account: Account): Record<string, string> {
   return { 'x-api-key': key, 'anthropic-version': '2023-06-01' };
 }
 
+/** Whether a stop reason of the Messages format says that the answer ended at a limit, not where the model meant to end. */
+export const stoppedAtLimit = (reason: unknown): boolean => reason === 'max_tokens' || reason === 'model_context_window_exceeded';
+
 /** The Anthropic Messages format. Also spoken by DeepSeek, Kimi, GLM and MiniMax at their /anthropic URLs. */
 export async function runAnthropic(req: DriverRequest): Promise<DriverResult> {
   const { account } = req;
@@ -34,6 +37,7 @@ export async function runAnthropic(req: DriverRequest): Promise<DriverResult> {
     inputTokens: tokenCount(usage.input_tokens) + tokenCount(usage.cache_read_input_tokens) + tokenCount(usage.cache_creation_input_tokens),
     outputTokens: tokenCount(usage.output_tokens),
     rate: readRateHeaders(h),
+    cut: stoppedAtLimit(json?.stop_reason) || undefined,
   };
 }
 

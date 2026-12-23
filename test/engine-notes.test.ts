@@ -69,6 +69,7 @@ describe('a job whose escalation is about to start', () => {
     writeConfig([account({ id: 'a' })]);
     expect(await waited(record())).toBeGreaterThan(2000);
     expect(await waited(record({ check: undefined, structured: { status: 'invalid' } as any }))).toBeGreaterThan(2000);
+    expect(await waited(record({ check: undefined, cut: true }))).toBeGreaterThan(2000);
     expect(await waited(record({ check: undefined, verify: { test: { command: 't', status: 'failed' } } as any }))).toBeGreaterThan(2000);
   }, 60_000);
 

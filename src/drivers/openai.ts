@@ -84,6 +84,7 @@ export async function runOpenAI(req: DriverRequest): Promise<DriverResult> {
     outputTokens: tokenCount(usage.completion_tokens ?? usage.output_tokens),
     costUsd: typeof usage.cost === 'number' ? usage.cost : undefined, // OpenRouter reports this
     rate: readRateHeaders(headers),
+    cut: choice?.finish_reason === 'length' || undefined,
   };
 }
 
@@ -117,7 +118,7 @@ async function runOllamaChat(req: DriverRequest, baseUrl: string, room: number):
       loaded && loaded > read && loaded < room ? loaded : read,
     );
   }
-  return { text: withoutThinking(content), inputTokens: tokenCount(read), outputTokens: tokenCount(json?.eval_count), rate: readRateHeaders(headers) };
+  return { text: withoutThinking(content), inputTokens: tokenCount(read), outputTokens: tokenCount(json?.eval_count), rate: readRateHeaders(headers), cut: json?.done_reason === 'length' || undefined };
 }
 
 /** About how many tokens the text of a request takes: four characters each, pictures not counted. */

@@ -325,6 +325,8 @@ export interface Job {
   outputFile?: string;
   outputChars?: number;
   preview?: string;
+  /** the model stopped at a length limit, so the end of the answer is missing */
+  cut?: boolean;
   error?: string;
   /** while queued: every account that can take the job is resting, and it is tried again at this time */
   waitingUntil?: number;
@@ -401,6 +403,8 @@ export interface DriverResult {
   outputTokens: number;
   costUsd?: number;
   rate?: { remainingRequests?: number; remainingTokens?: number; resetAt?: number };
+  /** the provider or the program said that the model stopped at a length limit, so the end of the text is missing */
+  cut?: boolean;
 }
 
 export class DriverError extends Error {

@@ -54,7 +54,7 @@ describe('the delegation skill as Claude Code loads it', () => {
       'claude_limit', 'lead', 'stale', 'next', 'dashboard_open', 'jobs', 'job_ids', 'pending', 'unknown',
       'status', 'error', 'attempts', 'branch', 'escalated_to', 'escalated_from', 'errors', 'value',
       'waiting', 'moved', 'verify', 'outside', 'also_changed', 'lockfiles', 'supported', 'unreadable', 'more',
-      'behind', 'changed_since_check', 'branch_moved', 'uncommitted', 'structured', 'file',
+      'behind', 'changed_since_check', 'branch_moved', 'uncommitted', 'structured', 'file', 'cut',
     ]);
     for (const text of [skill, templates]) {
       const named = [...text.matchAll(/`([a-z][a-z_]*)`/g)].map((m) => m[1]!);

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getProvider } from '../providers.js';
+import { stoppedAtLimit } from './anthropic.js';
 import { tokenCount } from './http.js';
 import { cmdProgram, GIT_LOCATION, pathMatches, systemProgram } from '../programs.js';
 import { files, loadConfig, redact, resolveKey } from '../store.js';
@@ -22,8 +23,11 @@ export interface CliTool {
   profileEnv: string;
   /** args for a run; edit=true when the task may change files */
   args(opts: { model?: string; edit: boolean; cwd: string; outFile: string; effort?: Effort; off?: string[]; advisor?: string; web?: boolean }): string[];
-  /** `failure` is a failure the tool reported even though it also wrote an answer; it explains a bad exit */
-  parse(stdout: string, outFile: string): { text: string; inputTokens: number; outputTokens: number; costUsd?: number; error?: string; failure?: string };
+  /**
+   * `failure` is a failure the tool reported even though it also wrote an answer; it explains a bad exit. `cut` is set
+   * by the tools that say why the model stopped, Claude Code and OpenCode; Codex and Gemini CLI do not say it.
+   */
+  parse(stdout: string, outFile: string): { text: string; inputTokens: number; outputTokens: number; costUsd?: number; error?: string; failure?: string; cut?: boolean };
   loginArgs: string[];
   /** the file in the profile folder that a sign-in leaves; only its name is ever looked for, the file is not opened */
   loginFile?: string;
@@ -193,6 +197,7 @@ export const CLI_TOOLS: Record<string, CliTool> = {
         outputTokens: tokenCount(u.output_tokens),
         costUsd: typeof j.total_cost_usd === 'number' ? j.total_cost_usd : undefined,
         error: j.is_error ? text || textOf(j.subtype, '') || 'claude returned an error' : undefined,
+        cut: stoppedAtLimit(j.stop_reason) || undefined,
       };
     },
     loginArgs: ['auth', 'login'],
@@ -270,7 +275,7 @@ export const CLI_TOOLS: Record<string, CliTool> = {
  * cached reads count as input and thinking as output. An "error" event carries the provider's message.
  * Output without events (an OpenCode too old for --format) is taken as the answer itself.
  */
-export function parseOpenCode(stdout: string): { text: string; inputTokens: number; outputTokens: number; costUsd?: number; error?: string } {
+export function parseOpenCode(stdout: string): { text: string; inputTokens: number; outputTokens: number; costUsd?: number; error?: string; cut?: boolean } {
   const events = lines(stdout).filter((e) => e && typeof e.type === 'string');
   if (!events.length) return { text: stdout.trim(), inputTokens: 0, outputTokens: 0 };
   const texts: string[] = [];
@@ -278,6 +283,7 @@ export function parseOpenCode(stdout: string): { text: string; inputTokens: numb
   let outputTokens = 0;
   let cost = 0;
   let error: string | undefined;
+  let cut = false;
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
   for (const e of events) {
     // blank lines around a part go, but not the indentation of its first line, which code needs
@@ -287,6 +293,8 @@ export function parseOpenCode(stdout: string): { text: string; inputTokens: numb
       inputTokens += n(k.input) + n(k.cache?.read) + n(k.cache?.write);
       outputTokens += n(k.output) + n(k.reasoning);
       cost += n(e.part?.cost);
+      // the last step decides: an earlier one can be cut and the agent goes on
+      cut = e.part?.reason === 'length';
     }
     if (e.type === 'error') {
       // the HTTP status says whether to wait (429) or sign in again (401), which the message alone may not
@@ -294,7 +302,7 @@ export function parseOpenCode(stdout: string): { text: string; inputTokens: numb
       error = textOf(e.error?.data?.message ?? e.error?.message ?? e.error?.name, 'error') + (Number.isInteger(status) ? ` (HTTP ${status})` : '');
     }
   }
-  return { text: texts.join('\n\n'), inputTokens, outputTokens, ...(cost ? { costUsd: cost } : {}), ...(error ? { error } : {}) };
+  return { text: texts.join('\n\n'), inputTokens, outputTokens, ...(cost ? { costUsd: cost } : {}), ...(error ? { error } : {}), ...(cut ? { cut } : {}) };
 }
 
 /** The JSON answer: Qwen Code prints one list of messages, ending in the "result"; others print objects. */
@@ -909,7 +917,7 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
         const editedQuietly = edit && code === 0 && !parsed.error;
         // text from a tool that then crashed may be cut off, so only a clean exit counts
         if ((parsed.text && !parsed.error && code === 0) || editedQuietly) {
-          resolve({ text: parsed.text || '(no summary from the agent; see the diff)', inputTokens: parsed.inputTokens, outputTokens: parsed.outputTokens, costUsd: parsed.costUsd });
+          resolve({ text: parsed.text || '(no summary from the agent; see the diff)', inputTokens: parsed.inputTokens, outputTokens: parsed.outputTokens, costUsd: parsed.costUsd, cut: parsed.cut });
           return;
         }
         const notStarted = couldNotStart(code, stderr, start.mark);

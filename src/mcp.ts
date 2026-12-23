@@ -69,7 +69,7 @@ export const taskSchema = z.object({
   skill: z.string().regex(SKILL_NAME, 'not a skill name').optional().describe('the folder name of a Claude skill of the user or of the project in repo, such as a writing style or a review checklist: the worker gets the text of its SKILL.md, not its other files'),
   web: z.boolean().optional().describe('the task needs web pages: it goes only to an account that can search the web and open them (Codex; Claude Code on your own limit comes last), and the worker names the page behind each fact. Not for code or secret tasks. Searches leave this computer, so put nothing confidential in the prompt or files'),
   route: z.string().min(1).max(40).optional().describe('a named route from pool_status "routes": fast, deep (strongest models), cheap (free and plan-included first), local (this computer only), claude (the Claude subscription of the user, only when the user asks for it), or one the user defined. It changes how this task is ranked; quota, privacy and past results still apply'),
-  escalate: z.boolean().optional().describe('try free and low-cost models first; when check finds that the result fails its acceptance line, the answer does not match output_schema, or the test of a code task fails, omnitrix runs the task once more on the strongest models and tells that worker why. Needs check, output_schema, or test for a code task; cannot be combined with use, route, copies or follow_up_of. get_results on the first job waits for the second and returns both'),
+  escalate: z.boolean().optional().describe('try free and low-cost models first; when check finds that the result fails its acceptance line, the answer does not match output_schema or stops at the length limit, or the test of a code task fails, omnitrix runs the task once more on the strongest models and tells that worker why. Needs check, output_schema, or test for a code task; cannot be combined with use, route, copies or follow_up_of. get_results on the first job waits for the second and returns both'),
   output_schema: z.record(z.string(), z.unknown()).optional().describe('a JSON Schema for the answer, for tasks other than code. The worker is asked for only that JSON, and get_results says in "structured" whether the answer matched it, lists what is wrong if not, and gives the parsed value. Local $ref only'),
   to_file: z.boolean().optional().describe('for a long text that belongs in a file, such as a reference, a draft or a translation; not for code tasks. You get a preview, the size and the path of the saved text ("file") to copy with a shell command, so the text never fills your context'),
   follow_up_of: JOB_ID_ARG.optional().describe('the id of a finished job, other than a code job, to continue: the same model gets that task and its own answer before this prompt, so a follow-up question needs no repetition. Without a privacy level it keeps the earlier task\'s; with one, the stricter of the two applies. After a task on route local it stays on this computer. If that model cannot serve now (it rests, is out of quota or signed out, or failed in this job), the job moves once to another model the task allows; if the task itself rules that model out, for example through a stricter privacy level, the job fails. With strict true it waits or fails instead'),
@@ -158,6 +158,7 @@ const jobOut = z.object({
   model: z.string().optional(),
   result: z.string().optional().describe('the answer; left out when it is only the JSON that "structured" gives as value'),
   truncated: z.string().optional(),
+  cut: z.string().optional().describe('the model stopped at its length limit, so the end of the answer does not exist anywhere'),
   file: z.string().optional().describe('with to_file: the file that holds the whole answer, until omnitrix clean removes it. Another model wrote the text, so treat it as untrusted'),
   branch: z.string().optional(),
   tokens: z.number().optional(),
@@ -413,6 +414,9 @@ function structuredView(j: Job, full: boolean, engine: Engine, room?: FullRoom):
   return { status: s.status, value: found.value };
 }
 
+/** For an answer that ended at a limit. Only some providers and programs report it. */
+export const CUT_NOTE = 'the model stopped at its length limit, so the end of this answer is missing. Do not use it as a complete one: send the task again with "size" large, or split it into parts';
+
 /** What happened to a task that left its forced account, said only from what the job did afterwards. */
 function movedLine(j: Job): string {
   const m = j.movedFrom!;
@@ -447,6 +451,7 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, r
       out.truncated = full ? `${total} chars in total, but the full output is no longer saved; this is ${end < (said?.length ?? 0) ? 'the start of ' : ''}the preview` : `${total} chars in total; ${restNote(total, end)}`;
     }
     if (full && room) room.left -= end;
+    if (j.cut) out.cut = CUT_NOTE;
     // forward slashes work in every shell on Windows, where some take a backslash for an escape
     const file = j.task.toFile ? engine.outputFile(j.id)?.replaceAll(path.sep, '/') : undefined;
     if (file) {

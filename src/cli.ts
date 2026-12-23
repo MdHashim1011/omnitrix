@@ -761,6 +761,7 @@ program
       fail(j.error ?? j.status);
       return;
     }
+    if (j.cut) process.stderr.write('the model stopped at its length limit, so the end of this answer is missing\n');
     if (!o.quiet) process.stderr.write(`(${j.accountId}/${j.model},${(j.usage?.inputTokens ?? 0) + (j.usage?.outputTokens ?? 0)} tokens)\n`);
     console.log(engine.readOutput(j.id) ?? j.preview);
     // no process.exit here: exiting while a connection is still closing crashes Node on Windows

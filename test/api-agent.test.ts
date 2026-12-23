@@ -22,9 +22,10 @@ afterEach(async () => {
 
 /**
  * A fake opencode that records what it was given (its config, its environment and its arguments), writes
- * hello.txt in the folder it runs in and prints OpenCode's JSON events. `mode` "fail" prints an error event.
+ * hello.txt in the folder it runs in and prints OpenCode's JSON events. `mode` "fail" prints an error event,
+ * and "cut" stops the last step at the model's length limit.
  */
-function fakeOpenCode(mode: 'ok' | 'fail' = 'ok'): string {
+function fakeOpenCode(mode: 'ok' | 'fail' | 'cut' = 'ok'): string {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-opencode-'));
   const seen = path.join(bin, 'seen.json');
   const script = path.join(bin, 'fake-opencode.js');
@@ -38,7 +39,7 @@ process.stdin.on('data',d=>stdin+=d);process.stdin.on('end',()=>{
   ev({type:'tool_use',part:{type:'tool',tool:'write',state:{status:'completed'}}});
   ev({type:'step_finish',part:{type:'step-finish',tokens:{total:1100,input:1000,output:40,reasoning:10,cache:{write:0,read:50}},cost:0.002}});
   ev({type:'text',part:{type:'text',text:'Wrote hello.txt.'}});
-  ev({type:'step_finish',part:{type:'step-finish',tokens:{total:120,input:100,output:5,reasoning:0,cache:{write:0,read:15}},cost:0.001}});
+  ev({type:'step_finish',part:{type:'step-finish',reason:${JSON.stringify(mode === 'cut' ? 'length' : 'stop')},tokens:{total:120,input:100,output:5,reasoning:0,cache:{write:0,read:15}},cost:0.001}});
 });`);
   if (process.platform === 'win32') fs.writeFileSync(path.join(bin, 'opencode.cmd'), `@ECHO off\r\nnode "${script}" %*\r\n`);
   else fs.writeFileSync(path.join(bin, 'opencode'), `#!/usr/bin/env node\nrequire(${JSON.stringify(script)})\n`, { mode: 0o755 });
@@ -101,6 +102,22 @@ describe('code tasks on an API account', () => {
     const r = route(codeTask, ctx(cfg({ apiCodeAgent: 'off' }), true));
     expect(r.candidates).toEqual([]);
     expect(r.rejected[0]!.reason).toMatch(/apiCodeAgent/);
+  });
+
+  it('says that the agent stopped at its length limit when OpenCode reports it', async () => {
+    fakeOpenCode('cut');
+    process.env.DS_TEST_KEY = 'sk-test-agent-key-123456';
+    cleanups.push(() => delete process.env.DS_TEST_KEY);
+    writeConfig([api]);
+    const engine = new Engine();
+    const [job] = engine.dispatch([{ title: 'add hello', type: 'code', prompt: 'write hello.txt', repo: makeRepo() }]);
+    const [done] = await engine.wait([job!.id], 30);
+    expect(done).toMatchObject({ status: 'done', cut: true });
+    // a passed test says more about the files than the missing end of the agent's report
+    const [tested] = engine.dispatch([{ title: 'add hello', type: 'code', prompt: 'write hello.txt', repo: makeRepo(), test: [process.execPath, '-e', '0'], escalate: true }]);
+    const [passed] = await engine.wait([tested!.id], 30);
+    expect(passed).toMatchObject({ cut: true, verify: { test: { status: 'passed' } } });
+    expect(passed!.escalatedTo).toBeUndefined();
   });
 
   it('runs OpenCode in the job worktree with a config that names only this account and model', async () => {
