@@ -65,7 +65,7 @@ function refusal(job: Job, since: Since, root: string, hooks: string | undefined
 
 /**
  * Combines the jobs in the order given, on top of what is staged, and brings the result into the checkout and the
- * index. Nothing is committed. Files with edits that are not staged are never overwritten: git refuses, as it does
+ * index. Nothing is committed. Files with edits that are not staged stay: git refuses, as it does
  * for a checkout, and then no file has changed.
  */
 export function applyJobs(jobs: Job[], since: Since, dryRun = false): ApplyOutcome {
