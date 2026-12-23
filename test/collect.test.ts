@@ -94,6 +94,15 @@ describe('results that come back whole', () => {
     expect(got.structuredContent.jobs[0].truncated).toBeUndefined();
   });
 
+  it('gives two long reviews whole, in an answer that Claude Code does not move to a file', async () => {
+    const long = `${'a "word"\n'.repeat(1600)}THE END`;
+    const { call } = await start(() => ({ json: chatReply(long) }));
+    const sent = await call('dispatch', { wait: true, tasks: [task('a'), task('b')] });
+    expect(sent.structuredContent.results.jobs.map((j: any) => j.result)).toEqual([long, long]);
+    // Claude Code reads the structured part, and its documentation names 50,000 characters as the limit
+    expect(JSON.stringify(sent.structuredContent).length).toBeLessThan(50_000);
+  });
+
   it('keeps the preview when the length in a job file is missing or damaged', () => {
     for (const chars of [undefined, -5, 'many', NaN]) expect([...wholeResults([job('x', chars as number), job('y', 100)])]).toEqual(['y']);
   });

@@ -37,8 +37,12 @@ export function waitSeconds(asked: number | undefined, client: string | undefine
   return Math.min(asked ?? (isClaudeCode(client, env) ? most : DEFAULT_WAIT_S), most);
 }
 
-/** Room for whole results in one answer, in characters: about 4,000 tokens. */
-export const INLINE_CHARS = 16_000;
+/**
+ * Room for whole results in one answer, in characters: about 7,500 tokens of English. Claude Code writes an answer
+ * of more than 25,000 tokens, or of more than 50,000 characters, to a file, which Claude must then open. The other
+ * fields and the escaped line breaks need room too, and other scripts take more tokens for each character.
+ */
+export const INLINE_CHARS = 30_000;
 
 /** How long finished results wait for jobs that only rest, because every account that can take them is paused. */
 export const REST_GRACE_MS = 120_000;
