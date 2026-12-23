@@ -229,6 +229,16 @@ describe('a rebase and the files git does not track in the checkout', () => {
     expect(out).toMatchObject({ status: 'up_to_date', verify: { test: { status: 'passed' } } });
   }, 60_000);
 
+  it('knows what an interrupted test left once it ran again in a checkout without other files', async () => {
+    const r = makeRepo();
+    const { job } = await codeJob(r.dir, builds);
+    for (const left of ['build', 'ignored']) fs.rmSync(path.join(job.worktree!.path, left), { recursive: true });
+    const again = rewrite(job.id, (record) => { record.verify.test = { command: 'x', status: 'interrupted' }; });
+    expect((await again.rebase(job.id)).status).toBe('up_to_date');
+    r.commit('README.md', 'v2');
+    expect((await again.rebase(job.id)).status).toBe('rebased');
+  }, 60_000);
+
   it('does not take the files of the user for what an interrupted test left when it runs again', async () => {
     const r = makeRepo();
     const { job } = await codeJob(r.dir, builds);
