@@ -5,7 +5,7 @@ import { claimFile, claimMaybeHeld, releaseClaim } from './claim.js';
 import { ownerMaybeAlive } from './owner.js';
 import { files, homeDir, inside, JOB_ID, networkPath, readJson, sayNames, withLock } from './store.js';
 import type { Job } from './types.js';
-import { branchExists, branchMerged, branchTip, deleteBranch, filledSubmodules, headKept, newerInside, newerThan, oneCommit, pruneWorktree, sinceCheck, untrackedFiles } from './worktree.js';
+import { branchExists, branchMerged, branchTip, deleteBranch, filledSubmodules, headKept, heldByRef, listedHead, newerInside, newerThan, oneCommit, pruneWorktree, sinceCheck, untrackedFiles } from './worktree.js';
 
 /** `added` marks the branch of unwanted work that is kept because it holds a commit omnitrix did not make. */
 export type Branch = { repo: string; name: string; added?: boolean };
@@ -117,11 +117,28 @@ function userWork(job: Job, tree: string, repo: string | undefined): string | un
         return headKept(repo, job.worktree!.branch, tree, gitDir) ? undefined : 'a commit that is on no branch';
       }
     }
-    // git cannot be asked, for example because the repository was deleted, so the times of the files decide
+    // The git folder is not on record, as for a job that failed or was cancelled, or the repository is gone. Then the
+    // times of the files decide, which also tells the worker's half-done edits from the user's.
     const newer = newerInside(tree, '', from);
-    return newer === undefined ? undefined : `files that are newer than the job (${sayNames([newer])})`;
+    if (newer !== undefined) return `files that are newer than the job (${sayNames([newer])})`;
+    const head = repo && fs.existsSync(repo) ? listedHead(repo, tree) : undefined;
+    return head && !heldByRef(repo!, head) ? 'a commit that is on no branch' : undefined;
   } catch (err) {
     return `something that could not be checked (${err instanceof Error ? err.message : err})`;
+  }
+}
+
+/** Whether deleting the branch of unwanted work would lose a commit that omnitrix did not make. */
+function usersCommit(job: Job, repo: string, branch: string): boolean {
+  const tip = branchTip(repo, branch);
+  if (tip && tip === job.verify?.commit) return false;
+  // a finished job without a commit on record is from before omnitrix noted it, and its work is always one commit
+  if (!job.verify?.commit && job.status === 'done' && oneCommit(repo, branch)) return false;
+  // omnitrix commits nothing for a job that failed or was cancelled, so a commit there is somebody's own work
+  try {
+    return !tip || !heldByRef(repo, tip, branch);
+  } catch {
+    return true;
   }
 }
 
@@ -148,10 +165,7 @@ function removeJob(job: Job, file: string, o: { branches?: boolean; dryRun?: boo
     // rejected or broken work is not wanted; anything else goes only once it is in the repo's history
     const unwanted = job.verdict === 'rejected' || job.status === 'failed' || job.status === 'cancelled';
     const merged = branchMerged(repo, branch);
-    // a commit on top of rejected work, or in its place, is not the worker's; a record without a commit is from
-    // before omnitrix noted it, and the worker's own work is always one commit
-    const commit = job.verify?.commit;
-    const added = unwanted && !merged && (commit ? branchTip(repo, branch) !== commit : !oneCommit(repo, branch));
+    const added = unwanted && !merged && usersCommit(job, repo, branch);
     if (!merged && (!unwanted || added)) {
       out.kept.push({ repo, name: branch, ...(added ? { added } : {}) });
       keepRecord = true;

@@ -311,6 +311,22 @@ export function branchExists(repo: string, branch: string): boolean {
   return gitSync(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: repo, windowsHide: true, timeout: GIT_TIMEOUT_MS }).status === 0;
 }
 
+/** Whether a branch, tag or other ref holds a commit; `except` names a branch that does not count. Throws when git cannot answer. */
+export function heldByRef(repo: string, commit: string, except?: string): boolean {
+  const names = git(repo, ['for-each-ref', '--count=2', '--format=%(refname)', '--contains', commit]).split(/\r?\n/);
+  return names.some((n) => n && n !== `refs/heads/${except}`);
+}
+
+/**
+ * The commit that a job's checkout is at, as the repository itself lists it, for a checkout whose git folder is not on
+ * record. Undefined when git does not know the checkout. Throws when git cannot answer.
+ */
+export function listedHead(repo: string, dir: string): string | undefined {
+  // by folder name, which is unique to the job, since git may write the path in another form
+  const entry = git(repo, ['worktree', 'list', '--porcelain']).split(/\r?\n\r?\n/).find((e) => path.basename(/^worktree (.+)$/m.exec(e)?.[1] ?? '') === path.basename(dir));
+  return entry && /^HEAD ([0-9a-f]{40,64})$/m.exec(entry)?.[1];
+}
+
 export function deleteBranch(repo: string, branch: string): boolean {
   return gitSync(['branch', '-D', branch], { cwd: repo, windowsHide: true, timeout: GIT_TIMEOUT_MS }).status === 0;
 }

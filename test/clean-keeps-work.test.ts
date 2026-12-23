@@ -210,6 +210,53 @@ describe('omnitrix clean --branches and commits of the user', () => {
     expect(fs.existsSync(record)).toBe(true);
   });
 
+  /** A job whose worker stopped before omnitrix committed anything: half-done edits, no commit and no git folder on record. */
+  async function stoppedJob(id: string, status: 'failed' | 'cancelled') {
+    const w = createWorktree(repo, id);
+    fs.writeFileSync(path.join(w.path, 'a.txt'), 'half done\n');
+    await later();
+    const at = Date.now();
+    await later();
+    const record = path.join(files.jobs(), `${id}.json`);
+    writeJson(record, {
+      id, status, createdAt: at - 20 * DAY, updatedAt: at - 20 * DAY, accountId: 'a', model: 'm', task: { title: 't', type: 'code', prompt: 'p', repo },
+      attempts: [{ accountId: 'a', model: 'm', startedAt: at, endedAt: at, ok: false }], worktree: { path: w.path, branch: w.branch },
+    });
+    return { dir: w.path, branch: w.branch, record };
+  }
+
+  it.each(['failed', 'cancelled'] as const)('keeps the one commit that the user made of the half-done work of a %s job', async (status) => {
+    const { dir, branch, record } = await stoppedJob('jhalfdone1', status);
+    git(dir, 'commit', '-qam', 'mine');
+    const tip = branchTip(repo, branch);
+    expect(clean({ branches: true, dryRun: true })).toMatchObject({ deleted: [], kept: [{ name: branch, added: true }] });
+    expect(clean({ branches: true })).toMatchObject({ jobs: 0, deleted: [], kept: [{ name: branch, added: true }] });
+    expect(branchTip(repo, branch)).toBe(tip);
+    expect(fs.existsSync(record)).toBe(true);
+    // once another branch holds it, nothing is lost
+    git(repo, 'branch', 'saved', branch);
+    expect(clean({ branches: true })).toMatchObject({ jobs: 1, deleted: [{ name: branch }], kept: [] });
+  });
+
+  it.each(['failed', 'cancelled'] as const)('keeps the checkout of a %s job with a commit that is on no branch', async (status) => {
+    const { dir, branch } = await stoppedJob('jhalfdone2', status);
+    git(dir, 'checkout', '-q', '--detach');
+    git(dir, 'commit', '-qam', 'mine');
+    const r = clean({ branches: true });
+    expect(r).toMatchObject({ jobs: 0, trees: 0, deleted: [], held: [{ path: dir }] });
+    expect(r.held[0]!.reason).toMatch(/commit that is on no branch/);
+    expect(branchExists(repo, branch)).toBe(true);
+  });
+
+  it.each(['failed', 'cancelled'] as const)('deletes the branch of an untouched %s job, also while the repository is on an older branch', async (status) => {
+    git(repo, 'branch', 'older');
+    for (const n of [1, 2]) git(repo, 'commit', '-q', '--allow-empty', '-m', `more ${n}`);
+    const { dir, branch } = await stoppedJob('juntouched', status);
+    git(repo, 'checkout', '-q', 'older');
+    expect(clean({ branches: true })).toMatchObject({ jobs: 1, trees: 1, held: [], kept: [], deleted: [{ name: branch }] });
+    expect(fs.existsSync(dir)).toBe(false);
+  });
+
   it('still deletes the branch of a rejected job that nobody touched, also without a recorded commit', async () => {
     await oldJob('jrejected1', { verdict: 'rejected' });
     await oldJob('jrejected2', { verdict: 'rejected', verify: undefined });

@@ -92,9 +92,12 @@ describe('omnitrix clean --branches', () => {
       const dir = repo({ 'a.txt': 'a' });
       for (const [id, status] of Object.entries(jobs)) {
         git(dir, 'checkout', '-q', '-b', `omnitrix/${id}`);
-        fs.writeFileSync(path.join(dir, `${id}.txt`), id);
-        git(dir, 'add', '-A');
-        git(dir, 'commit', '-q', '-m', id);
+        // omnitrix commits the work of a finished job only
+        if (status === 'done') {
+          fs.writeFileSync(path.join(dir, `${id}.txt`), id);
+          git(dir, 'add', '-A');
+          git(dir, 'commit', '-q', '-m', id);
+        }
         git(dir, 'checkout', '-q', 'main');
         writeJson(path.join(files.jobs(), `${id}.json`), { id, task: { title: id, type: 'code', prompt: 'p', repo: dir }, status, createdAt: old, updatedAt: old, attempts: [], worktree: { path: path.join(files.worktrees(), id), branch: `omnitrix/${id}` } });
       }
