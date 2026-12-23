@@ -86,10 +86,10 @@ const isCheck = (c: MockCall) => asked(c).includes("Check whether a worker's res
 const task = (over: Partial<TaskSpec> = {}): TaskSpec => ({ title: 'draft', type: 'writing', prompt: 'write it', ...over });
 
 /** A free account that stops at its limit, and a paid, stronger one that finishes. Each passes whatever it checks. */
-async function pool(cheapText = 'half a wor') {
-  const reply = (own: object) => (c: MockCall) => ({ json: isCheck(c) ? chatReply('PASS\nfine') : own });
+async function pool(cheapText = 'half a wor', strongFails = false) {
+  const reply = (own: object, fails = false) => (c: MockCall) => (isCheck(c) ? { json: chatReply('PASS\nfine') } : fails ? { status: 400, json: { error: { message: 'bad request' } } } : { json: own });
   const cheap = await mockProvider(reply(chat(cheapText, 'length')));
-  const strong = await mockProvider(reply(chatReply('the whole text')));
+  const strong = await mockProvider(reply(chatReply('the whole text'), strongFails));
   cleanups.push(cheap.close, strong.close);
   writeConfig([
     account({ id: 'cheap', baseUrl: cheap.url, local: true, models: [makeModel('small', { skills: skills(8) })] }),
@@ -155,6 +155,23 @@ describe('a job whose answer was cut', () => {
     expect(jobs[0]).toMatchObject({ structured: { status: 'valid', value: { a: 1 } } });
     // nothing is missing from a value that is complete
     expect(jobs[0]).not.toHaveProperty('cut');
+  });
+
+  it('gets its check after all when the stronger attempt fails', async () => {
+    const { engine, results, strong } = await pool('half a wor', true);
+    const [job] = engine.dispatch([task({ escalate: true, check: true, acceptance: 'complete' })]);
+    const [first, second] = await results([job!.id]);
+    expect(second).toMatchObject({ status: 'failed' });
+    expect(first).toMatchObject({ status: 'done', result: 'half a wor', cut: expect.any(String), escalated_to: second.job_id, check: { status: 'pass' } });
+    expect(strong.calls.filter(isCheck)).toHaveLength(1);
+  });
+
+  it('gets no check that nobody asked for when the stronger attempt fails', async () => {
+    const { engine, results } = await pool('half a wor', true);
+    const [job] = engine.dispatch([task({ escalate: true, outputSchema: { type: 'object' } })]);
+    const [first, second] = await results([job!.id]);
+    expect(second).toMatchObject({ status: 'failed' });
+    expect(first).not.toHaveProperty('check');
   });
 
   it('gets more room when Claude sends it again', async () => {

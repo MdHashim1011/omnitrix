@@ -1861,9 +1861,16 @@ export class Engine {
     try {
       if (job.checkOf) this.settleCheck(job);
       else if (job.check?.status === 'pending' && !job.check.jobId && isMine(job)) this.startCheck(job);
+      else if (job.escalatedFrom && job.status === 'failed') this.checkAfterAll(job.escalatedFrom);
     } catch (err) {
       if (!job.checkOf) this.setCheck(job, { status: 'unavailable', note: `could not start: ${err instanceof Error ? err.message : err}`.slice(0, 200) });
     }
+  }
+
+  /** A cut answer went to a stronger model without the check its task asked for. When that fails, it is the answer. */
+  private checkAfterAll(id: string): void {
+    const first = this.getJob(id);
+    if (first?.cut && first.task.check && !first.check && !first.verdict && isMine(first)) this.setCheck(first, { status: 'pending' });
   }
 
   /**
