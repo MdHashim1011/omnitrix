@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ownerAlive } from './owner.js';
-import { loadJob } from './job-file.js';
+import { loadJob, unusable } from './job-file.js';
 import { defaultSettings, files, loadConfig, processAlive, slug } from './store.js';
 import type { Job } from './types.js';
 
@@ -83,7 +83,10 @@ function seatHeld(name: string, judgeOwners: boolean): boolean {
   const job = loadJob(name.slice(dash + 1));
   if (!job || job.damaged?.includes('record')) return true;
   if (job.pid !== pid) return false;
-  if ((!judgeOwners || ownerAlive(job.owner, job.pid)) && (job.status === 'queued' || job.status === 'running')) return true;
+  // a damaged record counts as failed, so the state its file gave decides; only one that says it ended frees the seat
+  const status = unusable(job) ? job.lost?.status : job.status;
+  const over = status === 'done' || status === 'failed' || status === 'cancelled';
+  if ((!judgeOwners || ownerAlive(job.owner, job.pid)) && !over) return true;
   return requestMayRun(job);
 }
 

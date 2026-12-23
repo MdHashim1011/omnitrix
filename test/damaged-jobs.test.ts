@@ -395,6 +395,17 @@ describe('a record this version cannot judge', () => {
     expect(recentJobs(engine).filter((j) => j.stays).map((j) => j.id).sort()).toEqual(['jcutoff01', 'jpaused01']);
   });
 
+  it('keeps its seat while its process lives, unless the record says that it has ended', () => {
+    expect(takeSeat('a', 1, BAD)).toBeTruthy();
+    const alive = { pid: process.pid, owner: OWNER, attempts: [] };
+    for (const over of [{ status: 'running', task: 5 }, { status: 'paused' }, { status: 'queued', task: null, attempts: 7 }]) {
+      put(BAD, sound(BAD, { ...alive, ...over }));
+      expect(takeSeat('a', 1, GOOD), JSON.stringify(over)).toBeUndefined();
+    }
+    put(BAD, sound(BAD, { ...alive, status: 'done', task: 5 }));
+    expect(takeSeat('a', 1, GOOD)).toBeTruthy();
+  });
+
   it('is named by the owner too once another process rebased the job', () => {
     const engine = new Engine();
     const job = sound(BAD, { owner: OWNER, pid: process.pid, verify: { files: ['a'] } }) as unknown as Job;
