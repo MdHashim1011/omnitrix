@@ -7,8 +7,8 @@
   "plugins": [
     {
       "name": "omnitrix",
-      "source": { "source": "url", "url": "https://github.com/MdHashim1011/omnitrix.git", "ref": "v0.8.46" },
-      "description": "Delegate tasks from Claude Code to the AI accounts you already pay for: ChatGPT through Codex, Gemini, DeepSeek, Groq, local models and any OpenAI- or Anthropic-compatible API. Claude plans and reviews; omnitrix routes each task and tracks each account's quota."
+      "source": { "source": "url", "url": "https://github.com/MdHashim1011/omnitrix.git", "ref": "v0.9.0" },
+      "description": "Hand tasks from Claude Code to your other AI accounts: ChatGPT through Codex, Gemini, DeepSeek, Groq, local models and most OpenAI- or Anthropic-compatible APIs. Claude plans the work and is asked to review each result. omnitrix chooses an account for each task and shows the quota that the provider reports, or its own count of requests."
     }
   ]
 }
