@@ -1512,7 +1512,8 @@ export class Engine {
   /**
    * What a retry or an escalation of a job avoids: its model on every account that offers it, since a model that failed
    * fails there too. When no other model can take the task now or after a short rest, only the account and model that
-   * failed are avoided, so that the job runs instead of failing at once.
+   * failed are avoided, so that the job runs instead of failing at once. The same goes when only the user's own Claude
+   * subscription could take it, as long as another account has the model.
    */
   private avoidFailed(task: TaskSpec, job: Job): string[] {
     const cfg = this.config();
@@ -1521,9 +1522,15 @@ export class Engine {
     const avoid = [...new Set([...(task.avoid ?? []), `${job.accountId}/${job.model}`])];
     const all = [...new Set([...avoid, ...same])];
     const ctx = { ...this.routeContext(cfg), now: Date.now() };
-    const { candidates, rejected } = route({ ...task, avoid: all }, ctx);
-    // the user's own Claude limit is no reason to leave out another account that has the model
-    return candidates.some((c) => !c.lastResort) || this.nextChance({ task: { ...task, avoid: all } }, ctx, rejected, new Set(), true) !== undefined ? all : avoid;
+    /** whether an account can take the task, now or after a short rest, without spending the user's own Claude limit */
+    const others = (without: string[]) => {
+      const tried = { ...task, avoid: without };
+      const { candidates, rejected } = route(tried, ctx);
+      return candidates.some((c) => !c.lastResort) || this.nextChance({ task: tried }, ctx, rejected, new Set(), true) !== undefined;
+    };
+    if (others(all)) return all;
+    // the same model on another account comes before the user's own limit, but not before another model on that limit
+    return others(avoid) || !route({ ...task, avoid: all }, ctx).candidates.length ? avoid : all;
   }
 
   /**

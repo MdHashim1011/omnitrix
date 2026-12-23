@@ -184,6 +184,17 @@ process.stdin.on('data',d=>stdin+=d);process.stdin.on('end',()=>{
     expect(await retried()).toBe('cc');
   }, 60_000);
 
+  it('gives a retry another model when only Claude accounts are left', async () => {
+    const record = fakeClaude();
+    writeConfig([claude({ id: 'c1', profileDir: path.join(home, 'profiles', 'c1') }), claude({ id: 'c2', profileDir: path.join(home, 'profiles', 'c2'), models: [makeModel('sonnet')] })]);
+    const engine = new Engine();
+    const [first] = engine.dispatch([task({ use: 'c1/sonnet' })]);
+    await engine.wait([first!.id], 20);
+    const [again] = await engine.wait([engine.retry(first!.id, 'wrong')!.id], 20);
+    expect([again!.status, again!.accountId, again!.model]).toEqual(['done', 'c1', 'haiku']);
+    expect(runs(record)).toHaveLength(2);
+  }, 60_000);
+
   it('takes the job when no other account can, with the advisor on reviews only', async () => {
     const record = fakeClaude();
     writeConfig([claude({ profileDir: path.join(home, 'profiles', 'cc'), advisor: 'opus' }), weak()]);
