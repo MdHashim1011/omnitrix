@@ -387,7 +387,7 @@ function gitFailed(what: string, r: { error?: Error; stderr?: string | Buffer; s
   return new Error(`git could not ${what}${said ? ` (git said ${quoted(said)})` : ''}`);
 }
 
-function tryGit(cwd: string, args: string[], timeout: number | undefined = GIT_TIMEOUT_MS): { ok: boolean; out: string } {
+function tryGit(cwd: string, args: string[], timeout = GIT_TIMEOUT_MS): { ok: boolean; out: string } {
   const r = gitSync(['-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout });
   // only the end: the first name of a NUL-separated list may start with a space
   return { ok: r.status === 0, out: (r.stdout ?? '').trimEnd() };
@@ -714,7 +714,7 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
   }
   // moves the branch only if nothing else moved it meanwhile, for example a second rebase of the same job
   // no time limit: stopped half way, it would leave the branch locked, or moved while this reports that it was not
-  if (tryGit(root, ['update-ref', `refs/heads/${branch}`, newTip, tip], undefined).ok === false) {
+  if (tryGit(root, ['update-ref', `refs/heads/${branch}`, newTip, tip], 0).ok === false) {
     dropCheckout(root, tmp);
     run(root, [...workerGit(root, undefined), 'worktree', 'add', oldPath, branch]);
     return { status: 'not_possible', reason: `the branch ${branch} changed while it was being rebased; it was left as it is` };
