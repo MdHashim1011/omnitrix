@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { apiAgentInstalled, clipQuoted, neverSignedIn, runsAsAgent } from './drivers/cli.js';
-import { accessHelp, notPulled } from './drivers/http.js';
+import { accessHelp, keyArrived, notPulled } from './drivers/http.js';
 import { runDriver, upgradeCodexModels } from './drivers/index.js';
 import { gpuMemoryBytes, modelSizes } from './drivers/ollama.js';
 import { beat, isMine, OWNER, ownerAlive, ownerMaybeAlive, STALE_MS, sweepOwners } from './owner.js';
@@ -689,7 +689,7 @@ export class Engine {
       let state: AccountHealth['state'] = a.enabled ? 'ready' : 'disabled';
       if (a.enabled && h && h.state !== 'ready' && h.state !== 'busy') {
         const expired = (h.state === 'cooling' || h.state === 'exhausted' || h.state === 'offline') && (h.until ?? 0) <= now;
-        if (!expired) state = h.state;
+        if (!expired && !keyArrived(a, h)) state = h.state;
       }
       // the same tests the router makes, so the pool never shows as ready an account the router skips
       let note: string | undefined;

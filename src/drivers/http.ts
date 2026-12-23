@@ -3,8 +3,8 @@
 import http from 'node:http';
 import https from 'node:https';
 import zlib from 'node:zlib';
-import { redact } from '../store.js';
-import { DriverError, type Account, type ErrorKind } from '../types.js';
+import { redact, resolveKey } from '../store.js';
+import { DriverError, type Account, type AccountHealth, type ErrorKind } from '../types.js';
 
 const NO_KEY = 'no API key for ';
 
@@ -17,7 +17,22 @@ export function accessHelp(account: Account, message: string): string | undefine
   if (message.startsWith(NO_KEY)) return undefined;
   if (account.driver === 'cli' && !account.apiKey) return `run "omnitrix login ${account.id}" in a terminal to sign in`;
   if (!account.apiKey) return `set its API key with "omnitrix set ${account.id} --key-env NAME"`;
+  // the program or the provider refused because no key was sent, which its message rarely says
+  if (keyMissing(account)) return missingKey(account);
   return `check its API key, then run "omnitrix test ${account.id}"`;
+}
+
+/** Whether the variable that holds an account's key is not set for this process. */
+function keyMissing(account: Account): boolean {
+  return !!account.apiKey?.startsWith('env:') && !resolveKey(account);
+}
+
+/**
+ * Whether an account was refused only because its key variable was not set, and it is set now, as after a restart
+ * of Claude Code. The refusal has no end time, but it no longer holds: the account may be tried again.
+ */
+export function keyArrived(account: Account, h: AccountHealth | undefined): boolean {
+  return h?.state === 'auth_error' && !!h.reason?.startsWith(NO_KEY) && !!account.apiKey?.startsWith('env:') && !keyMissing(account);
 }
 
 /**

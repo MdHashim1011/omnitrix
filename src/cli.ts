@@ -10,7 +10,7 @@ import { gitSync } from './programs.js';
 import { fileURLToPath } from 'node:url';
 import { serveDashboard } from './dashboard.js';
 import { DEFAULT_PORT, dashboardOpening, ensureDashboard, paneHint, stopDashboard } from './dashboard-launch.js';
-import { accessHelp, notPulled } from './drivers/http.js';
+import { accessHelp, keyArrived, notPulled } from './drivers/http.js';
 import { discoverModels, runDriver, upgradeCodexModels } from './drivers/index.js';
 import { ADVISOR_NAME, CLI_TOOLS, launch, loginCli, neverSignedIn, providerTool, resolveCommand } from './drivers/cli.js';
 import { Engine } from './engine.js';
@@ -1528,7 +1528,7 @@ program
       ok(a.models.length > 0, `${a.id}: ${a.models.length} models`);
       // A key and a model list do not prove that requests work, so the last real request counts too.
       // doctor itself sends nothing, so it never spends anyone's quota.
-      const h = health[a.id];
+      const h = keyArrived(a, health[a.id]) ? undefined : health[a.id];
       // A used-up quota, a rate limit or a short network rest ends by itself, so it is a note and leaves the exit code alone;
       // a rest with no end needs a person, like a refused sign-in.
       const resting = h && (h.state === 'offline' || h.state === 'exhausted' || h.state === 'cooling') && h.until !== undefined && h.until > Date.now();

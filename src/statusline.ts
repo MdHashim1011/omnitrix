@@ -1,4 +1,5 @@
 import { neverSignedIn } from './drivers/cli.js';
+import { keyArrived } from './drivers/http.js';
 import { readLeadInput, saveLeadQuota } from './lead.js';
 import { loadQuotas } from './quota.js';
 import { loadConfig, loadHealth } from './store.js';
@@ -28,7 +29,7 @@ export function renderStatusLine(stdinJson: string, now = Date.now()): string {
       let ready = 0;
       const shown: string[] = [];
       for (const a of accounts) {
-        const h = health[a.id];
+        const h = keyArrived(a, health[a.id]) ? undefined : health[a.id];
         const unsigned = h?.state === 'auth_error' || neverSignedIn(a, h);
         const blocked = unsigned || (h && ((h.state === 'cooling' || h.state === 'exhausted' || h.state === 'offline') && (h.until ?? 0) > now));
         const s = summarize(a, byAccount.get(a.id) ?? [], h, now, quotas[a.id]);

@@ -39,7 +39,9 @@ describe('an account that the provider refuses', () => {
     expect(none).toContain('Set its API key with');
     expect(none).not.toContain('Check its API key');
     const unset = page.cardHtml(acc({ state: 'auth_error', keyed: true, reason: 'no API key for my-gemini: K is not set where omnitrix runs. If it is set in your terminal, restart Claude Code' }), {}, true);
-    expect(unset).toContain('restart Claude Code. Then run <code>omnitrix test my-gemini</code> to use it again.');
+    // it takes tasks again by itself once the key is there
+    expect(unset).toContain('restart Claude Code.</div>');
+    expect(unset).not.toMatch(/omnitrix test|Check its API key/);
     const api = page.cardHtml(acc({ state: 'auth_error', keyed: true }), {}, true);
     expect(api).toContain('Access refused');
     expect(api).toContain('The provider refused access. Check its API key, then run <code>omnitrix test my-gemini</code> to use it again.');
