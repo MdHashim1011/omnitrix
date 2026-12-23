@@ -183,6 +183,10 @@ describe('what the MCP instructions tell Claude', () => {
     expect(INSTRUCTIONS).toMatch(/If the tools must be loaded first, load dispatch, get_results, read_output and rate_result together/);
   });
 
+  it('ask for a limit on the length of each answer, which stays in the context', () => {
+    expect(INSTRUCTIONS).toMatch(/a complete prompt \([^)]*\) that limits the length of the answer/);
+  });
+
   it('make no claim about how much is saved', () => {
     expect(INSTRUCTIONS).not.toMatch(/\d+ ?%|saves? (about|up to)|cuts? .* by/i);
   });

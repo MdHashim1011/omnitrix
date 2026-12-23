@@ -41,7 +41,7 @@ When either window of your own usage is above about 70% used, switch to lean mod
 `dispatch` requires `title`, `type` and `prompt`. Good tasks also have an `acceptance` line, and you choose `privacy` on purpose:
 
 - `type`: `code` (edits files in a repository), `code_snippet` (code in the answer, no files changed), `review`, `reasoning`, `long_context`, `bulk`, `writing` or `vision`. The type decides which model is chosen.
-- `prompt`: complete instructions, since the worker does not see this conversation, your plan or the user's preferences. Say what to produce, the format, the length, and what to leave out. Name the files to read instead of pasting them.
+- `prompt`: complete instructions, since the worker does not see this conversation, your plan or the user's preferences. Say what to produce, the format, the greatest length (the answer stays in your context), and what to leave out. Name the files to read instead of pasting them.
 - `acceptance`: one line that says what done means, specific enough to check ("Lists every exported function in src/router.ts with a one-line purpose", not "a good summary"). It is required when you set `check`.
 - `privacy`: `private` is the default and keeps the task away from accounts flagged as possibly training on prompts, unless the user turned that protection off. Use `secret` for material that must not leave this computer (local models only, and retries stay local too), and `public` only for material that is already public.
 - `files`: up to 50 paths the worker reads, absolute or relative to `repo`. They are inputs, not permission to edit.
