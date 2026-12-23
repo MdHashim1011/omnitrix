@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { account, tempHome, writeConfig } from './helpers.js';
 import { files } from '../src/store.js';
 import { Engine } from '../src/engine.js';
-import { ACCEPTANCE_MAX, buildServer, PROMPT_MAX } from '../src/mcp.js';
+import { ACCEPTANCE_MAX, buildServer, PROMPT_MAX, taskSchema } from '../src/mcp.js';
 
 async function connect() {
   const engine = new Engine();
@@ -71,6 +71,58 @@ describe('the task fields of route_preview', () => {
     expect(fields('dispatch').properties.privacy.description).toMatch(/private/);
     expect(JSON.stringify(fields('route_preview'))).not.toContain('"description"');
     expect(fields('route_preview')).toEqual(bare(fields('dispatch')));
+    await client.close();
+  });
+});
+
+describe('a task that breaks a rule of a field', () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => `f${i}`);
+  // every limit and format of each field, so that a field of route_preview that lost one shows here
+  const bad: Record<string, unknown[]> = {
+    title: [undefined, '', 'x'.repeat(201)],
+    type: [undefined, 'poetry'],
+    prompt: [undefined, '', 'x'.repeat(PROMPT_MAX + 1)],
+    acceptance: ['x'.repeat(ACCEPTANCE_MAX + 1)],
+    privacy: ['open'],
+    files: ['a.ts', [''], ['x'.repeat(1001)], ['a\nb'], ['a\u007fb'], many(51)],
+    repo: ['x'.repeat(1001)],
+    use: ['x'.repeat(201)],
+    strict: ['yes'],
+    size: ['huge'],
+    effort: ['extreme'],
+    check: ['yes'],
+    fast: ['yes'],
+    skill: ['../other'],
+    web: ['yes'],
+    route: ['', 'x'.repeat(41)],
+    escalate: ['yes'],
+    output_schema: ['string'],
+    follow_up_of: ['../config'],
+    copies: [1, 6, 2.5],
+    test: ['npm test', [], [''], ['x'.repeat(501)], ['a\0b'], many(31)],
+  };
+
+  it('is refused by route_preview with the words of dispatch', async () => {
+    expect(Object.keys(bad).sort()).toEqual(Object.keys(taskSchema.shape).sort());
+    tempHome();
+    writeConfig([account({ id: 'a' })]);
+    const { client } = await connect();
+    for (const [field, values] of Object.entries(bad)) {
+      for (const value of values) {
+        const args = { tasks: [{ title: 't', type: 'writing', prompt: 'p', [field]: value }] };
+        const said = async (name: string) => {
+          const r: any = await client.callTool({ name, arguments: args });
+          expect(r.isError, `${name} ${field} ${JSON.stringify(value)?.slice(0, 40)}`).toBe(true);
+          return r.content[0].text.replaceAll(name, 'TOOL');
+        };
+        const refusal = await said('dispatch');
+        expect(refusal).toContain(field);
+        // the schema refused it, not a later check
+        expect(refusal).toMatch(/validation/i);
+        expect(await said('route_preview')).toBe(refusal);
+      }
+    }
+    expect(jobFiles()).toEqual([]);
     await client.close();
   });
 });
