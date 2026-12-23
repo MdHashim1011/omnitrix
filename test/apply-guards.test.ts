@@ -186,6 +186,26 @@ describe('omnitrix apply and letter case, where the disk ignores it', () => {
 });
 
 describe('omnitrix apply and what the user did in the folder', () => {
+  it('refuses to bring back a tracked file that the user deleted', () => {
+    fs.rmSync(at('a.txt'));
+    refused([job('jaaaa1', { 'a.txt': 'A\n' })], /a\.txt.*deleted/);
+  });
+
+  it('takes a job that deletes the file that the user deleted too', () => {
+    fs.rmSync(at('a.txt'));
+    expect(applyJobs([job('jaaaa1', { 'a.txt': null, 'b.txt': 'B\n' })], fine).status).toBe('applied');
+  });
+
+  it('writes nothing through a link out of the repository', () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-outside-'));
+    cleanups.push(() => fs.rmSync(outside, { recursive: true, force: true }));
+    fs.copyFileSync(at('folder/c.txt'), path.join(outside, 'c.txt'));
+    fs.rmSync(at('folder'), { recursive: true });
+    fs.symlinkSync(outside, at('folder'), 'junction');
+    for (const [id, text] of [['jaaaa1', 'C\n'], ['jaaaa2', null]] as const) refused([job(id, { 'folder/c.txt': text })], /folder is a link/);
+    expect(fs.readFileSync(path.join(outside, 'c.txt'), 'utf8')).toBe('folder/c.txt\n');
+  });
+
   it('warns that undo is only for before any edit or new file', () => {
     expect(describeApply(applyJobs([job('jaaaa1', { 'a.txt': 'A\n' })], fine))).toContain('before you commit, edit or create any file');
   });

@@ -119,10 +119,15 @@ function combine(jobs: Job[], since: Since, dryRun: boolean): ApplyOutcome {
     if (renamed.length) return no(`the change changes only the letter case of ${sayNames(renamed)}, which this disk does not tell apart; make that change by hand. Nothing was changed`);
     if (twice.length) return no(`there would be names that differ only in letter case, which this disk does not tell apart (${sayNames(twice)}). Nothing was changed`);
   }
+  const links = throughLinks(root, changed);
+  if (links.length) return no(`${sayNames(links)} is a link in the folder, and the change would be written where it leads. Nothing was changed`);
   const mine = inTheWay(root, changed);
   if (mine.length) return no(`${sayNames(mine)} would be replaced, and git does not track what is there now. Nothing was changed`);
   // a file whose time alone changed would otherwise count as edited
   run(['update-index', '-q', '--refresh']);
+  // git would bring back a tracked file that the user deleted
+  const missing = git('look for deleted files', ['diff-files', '--name-only', '--diff-filter=D', '-z']).split('\0').filter((f) => changed.has(f) && changed.get(f) !== 'D');
+  if (missing.length) return no(`the change needs ${sayNames(missing)}, which was deleted in the folder and not in git. Nothing was changed`);
   const move = ['read-tree', '-m', '-u'];
   const trial = run([...move, '--dry-run', before, tree]);
   if (trial.status !== 0 || trial.error) return no(`${gitFailed('put the changes into the checkout', trial).message}. Nothing was changed`);
@@ -159,6 +164,20 @@ function caseClash(changed: Map<string, string>, names: string[]): { renamed: st
     renamed: added.filter((file) => gone.has(key(file))),
     twice: [...new Set(added.flatMap(withFolders).filter((name) => spellings.get(key(name))!.size > 1).flatMap((name) => [...spellings.get(key(name))!]))],
   };
+}
+
+/** Links, junctions included, that stand where git has a folder with changed files. git writes changed files through them. */
+function throughLinks(root: string, changed: Map<string, string>): string[] {
+  const found = new Set<string>();
+  for (const file of changed.keys()) {
+    const parts = file.split('/');
+    for (let n = 1; n < parts.length; n++) {
+      const at = parts.slice(0, n).join('/');
+      // a link that git itself tracks and that the change removes is no way out
+      if (changed.get(at) !== 'D' && fs.lstatSync(path.join(root, at), { throwIfNoEntry: false })?.isSymbolicLink()) found.add(at);
+    }
+  }
+  return [...found];
 }
 
 /**
