@@ -5,7 +5,7 @@ import { claimFile, claimMaybeHeld, releaseClaim } from './claim.js';
 import { ownerMaybeAlive } from './owner.js';
 import { files, homeDir, inside, JOB_ID, networkPath, readJson, sayNames, withLock } from './store.js';
 import type { Job } from './types.js';
-import { branchExists, branchMerged, branchTip, deleteBranch, filledSubmodules, looseHead, newerInside, newerThan, oneCommit, pruneWorktree, sinceCheck, untrackedFiles } from './worktree.js';
+import { branchExists, branchMerged, branchTip, deleteBranch, filledSubmodules, headKept, newerInside, newerThan, oneCommit, pruneWorktree, sinceCheck, untrackedFiles } from './worktree.js';
 
 /** `added` marks the branch of unwanted work that is kept because it holds a commit omnitrix did not make. */
 export type Branch = { repo: string; name: string; added?: boolean };
@@ -114,8 +114,7 @@ function userWork(job: Job, tree: string, repo: string | undefined): string | un
         if (strays.length) return `files git does not track (${sayNames(strays)})`;
         const filled = filledSubmodules(tree, gitDir);
         if (filled.length) return `files in the folder of a submodule (${sayNames(filled)})`;
-        const head = looseHead(repo, gitDir);
-        return head ? `commit ${head.slice(0, 10)} that is on no branch` : undefined;
+        return headKept(repo, job.worktree!.branch, tree, gitDir) ? undefined : 'a commit that is on no branch';
       }
     }
     // git cannot be asked, for example because the repository was deleted, so the times of the files decide

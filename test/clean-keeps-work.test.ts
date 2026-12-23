@@ -70,7 +70,7 @@ describe('omnitrix clean and work in an old checkout', () => {
       git(dir, 'checkout', '-q', '--detach');
       fs.writeFileSync(path.join(dir, 'a.txt'), 'mine\n');
       git(dir, 'commit', '-qam', 'mine');
-    }, /commit [0-9a-f]{7,} .*no branch/],
+    }, /commit that is on no branch/],
   ])('keeps and names a checkout with %s, and keeps its record and branch', async (_what, change, why) => {
     const { dir, branch, record } = await oldJob('jedited001', { verdict: 'rejected' });
     change(dir);
