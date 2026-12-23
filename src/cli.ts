@@ -12,7 +12,7 @@ import { serveDashboard } from './dashboard.js';
 import { DEFAULT_PORT, dashboardOpening, ensureDashboard, paneHint, stopDashboard } from './dashboard-launch.js';
 import { accessHelp, notPulled } from './drivers/http.js';
 import { discoverModels, runDriver, upgradeCodexModels } from './drivers/index.js';
-import { ADVISOR_NAME, CLI_TOOLS, launch, loginCli, providerTool, resolveCommand } from './drivers/cli.js';
+import { ADVISOR_NAME, CLI_TOOLS, launch, loginCli, neverSignedIn, providerTool, resolveCommand } from './drivers/cli.js';
 import { Engine } from './engine.js';
 import { verifySummary } from './verify.js';
 import { checkLabel, cleanName } from './label.js';
@@ -271,7 +271,7 @@ function signIn(account: Account): number {
 /** Agent CLIs that sign in with a plan and, as far as omnitrix knows, have not done so: each has its own empty profile. */
 function needSignIn(): Account[] {
   const health = loadHealth();
-  return loadConfig().accounts.filter((a) => a.enabled && a.driver === 'cli' && !a.apiKey && (!health[a.id] || health[a.id]!.state === 'auth_error'));
+  return loadConfig().accounts.filter((a) => a.enabled && a.driver === 'cli' && !a.apiKey && (neverSignedIn(a, health[a.id]) || health[a.id]?.state === 'auth_error'));
 }
 
 /** Shared by `add` and `init --apply`, so both connect an account in exactly the same way. */

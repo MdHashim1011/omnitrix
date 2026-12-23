@@ -7,7 +7,7 @@ import { tokenCount } from './http.js';
 import { cmdProgram, GIT_LOCATION, pathMatches, systemProgram } from '../programs.js';
 import { files, loadConfig, redact, resolveKey } from '../store.js';
 import { loadTeam } from '../team.js';
-import { DriverError, type Account, type DriverRequest, type DriverResult, type Effort, type ErrorKind } from '../types.js';
+import { DriverError, type Account, type AccountHealth, type DriverRequest, type DriverResult, type Effort, type ErrorKind } from '../types.js';
 import { contained, couldNotStart } from '../contain.js';
 
 /**
@@ -25,6 +25,8 @@ export interface CliTool {
   /** `failure` is a failure the tool reported even though it also wrote an answer; it explains a bad exit */
   parse(stdout: string, outFile: string): { text: string; inputTokens: number; outputTokens: number; costUsd?: number; error?: string; failure?: string };
   loginArgs: string[];
+  /** the file in the profile folder that a sign-in leaves; only its name is ever looked for, the file is not opened */
+  loginFile?: string;
   /** extra env for a run */
   env?(account: Account): Record<string, string | undefined>;
   /** prepare a fresh profile folder */
@@ -152,6 +154,7 @@ export const CLI_TOOLS: Record<string, CliTool> = {
       return { text, inputTokens, outputTokens, error: text ? undefined : error, failure: error };
     },
     loginArgs: ['login'],
+    loginFile: 'auth.json',
     initProfile(dir) {
       // keep the login inside this folder instead of the shared OS keychain
       const file = path.join(dir, 'config.toml');
@@ -937,6 +940,22 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
 /** Which CLI tool a provider runs, from the provider catalog. */
 export function providerTool(provider: string): string {
   return getProvider(provider)?.cli ?? provider;
+}
+
+/**
+ * Whether an account that signs in with a plan has not done so yet, as far as omnitrix knows: no sign-in, answer
+ * or refusal is on record for it, and its profile folder holds no sign-in made without omnitrix. It can be wrong
+ * for a tool whose sign-in file omnitrix does not know, so it is shown to the user, and routing does not use it.
+ */
+export function neverSignedIn(account: Account, health: AccountHealth | undefined): boolean {
+  // without a profile folder of its own, the tool uses the sign-in the user already has
+  if (account.driver !== 'cli' || account.apiKey || health || !account.profileDir) return false;
+  const file = CLI_TOOLS[providerTool(account.provider)]?.loginFile;
+  try {
+    return !file || !fs.readdirSync(account.profileDir).includes(file);
+  } catch {
+    return true;
+  }
 }
 
 /** Run the tool's own login inside the account's profile folder, in this terminal. */

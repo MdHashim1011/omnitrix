@@ -1,3 +1,4 @@
+import { neverSignedIn } from './drivers/cli.js';
 import { readLeadInput, saveLeadQuota } from './lead.js';
 import { loadQuotas } from './quota.js';
 import { loadConfig, loadHealth } from './store.js';
@@ -28,13 +29,14 @@ export function renderStatusLine(stdinJson: string, now = Date.now()): string {
       const shown: string[] = [];
       for (const a of accounts) {
         const h = health[a.id];
-        const blocked = h && (h.state === 'auth_error' || ((h.state === 'cooling' || h.state === 'exhausted' || h.state === 'offline') && (h.until ?? 0) > now));
+        const unsigned = h?.state === 'auth_error' || neverSignedIn(a, h);
+        const blocked = unsigned || (h && ((h.state === 'cooling' || h.state === 'exhausted' || h.state === 'offline') && (h.until ?? 0) > now));
         const s = summarize(a, byAccount.get(a.id) ?? [], h, now, quotas[a.id]);
         // the router's own test, so the line never calls ready an account the router skips
         const full = headroom(s) <= 0;
         if (!blocked && !full) ready++;
         let tag: string;
-        if (blocked) tag = h!.state === 'auth_error' ? 'login?' : h!.state === 'offline' ? 'off' : 'wait';
+        if (blocked) tag = unsigned ? 'login?' : h!.state === 'offline' ? 'off' : 'wait';
         else if (s.measured?.remainingRequests !== undefined) tag = `${s.measured.remainingRequests} left`;
         else if (s.percentUsed !== undefined) tag = `${100 - s.percentUsed}%`;
         else tag = `${s.requestsToday}req`;

@@ -29,7 +29,7 @@ omnitrix setup-claude
 
 If PowerShell answers that running scripts is disabled on this system, run the commands in Command Prompt instead: the [default execution policy](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies) of Windows blocks the script files that npm installs for PowerShell. If npm ends with an `EACCES` error on macOS or Linux, follow [npm's guide](https://docs.npmjs.com/resolving-eacces-permissions-errors-when-installing-packages-globally), which recommends installing Node.js with a version manager.
 
-`init --apply` connects the AI tools, API keys and local models it finds, and `setup-claude` connects omnitrix to Claude Code. The last lines of `init --apply` name each account that still needs a sign-in, such as `omnitrix login codex`. Run those commands too, even if you already use Codex, because omnitrix keeps a separate profile for each account.
+`init --apply` connects the AI tools, API keys and local models it finds, and `setup-claude` connects omnitrix to Claude Code. The last lines of `init --apply` name each account that still needs a sign-in, such as `omnitrix login codex`. Run those commands too, even if you already use Codex, because omnitrix keeps a separate profile for each account. Until then, `pool_status`, `omnitrix list`, the dashboard and the status line show such an account as not signed in.
 
 If you use the [plugin](#installation) instead, you need only `npx omnitrix init --apply` and the sign-ins it names, also with `npx` in front.
 

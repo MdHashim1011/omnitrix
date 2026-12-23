@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { apiAgentInstalled, clipQuoted, runsAsAgent } from './drivers/cli.js';
+import { apiAgentInstalled, clipQuoted, neverSignedIn, runsAsAgent } from './drivers/cli.js';
 import { accessHelp, notPulled } from './drivers/http.js';
 import { runDriver, upgradeCodexModels } from './drivers/index.js';
 import { gpuMemoryBytes, modelSizes } from './drivers/ollama.js';
@@ -712,6 +712,10 @@ export class Engine {
           state = 'cooling';
           pausedUntil = Math.min(...ends);
         }
+      }
+      if (state === 'ready' && neverSignedIn(a, h)) {
+        state = 'auth_error';
+        note = `not signed in yet: run "omnitrix login ${a.id}" in a terminal, or "omnitrix test ${a.id}" if it is signed in already`;
       }
       return {
         id: a.id,
