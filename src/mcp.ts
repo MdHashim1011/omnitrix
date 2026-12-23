@@ -21,7 +21,7 @@ import { DEFAULT_PORT, ensureDashboard, ping, runningDashboard, refreshDashboard
 import { installedVersion, updateNote } from './installed.js';
 import { JOB_ID, sayNames, shortName } from './store.js';
 import { describeLead, leadOut, loadLeadQuota, saveLeadQuota } from './lead.js';
-import { isLockfile } from './lockfile.js';
+import { isLockfile, lockTotals } from './lockfile.js';
 import { progressLine } from './progress.js';
 import { SKILL_NAME } from './worker-skill.js';
 import { MAX_JOBS, REST_GRACE_MS, waitSeconds, wholeResults } from './collect.js';
@@ -505,7 +505,7 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, r
           added: l.added.slice(0, 20).map(shortName),
           changed: l.changed.slice(0, 20).map((c) => ({ name: shortName(c.name), from: shortName(c.from), to: shortName(c.to) })),
           removed: l.removed.slice(0, 20).map(shortName),
-          ...(cap(l.added) || cap(l.changed) || cap(l.removed) ? { more: Math.max(0, l.added.length - 20) + Math.max(0, l.changed.length - 20) + Math.max(0, l.removed.length - 20) } : {}),
+          ...(cap(l.added) || cap(l.changed) || cap(l.removed) ? { more: Object.values(lockTotals(l)).reduce((sum, n) => sum + Math.max(0, n - 20), 0) } : {}),
         })),
       } : {}),
     };

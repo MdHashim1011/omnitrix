@@ -5,7 +5,9 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Engine } from '../src/engine.js';
 import { makeModel } from '../src/models.js';
+import { jobView } from '../src/mcp.js';
 import { files, writeJson } from '../src/store.js';
+import type { JobVerify } from '../src/types.js';
 import { runTest, verifySummary } from '../src/verify.js';
 import { account, tempHome, writeConfig } from './helpers.js';
 
@@ -27,6 +29,7 @@ process.stdin.on('data',d=>stdin+=d);process.stdin.on('end',()=>{
   const cwd=args[args.indexOf('-C')+1];
   fs.writeFileSync(path.join(cwd,'hello.txt'),'hi');
   if(stdin.includes('EXTRA')) fs.writeFileSync(path.join(cwd,'extra.txt'),'x');
+  if(stdin.includes('MANY')) fs.writeFileSync(path.join(cwd,'package-lock.json'),JSON.stringify({lockfileVersion:3,packages:Object.fromEntries(Array.from({length:150},(_,i)=>['node_modules/p'+i,{version:'1.0.0'}]))}));
   if(stdin.includes('LOCK')) fs.writeFileSync(path.join(cwd,'package-lock.json'),JSON.stringify({lockfileVersion:3,packages:{'node_modules/a':{version:'2.0.0'},'node_modules/b':{version:'1.0.0'}}}));
   if(stdin.includes('MOVE')){fs.mkdirSync(path.join(cwd,'src'),{recursive:true});fs.renameSync(path.join(cwd,'secret','x.txt'),path.join(cwd,'src','x.txt'))}
   fs.writeFileSync(args[args.indexOf('-o')+1],'done');
@@ -85,6 +88,25 @@ describe('the check omnitrix makes of a code job', () => {
     ]);
     expect(verifySummary(done!.verify!)).toContain('package-lock.json: 1 added (b@1.0.0), 1 changed (a 1.0.0 -> 2.0.0)');
   });
+
+  it('keeps the start of a long list of packages in the job record, with the real numbers, also after a rebase', async () => {
+    const engine = setup();
+    const r = repo();
+    const [job] = engine.dispatch([{ title: 'add hello', type: 'code', prompt: 'write hello.txt MANY', repo: r }]);
+    const [done] = await engine.wait([job!.id], 30);
+    const check = (verify: JobVerify | undefined) => {
+      expect(verify!.lockfiles![0]!.added).toHaveLength(100);
+      expect(verify!.lockfiles![0]!.total).toEqual({ added: 150, changed: 0, removed: 0 });
+      expect(verifySummary(verify!)).toContain('package-lock.json: 150 added');
+    };
+    check(done!.verify);
+    expect((jobView(done!, false, engine) as any).verify.lockfiles[0].more).toBe(130);
+    fs.writeFileSync(path.join(r, 'README.md'), 'r2');
+    spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-a', '-m', 'moved on'], { cwd: r });
+    const out = await engine.rebase(job!.id);
+    expect(out.status).toBe('rebased');
+    check(engine.getJob(job!.id)!.verify);
+  }, 60_000);
 
   it('leaves the lockfile check out when a job changes no lockfile', async () => {
     const engine = setup();

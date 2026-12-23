@@ -196,6 +196,8 @@ export interface LockDiff {
   changed: LockChange[];
   /** packages that are gone entirely, as name@version */
   removed: string[];
+  /** how many of each there were, when the lists were cut for a job record */
+  total?: { added: number; changed: number; removed: number };
   /** true when nothing was changed or removed; unset when the contents could not be compared */
   additiveOnly?: boolean;
 }
@@ -249,6 +251,24 @@ export function diffLock(file: string, before: string | undefined | null, after:
   return base;
 }
 
+/** The most entries of each list that a job record keeps; get_results shows fewer. */
+const RECORDED = 100;
+
+/**
+ * The comparison as a job record keeps it. A regenerated lockfile can change tens of thousands of packages, and
+ * every look at the job list reads the whole record again, so long lists are cut and their lengths are kept.
+ */
+export function forRecord(d: LockDiff): LockDiff {
+  const total = { added: d.added.length, changed: d.changed.length, removed: d.removed.length };
+  if (Math.max(total.added, total.changed, total.removed) <= RECORDED) return d;
+  return { ...d, added: d.added.slice(0, RECORDED), changed: d.changed.slice(0, RECORDED), removed: d.removed.slice(0, RECORDED), total };
+}
+
+/** How many packages were added, changed and removed, also when the lists were cut. */
+export function lockTotals(d: LockDiff): { added: number; changed: number; removed: number } {
+  return d.total ?? { added: d.added.length, changed: d.changed.length, removed: d.removed.length };
+}
+
 function list(items: string[], max = 3): string {
   return items.slice(0, max).join(', ') + (items.length > max ? ', ...' : '');
 }
@@ -256,15 +276,16 @@ function list(items: string[], max = 3): string {
 /** One line, such as "package-lock.json: 2 added, 1 changed (a 1.0.0 -> 2.0.0), 0 removed". */
 export function describeLock(d: LockDiff): string {
   const file = sayName(d.file);
-  if (d.deleted) return `${file} was deleted${d.removed.length ? `; it listed ${d.removed.length} package${d.removed.length === 1 ? '' : 's'} (${list(d.removed.map(sayName))})` : ''}`;
+  const n = lockTotals(d);
+  if (d.deleted) return `${file} was deleted${n.removed ? `; it listed ${n.removed} package${n.removed === 1 ? '' : 's'} (${list(d.removed.map(sayName))})` : ''}`;
   if (!d.supported) return `${file} changed; omnitrix cannot read this format, so review it by hand`;
   if (d.unreadable) return `${file} could not be read as a lockfile (it may be too large or hold merge conflict markers); review it by hand`;
   if (!d.added.length && d.additiveOnly) return `${file}: no package changes`;
   const added = d.added.length ? ` (${list(d.added.map(sayName))})` : '';
-  if (d.additiveOnly) return `${file}: ${d.added.length} added${added}, nothing changed or removed`;
+  if (d.additiveOnly) return `${file}: ${n.added} added${added}, nothing changed or removed`;
   const changed = d.changed.length ? ` (${list(d.changed.map((c) => `${sayName(c.name)} ${sayName(c.from)} -> ${sayName(c.to)}`))})` : '';
   const removed = d.removed.length ? ` (${list(d.removed.map(sayName))})` : '';
-  return `${file}: ${d.added.length} added${added}, ${d.changed.length} changed${changed}, ${d.removed.length} removed${removed}`;
+  return `${file}: ${n.added} added${added}, ${n.changed} changed${changed}, ${n.removed} removed${removed}`;
 }
 
 function git(cwd: string, args: string[], maxBuffer = 256 * 1024 * 1024): { ok: boolean; out: string; cut: boolean } {

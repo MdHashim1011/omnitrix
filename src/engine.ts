@@ -23,7 +23,7 @@ import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loa
 import { DriverError, type Account, type AccountHealth, type Config, type Effort, type Job, type JobCheck, type JobVerify, type TaskSpec, type TaskType, type UsageRecord } from './types.js';
 import { statsKey } from './models.js';
 import { amount, compactLedger, headroom, LedgerTail, recordUsage, summarize, typicalLatency, type UsageSummary } from './usage.js';
-import { diffLock, isLockfile, MAX_LOCKFILE } from './lockfile.js';
+import { diffLock, forRecord, isLockfile, MAX_LOCKFILE } from './lockfile.js';
 import { findProgram, outsideFiles, runTest } from './verify.js';
 import { answerFormat, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
@@ -1162,7 +1162,7 @@ export class Engine {
       return { status: 'not_possible', reason: err instanceof Error ? err.message : String(err) };
     }
     const verify: JobVerify = { files: changed, outside: outsideFiles(changed, job.task, out.root), commit: branchTip(repo, branch) };
-    const locks = changed.filter(isLockfile).map((f) => diffLock(f, fileText(out.path, 'HEAD~1', f, out.gitDir, MAX_LOCKFILE), fileText(out.path, 'HEAD', f, out.gitDir, MAX_LOCKFILE)));
+    const locks = changed.filter(isLockfile).map((f) => forRecord(diffLock(f, fileText(out.path, 'HEAD~1', f, out.gitDir, MAX_LOCKFILE), fileText(out.path, 'HEAD', f, out.gitDir, MAX_LOCKFILE))));
     if (locks.length) verify.lockfiles = locks;
     if (job.task.test) {
       const command = job.task.test.join(' ');
@@ -2308,7 +2308,7 @@ export class Engine {
         const changed = fin.changed ? changedFiles(worktree.path, worktree.gitDir) : [];
         job.verify = { files: changed, outside: outsideFiles(changed, job.task, worktree.root), commit: branchTip(worktree.root, worktree.branch) };
         const wt = worktree;
-        const locks = changed.filter(isLockfile).map((f) => diffLock(f, fileText(wt.path, 'HEAD~1', f, wt.gitDir, MAX_LOCKFILE), fileText(wt.path, 'HEAD', f, wt.gitDir, MAX_LOCKFILE)));
+        const locks = changed.filter(isLockfile).map((f) => forRecord(diffLock(f, fileText(wt.path, 'HEAD~1', f, wt.gitDir, MAX_LOCKFILE), fileText(wt.path, 'HEAD', f, wt.gitDir, MAX_LOCKFILE))));
         if (locks.length) job.verify.lockfiles = locks;
       }
       const outFile = path.join(files.outputs(), `${job.id}.md`);

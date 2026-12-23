@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { checkLockfiles, describeLock, diffLock, isLockfile, lockEntries } from '../src/lockfile.js';
+import { checkLockfiles, describeLock, diffLock, forRecord, isLockfile, lockEntries } from '../src/lockfile.js';
 
 const npm3 = (deps: Record<string, string>) =>
   JSON.stringify({
@@ -11,6 +11,28 @@ const npm3 = (deps: Record<string, string>) =>
     lockfileVersion: 3,
     packages: { '': { name: 'app' }, ...Object.fromEntries(Object.entries(deps).map(([k, v]) => [`node_modules/${k}`, { version: v }])) },
   });
+
+describe('the comparison that a job record keeps', () => {
+  const npm = (n: number, version: string) => JSON.stringify({ lockfileVersion: 3, packages: Object.fromEntries(Array.from({ length: n }, (_, i) => [`node_modules/p${i}`, { version }])) });
+
+  it('cuts long lists, and the summary still gives the real numbers', () => {
+    const whole = diffLock('package-lock.json', npm(5000, '1.0.0'), npm(12_000, '2.0.0'));
+    const kept = forRecord(whole);
+    expect(kept).toMatchObject({ total: { added: 7000, changed: 5000, removed: 0 }, additiveOnly: false });
+    expect([kept.added.length, kept.changed.length, kept.removed.length]).toEqual([100, 100, 0]);
+    expect(describeLock(kept)).toBe(describeLock(whole));
+    expect(describeLock(kept)).toContain('7000 added');
+    const added = diffLock('package-lock.json', undefined, npm(300, '1.0.0'));
+    expect(describeLock(forRecord(added))).toBe(describeLock(added));
+    const gone = { ...diffLock('package-lock.json', npm(300, '1.0.0'), undefined), deleted: true };
+    expect(describeLock(forRecord(gone))).toContain('it listed 300 packages');
+  });
+
+  it('leaves a short comparison as it is', () => {
+    const d = diffLock('package-lock.json', undefined, npm(100, '1.0.0'));
+    expect(forRecord(d)).toBe(d);
+  });
+});
 
 describe('which files are lockfiles', () => {
   it('knows the common lockfiles by name, in any folder', () => {
