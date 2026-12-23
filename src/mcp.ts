@@ -74,6 +74,12 @@ export const taskSchema = z.object({
   test: z.array(z.string().min(1).max(500).refine((a) => !a.includes('\0'), 'no null characters')).min(1).max(30).optional().describe('code tasks only: a test command as the program and its arguments, such as ["npm", "install-test"] or ["pytest", "-q"]. The worktree is a fresh copy without installed packages, so for Node.js use ["npm", "install-test"], which installs them first. The program must be a plain program name found on PATH or an existing absolute path, so not "./node_modules/.bin/vitest" or a shell line; for a .cmd program on Windows, arguments may not contain " or %. omnitrix runs it in the job\'s worktree after the worker finishes and reports the result in "verify". It runs the worker\'s code on this computer without a sandbox, with no keys in its environment and its own home folder, so give one only for repositories whose tests the user would run'),
 });
 
+/**
+ * The same fields and limits without the descriptions, for route_preview: beside dispatch, a second copy of them
+ * would only fill Claude's context. A copy made from the definition leaves the description behind.
+ */
+const bareTask = z.object(Object.fromEntries(Object.entries(taskSchema.shape).map(([k, v]) => [k, v.clone(v.def as never)])) as unknown as typeof taskSchema.shape);
+
 // Declared output shapes. Some clients show only structuredContent, so it carries everything the text does.
 const accountOut = z.object({
   id: z.string(),
@@ -621,8 +627,8 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     'route_preview',
     {
       title: 'Preview routing',
-      description: 'Show which account and model would get each task, and why, without running anything. A task that dispatch would refuse is shown with the reason; dispatch refuses the whole batch when any task in it is refused.',
-      inputSchema: z.object({ tasks: z.array(taskSchema).min(1).max(30) }),
+      description: 'Show which account and model would get each task, and why, without running anything. The task fields are those of dispatch, which describes them. A task that dispatch would refuse is shown with the reason; dispatch refuses the whole batch when any task in it is refused.',
+      inputSchema: z.object({ tasks: z.array(bareTask).min(1).max(30) }),
       annotations: { readOnlyHint: true },
     },
     async ({ tasks }) => {

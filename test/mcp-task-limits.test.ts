@@ -60,6 +60,21 @@ describe('limits on the text fields of a task', () => {
   });
 });
 
+describe('the task fields of route_preview', () => {
+  it('are those of dispatch with the same limits, and only dispatch describes them', async () => {
+    tempHome();
+    writeConfig([account({ id: 'a' })]);
+    const { client } = await connect();
+    const { tools } = await client.listTools();
+    const fields = (name: string) => (tools.find((t) => t.name === name)!.inputSchema.properties as any).tasks.items;
+    const bare = (node: any): any => (Array.isArray(node) ? node.map(bare) : node && typeof node === 'object' ? Object.fromEntries(Object.entries(node).filter(([k, v]) => k !== 'description' || typeof v !== 'string').map(([k, v]) => [k, bare(v)])) : node);
+    expect(fields('dispatch').properties.privacy.description).toMatch(/private/);
+    expect(JSON.stringify(fields('route_preview'))).not.toContain('"description"');
+    expect(fields('route_preview')).toEqual(bare(fields('dispatch')));
+    await client.close();
+  });
+});
+
 describe('the escalate description', () => {
   it('names every way omnitrix can tell that the cheap attempt failed', async () => {
     tempHome();
