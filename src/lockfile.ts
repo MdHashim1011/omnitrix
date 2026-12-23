@@ -202,11 +202,15 @@ export interface LockDiff {
 
 const sorted = (s: Set<string>) => [...s].sort();
 
-/** Compares two versions of a lockfile. A missing side (undefined) counts as an empty lockfile. */
-export function diffLock(file: string, before: string | undefined, after: string | undefined): LockDiff {
+/** The largest lockfile that is read, in bytes: a worker can write one that takes gigabytes of memory to parse. */
+export const MAX_LOCKFILE = 32 * 1024 * 1024;
+
+/** Compares two versions of a lockfile. A missing side (undefined) counts as an empty lockfile; null could not be read. */
+export function diffLock(file: string, before: string | undefined | null, after: string | undefined | null): LockDiff {
   const base: LockDiff = { file, supported: true, added: [], changed: [], removed: [] };
   const read = readerOf(file);
   if (!read) return { ...base, supported: false };
+  if (before === null || after === null) return { ...base, unreadable: true };
   let b: Entries;
   let a: Entries;
   try {
@@ -236,10 +240,10 @@ export function diffLock(file: string, before: string | undefined, after: string
       if (differs(x?.resolved, y?.resolved)) base.changed.push({ name, from: `${v} from ${shown(x!.resolved)}`, to: `${v} from ${shown(y!.resolved)}` });
       else if (differs(x?.integrity, y?.integrity)) base.changed.push({ name, from: `${v} with integrity ${shown(x!.integrity)}`, to: `${v} with integrity ${shown(y!.integrity)}` });
     }
-    if (!was) base.added.push(...sorted(now!).map((v) => `${name}@${v}`));
-    else if (!now) base.removed.push(...sorted(was).map((v) => `${name}@${v}`));
+    if (!was) for (const v of sorted(now!)) base.added.push(`${name}@${v}`);
+    else if (!now) for (const v of sorted(was)) base.removed.push(`${name}@${v}`);
     else if ([...was].some((v) => !now.has(v))) base.changed.push({ name, from: sorted(was).join(', '), to: sorted(now).join(', ') });
-    else base.added.push(...sorted(now).filter((v) => !was.has(v)).map((v) => `${name}@${v}`));
+    else for (const v of sorted(now).filter((v) => !was.has(v))) base.added.push(`${name}@${v}`);
   }
   base.additiveOnly = !base.changed.length && !base.removed.length;
   return base;
@@ -254,7 +258,7 @@ export function describeLock(d: LockDiff): string {
   const file = sayName(d.file);
   if (d.deleted) return `${file} was deleted${d.removed.length ? `; it listed ${d.removed.length} package${d.removed.length === 1 ? '' : 's'} (${list(d.removed.map(sayName))})` : ''}`;
   if (!d.supported) return `${file} changed; omnitrix cannot read this format, so review it by hand`;
-  if (d.unreadable) return `${file} could not be read as a lockfile (it may hold merge conflict markers); review it by hand`;
+  if (d.unreadable) return `${file} could not be read as a lockfile (it may be too large or hold merge conflict markers); review it by hand`;
   if (!d.added.length && d.additiveOnly) return `${file}: no package changes`;
   const added = d.added.length ? ` (${list(d.added.map(sayName))})` : '';
   if (d.additiveOnly) return `${file}: ${d.added.length} added${added}, nothing changed or removed`;
@@ -263,9 +267,9 @@ export function describeLock(d: LockDiff): string {
   return `${file}: ${d.added.length} added${added}, ${d.changed.length} changed${changed}, ${d.removed.length} removed${removed}`;
 }
 
-function git(cwd: string, args: string[]): { ok: boolean; out: string } {
-  const r = gitSync(['-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
-  return { ok: r.status === 0, out: r.stdout ?? '' };
+function git(cwd: string, args: string[], maxBuffer = 256 * 1024 * 1024): { ok: boolean; out: string; cut: boolean } {
+  const r = gitSync(['-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', windowsHide: true, maxBuffer });
+  return { ok: r.status === 0, out: r.stdout ?? '', cut: (r.error as NodeJS.ErrnoException | undefined)?.code === 'ENOBUFS' };
 }
 
 /**
@@ -306,7 +310,7 @@ export function checkLockfiles(repo: string, rev = 'HEAD', named?: string[]): Lo
     targets = [...new Set([...changed, ...untracked].filter((f) => f && isLockfile(f)))].sort();
   }
   return targets.map((f) => {
-    const before = git(root, ['cat-file', 'blob', `${rev}:${f}`]);
+    const before = git(root, ['cat-file', 'blob', `${rev}:${f}`], MAX_LOCKFILE);
     const file = path.join(root, f);
     let stat: fs.Stats | undefined;
     try {
@@ -317,10 +321,11 @@ export function checkLockfiles(repo: string, rev = 'HEAD', named?: string[]): Lo
     }
     // a link, here or in a parent folder, can lead outside the repository, and a folder cannot be read
     if (stat && (!stat.isFile() || !inside(file, root))) return { file: f, supported: !!readerOf(f), unreadable: true, added: [], changed: [], removed: [] };
+    const was = before.cut ? null : before.ok ? before.out : undefined;
     if (!stat) {
-      if (!before.ok) throw new Error(`there is no ${f} in ${root}, on disk or in ${rev}`);
-      return { ...diffLock(f, before.out, undefined), deleted: true, additiveOnly: false };
+      if (was === undefined) throw new Error(`there is no ${f} in ${root}, on disk or in ${rev}`);
+      return { ...diffLock(f, was, undefined), deleted: true, additiveOnly: false };
     }
-    return diffLock(f, before.ok ? before.out : undefined, fs.readFileSync(file, 'utf8'));
+    return diffLock(f, was, stat.size > MAX_LOCKFILE ? null : fs.readFileSync(file, 'utf8'));
   });
 }
