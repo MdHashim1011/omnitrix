@@ -207,6 +207,19 @@ describe('omnitrix apply puts back what a failed write changed', () => {
     fs.rmSync(at('.git/index.lock'));
   });
 
+  it('and leaves nothing that git calls changed when the files had other line endings than git writes', () => {
+    git(['config', 'core.autocrlf', 'true']);
+    git(['update-index', '--refresh', '-q']);
+    const one = job('jaaaa1', changes);
+    expect(git(['status', '--porcelain'])).toBe('');
+    instead = half;
+    expect(describeApply(applyJobs([one], fine))).toMatch(/was put back\. Nothing was changed/);
+    instead = undefined;
+    expect(git(['status', '--porcelain'])).toBe('');
+    expect(read('a.txt')).toBe('a.txt\r\n');
+    expect(applyJobs([one], fine).status).toBe('applied');
+  });
+
   it('and names a new file that it could not remove', () => {
     const one = job('jaaaa1', changes);
     // a folder in its place, which is never removed with what is in it
