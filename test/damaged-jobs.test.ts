@@ -522,3 +522,16 @@ describe('the file of a record that cannot be used', () => {
     expect(fs.readFileSync(file(BAD), 'utf8')).toBe(before);
   });
 });
+
+describe('a note on a verdict that this version cannot read', () => {
+  it.each([[true, undefined], [false, 'my note']])('goes when the job is rated again (%s, %s)', (accepted, note) => {
+    put(BAD, sound(BAD, { verdict: 'rejected', verdictNote: { text: 'the old reason' }, verdictAt: 5, usage: 'much' }));
+    const engine = new Engine();
+    engine.verdict(BAD, accepted, note);
+    const disk = JSON.parse(fs.readFileSync(file(BAD), 'utf8'));
+    expect(disk.verdict).toBe(accepted ? 'accepted' : 'rejected');
+    expect(disk.verdictNote).toBe(note);
+    expect(disk.usage).toBe('much');
+    expect(new Engine().getJob(BAD)?.damaged).toEqual(['usage']);
+  });
+});

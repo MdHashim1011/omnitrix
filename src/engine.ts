@@ -1623,6 +1623,7 @@ export class Engine {
       const before = job.verdict === undefined ? undefined : job.verdict === 'accepted';
       job.verdict = accepted ? 'accepted' : 'rejected';
       job.verdictNote = note;
+      replaced(job, 'verdict', 'verdictNote', 'verdictAt');
       // later than the verdict it replaces, even if the clocks of two processes differ
       job.verdictAt = Math.max(Date.now(), (job.verdictAt ?? 0) + 1);
       job.updatedAt = Date.now();
