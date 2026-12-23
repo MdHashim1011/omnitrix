@@ -25,7 +25,7 @@ import { diffLock, isLockfile, MAX_LOCKFILE } from './lockfile.js';
 import { findProgram, outsideFiles, runTest } from './verify.js';
 import { answerFormat, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
-import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, fileText, filledSubmodules, finishWorktree, factsFor, isGitRepo, readCheckouts, rebaseBranch, removeScratch, sameStart, type GitCache, type RebaseOutcome } from './worktree.js';
+import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, fileText, filledSubmodules, finishWorktree, factsFor, isGitRepo, oneCommit, readCheckouts, rebaseBranch, removeScratch, sameStart, type GitCache, type RebaseOutcome } from './worktree.js';
 
 const MAX_ATTEMPTS = 3;
 // A model the provider no longer serves (or gives this plan no allowance for) is dropped from the account,
@@ -213,11 +213,10 @@ function knownRoute(t: TaskSpec, settings: Config['settings']): void {
  * account takes the same route. A route that no longer exists counts too, since nobody can say what it kept.
  */
 function localRoute(t: TaskSpec, settings: Config['settings']): string | undefined {
-  // as the router reads it: a task that tries a cheap model first takes the cheap route, which the user can redefine
-  const name = t.route ?? (t.escalate ? 'cheap' : undefined);
-  if (name === undefined) return undefined;
-  const via = routeDef(name, settings);
-  return !via || via.local ? name : undefined;
+  // an escalating task names none: it goes to the strongest models when it fails, so its text is not kept here
+  if (t.route === undefined) return undefined;
+  const via = routeDef(t.route, settings);
+  return !via || via.local ? t.route : undefined;
 }
 
 /** A model's name without the account's own spelling of it; a CLI's "default" is its provider's model. */
@@ -1060,12 +1059,14 @@ export class Engine {
     const gitDir = job.worktree.gitDir && path.basename(path.dirname(path.resolve(job.worktree.gitDir))) === 'worktrees' ? job.worktree.gitDir : undefined;
     // only through the git folder omnitrix made for the checkout; without it the checkout cannot be looked at safely
     if (!gitDir && fs.existsSync(where)) return { status: 'not_possible', reason: 'its checkout cannot be checked for changes that are not committed, because its record does not name the git folder omnitrix made for it' };
-    const first = this.wouldLose(job, repo, branch, where, gitDir);
+    // files git does not track are looked for later, only when the checkout is to go: a test that died left some that
+    // no record names, and its next run in the same checkout loses nothing
+    const first = this.wouldLose(job, repo, branch, where, gitDir, false);
     if (first.reason) return { status: 'not_possible', reason: first.reason };
     const { since } = first;
     let out: RebaseOutcome;
     try {
-      // asked again right before the old checkout goes, since the rebase takes seconds in which a file can be put there
+      // asked in full right before the old checkout goes, since the rebase takes seconds in which a file can be put there
       out = rebaseBranch(repo, job.id, branch, where, () => this.wouldLose(job, repo, branch, where, gitDir).reason ?? this.inSubmodules(where, gitDir));
     } catch (err) {
       return { status: 'not_possible', reason: err instanceof Error ? err.message : String(err) };
@@ -1098,7 +1099,7 @@ export class Engine {
   }
 
   /** Why a rebase, which replaces the job's checkout, would lose something in it; and what changed since the check. */
-  private wouldLose(job: Job, repo: string, branch: string, where: string, gitDir: string | undefined): { reason?: string; since?: ReturnType<typeof sinceCheck> } {
+  private wouldLose(job: Job, repo: string, branch: string, where: string, gitDir: string | undefined, untracked = true): { reason?: string; since?: ReturnType<typeof sinceCheck> } {
     let since: ReturnType<typeof sinceCheck>;
     try {
       since = sinceCheck(repo, branch, job.verify?.commit ?? '', where, gitDir);
@@ -1108,10 +1109,10 @@ export class Engine {
     const edits = since?.uncommitted ?? [];
     if (edits.length) return { reason: `its checkout has changes that are not committed (${sayNames(edits)}); add them to the job's own commit (git commit --amend) or discard them first` };
     // a rebase moves the last commit of the branch only, so a commit added after the job's own would leave that one behind
-    if (since?.branchMoved && !sameStart(repo, branch, job.verify?.commit)) return { reason: `its branch ${branch} no longer holds just the one commit omnitrix made, and a rebase would lose the others; make them one commit, or rebase the branch with git` };
+    if (since?.branchMoved && !oneCommit(repo, branch) && !sameStart(repo, branch, job.verify?.commit)) return { reason: `its branch ${branch} no longer holds just the one commit omnitrix made, and a rebase would lose the others; make them one commit, or rebase the branch with git` };
     // The old checkout goes with every file git does not track there. What the job's last test left there is
     // its build output; anything else may be a file the user put there.
-    if (gitDir && fs.existsSync(where)) {
+    if (untracked && gitDir && fs.existsSync(where)) {
       let strays: string[];
       try {
         const left = new Set(job.verify?.test?.left ?? []);

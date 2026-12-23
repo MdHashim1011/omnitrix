@@ -70,11 +70,9 @@ describe('a check of a task held to this computer', () => {
   }, 60_000);
 });
 
-it('holds the check to this computer when the cheap route that an escalating task takes does', () => {
+it('lets the cloud check an escalating task whose cheap route is local, since it goes there when it fails', () => {
   const routes = { cheap: { description: 'here', local: true } };
   writeConfig([home('l1'), cloud()], { routes } as any);
-  expect(() => new Engine().dispatch([task({ escalate: true })])).toThrow(/check needs/);
-  writeConfig([home('l1'), cloud()]);
   expect(new Engine().dispatch([task({ escalate: true })])).toHaveLength(1);
 });
 
