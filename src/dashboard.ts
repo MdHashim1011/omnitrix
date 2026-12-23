@@ -11,6 +11,7 @@ import { checkLabel } from './label.js';
 import type { Job } from './types.js';
 import type { PoolAccountView } from './engine.js';
 import { damageNote, unusable } from './job-file.js';
+import { readSteps, stepsWithheld } from './live.js';
 import { verifySummary } from './verify.js';
 import { ICON_SVG } from './icon.js';
 import { leadOut, loadLeadQuota } from './lead.js';
@@ -117,7 +118,7 @@ export function recentJobs(engine: Engine, limit = 30, behindOf?: (j: Job) => Be
     verdict: j.verdict,
     error: j.error?.slice(0, 200),
     // times, not "2 min ago", so that the state changes only when the job does
-    working: j.status === 'running' ? { since: j.attempts.at(-1)?.startedAt, lastOutputAt: j.lastOutputAt } : undefined,
+    working: j.status === 'running' ? { since: j.attempts.at(-1)?.startedAt, lastOutputAt: j.lastOutputAt, steps: readSteps(j), withheld: stepsWithheld(j) || undefined } : undefined,
     // a job that counts as failed because of it says so in error
     damaged: unusable(j) ? undefined : damageNote(j),
     stays: unusable(j) || undefined,
@@ -638,6 +639,7 @@ summary:active{color:var(--ink)}
 .job details{grid-column:2/4;margin-top:4px}
 .job .err{color:var(--bad);font:12.5px/1.5 var(--mono);margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere}
 .job .vf{grid-column:2/4;color:var(--ink-2);font-size:12.5px;line-height:1.5;overflow-wrap:anywhere}
+.job .steps{grid-column:2/4;list-style:none;margin:2px 0 0;padding:6px 10px;background:var(--tile);border-radius:var(--r-sm);font:12px/1.6 var(--mono);color:var(--ink-2);overflow-wrap:anywhere}.job .steps li:last-child{color:var(--ink)}
 .job .vf.warn{color:var(--warn)}.stats .warn{color:var(--warn)}
 .jobs-h{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .hide{background:none;border:1px solid var(--line-strong);color:var(--ink-2);border-radius:6px;font:inherit;font-size:12.5px;padding:3px 10px;min-height:28px;cursor:pointer}
@@ -651,7 +653,7 @@ footer{font-size:12.5px;letter-spacing:.005em;color:var(--ink-3);margin-top:28px
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .kpi-sub span{text-wrap:balance}
 @media (max-width:900px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:720px){.wrap{padding:6px 16px 40px}header{margin:0 -16px 16px;padding:12px 16px}html{scroll-padding-top:132px}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi b{font-size:22px}.job{grid-template-columns:auto minmax(0,1fr)}.job .r{grid-column:2;text-align:left;white-space:normal}.job details{grid-column:1/3}.job .vf{grid-column:2/3}.kpi:has(.days){grid-column:1/-1}}
+@media (max-width:720px){.wrap{padding:6px 16px 40px}header{margin:0 -16px 16px;padding:12px 16px}html{scroll-padding-top:132px}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi b{font-size:22px}.job{grid-template-columns:auto minmax(0,1fr)}.job .r{grid-column:2;text-align:left;white-space:normal}.job details{grid-column:1/3}.job .vf,.job .steps{grid-column:2/3}.kpi:has(.days){grid-column:1/-1}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 @media (max-height:500px){header{position:static}html{scroll-padding-top:0}}
 @media (prefers-reduced-transparency:reduce),(prefers-contrast:more){header{background:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none;border-bottom:1px solid var(--line)}}
@@ -825,7 +827,9 @@ function jobHtml(j,open){
 // when a running job last printed something, so that one at work can be told from one that hangs
 function workingHtml(w){
   if(!w||!w.since)return '';
-  return '<div class="vf">Running since '+esc(clock(w.since))+(w.lastOutputAt?', last output at '+esc(clock(w.lastOutputAt)):', no output yet (most workers print only at the end)')+'.</div>';
+  return '<div class="vf">Running since '+esc(clock(w.since))+(w.lastOutputAt?', last output at '+esc(clock(w.lastOutputAt)):', no output yet (most workers print only at the end)')+'.'+(w.withheld&&w.lastOutputAt?' Its steps are not shown, because the task is marked confidential.':'')+'</div>'
+    // the worker's own words, so only ever as escaped text
+    +(w.steps&&w.steps.length?'<ol class="steps" aria-label="Last steps of the worker">'+w.steps.map(function(s){return '<li><span>'+esc(clock(s.at))+'</span> '+esc(s.text)+'</li>'}).join('')+'</ol>':'');
 }
 // the branch or the checkout changed after omnitrix checked the job, so its check may not cover the code a merge takes
 function sinceHtml(j){

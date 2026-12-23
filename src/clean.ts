@@ -4,6 +4,7 @@ import path from 'node:path';
 import { claimFile, claimMaybeHeld, releaseClaim } from './claim.js';
 import { ownerMaybeAlive } from './owner.js';
 import { loadJob } from './job-file.js';
+import { removeSteps } from './live.js';
 import { files, homeDir, inside, JOB_ID, networkPath, sayNames, withLock } from './store.js';
 import type { Job } from './types.js';
 import { branchExists, branchMerged, branchTip, deleteBranch, filledSubmodules, headKept, heldByRef, listedHead, newerInside, newerThan, oneCommit, pruneWorktree, sinceCheck, untrackedFiles } from './worktree.js';
@@ -215,6 +216,7 @@ function removeJob(job: Job, file: string, o: { branches?: boolean; dryRun?: boo
   withLock(file, () => {
     if (loadJob(job.id)?.updatedAt !== job.updatedAt) return;
     fs.rmSync(path.join(files.outputs(), `${job.id}.md`), { force: true });
+    removeSteps(job.id);
     fs.rmSync(file, { force: true });
     out.jobs++;
   });

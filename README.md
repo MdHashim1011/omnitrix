@@ -505,6 +505,7 @@ omnitrix setup-claude           register with Claude Code, add the reminder hook
 omnitrix mcp-config             print the MCP server entry for other apps, such as Cursor or VS Code
 omnitrix team                   join, review or leave a team file, and show your spending (join --as, --yes; leave; status)
 omnitrix usage                  requests, tokens and cost for the last 30 days (--by person|account|model|day, --days, --team)
+omnitrix jobs                   the jobs that run or wait now, with the last steps of a Codex or OpenCode worker; the dashboard shows the same steps
 omnitrix report                 what the workers did: jobs, how many Claude accepted, median time and tokens per model and task type (--days, --json)
 omnitrix rebase <job>           replay a finished code job onto the current HEAD and check it again (--json)
 omnitrix apply <jobs...>        stage the changes of finished code jobs in your checkout, all of them or none, without a commit (--dry-run, --json)

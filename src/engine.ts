@@ -13,6 +13,7 @@ import { claimFile, releaseClaim } from './claim.js';
 import { reachable } from './init.js';
 import { budgetBlocks, budgetFor, estimateCost, loadTeam, periodStart, personSpend, readShared, shareRecord, type Reserved, type TeamSummary } from './team.js';
 import { loadQuotas, refreshQuotas } from './quota.js';
+import { removeSteps, stepWriter, sweepSteps } from './live.js';
 import { OUTPUT_SAVE_MS } from './progress.js';
 import { workerSkill } from './worker-skill.js';
 import { MAY_TRAIN, route, splitUse, subscriptionClaude, routeDef, routeList, effectivePrivacy, fit, contextLimitKey, minuteLimitKey, modelHealthKey, answerRoom, answerTokens, loopback, type Candidate, type Rejected, type RouteContext } from './router.js';
@@ -377,6 +378,7 @@ export class Engine {
       if (job.updatedAt < cutoff) continue;
       this.jobs.set(job.id, job);
     }
+    sweepSteps(names, loadJob);
   }
 
   /**
@@ -402,6 +404,7 @@ export class Engine {
         if (this.unsaved.delete(job.id)) return;
         latest = end;
         changed = true;
+        removeSteps(job.id);
       });
     } catch (err) {
       process.stderr.write(`omnitrix: could not end job ${job.id}: ${err instanceof Error ? err.message : err}\n`);
@@ -2278,6 +2281,7 @@ export class Engine {
     this.controllers.set(job.id, ctrl);
     const attempt = { accountId: account.id, model: cand.model, startedAt: Date.now() } as Job['attempts'][number];
     job.attempts.push(attempt);
+    const steps = stepWriter(job, attempt.startedAt);
     job.status = 'running';
     job.accountId = account.id;
     job.model = cand.model;
@@ -2353,9 +2357,10 @@ export class Engine {
           advisor: advisorFor(job.task, account),
           lean: cfg.settings.codexTools !== 'all',
           web: job.task.web,
-          onOutput: () => {
+          onOutput: (step) => {
             // the last output of a stopped program can arrive when the next attempt runs already
             if (job.status !== 'running' || attempt.endedAt !== undefined) return;
+            if (step) return steps.add(step);
             job.lastOutputAt = Date.now();
             if (job.lastOutputAt - outputSavedAt < OUTPUT_SAVE_MS) return;
             outputSavedAt = job.lastOutputAt;
@@ -2506,6 +2511,7 @@ export class Engine {
         }
       }
       attempt.endedAt = Date.now();
+      steps.end();
       this.running[account.id] = Math.max(0, (this.running[account.id] ?? 1) - 1);
       freeSeat(seat);
       this.controllers.delete(job.id);

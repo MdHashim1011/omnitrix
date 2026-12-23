@@ -8,7 +8,7 @@ import { tokenCount } from './http.js';
 import { cmdProgram, GIT_LOCATION, pathMatches, systemProgram } from '../programs.js';
 import { files, loadConfig, redact, resolveKey } from '../store.js';
 import { loadTeam } from '../team.js';
-import { DriverError, type Account, type AccountHealth, type DriverRequest, type DriverResult, type Effort, type ErrorKind } from '../types.js';
+import { DriverError, type Account, type AccountHealth, type DriverRequest, type DriverResult, type Effort, type ErrorKind, type WorkerStep } from '../types.js';
 import { contained, couldNotStart } from '../contain.js';
 
 /**
@@ -35,6 +35,8 @@ export interface CliTool {
   env?(account: Account): Record<string, string | undefined>;
   /** prepare a fresh profile folder */
   initProfile?(dir: string): void;
+  /** what an event that the tool prints while it works says it does; undefined for one that is not known */
+  step?(event: any): WorkerStep | undefined;
   /** the tool reports at once that it started (Codex with --json), so a long silence at the start means it hangs */
   reportsStart?: boolean;
 }
@@ -159,6 +161,7 @@ export const CLI_TOOLS: Record<string, CliTool> = {
       }
       return { text, inputTokens, outputTokens, error: text ? undefined : error, failure: error };
     },
+    step: codexStep,
     loginArgs: ['login'],
     loginFile: 'auth.json',
     initProfile(dir) {
@@ -266,9 +269,73 @@ export const CLI_TOOLS: Record<string, CliTool> = {
     // JSON events carry the token counts and any error; the prompt arrives on stdin
     args: ({ model }) => ['run', '--format', 'json', ...(model && model !== 'default' ? ['--model', model] : [])],
     parse: (stdout) => parseOpenCode(stdout),
+    step: openCodeStep,
     loginArgs: ['auth', 'login'],
   },
 };
+
+const names = (list: unknown[]) => list.filter((n): n is string => typeof n === 'string' && n !== '').join(', ');
+const says = (what: string, value: unknown, id?: unknown): WorkerStep | undefined =>
+  typeof value === 'string' && value.trim() ? { text: `${what}: ${value}`, ...(typeof id === 'string' ? { id } : {}) } : undefined;
+
+/** A step of `codex exec --json`. What a command printed is never part of it. */
+export function codexStep(e: any): WorkerStep | undefined {
+  const i = e?.item;
+  if (!i || (e.type !== 'item.started' && e.type !== 'item.completed')) return undefined;
+  const done = e.type === 'item.completed';
+  if (i.type === 'command_execution' && typeof i.command === 'string') {
+    // the shell that Codex puts before every command would take up most of the line
+    const command = i.command.replace(/^"?\S*?\b(?:powershell|pwsh|bash|zsh|sh)(?:\.exe)?"? (?:-NoProfile )?-(?:Command|lc|c) /i, '');
+    return says(done ? 'Ran' : 'Started', command + (done && Number.isInteger(i.exit_code) && i.exit_code !== 0 ? ` (exit code ${i.exit_code})` : ''), i.id);
+  }
+  if (i.type === 'web_search') return says('Searched the web', i.query, i.id);
+  if (i.type === 'mcp_tool_call') return says(done ? 'Used tool' : 'Started tool', names([i.server, i.tool]), i.id);
+  if (!done) return undefined;
+  if (i.type === 'file_change' && Array.isArray(i.changes)) return says('Changed', names(i.changes.map((c: any) => c?.path)), i.id);
+  if (i.type === 'agent_message') return says('Message', i.text, i.id);
+  if (i.type === 'reasoning') return says('Thought', i.text, i.id);
+  return undefined;
+}
+
+/** A step of `opencode run --format json`, which reports a tool only once it has ended. */
+export function openCodeStep(e: any): WorkerStep | undefined {
+  if (e?.type === 'text') return says('Message', e.part?.text);
+  if (e?.type !== 'tool_use' || typeof e.part?.tool !== 'string') return undefined;
+  const { tool, state } = e.part;
+  const input = state?.input ?? {};
+  if (tool === 'bash') return says('Ran', input.command);
+  if (tool === 'read') return says('Read', input.filePath);
+  if (tool === 'edit' || tool === 'write') return says('Changed', input.filePath);
+  return says('Used tool', names([tool, input.pattern ?? input.query ?? input.url]));
+}
+
+// a longer event is not looked at; it can hold all that a command printed
+const MAX_EVENT = 4_000_000;
+
+/** Passes on the steps in a tool's output as they arrive, whole lines only. */
+export function stepReader(step: (event: any) => WorkerStep | undefined, found: (s: WorkerStep) => void): (chunk: string) => void {
+  let rest = '';
+  let skip = false;
+  return (chunk) => {
+    const parts = chunk.split(/[\r\n]/);
+    const last = parts.pop()!;
+    for (const part of parts) {
+      if (!skip) {
+        for (const event of lines(rest + part)) {
+          const s = step(event);
+          if (s) found(s);
+        }
+      }
+      rest = '';
+      skip = false;
+    }
+    if (skip) return;
+    rest += last;
+    if (rest.length <= MAX_EVENT) return;
+    rest = '';
+    skip = true;
+  };
+}
 
 /**
  * OpenCode's `run --format json` prints one event per line. Every finished step reports its tokens and cost;
@@ -890,9 +957,11 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
     // decoded as one stream, so a character split across two chunks stays whole
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
+    const readStep = tool.step && req.onOutput ? stepReader(tool.step, req.onOutput) : undefined;
     child.stdout.on('data', (d: string) => {
       clearTimeout(silentStart);
       req.onOutput?.();
+      readStep?.(d);
       // the tools write their result and token counts last, so a very long output keeps its end
       stdout += d;
       if (stdout.length > 2 * MAX_OUTPUT) stdout = stdout.slice(-MAX_OUTPUT);

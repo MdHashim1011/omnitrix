@@ -376,6 +376,12 @@ export interface Job {
   lost?: Record<string, unknown>;
 }
 
+/** One step an agent program reported, such as a command. A later step with the same id takes its place. */
+export interface WorkerStep {
+  id?: string;
+  text: string;
+}
+
 export interface DriverRequest {
   account: Account;
   model: string;
@@ -393,8 +399,8 @@ export interface DriverRequest {
   web?: boolean;
   /** Claude Code only: the model to consult as the advisor during this run */
   advisor?: string;
-  /** called when an agent program prints something, which shows that it is at work */
-  onOutput?: () => void;
+  /** called when an agent program prints something, which shows that it is at work, and once more for each step in it */
+  onOutput?: (step?: WorkerStep) => void;
   /** pictures sent with the prompt, for drivers that can send them */
   images?: { mime: string; data: string }[];
 }

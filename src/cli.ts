@@ -22,10 +22,12 @@ import { loadStats } from './stats.js';
 import { PROVIDERS, getProvider } from './providers.js';
 import { renderStatusLine } from './statusline.js';
 import { routeDef, routeList, subscriptionClaude } from './router.js';
-import { deleteSecret, dropHealth, dropModel, ensureHome, files, findAccount, homeDir, homeMayBeShared, inside, JOB_ID, loadConfig, loadHealth, updateConfig, redact, readSecrets, resolveKey, sayNames, saveConfig, saveHealth, setSecret, uniqueAccountId, updateHealth } from './store.js';
+import { deleteSecret, dropHealth, dropModel, ensureHome, files, findAccount, homeDir, homeMayBeShared, inside, JOB_ID, loadConfig, loadHealth, updateConfig, redact, readSecrets, resolveKey, sayNames, shortName, saveConfig, saveHealth, setSecret, uniqueAccountId, updateHealth } from './store.js';
 import { applyJobs, describeApply } from './apply.js';
 import { cleanOld } from './clean.js';
 import { loadJob } from './job-file.js';
+import { readSteps, stepsWithheld } from './live.js';
+import { progressLine } from './progress.js';
 import { EFFORTS, DriverError, TASK_TYPES, type Account, type Config, type Job, type Limits, type RouteDef, type TaskType, type UsageRecord } from './types.js';
 import { refreshQuotas } from './quota.js';
 import { amount, formatTokens, readLedger, recordUsage, typicalLatency } from './usage.js';
@@ -1248,6 +1250,22 @@ program
     const out = applyJobs(jobs, (job) => engine.changedSinceCheck(job), o.dryRun);
     console.log(o.json ? JSON.stringify(out, null, 2) : describeApply(out));
     process.exit(out.status === 'conflict' || out.status === 'not_possible' ? 1 : 0);
+  });
+
+program
+  .command('jobs')
+  .description('the jobs that run or wait now, with the last steps of each worker that reports them')
+  .action(() => {
+    const engine = new Engine();
+    const open = engine.listJobs(200).filter((j) => j.status === 'running' || j.status === 'queued');
+    if (!open.length) console.log('no job is running or waiting');
+    for (const j of open) {
+      console.log(`${j.id}  ${j.accountId ? `${j.accountId}/${j.model}` : '-'}  ${shortName(j.task.title)}`);
+      const progress = progressLine(j, engine.attemptLimitMs(j));
+      console.log(`  ${progress ?? (j.waitingFor ? `waiting: ${shortName(j.waitingFor)}` : 'waiting')}`);
+      for (const s of readSteps(j)) console.log(`  ${new Date(s.at).toLocaleTimeString()}  ${s.text}`);
+      if (progress && j.lastOutputAt && stepsWithheld(j)) console.log('  its steps are not shown, because the task is marked confidential');
+    }
   });
 
 program

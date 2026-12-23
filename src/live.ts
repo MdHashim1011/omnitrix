@@ -1,0 +1,90 @@
+// The last steps of a running worker, for the dashboard and `omnitrix jobs`. They are kept in a small file beside
+// the job's record, because the dashboard is another process. The record itself stays without them: it is flushed to
+// disk under a lock at each save, and Claude's tools read it.
+import fs from 'node:fs';
+import path from 'node:path';
+import { stripTerminalCodes } from './drivers/cli.js';
+import { files, JOB_ID, readJson, redact, writeJson } from './store.js';
+import type { Job, WorkerStep } from './types.js';
+
+export type LiveStep = { at: number; text: string };
+
+const KEEP = 5;
+const MAX_CHARS = 160;
+/** How much of a text is searched for keys. Far more than is kept, so that a key is whole when it is looked for. */
+const READ_CHARS = 20_000;
+const WRITE_MS = 2000;
+
+const liveFile = (id: string) => path.join(files.jobs(), `${id}.live`);
+
+/** One line of plain text. Invisible characters go, so that they can neither hide a key from redact nor turn text around. */
+const oneLine = (text: string) => stripTerminalCodes(text).replace(/\s+/g, ' ').replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, '').trim();
+
+function clip(text: string): string {
+  const chars = [...text.slice(0, 2 * MAX_CHARS + 2)];
+  return chars.length > MAX_CHARS ? `${chars.slice(0, MAX_CHARS).join('')}...` : text;
+}
+
+/** Whether the task was marked as confidential. Its steps are then not kept, as they would be new text on the disk. */
+export const stepsWithheld = (job: Job): boolean => job.task.privacy !== undefined && job.task.privacy !== 'public';
+
+export function removeSteps(id: string): void {
+  try {
+    fs.rmSync(liveFile(id), { force: true });
+  } catch {
+    // held open by another program; the next engine that starts removes it
+  }
+}
+
+/** Collects the steps of one attempt and writes them at most every two seconds, the last one always. */
+export function stepWriter(job: Job, startedAt: number): { add(step: WorkerStep): void; end(): void } {
+  const steps: (LiveStep & { id?: string })[] = [];
+  let wroteAt = 0;
+  let timer: NodeJS.Timeout | undefined;
+  const write = () => {
+    timer = undefined;
+    wroteAt = Date.now();
+    try {
+      writeJson(liveFile(job.id), { startedAt, steps: steps.map(({ at, text }) => ({ at, text })) }, 0o600);
+    } catch {
+      // only a view of the work; the job goes on without it
+    }
+  };
+  return {
+    add(step) {
+      if (stepsWithheld(job)) return;
+      // redact before the cut: half a key is not recognised as one
+      const text = clip(redact(oneLine(step.text).slice(0, READ_CHARS)));
+      if (!text) return;
+      // the end of a command takes the place of its start
+      const before = step.id === undefined ? -1 : steps.findIndex((s) => s.id === step.id);
+      if (before >= 0) steps.splice(before, 1);
+      steps.push({ id: step.id, at: Date.now(), text });
+      if (steps.length > KEEP) steps.shift();
+      timer ??= setTimeout(write, Math.max(0, wroteAt + WRITE_MS - Date.now())).unref();
+    },
+    end() {
+      clearTimeout(timer);
+      removeSteps(job.id);
+    },
+  };
+}
+
+/** The last steps of a running job, oldest first; none for a file left by an earlier attempt or a crash. */
+export function readSteps(job: Job): LiveStep[] {
+  if (job.status !== 'running' || stepsWithheld(job)) return [];
+  const saved = readJson<{ startedAt?: unknown; steps?: unknown } | null>(liveFile(job.id), null);
+  if (!saved || saved.startedAt !== job.attempts.at(-1)?.startedAt || !Array.isArray(saved.steps)) return [];
+  return saved.steps
+    .slice(-KEEP)
+    .filter((s): s is LiveStep => Number.isFinite(s?.at) && typeof s.text === 'string')
+    .map((s) => ({ at: s.at, text: clip(oneLine(s.text)) }));
+}
+
+/** Removes the files of jobs that do not run any more, as a crash leaves them. */
+export function sweepSteps(names: string[], load: (id: string) => Job | undefined): void {
+  for (const name of names) {
+    const id = name.endsWith('.live') ? name.slice(0, -'.live'.length) : '';
+    if (JOB_ID.test(id) && load(id)?.status !== 'running') removeSteps(id);
+  }
+}
