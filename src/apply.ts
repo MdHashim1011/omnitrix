@@ -19,7 +19,15 @@ type Since = (job: Job) => { branchMoved: boolean; uncommitted: string[] } | und
 
 // Git and coding agents act on these as soon as they are in the checkout: hooks and MCP servers start programs, and
 // attributes choose the filters that git runs.
-const ACTS = new Set([...AGENT_CONFIG, '.git', '.husky', '.gitattributes', '.gitmodules', '.lfsconfig'].map((n) => n.toLowerCase()));
+// Tools that run from git hooks which are already installed read their settings at the next commit.
+const HOOK_TOOLS = ['.husky', '.pre-commit-config.yaml', ...['lefthook', '.lefthook', 'lefthook-local', '.lefthook-local'].flatMap((n) => ['yml', 'yaml', 'toml', 'json'].map((end) => `${n}.${end}`))];
+const ACTS = new Set([...AGENT_CONFIG, ...HOOK_TOOLS, '.cursor', '.git', '.gitattributes', '.gitmodules', '.lfsconfig'].map((n) => n.toLowerCase()));
+// Ordinary work changes these, so they are only named: agents take them as instructions, or programs run what they say.
+const WORTH_A_LOOK = new Set(['claude.md', 'claude.local.md', 'agents.md', 'gemini.md', '.vscode', '.devcontainer', '.devcontainer.json', '.envrc', '.npmrc', 'package.json']);
+const worthALook = (file: string) => {
+  const parts = file.split('/').map(plainName);
+  return parts.some((part, n) => WORTH_A_LOOK.has(part) || (part === '.github' && parts[n + 1] === 'workflows'));
+};
 // a short name of Windows, such as CLAUDE~1 for .claude, which leads to the folder of the long name
 const SHORT_NAME = /~\d+(\.|$)/;
 /** A name as the disk may read it: Windows drops the end from a colon on, and dots and spaces there; macOS drops characters that do not show. */
@@ -115,6 +123,9 @@ function combine(jobs: Job[], since: Since, dryRun: boolean): ApplyOutcome {
   const notes = jobs.length > 1 ? ['no test has run on the combination: each job was tested on its own branch'] : [];
   if (jobs.some((j) => !j.verify!.test)) notes.push(`no test ran for ${jobs.filter((j) => !j.verify!.test).map((j) => j.id).join(', ')}`);
   if (jobs.some((j) => j.verify!.lockfiles?.length)) notes.push('a lockfile changed; run the package manager, then omnitrix lockcheck');
+
+  const look = list.filter(worthALook);
+  if (look.length) notes.push(`read before you go on, since agents take them as instructions or programs run what they say: ${sayNames(look, 20)}`);
 
   // two names for one file on such a disk: the second write would replace the first
   if (run(['config', '--type=bool', '--get', 'core.ignorecase']).stdout.trim() === 'true') {

@@ -115,6 +115,21 @@ describe('omnitrix apply refuses git hooks', () => {
     expect(applyJobs([job('jaaaa3', { 'tools/other.txt': 'x\n' })], fine).status).toBe('applied');
   });
 
+  it.each(['.pre-commit-config.yaml', 'lefthook.yml', '.lefthook.toml', 'lefthook-local.json', '.cursor/rules/x.mdc'])('and other files that act at the next commit or in an agent: %s', (name) => refused([job('jaaaa1', { [name]: 'x\n' })], ACTS));
+
+  it('but only names files that ordinary work changes', () => {
+    const named = ['.devcontainer/x.json', '.envrc', '.github/workflows/ci.yml', '.npmrc', '.vscode/tasks.json', 'AGENTS.md', 'GEMINI.md', 'package.json', 'sub/CLAUDE.md'];
+    const text = describeApply(applyJobs([job('jaaaa1', Object.fromEntries([...named, '.github/other.md', 'plain.txt'].map((f) => [f, 'x\n'])))], fine));
+    expect(text).toMatch(/^applied/);
+    const note = text.split('\n').filter((l) => l.startsWith('note  read before'));
+    expect(note).toHaveLength(1);
+    for (const f of named) expect(note[0]).toContain(f);
+    expect(note[0]).not.toMatch(/other\.md|plain/);
+  });
+
+  it('says nothing of the kind about other files', () =>
+    expect(describeApply(applyJobs([job('jaaaa1', { 'plain.txt': 'x\n' })], fine))).not.toContain('read before'));
+
   it('in .husky, also when git is not set to use it', () => refused([job('jaaaa1', { 'web/.husky/pre-commit': 'x\n' })], ACTS));
 });
 
