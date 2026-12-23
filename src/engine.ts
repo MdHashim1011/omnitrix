@@ -17,7 +17,7 @@ import { OUTPUT_SAVE_MS } from './progress.js';
 import { workerSkill } from './worker-skill.js';
 import { MAY_TRAIN, route, splitUse, subscriptionClaude, routeDef, routeList, effectivePrivacy, fit, contextLimitKey, minuteLimitKey, modelHealthKey, answerRoom, answerTokens, loopback, type Candidate, type Rejected, type RouteContext } from './router.js';
 import { freeSeat, seatCosts, seatsTaken, takeSeat, withTeamSeats } from './seats.js';
-import { loadJob, loadUsableJob, unusable } from './job-file.js';
+import { forFile, loadJob, loadUsableJob, replaced, unusable } from './job-file.js';
 import { loadStats, recordVerdict } from './stats.js';
 import { recordAccepted } from './setup-time.js';
 import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, networkPath, loadHealth, processAlive, redact, saveHealth, sayNames, updateHealth, withLock, writeJson } from './store.js';
@@ -1318,7 +1318,7 @@ export class Engine {
     this.changeLatest(job, (latest) => {
       latest.verify = verify;
       latest.worktree = worktree;
-      if (latest.damaged) latest.damaged = latest.damaged.filter((name) => !name.startsWith('verify'));
+      replaced(latest, 'verify', 'worktree', 'check');
       // later than the rebase it replaces even if the clock went back, because saving keeps the newer rebase
       latest.rebased = { at: Math.max(Date.now(), (latest.rebased?.at ?? 0) + 1), onto: out.onto };
       // a check looked at the code before the rebase
@@ -1786,7 +1786,7 @@ export class Engine {
       this.withJobLock(job.id, () => {
         if (this.endedElsewhere(job)) return;
         if (job.status === 'done') this.mergeDisk(job);
-        writeJson(file, job);
+        writeJson(file, forFile(job));
       });
       this.unsaved.delete(job.id);
     } catch (err) {
@@ -1966,6 +1966,8 @@ export class Engine {
       job.verify = disk.verify;
       job.worktree = disk.worktree;
       job.check = disk.check;
+      job.damaged = disk.damaged;
+      job.lost = disk.lost;
     }
   }
 

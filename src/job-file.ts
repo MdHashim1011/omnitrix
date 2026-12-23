@@ -66,8 +66,6 @@ const VERIFY: Record<string, (v: unknown) => boolean> = {
 
 /** Without these nobody can say what the job was or how it ended, so it counts as failed. */
 const CORE = ['record', 'task', 'status'];
-/** Every name that can be in `damaged`. A record is read back from disk, so any other text there is ignored. */
-const NAMES = new Set([...CORE, 'id', 'createdAt', 'updatedAt', 'attempts', 'verify.files', ...Object.keys(OPTIONAL), ...Object.keys(VERIFY).map((k) => `verify.${k}`)]);
 
 /** Whether so much of a job's record is damaged that the job cannot be used. */
 export const unusable = (job: Job): boolean => !!job.damaged?.some((name) => CORE.includes(name));
@@ -79,38 +77,47 @@ export function damageNote(job: Job): string | undefined {
   return `part of this job's record is damaged and was left out: ${job.damaged.join(', ')} (jobs/${job.id}.json in the omnitrix folder)`;
 }
 
-/** Deletes the fields that fail their test and adds their names to `damaged`. */
-function dropBad(from: Fields, tests: Record<string, (v: unknown) => boolean>, damaged: Set<string>, prefix = ''): void {
+/** Moves the fields that fail their test to `lost`, under the names that damaged gets. */
+function dropBad(from: Fields, tests: Record<string, (v: unknown) => boolean>, lost: Fields, prefix = ''): void {
   for (const [name, test] of Object.entries(tests)) {
     const v = from[name];
     if (v === undefined || test(v)) continue;
     delete from[name];
-    if (v !== null) damaged.add(prefix + name);
+    if (v !== null) lost[prefix + name] = v;
   }
 }
 
 /** Turns what a job file holds into a job that every reader can use, with the names of its damaged parts. */
 function repaired(id: string, raw: unknown, changedAt: () => number): Job {
   const job: Fields = isObject(raw) ? raw : {};
-  const damaged = new Set(isTexts(job.damaged) ? job.damaged.filter((n) => NAMES.has(n)) : []);
+  const damaged = new Set<string>();
+  const lost: Fields = {};
+  // set here only, never taken from a file
   delete job.damaged;
+  delete job.lost;
   if (!isObject(raw)) damaged.add('record');
   else {
     if (job.id !== id) damaged.add('id');
     if (!isTask(job.task)) damaged.add('task');
     if (!isStatus(job.status)) damaged.add('status');
-    if (!listOf(shape({ accountId: isText, model: isText, startedAt: number, endedAt: number, error: text }))(job.attempts)) damaged.add('attempts');
+    if (damaged.has('task') || damaged.has('status')) lost.status = job.status;
+    if (!listOf(shape({ accountId: isText, model: isText, startedAt: number, endedAt: number, error: text }))(job.attempts)) {
+      damaged.add('attempts');
+      if (job.attempts !== undefined) lost.attempts = job.attempts;
+    }
     for (const at of ['createdAt', 'updatedAt']) if (!isTime(job[at])) damaged.add(at);
-    dropBad(job, OPTIONAL, damaged);
+    dropBad(job, OPTIONAL, lost);
     // a count that is missing reads as zero, as in the ledger
     if (isObject(job.usage)) for (const n of ['inputTokens', 'outputTokens']) job.usage[n] ??= 0;
     if (isObject(job.verify)) {
       if (!isTexts(job.verify.files)) {
+        if (job.verify.files !== undefined) lost['verify.files'] = job.verify.files;
         job.verify.files = [];
         damaged.add('verify.files');
       }
-      dropBad(job.verify, VERIFY, damaged, 'verify.');
+      dropBad(job.verify, VERIFY, lost, 'verify.');
     }
+    for (const name of Object.keys(lost)) if (name !== 'status') damaged.add(name);
   }
   job.id = id;
   if (!isTask(job.task)) job.task = { title: isObject(job.task) && isText(job.task.title) ? job.task.title : '(damaged job record)', type: 'unknown', prompt: '' };
@@ -119,6 +126,7 @@ function repaired(id: string, raw: unknown, changedAt: () => number): Job {
   for (const at of ['createdAt', 'updatedAt']) if (!isTime(job[at])) job[at] = changedAt();
   const out = job as unknown as Job;
   if (damaged.size) out.damaged = [...damaged];
+  if (Object.keys(lost).length) out.lost = lost;
   if (unusable(out)) {
     out.status = 'failed';
     out.error = damageNote(out)! + (out.outputFile ? '; read_output can still show its answer' : '');
@@ -159,4 +167,29 @@ export function loadJob(id: string): Job | undefined {
 export function loadUsableJob(id: string): Job | undefined {
   const job = loadJob(id);
   return job && !unusable(job) ? job : undefined;
+}
+
+/** Says that these parts of a job were made anew, so their damaged versions are not wanted any more. */
+export function replaced(job: Job, ...parts: string[]): void {
+  const old = (name: string) => parts.some((p) => name === p || name.startsWith(`${p}.`));
+  if (job.damaged) job.damaged = job.damaged.filter((name) => !old(name));
+  if (job.lost) job.lost = Object.fromEntries(Object.entries(job.lost).filter(([name]) => !old(name)));
+}
+
+/**
+ * The job as it goes into its file: the damaged parts are put back as they were found, unless the job has a new one
+ * in their place. A part that a newer version wrote and this one does not know is kept that way.
+ */
+export function forFile(job: Job): object {
+  const { damaged: _named, lost, ...rest } = job;
+  const out: Fields = { ...rest };
+  if (rest.verify) out.verify = { ...rest.verify };
+  for (const [name, value] of Object.entries(lost ?? {})) {
+    const [part, key] = name.startsWith('verify.') ? [out.verify, name.slice('verify.'.length)] : [out, name];
+    if (!isObject(part)) continue;
+    const now = part[key];
+    // attempts and files are never missing from a job, so there an empty list stands for the damaged one
+    if (now === undefined || (Array.isArray(now) && !now.length)) part[key] = value;
+  }
+  return out;
 }

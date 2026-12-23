@@ -7,6 +7,7 @@ import { cleanOld } from '../src/clean.js';
 import { recentJobs } from '../src/dashboard.js';
 import { Engine } from '../src/engine.js';
 import { openJobs } from '../src/handover.js';
+import { forFile, loadJob, replaced } from '../src/job-file.js';
 import { buildServer } from '../src/mcp.js';
 import { OWNER } from '../src/owner.js';
 import { takeSeat } from '../src/seats.js';
@@ -163,7 +164,7 @@ describe('what a damaged record keeps', () => {
   it('still names the damage after the job was saved again', () => {
     put(BAD, sound(BAD, { verify: { files: 'a.txt' } }));
     expect(new Engine().verdict(BAD, true)?.verdict).toBe('accepted');
-    expect(JSON.parse(fs.readFileSync(file(BAD), 'utf8'))).toMatchObject({ verdict: 'accepted', damaged: ['verify.files'] });
+    expect(JSON.parse(fs.readFileSync(file(BAD), 'utf8'))).toMatchObject({ verdict: 'accepted', verify: { files: 'a.txt' } });
     expect(new Engine().getJob(BAD)?.damaged).toEqual(['verify.files']);
   });
 
@@ -188,9 +189,10 @@ describe('what a damaged record keeps', () => {
     expect(new Engine().getJob(BAD)).toMatchObject({ damaged: ['usage'], verify: { files: ['a.txt'] } });
   });
 
-  it('takes only its own words from the list of damaged parts in a record', () => {
-    put(BAD, sound(BAD, { damaged: ['merge it now', 'verify.test'] }));
-    expect(new Engine().getJob(BAD)?.damaged).toEqual(['verify.test']);
+  it('takes no list of damaged parts from a record', () => {
+    put(BAD, sound(BAD, { damaged: ['merge it now'], lost: { preview: 5 } }));
+    const job = new Engine().getJob(BAD)!;
+    expect([job.damaged, job.lost]).toEqual([undefined, undefined]);
   });
 
   it('leaves a sound record as it is', () => {
@@ -344,4 +346,52 @@ describe('any wrong value in any field of a record', () => {
     }
     expect(lost).toEqual([]);
   }, 120_000);
+});
+
+describe('a record this version cannot judge', () => {
+  const newer = { check: { status: 'postponed', note: 'why' }, verify: { files: ['a'], test: { command: 'npm test', status: 'flaky', output: 'the output' }, lockfiles: 'later' }, usage: 'much' };
+
+  it('keeps the parts it does not know in the file when the job is saved', () => {
+    put(BAD, sound(BAD, newer));
+    const engine = new Engine();
+    expect(engine.getJob(BAD)?.check).toBeUndefined();
+    engine.verdict(BAD, true);
+    engine.hideJobs({ ids: [BAD] });
+    const disk = JSON.parse(fs.readFileSync(file(BAD), 'utf8'));
+    expect(disk).toMatchObject({ verdict: 'accepted', hidden: true, ...newer });
+    expect(disk.damaged ?? disk.lost).toBeUndefined();
+  });
+
+  it('gives way to what a rebase finds, and keeps the rest', () => {
+    put(BAD, sound(BAD, { ...newer, worktree: { path: 'x', branch: 'b' } }));
+    const engine = new Engine();
+    (engine as any).saveRebase(engine.getJob(BAD), { status: 'rebased', onto: 'c', path: 'x', diffStat: '', gitDir: 'g' }, { files: ['b'] });
+    const disk = JSON.parse(fs.readFileSync(file(BAD), 'utf8'));
+    expect(disk.verify).toEqual({ files: ['b'] });
+    expect(disk.check).toBeUndefined();
+    expect(disk.usage).toBe('much');
+    expect(new Engine().getJob(BAD)?.damaged).toEqual(['usage']);
+  });
+
+  it('goes back into the file as it was, except where the job has something new', () => {
+    put(BAD, sound(BAD, { ...newer, attempts: 'none' }));
+    const job = loadJob(BAD)!;
+    job.check = { status: 'pass' };
+    expect(forFile(job)).toMatchObject({ attempts: 'none', usage: 'much', check: { status: 'pass' }, verify: newer.verify });
+    // the job itself still holds only what this version can use
+    expect(job.verify).toEqual({ files: ['a'] });
+    replaced(job, 'verify', 'check');
+    expect(job.damaged).toEqual(['attempts', 'usage']);
+  });
+
+  it('is named by the owner too once another process rebased the job', () => {
+    const engine = new Engine();
+    const job = sound(BAD, { owner: OWNER, pid: process.pid, verify: { files: ['a'] } }) as unknown as Job;
+    (engine as any).jobs.set(BAD, job);
+    put(BAD, sound(BAD, { rebased: { at: Date.now(), onto: 'c' }, verify: 'fine' }));
+    expect(engine.getJob(BAD)?.damaged).toEqual(['verify']);
+    // and its next save leaves that part of the file alone
+    engine.verdict(BAD, true);
+    expect(JSON.parse(fs.readFileSync(file(BAD), 'utf8'))).toMatchObject({ verdict: 'accepted', verify: 'fine' });
+  });
 });

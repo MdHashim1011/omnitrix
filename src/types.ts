@@ -366,6 +366,8 @@ export interface Job {
   checkOf?: string;
   /** parts of the record that were damaged and left out when it was read (see job-file.ts) */
   damaged?: string[];
+  /** those parts as they were found, by name, to put back when the job is saved; never in the file itself */
+  lost?: Record<string, unknown>;
 }
 
 export interface DriverRequest {
