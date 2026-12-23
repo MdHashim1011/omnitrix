@@ -83,6 +83,8 @@ export function classifyStatus(status: number, body: string): ErrorKind {
     // Mistral's "You need a subscription to access this API" and SambaNova's "A payment method is required" are
     // about the whole account: none of its models work until the owner changes the plan
     if (/(need a subscription|payment method is required|add a payment method)/.test(text)) return 'quota';
+    // OpenRouter counts the whole answer asked for against the credit; what is left can still pay for a shorter one
+    if (CREDIT_LEFT.test(errorMessage(body).toLowerCase()) && sizeLimit(body) !== undefined) return 'too_long';
     // Free keys at OpenRouter or Mistral answer 402 for the paid models only; the account's free models still
     // work. The engine pauses just that model, or the whole account when it has no other.
     return 'paid_model';
@@ -165,6 +167,11 @@ export const MIN_ANSWER = 1000;
 /** Asked for after a refusal that names no number: the size of a medium task, which most models write. */
 const USUAL_ANSWER = 16_000;
 
+/** The shortest answer worth the last credit of an account: that of a small task. With less, it counts as without credit. */
+const PAID_ANSWER = 4000;
+/** OpenRouter: "You requested up to 16000 tokens, but can only afford 15154" */
+const CREDIT_LEFT = /can only afford (\d+)/;
+
 /** The settings for the size of the answer, as providers name them. */
 const SIZE_FIELD = /max_(completion_|new_|output_)?tokens|maxoutputtokens/;
 const TOO_LARGE = /less than or equal to|at most|no more than|too large|exceed|<=|valid range|supported range/;
@@ -179,6 +186,8 @@ const PAST_CONTEXT = /context_length_exceeded|maximum context length|prompt is t
 export function sizeLimit(body: string): number | undefined {
   // bounded, so a long body cannot take seconds; "16,384" and "`8192`" are read as plain numbers
   const text = errorMessage(body).slice(0, 2000).toLowerCase().replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/[`'"*]/g, '');
+  const credit = CREDIT_LEFT.exec(text)?.[1];
+  if (credit !== undefined) return Number(credit) >= PAID_ANSWER ? Number(credit) : undefined;
   // Anthropic: "input length and max_tokens exceed context limit: 190000 + 32000 > 200000"
   const sum = /context limit: (\d+) \+ \d+ > (\d+)/.exec(text);
   const total = sum?.[2] ?? /(?:context (?:length|window|size)(?: is| of)?|inputs tokens \+ max_new_tokens must be <=) (\d+)/.exec(text)?.[1];
@@ -451,7 +460,7 @@ export async function postJson(url: string, headers: Record<string, string>, bod
       // too, and one of them can be a daily counter, hours away
       const ra = res.headers.get('retry-after');
       const wait = kind === 'server' ? (ra ? retryAfterMs(new Headers({ 'retry-after': ra })) : undefined) : ignored ? undefined : given;
-      throw new DriverError(`HTTP ${res.status}: ${clip(errorMessage(text), 400)}`, kind, res.status, wait, undefined, minuteLimit(text), res.status === 400 || res.status === 422 ? sizeLimit(text) : undefined);
+      throw new DriverError(`HTTP ${res.status}: ${clip(errorMessage(text), 400)}`, kind, res.status, wait, undefined, minuteLimit(text), kind === 'too_long' && [400, 402, 422].includes(res.status) ? sizeLimit(text) : undefined);
     }
     let json: any;
     try {

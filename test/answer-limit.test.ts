@@ -53,6 +53,7 @@ const REFUSALS: [string, number, string, number | undefined][] = [
   ['a gateway, in a detail list', 422, '{"detail":[{"type":"less_than_equal","loc":["body","max_tokens"],"msg":"Input should be less than or equal to 128000","input":384000,"ctx":{"le":128000}}]}', 128000],
   ['Together, prompt too long', 422, '{"error":"Input validation error: `inputs` tokens + `max_new_tokens` must be <= 32768. Given: 1373257 `inputs` tokens and 1000 `max_new_tokens`"}', undefined],
   ['Together, prompt that fits', 422, '{"error":"Input validation error: `inputs` tokens + `max_new_tokens` must be <= 32768. Given: 2768 `inputs` tokens and 32000 `max_new_tokens`"}', 30000],
+  ['OpenRouter, little credit', 402, says('This request requires more credits, or fewer max_tokens. You requested up to 16000 tokens, but can only afford 15154. To increase, visit https://openrouter.ai/settings/credits and upgrade to a paid account'), 15154],
   ['Mistral, prompt too long', 400, says('Prompt contains 152960 tokens and 0 draft tokens, too large for model with 131072 maximum context length'), undefined],
   ['Kimi', 400, says('Invalid request: Your request exceeded model token limit: 262144'), undefined],
   ['Cerebras', 400, says('Please reduce the length of the messages or completion. Current length is 23592 while limit is 8192'), undefined],
@@ -76,6 +77,21 @@ describe('a refusal of the size', () => {
     expect(sizeLimit(says('prompt is too long: 210000 tokens > 200000 maximum'))).toBeUndefined();
     expect(sizeLimit(says("Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead."))).toBeUndefined();
     expect(sizeLimit(says('reasoning_effort must be one of low, medium'))).toBeUndefined();
+  });
+});
+
+describe('a 402 that leaves too little credit', () => {
+  const afford = (n: string) => says(`This request requires more credits, or fewer max_tokens. You requested up to 16000 tokens, but can only afford ${n}.`);
+
+  it('counts as no credit below the answer of a small task', () => {
+    expect([classifyStatus(402, afford('4000')), sizeLimit(afford('4000'))]).toEqual(['too_long', 4000]);
+    expect([classifyStatus(402, afford('3999')), sizeLimit(afford('3999'))]).toEqual(['paid_model', undefined]);
+    expect(classifyStatus(402, afford('0'))).toBe('paid_model');
+  });
+
+  it('and so does one that names no number, or names it outside its message', () => {
+    expect(classifyStatus(402, says('This request requires more credits, or fewer max_tokens.'))).toBe('paid_model');
+    expect(classifyStatus(402, JSON.stringify({ error: { message: 'This request requires more credits, or fewer max_tokens.', metadata: 'can only afford 9000' } }))).toBe('paid_model');
   });
 });
 
@@ -111,6 +127,31 @@ describe('a model that refuses the size of the answer', () => {
     const { run, asked } = await start(() => 'body -> max_tokens: Input should be less than or equal to 8192', 8192, 422);
     expect(await run()).toMatchObject({ status: 'done', model: 'strong' });
     expect(asked()).toEqual([32000, 8192]);
+  });
+
+  it('is asked once more for what the credit pays for, and the account does not rest', async () => {
+    const { run, asked, engine } = await start((n) => `This request requires more credits, or fewer max_tokens. You requested up to ${n} tokens, but can only afford 15154.`, 15154, 402);
+    expect(await run()).toMatchObject({ status: 'done', model: 'strong' });
+    expect(asked()).toEqual([32000, 15154]);
+    expect(engine.pool()[0]).toMatchObject({ state: 'ready', pausedModels: [] });
+  });
+
+  it('is asked no third time when the credit shrinks meanwhile, and pauses once it is nearly gone', async () => {
+    const shrinks = await start((n) => `You requested up to ${n} tokens, but can only afford ${n - 1000}.`, 0, 402);
+    expect(await shrinks.run()).toMatchObject({ status: 'done', model: 'weak' });
+    expect(shrinks.asked()).toEqual([32000, 31000]);
+    tempHome();
+    const gone = await start((n) => `This request requires more credits, or fewer max_tokens. You requested up to ${n} tokens, but can only afford 700.`, 700, 402);
+    expect(await gone.run()).toMatchObject({ status: 'done', model: 'weak' });
+    expect(gone.asked()).toEqual([32000]);
+    expect(gone.engine.pool()[0]).toMatchObject({ state: 'ready', pausedModels: ['strong'] });
+  });
+
+  it('pauses after a 402 that asks for fewer tokens without saying how many', async () => {
+    const { run, asked, engine } = await start(() => 'This request requires more credits, or fewer max_tokens.', 0, 402);
+    expect(await run()).toMatchObject({ status: 'done', model: 'weak', task: { avoid: ['a/strong'] } });
+    expect(asked()).toEqual([32000]);
+    expect(engine.pool()[0]!.pausedModels).toEqual(['strong']);
   });
 
   it('is asked for 16,000 when it names no number, and no third time', async () => {
