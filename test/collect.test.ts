@@ -1,4 +1,5 @@
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { INLINE_CHARS, isClaudeCode, longestWait, LONG_WAIT_S, onlyJson, REST_GRACE_MS, SHORT_WAIT_S, waitSeconds, wholeResults } from '../src/collect.js';
 import { Engine } from '../src/engine.js';
@@ -339,6 +340,29 @@ describe('a dispatch that waits', () => {
     await call('dispatch', { wait: true, tasks: [task('a')] });
     expect(waits[0]).toBeLessThanOrEqual(48);
     expect(waits[0]).toBeGreaterThan(30);
+  });
+
+  // Since protocol 2026-07-28 there is no handshake: a client names itself with each request. Another agent started
+  // from Claude Code's shell was taken for Claude Code, whose calls may last 25 minutes, and gave up long before.
+  it('knows a client that names itself with each request', async () => {
+    process.env.CLAUDECODE = '1';
+    const waits: number[] = [];
+    for (const name of ['opencode', 'claude-code']) {
+      const { engine } = await start(() => ({ json: chatReply('ready') }));
+      const real = engine.wait.bind(engine);
+      engine.wait = (ids, sec, signal, early) => { waits.push(sec); return real(ids, sec, signal, early); };
+      const [one, two] = InMemoryTransport.createLinkedPair();
+      const handle = serveStdio(() => buildServer(engine), { transport: one });
+      const modern = new Client({ name, version: '1.0.0' }, { versionNegotiation: { mode: { pin: '2026-07-28' } } });
+      await modern.connect(two);
+      await modern.callTool({ name: 'dispatch', arguments: { wait: true, tasks: [task('a')] } });
+      await modern.close();
+      await handle.close();
+      await client!.close();
+      await provider!.close();
+    }
+    expect(waits[0]).toBeLessThanOrEqual(45);
+    expect(waits[1]).toBeGreaterThan(LONG_WAIT_S - 30);
   });
 
   it('lets only a dispatch that waits return early', async () => {

@@ -1,6 +1,6 @@
 // The MCP server Claude Code talks to. A dispatch answers right away with job ids, which Claude collects with
 // get_results, or, with wait, once with the results (see collect.ts for how long a call may wait).
-import { McpServer } from '@modelcontextprotocol/server';
+import { CLIENT_INFO_META_KEY, McpServer, type ServerContext } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod';
 import { prepareContain } from './contain.js';
@@ -543,10 +543,15 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     }
   };
 
-  /** how many seconds a call may wait for jobs, for the client that is connected */
-  const waitFor = (asked?: number) => waitSeconds(asked, server.server.getClientVersion()?.name);
+  /** what a tool call says about its client */
+  type Call = { mcpReq: Pick<ServerContext['mcpReq'], 'signal' | 'envelope'> };
+  /**
+   * How many seconds a call may wait for jobs, for the client that made it. Since protocol 2026-07-28 a client gives
+   * its name with each request; over stdio, only an older one gives it once, when it connects.
+   */
+  const waitFor = (ctx: Call, asked?: number) => waitSeconds(asked, (ctx.mcpReq.envelope as { [CLIENT_INFO_META_KEY]?: { name?: string } } | undefined)?.[CLIENT_INFO_META_KEY]?.name || server.server.getClientVersion()?.name);
   // set where get_results is registered, so that a dispatch that waits gives exactly its answer
-  let collect: (a: { job_ids: string[]; wait_seconds?: number; full?: boolean; early?: number; spent?: number }, ctx: { mcpReq: { signal: AbortSignal } }) => Promise<ReturnType<typeof text>>;
+  let collect: (a: { job_ids: string[]; wait_seconds?: number; full?: boolean; early?: number; spent?: number }, ctx: Call) => Promise<ReturnType<typeof text>>;
 
   server.registerTool(
     'pool_status',
@@ -741,7 +746,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       // a job that escalated brings its stronger attempt along, so one call returns both
       const withStronger = (asked: Job[]) => [...asked, ...asked.flatMap((j) => (j.escalatedTo && !job_ids.includes(j.escalatedTo) ? [engine.getJob(j.escalatedTo)] : [])).filter((j): j is Job => !!j)];
       const git: GitCache = new Map();
-      await engine.readCheckouts(withStronger(await engine.wait(job_ids, waitFor(wait_seconds) - spent, ctx.mcpReq.signal, early)), git);
+      await engine.readCheckouts(withStronger(await engine.wait(job_ids, waitFor(ctx, wait_seconds) - spent, ctx.mcpReq.signal, early)), git);
       // a check or test can end, and escalate its job, while git reads, so the jobs are looked up again
       const jobs = withStronger(job_ids.map((id) => engine.getJob(id)).filter((j): j is Job => !!j));
       const missing = job_ids.filter((id) => !jobs.some((j) => j.id === id));
