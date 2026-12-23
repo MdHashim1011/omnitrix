@@ -116,3 +116,56 @@ describe('omnitrix apply refuses git hooks', () => {
 
   it('in .husky, also when git is not set to use it', () => refused([job('jaaaa1', { 'web/.husky/pre-commit': 'x\n' })], ACTS));
 });
+
+describe('omnitrix apply puts back what a failed write changed', () => {
+  const changes = { 'a.txt': 'A\n', 'b.txt': null, 'folder/c.txt': 'C\n', 'new/deep/d.txt': 'd\n', 'folder/e.txt': 'e\n' };
+  const failed = { status: 128, stdout: '', stderr: "error: unable to unlink old 'folder/c.txt'" };
+  /** git writes part of the change and then stops. */
+  const half = (args: string[]) => {
+    if (!args.includes('read-tree') || args.includes('--dry-run')) return undefined;
+    write('a.txt', 'A\n');
+    fs.rmSync(at('b.txt'));
+    write('new/deep/d.txt', 'd\n');
+    return failed;
+  };
+
+  it('and says that nothing was changed', () => {
+    const one = job('jaaaa1', changes);
+    instead = half;
+    refused([one], /unable to unlink.*Nothing was changed/s);
+  });
+
+  it('and names each file that it could not put back', () => {
+    const one = job('jaaaa1', changes);
+    instead = (args) => (args.includes('checkout-index') ? { status: 1, stdout: '', stderr: 'no' } : half(args));
+    const out = describeApply(applyJobs([one], fine));
+    expect(out).toMatch(/could not be put back/);
+    expect(out).toContain('a.txt');
+    expect(out).toContain('b.txt');
+    expect(out).not.toMatch(/Nothing was changed|folder\/e\.txt|d\.txt/);
+    expect(fs.existsSync(at('new'))).toBe(false);
+  });
+
+  it('and keeps an empty folder that was there before', () => {
+    fs.mkdirSync(at('new'));
+    const one = job('jaaaa1', changes);
+    instead = half;
+    refused([one], /Nothing was changed/);
+    expect(fs.existsSync(at('new'))).toBe(true);
+  });
+
+  it.skipIf(process.platform !== 'win32')('with a real file that another program holds open', async () => {
+    const one = job('jaaaa1', { ...changes, 'b.txt': 'B\n' });
+    const holder = spawn('powershell.exe', ['-NoProfile', '-Command', "$f=[IO.File]::Open($env:HELD,'Open','Read','Read'); 'held'; [Console]::In.ReadLine() | Out-Null; $f.Close()"], { env: { ...process.env, HELD: at('folder/c.txt') } });
+    const ended = new Promise((resolve) => holder.on('close', resolve));
+    cleanups.push(() => {
+      holder.stdin.end('\n');
+      return ended;
+    });
+    await new Promise<void>((resolve, reject) => {
+      holder.stdout.once('data', () => resolve());
+      holder.on('close', () => reject(new Error('the file was never held')));
+    });
+    refused([one], /git could not put the changes into the checkout.*Nothing was changed/s);
+  });
+});

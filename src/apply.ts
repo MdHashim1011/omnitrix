@@ -69,7 +69,7 @@ export function applyJobs(jobs: Job[], since: Since, dryRun = false): ApplyOutco
 function combine(jobs: Job[], since: Since, dryRun: boolean): ApplyOutcome {
   const no = (reason: string): ApplyOutcome => ({ status: 'not_possible', reason });
   let root = '';
-  const run = (args: string[], cwd = root) => gitSync([...workerGit(cwd, undefined), '-c', 'submodule.recurse=false', ...args], { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
+  const run = (args: string[], cwd = root, input?: string) => gitSync([...workerGit(cwd, undefined), '-c', 'submodule.recurse=false', ...args], { cwd, input, encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
   const git = (what: string, args: string[], cwd = root) => {
     const r = run(args, cwd);
     if (r.status !== 0 || r.error) throw gitFailed(what, r);
@@ -122,8 +122,13 @@ function combine(jobs: Job[], since: Since, dryRun: boolean): ApplyOutcome {
   if (dryRun) return { status: 'would_apply', root, files: list, diffStat, notes };
   // The branches are read again right before the write; a job checked above may have been rebased since
   for (const job of jobs) if (branchTip(root, job.worktree!.branch) !== job.verify!.commit) return no(`job ${job.id}: its branch changed just now. Nothing was changed`);
+  const putBack = keep(root, changed, run);
   const done = run([...move, before, tree]);
-  if (done.status !== 0 || done.error) return no(`${gitFailed('put the changes into the checkout', done).message}. It may have stopped half way; look at git status`);
+  if (done.status !== 0 || done.error) {
+    const left = putBack();
+    const rest = left.length ? `Part of the change was written, and these files could not be put back: ${sayNames(left, 20)}. Close the programs that use them, then look at git status` : 'What had been written was put back. Nothing was changed';
+    return no(`${gitFailed('put the changes into the checkout', done).message}. ${rest}`);
+  }
   return { status: 'applied', root, files: list, diffStat, notes, undo: `git read-tree -m -u ${tree} ${before}` };
 }
 
@@ -155,6 +160,44 @@ function inTheWay(root: string, status: Map<string, string>): string[] {
     }
   }
   return [...found];
+}
+
+/**
+ * Notes which of the changed files and folders are there now. The function it returns puts them back after git stopped
+ * half way, as it does at a file that another program holds open on Windows, and names those it could not put back.
+ * git writes the index last, so that still holds the old files. Nothing in here throws: the answer matters most then.
+ */
+function keep(root: string, changed: Map<string, string>, run: (args: string[], cwd?: string, input?: string) => { status: number | null; stdout: string }): () => string[] {
+  const there = (file: string) => {
+    try {
+      return !!fs.lstatSync(path.join(root, file), { throwIfNoEntry: false });
+    } catch {
+      return true;
+    }
+  };
+  const added = [...changed].filter(([, letter]) => letter === 'A').map(([file]) => file);
+  // a file that is not there now, as in a sparse checkout, must not appear
+  const old = [...changed].filter(([file, letter]) => letter !== 'A' && there(file)).map(([file]) => file);
+  const folders = new Set<string>();
+  for (const file of added) for (let at = path.posix.dirname(file); at !== '.'; at = path.posix.dirname(at)) if (!there(at) || changed.get(at) === 'D') folders.add(at);
+  return () => {
+    const remove = (what: () => void) => {
+      try {
+        what();
+      } catch {
+        // named below when it is still there
+      }
+    };
+    for (const file of added) remove(() => fs.rmSync(path.join(root, file), { force: true }));
+    // the deepest first; a folder that is not empty stays
+    for (const folder of [...folders].sort((a, b) => b.length - a.length)) remove(() => fs.rmdirSync(path.join(root, folder)));
+    if (old.length) run(['checkout-index', '-f', '-z', '--stdin'], root, `${old.join('\0')}\0`);
+    run(['update-index', '-q', '--refresh']);
+    const differ = run(['diff-files', '--name-only', '-z']);
+    // when git cannot say which files differ, none of them can be called restored
+    const wrong = differ.status === 0 ? new Set(differ.stdout.split('\0')) : new Set(old);
+    return [...old.filter((file) => wrong.has(file) || !there(file)), ...added.filter(there)];
+  };
 }
 
 /** The outcome as the command prints it. */
