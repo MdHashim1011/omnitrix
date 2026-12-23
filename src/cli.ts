@@ -345,17 +345,30 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
   } else if (driver === 'cli') {
     account.models = [makeModel('default')];
   } else {
+    let advice = 'no models found; pass them with --model id1,id2';
     try {
       const found = wanted(account, await discoverModels(account));
       account.models = await modelsFor(account, capped(account, found));
       console.log(`found ${found.length} models`);
+      if (spec.id === 'ollama' && !found.length) advice = 'Ollama has no chat model yet. Get one with "ollama pull <model>", using a name from https://ollama.com/library, then run this command again.';
     } catch (err) {
       console.log(`could not list models (${err instanceof Error ? redact(err.message) : err})`);
+      if (err instanceof DriverError && err.kind === 'auth' && err.status !== undefined) {
+        const where = apiKey?.startsWith('env:') ? ` in ${apiKey.slice(4)}` : '';
+        advice = resolveKey(account) ? `the provider refused this key, so nothing was added. Check the key${where} and run this command again.` : 'this server asks for an API key, so nothing was added. Name the variable that holds it with --key-env NAME.';
+        // a key can be valid without the right to list models, which providers answer with 403
+        if (err.status === 403) advice += ' If the key is right but may not list models, name them with --model id1,id2.';
+        else {
+          if (o.key) deleteSecret(id);
+          fail(advice);
+          return;
+        }
+      }
     }
     if (!account.models.length && spec.models?.length) account.models = spec.models.map((m) => makeModel(m));
     if (!account.models.length) {
       if (o.key) deleteSecret(id);
-      fail('no models found; pass them with --model id1,id2');
+      fail(advice);
       return;
     }
   }
