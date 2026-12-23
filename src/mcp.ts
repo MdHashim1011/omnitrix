@@ -335,6 +335,9 @@ export function describeAccount(a: PoolAccountView): string {
   return '- ' + bits.join(' | ');
 }
 
+/** The part of omnitrix's own look at a finished job that still runs, if any: its test or its second-model check. */
+const stillChecking = (j: Job) => (j.verify?.test?.status === 'running' ? 'test' : j.check?.status === 'pending' ? 'check' : undefined);
+
 const MAX_NESTING = 200;
 
 // With full true, get_results gives each job at most one page of read_output, and the whole call at most this
@@ -689,9 +692,11 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       const agreeNote = agree.length
         ? `Copies compared in "agreement": more than one copy reported a finding at ${sharedCount} place${sharedCount === 1 ? '' : 's'}. The comparison is by place only, so read what each copy says there, and check a finding that only one copy reports before you act on it.\n\n`
         : '';
-      const pending =jobs.filter((j) => j.status === 'queued' || j.status === 'running' || j.check?.status === 'pending' || j.verify?.test?.status === 'running').length;
+      const pending = jobs.filter((j) => j.status === 'queued' || j.status === 'running' || stillChecking(j)).length;
       // A report from another computer: 59 jobs, none rated, so the router had learned nothing from any of them.
-      const unrated = jobs.filter((j) => j.status === 'done' && !j.verdict && !j.checkOf).length;
+      // Not while its check or test runs: the result is not complete yet, and a verdict given now keeps a task with
+      // escalate from its stronger attempt.
+      const unrated = jobs.filter((j) => j.status === 'done' && !j.verdict && !j.checkOf && !stillChecking(j)).length;
       const head =
         (pending
           ? `${pending} still working; call get_results again for them${jobs.some((j) => j.task.copyGroup && j.task.outputSchema) ? ', together with the finished copies of the same task, so that their findings can be compared' : ''}.\n\n`
@@ -727,7 +732,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     'rate_result',
     {
       title: 'Rate a result',
-      description: 'Tell omnitrix whether a finished job was good enough. The router uses this to choose better models next time. With accepted false and retry true, the task is sent again to a model not yet rejected for it, with your note attached; collect the new job with get_results. The retry may go to any account that the privacy level of the task allows (a forced "use" is not kept), and a task with check true is checked again.',
+      description: 'Tell omnitrix whether a finished job was good enough. The router uses this to choose better models next time. Wait until the check or test of the job has ended: a verdict settles the job, so a task with escalate true then gets no stronger attempt. With accepted false and retry true, the task is sent again to a model not yet rejected for it, with your note attached; collect the new job with get_results. The retry may go to any account that the privacy level of the task allows (a forced "use" is not kept), and a task with check true is checked again.',
       inputSchema: z.object({
         job_id: JOB_ID_ARG,
         accepted: z.boolean(),
@@ -743,9 +748,10 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       if (why) return fail(why);
       // a verdict on a check would count for the checker's model, not for the work Claude meant to rate
       if (found!.checkOf) return fail(`job ${job_id} is a check of job ${found!.checkOf}; rate job ${found!.checkOf} instead`);
+      const early = found!.task.escalate && !found!.escalatedTo ? stillChecking(found!) : undefined;
       const job = retry ? found! : engine.verdict(job_id, accepted, note);
       if (!job) return fail(`job ${job_id} changed while it was being rated, so nothing was recorded; call get_results and try again`);
-      if (!retry) return text(`recorded: ${job.model} ${accepted ? 'accepted' : 'rejected'} for ${job.task.type}`);
+      if (!retry) return text(`recorded: ${job.model} ${accepted ? 'accepted' : 'rejected'} for ${job.task.type}${early && !job.escalatedTo ? `. Its ${early} was still running, and your verdict settles the job, so no stronger attempt follows even if the ${early} fails${accepted ? '' : '; to send the task again, call rate_result with retry true and a note'}` : ''}`);
       if (job.retriedAs) return fail(`job ${job_id} was already retried as ${job.retriedAs}; rate that job instead`);
       if (job.escalatedTo) return fail(`job ${job_id} was already sent to a stronger model as ${job.escalatedTo}; rate that job instead`);
       const again = engine.retry(job_id, note!.trim());
