@@ -526,6 +526,8 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, r
 export interface ServerHooks {
   /** runs at each dispatch and get_results; a request it returns, such as to open the dashboard, is added to the answer */
   dashboardNote?: () => Promise<string | undefined>;
+  /** added to the description of dispatch: what Claude can do beforehand, so that its first dispatch need not ask */
+  firstDispatch?: string;
 }
 
 export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer {
@@ -679,7 +681,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     'dispatch',
     {
       title: 'Dispatch tasks',
-      description: 'Send tasks to the worker pool. Independent tasks run in parallel on different accounts. With wait true, which is the normal way, one call sends the tasks and returns their results. Without it, job ids come back right away; collect the results with get_results.',
+      description: 'Send tasks to the worker pool. Independent tasks run in parallel on different accounts. With wait true, which is the normal way, one call sends the tasks and returns their results. Without it, job ids come back right away; collect the results with get_results.' + (hooks.firstDispatch ? ` ${hooks.firstDispatch}` : ''),
       inputSchema: z.object({
         tasks: z.array(taskSchema).min(1).max(30),
         wait: z.boolean().optional().describe('answer once, with the results, as get_results would. In the main conversation of Claude Code a call that takes over two minutes goes on in the background and its result is brought to you, so do other work meanwhile and do not ask for it; list_jobs shows the job ids until then. Other clients wait up to 45 seconds and then get what is ready. The job ids come back at once when the dashboard is still to be opened or there are more than 50 jobs'),
@@ -930,6 +932,21 @@ export function dashboardUntilOpen(engine: Engine, show: () => Promise<string | 
 }
 
 /**
+ * Said before the first dispatch, where a dispatch would otherwise come back at once to ask for the dashboard:
+ * Claude then needs one more request for the results. A page opened in the same message is seen in time.
+ */
+export function openFirstHint(engine: Engine, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (env.CLAUDE_CODE_ENTRYPOINT !== 'claude-desktop' || env.OMNITRIX_NO_BROWSER === '1' || env.CI) return undefined;
+  try {
+    if (['browser', 'off'].includes(engine.config().settings.openDashboard ?? 'on')) return undefined;
+  } catch {
+    // a damaged config.json is reported by the tools, and must not keep the server from starting
+    return undefined;
+  }
+  return `With your first dispatch of a session, open the live dashboard at http://127.0.0.1:${DEFAULT_PORT} in your browser pane for the user, in the same message and before the dispatch, unless you have opened it already. Otherwise that dispatch comes back without results to ask for it.`;
+}
+
+/**
  * Inside the Claude desktop app the dashboard belongs in Claude's own browser pane, not in the default
  * browser: omnitrix starts it without opening a tab and asks Claude to open it. Elsewhere, or with
  * "--open-dashboard browser", it opens in the default browser. A dispatch never waits for the dashboard.
@@ -953,7 +970,7 @@ export async function showDashboard(
 export function startMcp(): void {
   const engine = new Engine();
   const dashboardNote = dashboardUntilOpen(engine, () => showDashboard(engine));
-  serveStdio(() => buildServer(engine, { dashboardNote }), { onerror: (err) => process.stderr.write(`omnitrix: ${err.message}\n`) });
+  serveStdio(() => buildServer(engine, { dashboardNote, firstDispatch: openFirstHint(engine) }), { onerror: (err) => process.stderr.write(`omnitrix: ${err.message}\n`) });
   // an update leaves the old background dashboard running; Claude Code restarting omnitrix is the moment to replace it
   void refreshDashboards();
   void prepareContain();

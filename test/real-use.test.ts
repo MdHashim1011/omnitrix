@@ -1,9 +1,10 @@
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { inCardOrder, loadCardOrder, recentJobs, startDashboard } from '../src/dashboard.js';
-import { dashboardUntilOpen, showDashboard } from '../src/mcp.js';
+import { buildServer, dashboardUntilOpen, openFirstHint, showDashboard, type ServerHooks } from '../src/mcp.js';
 import { codexModels } from '../src/drivers/cli.js';
 import { codexModelInfo, upgradeCodexModels } from '../src/drivers/index.js';
 import { Engine } from '../src/engine.js';
@@ -119,6 +120,34 @@ describe('opening the dashboard at the first task', () => {
     writeConfig([account({ id: 'a' })], { openDashboard: 'browser' });
     expect(await showDashboard(engine, app, launch, page(0))).toBeUndefined();
     expect(calls).toEqual([undefined, undefined]);
+  });
+
+  // The first dispatch of a session in the Claude app comes back without results while no page shows the dashboard,
+  // which costs one more request: 15 of 72 recorded dispatches asked for it.
+  it('tells Claude in the app to open the dashboard before the first dispatch, and nobody else', async () => {
+    const app = { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' };
+    writeConfig([account({ id: 'a' })]);
+    const engine = new Engine();
+    const hint = openFirstHint(engine, app);
+    expect(hint).toMatch(/http:\/\/127\.0\.0\.1:4590 in your browser pane.*before the dispatch/);
+    for (const env of [{}, { CLAUDE_CODE_ENTRYPOINT: 'cli' }, { ...app, OMNITRIX_NO_BROWSER: '1' }, { ...app, CI: 'true' }]) expect(openFirstHint(engine, env)).toBeUndefined();
+    for (const openDashboard of ['off', 'browser'] as const) {
+      writeConfig([account({ id: 'a' })], { openDashboard });
+      expect(openFirstHint(engine, app)).toBeUndefined();
+    }
+    fs.writeFileSync(files.config(), '{');
+    expect(openFirstHint(engine, app)).toBeUndefined();
+
+    const described = async (hooks: ServerHooks) => {
+      const [one, two] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: 'claude-code', version: '1.0.0' });
+      await Promise.all([buildServer(engine, hooks).connect(one), client.connect(two)]);
+      const { tools } = await client.listTools();
+      await client.close();
+      return tools.find((t) => t.name === 'dispatch')!.description;
+    };
+    expect(await described({ firstDispatch: hint })).toMatch(/get_results\. With your first dispatch/);
+    expect(await described({})).not.toMatch(/dashboard/);
   });
 
   // From the owner: Claude passed over the one request to open the dashboard, and it was never asked again

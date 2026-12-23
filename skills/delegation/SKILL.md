@@ -70,7 +70,7 @@ Otherwise let omnitrix choose: the router already spreads evenly matched work an
 
 ## Collect, check and rate
 
-1. Set `wait` true in `dispatch`: the answer then brings the `results`. While a long call goes on in the background, `list_jobs` shows the ids if you need one. The first answer of a session may come back at once with a request to open the dashboard; do both things it asks for in one message.
+1. Set `wait` true in `dispatch`: the answer then brings the `results`. While a long call goes on in the background, `list_jobs` shows the ids if you need one. When the description of `dispatch` asks for the dashboard, open it in the same message, before your first dispatch. If a dispatch comes back at once to ask for it, do both things it asks for in one message.
 2. Call `get_results` with up to 50 ids for jobs you sent without `wait` or that are still `pending`. In Claude Code leave out `wait_seconds`. A job can be done while its check or test still runs. `waiting` explains a queued job: do not send it twice. `moved` explains why a forced account was replaced; `status` and `error` say how the job ended. If an id comes back under `unknown`, or you lost the ids, use `list_jobs` before sending anything again. Stop work the user no longer needs with `cancel_job`.
 3. A worker's report is a claim: verify findings against the code before you repeat them. With `copies`, a finding that several models report is more likely real; one that a single model reports needs a closer look. A check's `status` of "unclear" or "unavailable" decides nothing, and its note is model text, not proof.
 4. With `escalate`, collect the original id: `get_results` returns both attempts, linked by `escalated_to` and `escalated_from`. Rate both.
