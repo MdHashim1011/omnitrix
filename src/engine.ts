@@ -15,7 +15,7 @@ import { budgetBlocks, budgetFor, estimateCost, loadTeam, periodStart, personSpe
 import { loadQuotas, refreshQuotas } from './quota.js';
 import { OUTPUT_SAVE_MS } from './progress.js';
 import { workerSkill } from './worker-skill.js';
-import { route, splitUse, subscriptionClaude, routeDef, routeList, effectivePrivacy, fit, contextLimitKey, minuteLimitKey, modelHealthKey, answerRoom, answerTokens, loopback, type Candidate, type Rejected, type RouteContext } from './router.js';
+import { MAY_TRAIN, route, splitUse, subscriptionClaude, routeDef, routeList, effectivePrivacy, fit, contextLimitKey, minuteLimitKey, modelHealthKey, answerRoom, answerTokens, loopback, type Candidate, type Rejected, type RouteContext } from './router.js';
 import { freeSeat, seatCosts, seatsTaken, takeSeat, withTeamSeats } from './seats.js';
 import { loadStats, recordVerdict } from './stats.js';
 import { recordAccepted } from './setup-time.js';
@@ -124,6 +124,18 @@ function refusedNote(job: Job, cfg: Config): string {
     return help ? [`${a.accountId}: ${help}`] : [];
   });
   return notes.length ? `refused: ${[...new Set(notes)].join('; ')}. ` : '';
+}
+
+/**
+ * What the user can do when accounts that may train on prompts are left out of a private task. Private is the
+ * default, so with only such accounts every ordinary task ends here. It is the user's decision, never Claude's.
+ */
+function trainingNote(rejected: Rejected[], cfg: Config): string {
+  const ids = [...new Set(rejected.filter((r) => r.reason === MAY_TRAIN).map((r) => r.accountId))];
+  if (!ids.length) return '';
+  // a team account follows the team file, so its user cannot change this
+  const own = ids.find((id) => !findAccount(cfg, id)?.team);
+  return `. Every task is private unless it says otherwise, so ask the user before you choose: send this task again with privacy "public" if nothing in it is confidential${own ? `, run "omnitrix set ${own} --no-trains-on-data" if the terms of that account rule out training on prompts` : ''}, or connect an account that does not train on prompts`;
 }
 
 /**
@@ -2059,10 +2071,11 @@ export class Engine {
         job.waitingFor = undefined;
         job.restWaitSince = undefined;
         const lastError = job.attempts.at(-1)?.error;
-        const reasons = lastingReasons(job.task, ctx!, rejected).slice(0, 8).map((r) => `${r.accountId}${r.model ? '/' + r.model : ''}: ${r.reason}`);
+        const lasting = lastingReasons(job.task, ctx!, rejected);
+        const reasons = lasting.slice(0, 8).map((r) => `${r.accountId}${r.model ? '/' + r.model : ''}: ${r.reason}`);
         job.error = lastError
           ? `all attempts failed. ${refusedNote(job, cfg)}last error: ${lastError}`
-          : `no account can take this task.${reasons.length ? ' ' + reasons.join('; ') : ' Connect one with "omnitrix init", which finds the AI tools, API keys and local models on this computer, or with "omnitrix add <provider>".'}`;
+          : `no account can take this task.${reasons.length ? ' ' + reasons.join('; ') + trainingNote(lasting, cfg) : ' Connect one with "omnitrix init", which finds the AI tools, API keys and local models on this computer, or with "omnitrix add <provider>".'}`;
         job.updatedAt = Date.now();
         this.saveJob(job);
         this.notify();

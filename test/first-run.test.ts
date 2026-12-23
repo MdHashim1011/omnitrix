@@ -121,3 +121,52 @@ describe('an agent CLI that nobody signed in', () => {
     expect((await ask()).error).toMatch(/^no account can take this task\. cx: auth_error: run "omnitrix login cx"/);
   }, 60_000);
 });
+
+describe('an account whose provider may train on prompts', () => {
+  const alone = () => account({ id: 'gem', provider: 'gemini', trainsOnData: true });
+  async function refusal(accounts = [alone()], settings = {}, task = {}) {
+    tempHome();
+    writeConfig(accounts, settings);
+    const engine = new Engine();
+    cleanups.push(() => engine.close());
+    const [job] = engine.dispatch([{ title: 't', type: 'writing', prompt: 'Say hi.', ...task }]);
+    const [done] = await engine.wait([job!.id], 10);
+    expect(done!.status).toBe('failed');
+    return done!.error!;
+  }
+
+  it('still takes no private task, and the error says what the user can decide', async () => {
+    const error = await refusal();
+    expect(error).toMatch(/gem: private task: this provider may train on prompts\. Every task is private unless it says otherwise, so ask the user/);
+    expect(error).toContain('privacy "public"');
+    expect(error).toContain('"omnitrix set gem --no-trains-on-data"');
+  });
+
+  it('is not explained when training is not what stops the task', async () => {
+    expect(await refusal([alone()], {}, { privacy: 'secret' })).not.toMatch(/ask the user|--no-trains-on-data/);
+    expect(await refusal([account({ id: 'off', enabled: false })])).not.toMatch(/ask the user|--no-trains-on-data/);
+  });
+
+  it('names no command for a team account, whose flag follows the team file', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-team-first-'));
+    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const file = path.join(dir, 'omnitrix.team.json');
+    const text = JSON.stringify({ version: 1, name: 'Acme', accounts: [{ id: 'acme', provider: 'gemini', keyEnv: 'ACME_FIRST_KEY', models: ['m'] }] });
+    fs.writeFileSync(file, text);
+    const error = await refusal([], { team: { file, user: 'dev', sha256: fingerprint(text) } });
+    expect(error).toContain('acme: private task: this provider may train on prompts');
+    expect(error).toContain('ask the user');
+    expect(error).not.toContain('omnitrix set');
+  });
+
+  it('is explained once when it is added, and an ordinary account is not', () => {
+    const home = tempHome();
+    const added = run(home, 'add', 'mistral', '--key-env', 'NOT_SET_HERE', '--model', 'm1').stdout;
+    expect(added).toMatch(/note: omnitrix gives mistral only tasks marked public, .*omnitrix set mistral --no-trains-on-data/);
+    expect(run(home, 'add', 'deepseek', '--key-env', 'NOT_SET_HERE', '--model', 'm1').stdout).not.toContain('marked public');
+    // the note is about the protection, which stays on
+    expect(JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8')).accounts[0].trainsOnData).toBe(true);
+    run(home, 'settings', '--protect-private', 'off');
+    expect(run(home, 'add', 'gemini', '--key-env', 'NOT_SET_HERE', '--model', 'm1').stdout).not.toContain('marked public');
+  }, 60_000);
+});

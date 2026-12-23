@@ -5,6 +5,9 @@ import { acceptanceFactor } from './stats.js';
 import { headroom, opensAt, roughSpan, type UsageSummary } from './usage.js';
 import type { Account, AccountHealth, Config, ModelInfo, Privacy, RouteDef, Settings, Skills, TaskSpec, TaskType } from './types.js';
 
+/** Why a private task passes over an account; the job's error adds what the user can do about it. */
+export const MAY_TRAIN = 'private task: this provider may train on prompts';
+
 /** How much each skill matters for each kind of task. Each row adds up to 1. */
 const WEIGHTS: Record<TaskType, Partial<Record<keyof Skills, number>>> = {
   code: { coding: 0.7, reasoning: 0.2, speed: 0.1 },
@@ -228,7 +231,7 @@ export function route(task: TaskSpec, ctx: RouteContext, fastest?: number): { ca
       if (!ctx.apiAgent) { reject('code tasks on an API account need OpenCode: install OpenCode (npm install -g opencode-ai) to let this account edit files'); continue; }
     }
     if (privacy === 'secret' && !(account.local && loopback(account.baseUrl))) { reject('secret task: local models only'); continue; }
-    if (privacy === 'private' && settings.protectPrivate && account.trainsOnData) { reject('private task: this provider may train on prompts'); continue; }
+    if (privacy === 'private' && settings.protectPrivate && account.trainsOnData) { reject(MAY_TRAIN); continue; }
 
     const usage = ctx.usage[account.id];
     // A full window names the time it has room again, so a job waits for it rather than fail when no other account

@@ -367,6 +367,10 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
   });
   console.log(`added ${id} (${spec.name}, ${account.models.length} model${account.models.length === 1 ? '' : 's'}, owner ${account.owner})`);
   if (spec.note) console.log(`note: ${spec.note}`);
+  // without this, a new user with only such an account sees it as ready while every ordinary task is refused
+  if (account.trainsOnData && loadConfig().settings.protectPrivate) {
+    console.log(`note: omnitrix gives ${id} only tasks marked public, because the provider may train on prompts, and a task is private unless it says otherwise. If your terms with the provider rule that out, run: omnitrix set ${id} --no-trains-on-data. For private tasks, connect another account as well.`);
+  }
   if (subscriptionClaude(account)) for (const line of claudeWorkerWarning(id)) console.log(line);
   if (account.owner !== 'me' && (spec.id === 'claude-code' || spec.id === 'antigravity')) {
     console.log('warning: Anthropic and Google do not allow letting other people use an account. Use accounts you own.');
