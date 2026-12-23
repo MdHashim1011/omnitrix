@@ -193,7 +193,9 @@ describe('the Claude Code plugin', () => {
     // refuse a launcher that runs whatever version npm has at the time
     expect(plugin.mcpServers.omnitrix).toEqual({ command: 'npx', args: ['-y', `omnitrix@${pkg.version}`, 'mcp'] });
     const market = JSON.parse(fs.readFileSync(path.join(root, '.claude-plugin', 'marketplace.json'), 'utf8'));
-    expect(market.plugins).toEqual([expect.objectContaining({ name: 'omnitrix', source: './' })]);
+    // taken from the release's tag: the skill and commands on main may already describe options that this version lacks
+    const source = { source: 'url', url: 'https://github.com/MdHashim1011/omnitrix.git', ref: `v${pkg.version}` };
+    expect(market.plugins).toEqual([expect.objectContaining({ name: 'omnitrix', source })]);
   });
 
   it('describes the same package and version to the MCP Registry', async () => {
