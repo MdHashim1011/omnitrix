@@ -138,6 +138,15 @@ describe('a job whose answer was cut', () => {
     expect(sent.body.max_tokens).toBe(32000);
   });
 
+  it('tells a follow-up that its end is missing', async () => {
+    const { engine, results, cheap } = await pool();
+    const [job] = engine.dispatch([task({ use: 'cheap' })]);
+    await results([job!.id]);
+    const [more] = engine.dispatch([task({ followUpOf: job!.id, prompt: 'go on' })]);
+    await results([more!.id]);
+    expect(asked(cheap.calls.at(-1)!)).toMatch(/stopped at a length limit, so its end is missing/);
+  });
+
   it('with escalate stays when the value is complete all the same', async () => {
     const { engine, results } = await pool('{"a":1}');
     const [job] = engine.dispatch([task({ escalate: true, outputSchema: { type: 'object' } })]);
