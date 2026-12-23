@@ -214,11 +214,21 @@ function knownRoute(t: TaskSpec, settings: Config['settings']): void {
  * The task's route when it keeps the task on this computer: whatever passes the task's text on to another
  * account takes the same route. A route that no longer exists counts too, since nobody can say what it kept.
  */
-function localRoute(t: TaskSpec, settings: Config['settings']): string | undefined {
+function localRoute(t: TaskSpec, cfg: Config): string | undefined {
   // an escalating task names none: it goes to the strongest models when it fails, so its text is not kept here
   if (t.route === undefined) return undefined;
-  const via = routeDef(t.route, settings);
-  return !via || via.local ? t.route : undefined;
+  const via = routeDef(t.route, cfg.settings);
+  if (!via || via.local) return t.route;
+  // a route that names only accounts on this computer keeps the task here as well; another local one may still take it
+  return via.use?.length && via.use.every((u) => onThisComputer(u, cfg)) ? (routeDef('local', cfg.settings)?.local ? 'local' : t.route) : undefined;
+}
+
+/** Whether all that a route's target can serve runs on this computer. One that is no longer there serves nothing. */
+function onThisComputer(use: string, cfg: Config): boolean {
+  const account = cfg.accounts.find((a) => a.id === use || use.startsWith(`${a.id}/`));
+  if (!account) return true;
+  const models = use === account.id ? account.models.map((m) => m.id) : [use.slice(account.id.length + 1)];
+  return !!account.local && loopback(account.baseUrl) && !models.some((m) => /[-:]cloud$/i.test(m));
 }
 
 /** A model's name without the account's own spelling of it; a CLI's "default" is its provider's model. */
@@ -785,7 +795,7 @@ export class Engine {
     const earlier = hasHistory(prev.task) ? prev.task.prompt.slice(-FOLLOW_UP_TASK_CHARS) : prev.task.prompt.slice(0, FOLLOW_UP_TASK_CHARS);
     const prompt = ['## Earlier task', earlier, '', '## Your earlier answer', answer, '', '## Follow-up', t.prompt].join('\n');
     // the earlier task and answer stay on this computer when their own task did, whatever this one names
-    const route = localRoute(prev.task, this.config().settings) ?? t.route;
+    const route = localRoute(prev.task, this.config()) ?? t.route;
     return { ...t, prompt, privacy, route, use: t.use ?? `${prev.accountId}/${prev.model}` };
   }
 
@@ -818,7 +828,7 @@ export class Engine {
       const key = `${c.accountId} ${minFit}`;
       if (tried.has(key)) continue;
       tried.add(key);
-      const check: TaskSpec = { title: 'check', type: 'review', prompt: '', privacy: t.privacy, route: localRoute(t, cfg.settings), size: 'small', avoid: [c.accountId], textOnly: true, minFit };
+      const check: TaskSpec = { title: 'check', type: 'review', prompt: '', privacy: t.privacy, route: localRoute(t, cfg), size: 'small', avoid: [c.accountId], textOnly: true, minFit };
       if (route(check, ctx).candidates.length) return true;
     }
     return false;
@@ -1424,6 +1434,19 @@ export class Engine {
   }
 
   /**
+   * What a retry or an escalation of a job avoids: its model on every account that offers it, since a model that failed
+   * fails there too. Only when no other model could ever take the task is it left the same model on another account.
+   */
+  private avoidFailed(task: TaskSpec, job: Job): string[] {
+    const cfg = this.config();
+    const name = modelName(cfg.accounts.find((a) => a.id === job.accountId)?.provider, job.model!);
+    const same = cfg.accounts.flatMap((a) => a.models.filter((m) => modelName(a.provider, m.id) === name).map((m) => `${a.id}/${m.id}`));
+    const avoid = [...new Set([...(task.avoid ?? []), `${job.accountId}/${job.model}`])];
+    const all = [...new Set([...avoid, ...same])];
+    return route({ ...task, avoid: all }, { ...this.routeContext(cfg), health: {}, usage: {}, blocked: {} }).candidates.length ? all : avoid;
+  }
+
+  /**
    * Reject a finished job and send its task again with the reason attached. The new job avoids every model
    * already rejected for this task, and the worker sees the reason but not the rejected answer, which would
    * only anchor it to the same mistake.
@@ -1446,7 +1469,7 @@ export class Engine {
       const { use: _forced, strict: _strict, followUpOf: _built, ...task } = job.task;
       [again] = this.dispatch([{
         ...task,
-        avoid: [...(task.avoid ?? []), `${job.accountId}/${job.model}`],
+        avoid: this.avoidFailed(task, job),
         prompt: `${otherModelPrompt(job.task)}\n\n## An earlier attempt was rejected\n${note}`,
       }], { retryOf: job.id });
       if (again) {
@@ -1702,7 +1725,7 @@ export class Engine {
     // a much weaker model passes what it cannot judge, which is worse than no check
     const worker = this.config().accounts.find((a) => a.id === job.accountId)?.models.find((m) => m.id === job.model);
     const minFit = worker ? fit(worker.skills, 'review') - CHECKER_MARGIN : undefined;
-    const [check] = this.dispatch([{ title: redact(`Check: ${t.title}`).slice(0, 200), type: 'review', prompt, privacy: t.privacy, route: localRoute(t, this.config().settings), size: 'small', avoid: [job.accountId!], textOnly: true, minFit }], { checkOf: job.id });
+    const [check] = this.dispatch([{ title: redact(`Check: ${t.title}`).slice(0, 200), type: 'review', prompt, privacy: t.privacy, route: localRoute(t, this.config()), size: 'small', avoid: [job.accountId!], textOnly: true, minFit }], { checkOf: job.id });
     // with no suitable checker, the check job has already failed and settled this job
     if (job.check?.status === 'pending' && !job.check.jobId) this.setCheck(job, { status: 'pending', jobId: check!.id });
   }
@@ -1741,7 +1764,7 @@ export class Engine {
         [again] = this.dispatch([{
           ...task,
           route: 'deep',
-          avoid: [...(task.avoid ?? []), `${job.accountId}/${job.model}`],
+          avoid: this.avoidFailed({ ...task, route: 'deep' }, job),
           prompt: `${task.prompt}\n\n## An earlier attempt did not pass\n${redact(why)}`,
         }], { escalatedFrom: job.id });
         if (!again) return;

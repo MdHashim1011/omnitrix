@@ -100,6 +100,29 @@ it('keeps the last question of a long follow-up that was retried', async () => {
   expect(engine.getJob(third.id)!.task.prompt).toContain('WHICH COLOUR IS IT?');
 }, 60_000);
 
+it('does not send a rejected or failed task to the same model on another account', async () => {
+  const p = await provider(() => ({ json: chatReply('not json') }));
+  const strong = { coding: 9, reasoning: 9, writing: 9, longContext: 9, vision: 9, speed: 9 };
+  const weak = { coding: 5, reasoning: 5, writing: 5, longContext: 5, vision: 5, speed: 5 };
+  const api = (id: string, model: string, skills: typeof strong) => account({ id, local: true, baseUrl: p.url, models: [makeModel(model, { skills })] });
+  writeConfig([api('a1', 'gpt-x', strong), api('a2', 'openai/GPT-x', strong), api('a3', 'other', weak)]);
+  const engine = new Engine();
+  const [first] = engine.dispatch([{ ...task, use: 'a1' }]);
+  await engine.wait([first!.id], 10);
+  const again = engine.retry(first!.id, 'wrong')!;
+  expect((await engine.wait([again.id], 10))[0]!.accountId).toBe('a3');
+  // when a1 or a2 made the failed cheap attempt, the stronger one goes to a3; a3 is too weak to be the first choice
+  const [cheap] = engine.dispatch([{ ...task, escalate: true, outputSchema: { type: 'object' }, minFit: 0.1 }]);
+  await engine.wait([cheap!.id], 10);
+  const second = engine.getJob(engine.getJob(cheap!.id)!.escalatedTo!)!;
+  expect([engine.getJob(cheap!.id)!.accountId, second.accountId].filter((id) => id === 'a3')).toHaveLength(1);
+  // with no other model left, the same one on another account is better than none
+  writeConfig([api('a1', 'gpt-x', strong), api('a2', 'openai/GPT-x', strong)]);
+  const [only] = engine.dispatch([{ ...task, use: 'a1' }]);
+  await engine.wait([only!.id], 10);
+  expect((await engine.wait([engine.retry(only!.id, 'wrong')!.id], 10))[0]!.accountId).toBe('a2');
+}, 40_000);
+
 it('does not say that every account rests once a job waits for a busy one', async () => {
   let release = false;
   const slow = await provider(() => ({ json: chatReply('ok'), delayMs: release ? 0 : 6000 }));

@@ -50,6 +50,22 @@ describe('a check of a task held to this computer', () => {
     expect(api.calls).toHaveLength(0);
   }, 30_000);
 
+  it('holds for a route of the user that names only local accounts', async () => {
+    const [l1, l2, api] = [await provider(), await provider(), await provider()];
+    writeConfig([home('l1', l1.url), home('l2', l2.url), cloud(api.url)], { routes: { desk: { description: 'here', use: ['l1'] }, both: { description: 'any', use: ['l1', 'cloud'] } } } as any);
+    const engine = new Engine();
+    const [job] = engine.dispatch([task({ route: 'desk' })]);
+    expect((await engine.wait([job!.id], 15))[0]!.check).toMatchObject({ status: 'pass', by: 'l2/l2-m' });
+    const [next] = engine.dispatch([task({ check: undefined, followUpOf: job!.id })]);
+    expect(engine.getJob(next!.id)!.task.route).toBe('local');
+    expect((await engine.wait([next!.id], 15))[0]!.status).toBe('done');
+    expect(api.calls).toHaveLength(0);
+    // a route that also names a cloud account keeps nothing here
+    writeConfig([home('l1'), cloud()], { routes: { both: { description: 'any', use: ['l1', 'cloud'] }, desk: { description: 'here', use: ['l1'] } } } as any);
+    expect(new Engine().dispatch([task({ route: 'both' })])).toHaveLength(1);
+    expect(() => new Engine().dispatch([task({ route: 'desk' })])).toThrow(/check needs/);
+  }, 30_000);
+
   it('holds for a local route of the user with a name of its own, and is unavailable once that route is gone', async () => {
     const [l1, l2, api] = [await provider(), await provider(), await provider()];
     const accounts = [home('l1', l1.url), home('l2', l2.url), cloud(api.url)];
