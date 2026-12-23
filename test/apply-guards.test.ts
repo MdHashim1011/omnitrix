@@ -91,6 +91,8 @@ function refused(jobs: Job[], why: RegExp) {
   expect(describeApply(out)).toMatch(why);
   expect(out.status).toBe('not_possible');
   expect(state()).toEqual(before);
+  // no copy of the index stays behind
+  expect(fs.readdirSync(path.join(dir, '.git')).filter((f) => f.startsWith('index.omnitrix'))).toEqual([]);
 }
 const ACTS = /acts on by itself/;
 
