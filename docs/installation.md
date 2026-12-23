@@ -1,0 +1,215 @@
+# Installation
+
+[All pages](README.md)
+
+## What you need
+
+- Node.js 20 or later.
+- Claude Code, with its `claude` command on your PATH.
+- At least one other AI account: an agent CLI such as Codex, an API key, or a local model server that is running.
+- For tasks that edit code: Git and an agent CLI such as Codex. An API account in the OpenAI format edits code through [OpenCode](https://opencode.ai), so it needs that installed.
+
+An agent CLI is a program in the terminal that can read and edit files with an AI model, such as Codex or Gemini CLI.
+
+## Install from npm
+
+```bash
+npm install -g omnitrix
+omnitrix init --apply
+omnitrix setup-claude
+```
+
+1. `npm install -g omnitrix` installs the command.
+2. `omnitrix init --apply` connects the AI tools, API keys and local models that it finds. Its last lines name each account that still needs a sign-in, such as `omnitrix login codex`.
+3. `omnitrix setup-claude` connects omnitrix to Claude Code.
+
+Run the sign-in commands too, even if you already use Codex. omnitrix keeps a separate profile for each account. Until then, `pool_status`, `omnitrix list`, the dashboard and the status line show the account as not signed in.
+
+Then restart Claude Code, because it reads the omnitrix tools when it starts.
+
+Problems with PowerShell or `EACCES`: see [Troubleshooting](troubleshooting.md).
+
+### What `setup-claude` does
+
+- It registers omnitrix with Claude Code as an MCP server. MCP is the way in which Claude Code talks to other programs.
+- It adds a status line. If you already have one of your own, it leaves that alone.
+- It adds the [reminder hook](delegating.md#the-reminder-hook).
+- It installs the [delegation skill](delegating.md#the-delegation-skill) as `omnitrix-delegation` in Claude Code's personal skills folder. Every run replaces that copy, so it follows updates.
+
+`--no-statusline`, `--no-hook` and `--no-skill` skip a step. `--scope user|project|local` chooses where the server is registered. `--dry-run` only prints what would be done. Before its first change to Claude Code's settings, the command keeps a copy of them next to the file.
+
+## Install as a Claude Code plugin
+
+In Claude Code 2.1.275 or later, this installs the plugin in one step:
+
+```
+/plugin install omnitrix --marketplace MdHashim1011/omnitrix
+```
+
+From a terminal, these two commands do the same:
+
+```bash
+claude plugin marketplace add MdHashim1011/omnitrix
+claude plugin install omnitrix@omnitrix
+```
+
+Then connect your accounts:
+
+```bash
+npx omnitrix init --apply
+```
+
+Know this about the plugin:
+
+- It starts omnitrix from npm with `npx`, so it needs Node.js 20 or later as well.
+- It brings the MCP server, [four commands](delegating.md#plugin-commands), the skill and the reminder hook, but no accounts.
+- Each plugin version starts exactly the omnitrix version that it was released with. A new release reaches you when Claude Code updates the plugin.
+- The `omnitrix` command itself comes only with the npm installation. Without it, put `npx` before every `omnitrix` command in these pages and in the messages of omnitrix.
+- Do not run `omnitrix setup-claude` next to the plugin. It would add the server, the skill and the hook a second time.
+- The plugin does not add the status line. Only `setup-claude` does.
+
+## What `omnitrix init` does
+
+`omnitrix init` looks for three things:
+
+- the agent CLIs that omnitrix supports, on your PATH
+- the API keys in the usual environment variable of each provider, for example `DEEPSEEK_API_KEY`
+- the local model servers that answer at their default addresses
+
+It also shows which of them are already connected. Without `--apply`, it does not create, change or start anything.
+
+With `--apply`, it connects each new one in the same way as `omnitrix add <provider>` with no other options. It does not add an API account whose key the provider refuses. It shows only the names of environment variables, never their values. It stores a reference to the variable rather than the key, so the variable must also be set where Claude Code starts omnitrix.
+
+### Tools that it lists but does not add
+
+| Found | Why it is not added |
+|---|---|
+| Claude Code | Claude Code leads the work, and as a worker it would spend the same Claude quota |
+| Google Antigravity | Google has suspended accounts used through outside tools |
+| GitHub Models | `GITHUB_TOKEN` is often set for other tools |
+| Cloudflare | Its address needs your account id |
+| Gemini CLI while `GEMINI_API_KEY` is not set | It cannot run without a key |
+
+You can add each of them yourself: see [Accounts](accounts.md).
+
+### Sign-ins
+
+CLI accounts that do not use an API key, such as Codex, OpenCode and Qwen Code, need `omnitrix login <id>` once before they can run jobs. The last lines of `init --apply` name each one.
+
+### The dashboard after setup
+
+When `init --apply` finishes, it opens the [dashboard](dashboard.md) in your default browser, even if nothing is connected yet.
+
+- `--no-open` skips this.
+- In the terminal of the Claude desktop app, it prints the address instead.
+- It does not open a second tab when one is already open.
+- It does not start the dashboard when `CI` or `OMNITRIX_NO_BROWSER=1` is set.
+
+### The setup time
+
+When `init --apply` connects the first accounts on a computer, it records in `setup.json`, in the data folder of omnitrix, when it started and finished. The first time Claude then accepts a job that was sent after setup began, omnitrix adds that time and the id of the job. So the time from setup to the first useful result can be measured. `omnitrix doctor` shows both on one line. The record is never replaced and does not leave your computer.
+
+## Setting an API key
+
+`omnitrix providers` names the environment variable of each provider. On Windows, this saves a key for your user account, in Command Prompt and in PowerShell:
+
+```bash
+setx DEEPSEEK_API_KEY "your-key"
+```
+
+On macOS and Linux, add this line to the file that your shell reads when it starts: `~/.zshrc` for zsh, `~/.bashrc` for bash.
+
+```bash
+export DEEPSEEK_API_KEY="your-key"
+```
+
+A terminal that is already open does not see the new variable. Open a new one, run `omnitrix init --apply` there, and start Claude Code from it, because omnitrix reads the key from the variable each time.
+
+A key typed into a command can stay in the history of your shell, and a line in a startup file is plain text. Keep both private.
+
+## Install from GitHub
+
+The same package is attached to each GitHub release:
+
+```bash
+npm install -g https://github.com/MdHashim1011/omnitrix/releases/latest/download/omnitrix.tgz
+```
+
+### Check the download first
+
+Each release from version 0.1.21 on also has `omnitrix.tgz.sha256`, the SHA-256 checksum of the package. Download both files from the release page and let your computer calculate the checksum:
+
+```bash
+certutil -hashfile omnitrix.tgz SHA256
+shasum -a 256 omnitrix.tgz
+```
+
+The first command is for Windows, the second for macOS and Linux. The value must match the one in `omnitrix.tgz.sha256`. Then install the file that you checked:
+
+```bash
+npm install -g ./omnitrix.tgz
+```
+
+## Inside T3 Code
+
+[T3 Code](https://github.com/pingdotgg/t3code) runs Claude Code with its normal configuration. Once omnitrix is registered with Claude Code, Claude threads in T3 Code can use it with no extra setup.
+
+This was checked on Windows in November 2026:
+
+- With T3 Code 0.1.11 and Claude Code 2.1.328, a Claude thread found all eight omnitrix tools, read the pool, sent a task that omnitrix routed to a free Gemini key, and collected and rated the result.
+- On 23 November 2026, with Claude Code 2.1.330, a Claude thread sent a change to a CSV parser with a test command. Codex wrote it on its own branch. omnitrix reported that only the two named files had changed and that all 20 tests passed. Claude read the change and accepted it.
+
+Codex as the lead in T3 Code has not been tested yet.
+
+## In other MCP apps
+
+omnitrix is an ordinary MCP server, so other apps that run local MCP servers can use it as well. This prints the entry to add:
+
+```bash
+omnitrix mcp-config
+```
+
+The entry holds the full paths of Node.js and omnitrix on your computer, so the app can start omnitrix without your PATH or the npm command shim. omnitrix itself still looks up git and your agent CLIs on the PATH that the app gives it.
+
+On a Mac with Node.js from nodejs.org, the entry looks like this:
+
+```json
+{
+  "mcpServers": {
+    "omnitrix": {
+      "type": "stdio",
+      "command": "/usr/local/bin/node",
+      "args": ["/usr/local/lib/node_modules/omnitrix/dist/cli.js", "mcp"]
+    }
+  }
+}
+```
+
+- Cursor reads it from `~/.cursor/mcp.json`, or from `.cursor/mcp.json` inside a project.
+- The GitHub Copilot agent in VS Code reads the same shape from `~/.copilot/mcp-config.json`. The older `.vscode/mcp.json` file uses the key `servers` instead of `mcpServers`.
+- Other apps keep the file elsewhere, so check their MCP documentation.
+
+Cursor and VS Code have not been tested yet.
+
+### OpenCode
+
+[OpenCode](https://opencode.ai) uses a different shape. Add omnitrix under `mcp` in `opencode.json`, in the project or in `~/.config/opencode/`, with the command and its arguments in one list:
+
+```json
+{
+  "mcp": {
+    "omnitrix": {
+      "type": "local",
+      "command": ["/usr/local/bin/node", "/usr/local/lib/node_modules/omnitrix/dist/cli.js", "mcp"],
+      "enabled": true
+    }
+  }
+}
+```
+
+This was checked on 24 November 2026 with OpenCode 1.19.6 on Windows. `opencode mcp list` showed omnitrix as connected. With OpenCode's free DeepSeek V4.1 Flash model as the lead, `opencode run` read the pool, sent a task that omnitrix routed to a local Ollama model, collected the answer and rated it. The rating was saved in the job record of omnitrix.
+
+### Limits in other apps
+
+- The model of that app takes Claude's place as the lead. It has to handle tool calls well. In the check above, a 3B local model as the lead printed its tool calls as text instead of making them.
+- The app does not update the figures for Claude's own limit, because they come from the Claude Code status line or the Claude app. `pool_status` shows the last ones that were saved.

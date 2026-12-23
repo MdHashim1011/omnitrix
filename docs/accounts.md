@@ -1,0 +1,149 @@
+# Accounts and providers
+
+[All pages](README.md)
+
+`omnitrix init --apply` connects what it finds. This page is for adding accounts one at a time and changing them later.
+
+## Add an account
+
+```bash
+omnitrix providers
+omnitrix add ollama
+omnitrix add deepseek --key-env DEEPSEEK_API_KEY
+omnitrix add codex --label "My ChatGPT Plus" --login
+omnitrix test deepseek
+omnitrix setup-claude
+```
+
+These commands:
+
+1. list the available providers
+2. add your local Ollama models
+3. add a DeepSeek key
+4. sign in to Codex with your ChatGPT plan
+5. confirm that DeepSeek responds
+6. connect omnitrix to Claude Code, which you need only once
+
+`omnitrix providers --free` lists only the providers with a free tier, free credits or a free allowance, plus local servers.
+
+## Commands by account type
+
+| Account type | Command |
+|---|---|
+| ChatGPT plan through Codex | `omnitrix add codex --login` |
+| Your own Claude subscription, as a last resort (see below) | `omnitrix add claude-code --model sonnet,haiku --login` |
+| An API key | `omnitrix add kimi --key-env MOONSHOT_API_KEY` |
+| Gemini | `omnitrix add gemini --key-env GEMINI_API_KEY` with a key from Google AI Studio. A Google AI Pro sign-in works only through `antigravity`, which is experimental. |
+| A coding plan (GLM, Kimi, MiniMax) | `omnitrix add claude-code --base-url https://api.z.ai/api/anthropic --key-env ZAI_API_KEY` |
+| A free tier | `omnitrix add groq`, `sambanova`, `cerebras`, `huggingface`, `cohere` and others, each with the key in its usual environment variable |
+| GitHub Models | `omnitrix add github-models` with a GitHub token that has the `models:read` permission in `GITHUB_TOKEN`; name models as `publisher/model`, such as `openai/gpt-4.1` |
+| Cloudflare Workers AI | `omnitrix add cloudflare --base-url https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1` with the token in `CLOUDFLARE_API_TOKEN` |
+| A local model | `omnitrix add ollama` (LM Studio, llama.cpp and vLLM are also supported) |
+| Any other service | `omnitrix add custom-openai --base-url https://host/v1 --key-env MY_KEY --model my-model` |
+| One more model on an account | `omnitrix model <account> <model> --add`, or `omnitrix models <account> --refresh` to read the provider's current list |
+
+For services that are not in the list, `custom-openai` takes any service that uses the OpenAI Chat Completions format and an API key, and `custom-anthropic` takes any that uses the Anthropic Messages format.
+
+`omnitrix init` does not add GitHub Models or Cloudflare on its own, because `GITHUB_TOKEN` and `CLOUDFLARE_API_TOKEN` are often set for other tools.
+
+Each CLI account has its own profile folder, so two Codex logins never mix.
+
+## Where keys are stored
+
+- With `--key-env`, omnitrix does not store the key at all. It reads the variable each time.
+- When you give neither `--key` nor `--key-env`, `omnitrix add` uses the provider's usual environment variable if it is set.
+- Avoid `--key <value>`, because the key then appears in your shell history.
+- Stored keys are plain text in `~/.omnitrix/secrets.json`, not in the keychain of the operating system. On macOS and Linux only your user account can read the file. On Windows, omnitrix leaves its permissions as Windows sets them.
+- `OMNITRIX_HOME` keeps the data of omnitrix in another folder.
+
+A `--base-url` must start with `https://`, because the key is sent with every request. `http://` is accepted only for this computer or the local network: `localhost`, `127.0.0.1`, a name without dots or ending in `.local` or `.localhost`, or a private address such as `192.168.1.20`.
+
+## OpenRouter without credits
+
+An OpenRouter key without credits can use only the models whose id ends in `:free`.
+
+```bash
+omnitrix add openrouter --key-env OPENROUTER_API_KEY --free-only
+omnitrix set <id> --free-only
+omnitrix set <id> --no-free-only
+omnitrix models <id> --refresh
+```
+
+With `--free-only`, omnitrix keeps only the free models, also when it refreshes the list. `--no-free-only` turns this off, and the refresh afterwards brings the paid models back. Other providers do not mark which of their models are free, so the setting is refused for them.
+
+## The same key twice
+
+Adding the same provider again with the same key variable is refused, because a second account on the same key shares its limits. Pass `--id` to add one on purpose.
+
+Free tiers are often limited per organization, so more keys from the same organization give no extra quota.
+
+## Rename an account
+
+The name is what the dashboard, `pool_status` and the command line show. The id stays the same.
+
+```bash
+omnitrix rename <id> "<name>"
+```
+
+You can also do it on the dashboard: open the menu at the top right of the account card (the ⋯ button) and choose Rename. Enter, Done or leaving the box saves the name. Escape or Cancel keeps the old one. With the keyboard, Enter, Space or the Down arrow opens the menu, the arrow keys move between its items, and Escape closes it.
+
+- A name can use any language and emoji, also emoji built from several characters, such as families, skin tones and flags.
+- It can have up to 48 characters. Each emoji counts as one.
+- omnitrix removes control characters and the invisible characters that reverse or hide text, joins runs of spaces, and refuses a name with nothing visible in it.
+- Some systems, such as Windows, show a flag as its two letters. The name keeps the flag.
+- A team account takes its name from the team file.
+
+## Your Claude subscription as a worker
+
+A Claude Code account on your own Claude subscription uses the same 5-hour and weekly limits as the Claude session that leads omnitrix, whichever model it runs. So it is not free. Anthropic does not document whether Sonnet or Haiku use those limits more slowly than Opus.
+
+For these reasons `omnitrix init` never adds it, and `omnitrix add claude-code` prints a warning. `--model sonnet,haiku` gives it Claude Code's model aliases.
+
+omnitrix gives such an account a task only when no other account can take it:
+
+- While any other account could take the job, even a busy one, the job waits for that account.
+- When the others rest for a short while, the job waits for them.
+- A copy of a task with `copies` goes to it only when the other accounts have no further model to offer.
+- A task that names the account with `use`, or names the route `claude`, goes to it directly.
+
+`omnitrix disable <id>` stops it from taking work, and `omnitrix enable <id>` turns it on again.
+
+A Claude Code account with a base URL drives the coding plan of another provider instead, and is ranked like any other account.
+
+### The advisor
+
+`omnitrix set <id> --advisor opus` turns on Claude Code's advisor for that account. On review and reasoning tasks, omnitrix passes `--advisor opus` to Claude Code, whose main model then consults Opus at decision points.
+
+- The advisor is an experimental Claude Code feature, and every consultation also counts toward your plan limits.
+- Claude Code expects the advisor to be at least as capable as the main model. omnitrix does not compare the two, so choose one that is. Haiku cannot act as an advisor.
+- On every other task, and after `--advisor off`, omnitrix starts Claude Code with `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1`. So an advisor saved in the account's own Claude Code settings does not run either.
+- `pool_status`, `omnitrix list` and the dashboard mark the account as using your Claude limit and show its advisor.
+
+### Check the terms
+
+Anthropic's help center says that `claude -p`, signed in with a Claude plan, draws from the plan's limits ([Use the Claude Agent SDK with your Claude plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan)). Anthropic's Consumer Terms do not allow automated access to its services except where Anthropic permits it. Read both and decide whether this use fits your plan.
+
+## Provider terms
+
+omnitrix uses the providers' own CLIs and the API addresses that you choose, with credentials that you enter yourself or that are already set in your environment variables. It has no way to import the login of another person.
+
+- OpenAI, Google and Anthropic all prohibit sharing a consumer account, so connect only accounts that you own. A friend who wants to contribute should use an API key billed to them.
+- Anthropic permits Claude subscriptions for ordinary individual use only.
+- Google has suspended accounts that used Antigravity sign-in through third-party tools, so omnitrix marks Antigravity as experimental. A Gemini API key is the safer choice.
+
+## Agent CLIs: what was checked
+
+omnitrix starts each agent CLI with flags taken from the documentation of that tool. This table shows how each one was last checked, in November 2026.
+
+| CLI | How it was checked | Not yet confirmed |
+|---|---|---|
+| Codex | Every flag confirmed with the `--help` of codex-cli 0.167.1 on Windows, and used in real jobs and quota readings | |
+| Claude Code | Every flag confirmed with the `--help` of Claude Code 2.1.325; `--permission-prompts` needs 2.1.259 or later. `--advisor`, used only when you set an advisor, was seen in 2.1.330 | the exact names of the token counts in its JSON output |
+| Gemini CLI | Flags confirmed in the official documentation | Google now offers it mainly with Code Assist licences |
+| Qwen Code | Flags and its list-of-messages answer confirmed in the official documentation | |
+| OpenCode | `opencode run --format json --model` with the task on standard input, checked with OpenCode 1.19.6 on Windows in real code jobs | |
+| Antigravity CLI | Experimental, and not added by `omnitrix init`; `--mode accept-edits` for code tasks and `--model` follow the official documentation | reading the task from standard input |
+
+The tests check the flags of every driver and how it reads the documented answer format. They also run the Codex, OpenCode and Claude Code drivers against fake CLIs. Only Codex and OpenCode have been run in real jobs, so treat the others as less tested. When a CLI fails, report it with the output of `omnitrix test <id>`.
+
+The drivers depend on the current flags of those tools and may need an update when the flags change.

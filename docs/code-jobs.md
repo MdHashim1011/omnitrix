@@ -1,0 +1,138 @@
+# Code jobs
+
+[All pages](README.md)
+
+omnitrix never merges anything. Claude reviews the work, and you decide what to keep.
+
+## Where the work happens
+
+Each code task runs on a new branch in its own git worktree, a separate checkout of your repository. Two workers never share a checkout, and none of them works in yours. The branch starts from the commit that was current when the job began.
+
+Other tasks that name a repository and go to an agent CLI run in a temporary copy that is removed afterwards. The copy is taken at the last commit. The files that the task lists are copied into the prompt from your working tree, including changes that are not committed.
+
+## Who can take a code task
+
+- Agent CLIs that can edit files, such as Codex.
+- Accounts with an API in the OpenAI format, Gemini included, when [OpenCode](https://opencode.ai) is installed: `npm install -g opencode-ai`. Examples are DeepSeek, GLM, Kimi, Qwen, Groq, OpenRouter and a local Ollama server.
+
+API accounts in the Anthropic format cannot take code tasks. `omnitrix settings --api-code-agent off` keeps code tasks away from API accounts.
+
+### Code tasks through OpenCode
+
+omnitrix runs OpenCode as the agent, with a configuration that names only the endpoint of that account and the chosen model. So no other provider receives the task, and titles and summaries go to the same model.
+
+- The key reaches OpenCode in an environment variable of its own and is not written into the configuration.
+- OpenCode runs with a home folder of its own inside the data folder of omnitrix, so your own OpenCode settings, keys and MCP servers are not loaded.
+- Each job gets a new home folder, which is removed when the job ends, because OpenCode keeps every session in it, prompt included. A folder left behind by a crash is removed by a code task that runs more than 24 hours later. Only the packages that OpenCode downloads for a provider are kept between jobs.
+- A Gemini key goes through Google's own adapter, because Gemini 3 needs it for tool calls.
+- The model has to make tool calls. omnitrix skips a local model whose server reports that it cannot. Small local models often fail at it even when their server says they can.
+
+This was checked on 24 November 2026 with OpenCode 1.19.6 on Windows, where a free Gemini key created a file in the branch of a job.
+
+## What omnitrix checks
+
+omnitrix checks the branch itself rather than relying on the report of the worker. It lists the files that changed and, when the task named its files, the changed files that the task did not name.
+
+### The test command
+
+When the task gives a `test` command, such as `["npm", "test"]`, omnitrix runs it in the worktree of the job after the worker finishes. It reports whether the test passed, its exit code and the end of its output, without terminal color codes. `get_results` waits for the test, and the dashboard shows the result as "Checked by omnitrix".
+
+The worktree is a fresh copy without installed packages. For a Node.js project use `["npm", "install-test"]`, which installs them first.
+
+The test runs the code of the worker on your computer, without a sandbox. omnitrix leaves out the environment variables that it recognizes as keys or passwords, gives the test an empty home folder of its own, and sets a time limit equal to the job limit but at most one hour. `cancel_job` stops it, also when it runs in another omnitrix process on this computer. Name a test only for repositories whose tests you would run yourself.
+
+### Two jobs that changed the same file
+
+When two finished jobs in the same repository changed the same file, and neither started from the result of the other, `get_results` lists the other job under `also_changed` for each of them. Copying the files of one job over the other's would lose work without a warning, so the two changes have to be combined, for example with a merge.
+
+Rejected jobs, jobs whose branch was deleted, and files that both jobs left with the same content are not listed. A job is compared with at most the 50 newest finished code jobs of the same repository. omnitrix looks for them among the 50 newest jobs of any kind and all other jobs of the last week.
+
+### Changes after the check
+
+omnitrix records the commit that it checked and tested. `get_results` warns under `changed_since_check` when the branch later gets a commit that omnitrix did not check, or when a tracked file in the checkout is changed and not committed. A merge takes only the commits of the branch, while the test ran in the checkout, so the test result may not describe the code that you would merge.
+
+New files that nobody added to git, such as the build output of a test, are not counted. The dashboard shows the same warning. Jobs that finished before version 0.8.6 have no recorded commit and show no such warning.
+
+## Take the work
+
+There are two ways: `git merge omnitrix/<job id>`, or `omnitrix apply`.
+
+```bash
+omnitrix apply <job> [<job> ...]
+omnitrix apply <job> --dry-run     # only show what would happen
+```
+
+`apply` brings the work of one or more finished code jobs into the repository folder that the tasks named. It combines the jobs inside git's own storage first, together with what you have already staged, and touches your files only when everything fits. It takes only the commit of each job, and two jobs may change different parts of one file.
+
+When it succeeds, the changes are staged and not committed, so you choose the commit message. On a conflict it changes nothing, names the job and the files, and exits with code 1.
+
+It does not run your tests. Each job was tested alone on its own branch, which says nothing about the combination, so run them afterwards. It needs Git 2.40 or later.
+
+### Limits of `apply` that you should know first
+
+- **Do not save files in that folder while the command runs.** Git checks all files first and then writes them, and an edit saved between the two is replaced without a word. In a test with 300 files that moment lasted a few tenths of a second; it is longer with more files or on a busy computer. `git checkout` has the same gap.
+- **If git stops part of the way**, for example because another program holds a file open on Windows, the command puts back what was written. It puts back only files that are missing or hold exactly what the change brings. Every other file stays as it is, and the command names it.
+- **If the computer or the command stops during the write**, nothing is put back. `git status` shows what is left, and git's `index.lock` stays until you delete it, which is safe only when no git program is running.
+- **To take the changes out again**, use the git command that `apply` prints, but only before you commit, edit or create any file, because git replaces an ignored file without a word.
+- **Other git commands are refused meanwhile.** `apply` holds git's own lock on the index, and a second call or another git command that changes the index fails. Git does not hold that lock while a `pre-commit` hook runs, so work that you apply at that moment goes into the commit being made.
+- **In a sparse checkout**, changes to files outside the chosen folders are staged, but the files do not appear in the folder.
+
+### What `apply` refuses
+
+It refuses a job:
+
+- that was rejected, whose test did not pass, or whose branch or checkout changed after omnitrix checked it
+- that would replace an edit that you have not staged or a file that git does not track
+- that would write through a link that leads out of the folder, or bring back a file that you deleted without telling git
+- that has names that differ only in letter case, where git is set to ignore case, as on Windows and macOS
+- that changes a file on which git or a coding agent acts without being asked
+
+The last group is: `.gitattributes` or `.mcp.json`, anything in a `.claude`, `.cursor` or `.husky` folder, the settings of pre-commit and lefthook, and anything in the folder of the repository that `core.hooksPath` names, among others. A name that Windows reads as one of these, such as the short name `CLAUDE~1`, is refused too. So is any name with `~` and a number in that place, such as `a~1.txt`. Read such a change and merge the branch yourself.
+
+Files that ordinary work changes, although agents take them as instructions or programs run what they say, are only named in the result. Examples are `CLAUDE.md`, `package.json` and `.github/workflows`. Neither list is complete, so this does not replace a review.
+
+A job without a test is accepted, and the result mentions it. A job that Claude has not rated is accepted as well.
+
+`omnitrix clean --branches` does not recognize work brought in with `apply` as merged, so it keeps those branches until you delete them.
+
+## When your repository has moved on
+
+When the repository has newer commits than the job started from, `get_results` says so under `behind`: how many there are, and which of the job's own files they changed. If any did, the code that Claude would review and test is not the code that a merge would produce.
+
+```bash
+omnitrix rebase <job>
+```
+
+This replays the commit of the job onto the current `HEAD` in a separate checkout and moves the branch only when that succeeds. It then lists the changed files and runs the test of the job again. A check by another model is dropped, because it looked at the code before the rebase.
+
+On a conflict it changes nothing, lists the conflicting files and exits with code 1. Merge the job by hand then, or try it again from the current `HEAD`. When the branch already starts from the current `HEAD`, the command moves nothing. If the last test of the job was interrupted or cancelled, it runs that test again.
+
+The dashboard shows the same warning on the job, with the command to run, and looks again at most every 30 seconds. Rejected jobs are left out, since nobody will merge them.
+
+### When `rebase` refuses
+
+It exits with code 1 and changes nothing when the job cannot be rebased, for example because its branch is gone or already merged, or because its test or check is still running. The new checkout replaces the old one, so it also refuses while the old checkout holds:
+
+- changes that are not committed
+- files that git does not track and that the last test of the job did not leave there
+- any file that git does not track or ignores and that was put there after that test, such as a file of your own or a `.env` file. It looks at every depth, also inside a folder that git does not track at all, such as `node_modules`
+
+It refuses as well when the branch holds more than the one commit of the job, because only that commit is replayed. Put a later change into the same commit with `git commit --amend`.
+
+The command never uses the `.git` file in the checkout of the worker, because the worker could have changed it. It reads that checkout through the git folder that omnitrix recorded when it made it, with git hooks turned off.
+
+## Lockfiles
+
+Lockfiles such as `package-lock.json`, `Cargo.lock` or `go.sum` get their own check. Two jobs that each add a package both change the lockfile, and combining lockfiles by hand rarely works.
+
+For up to 20 lockfiles that a job changed, `get_results` lists under `lockfiles` up to 20 packages each that the job added, changed and removed, counts the rest, and says whether it only added. "Changed" means that an existing version was replaced by another, or that an npm version was kept but with another address or integrity hash.
+
+omnitrix reads `package-lock.json`, `npm-shrinkwrap.json`, `Cargo.lock`, `poetry.lock`, `uv.lock`, `go.sum`, `composer.lock` and `Pipfile.lock`. Others, such as `yarn.lock` or `pnpm-lock.yaml`, are flagged for review by hand.
+
+When two jobs changed the same lockfile, omnitrix asks Claude to:
+
+1. merge the other files, and not combine the lockfile
+2. run the package manager once to regenerate the lockfile
+3. run `omnitrix lockcheck`
+
+`omnitrix lockcheck` compares each changed lockfile with `HEAD`, or with the revision given by `--base`, and prints what was added, changed or removed. It exits with code 1 when an existing package changed or was removed, or when a lockfile was deleted or could not be checked. A regenerated lockfile should normally only add packages, so look at any change it lists before you commit.

@@ -1,0 +1,57 @@
+# Privacy and security
+
+[All pages](README.md)
+
+omnitrix sends prompts from your computer straight to the providers that you connect, and only to those. It collects no telemetry. The agent CLIs that it starts follow their own telemetry settings.
+
+[SECURITY.md](../SECURITY.md) describes the security measures in detail and says how to report a vulnerability.
+
+## Three privacy levels
+
+| Level | Who may receive the task |
+|---|---|
+| `public` | Every account |
+| `private`, the default | Not the accounts flagged as possibly training on prompts |
+| `secret` | Only local models, such as Ollama, at an address on this computer (`localhost`, `127.x.x.x` or `::1`). Not Ollama's cloud models, which omnitrix knows by the ending `-cloud` or `:cloud` of their names |
+
+`omnitrix settings --protect-private off` turns the protection of private tasks off.
+
+## Providers that may train on prompts
+
+omnitrix flags Mistral, the Gemini API, the Gemini CLI and the Antigravity CLI by default. These accounts take only tasks marked public.
+
+- `omnitrix set <id> --trains-on-data` flags any other account.
+- `omnitrix set <id> --no-trains-on-data` opens an account to private tasks. Use it when your terms with that provider rule out training on your prompts.
+
+The flags are fixed defaults that are not checked against the current terms of each provider. OpenRouter, NVIDIA and custom providers are not flagged, so flag them yourself when their terms allow training.
+
+A Gemini CLI account added before version 0.1.18, or an Antigravity account added before version 0.8.39, keeps its old setting until you flag it yourself.
+
+If one of these accounts is your only one, ordinary tasks have nowhere to go. See [Troubleshooting](troubleshooting.md#only-tasks-marked-public).
+
+## What stays on your computer
+
+- Job records and results stay in `~/.omnitrix` until `omnitrix clean` deletes them.
+- API keys: see [Where keys are stored](accounts.md#where-keys-are-stored).
+- The dashboard page keeps the last state that it showed, including account names and job titles, in the local storage of your browser until the next state replaces it or you clear the site data of its address.
+- In [team mode](team.md), omnitrix also writes usage records, without prompts or results, to the shared `auditDir`.
+
+## Code that runs on your computer
+
+omnitrix has no sandbox of its own. The [test command](code-jobs.md#the-test-command) of a code task and [`omnitrix bench`](benchmarks.md#the-benchmark) run code that a worker wrote. Name a test only for repositories whose tests you would run yourself.
+
+## Programs left running by a worker
+
+An agent CLI or a test command may start helpers in the background, such as a server or a file watcher, and exit without stopping them. omnitrix stops them when the tool exits, unless a helper has left the process group or the Windows job object of the tool.
+
+- On macOS and Linux, it stops the process group of the tool.
+- On Windows, it runs the tool through a small helper program that places it in a Windows job object, which Windows closes when the tool exits.
+
+### The Windows helper program
+
+No program file ships in the package. omnitrix builds the helper with the C# compiler that comes with .NET Framework 4 on Windows 10 and 11. The source is in [`src/contain.ts`](../src/contain.ts). The helper is kept in `%LOCALAPPDATA%\omnitrix`, or in `bin` under the data folder of omnitrix when that variable is not set.
+
+- The MCP server starts the build in the background when it starts, so the compiler does not hold up other tool calls. A tool that runs before that build ends starts a build of its own, which holds up the server until it ends.
+- If the helper cannot be built, or Windows will not run it, for example because of an AppLocker policy, omnitrix says so once per run, when a tool first needs it. Tools then run without it, and their helpers keep running until omnitrix exits.
+- Tools also run without it, and without a message, when Windows refuses to create the job object.
+- Inside the job, MSBuild and the C# compiler would keep build servers that another job could connect to and then lose. So these are turned off for those runs, unless you set `MSBUILDDISABLENODEREUSE` or `UseSharedCompilation` yourself.
