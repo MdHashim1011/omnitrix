@@ -463,6 +463,14 @@ export function updateHealth(id: string, change: (current: AccountHealth | undef
   });
 }
 
+/** Forgets an account and its models, so that a later account with the same id does not start with their state. */
+export function dropHealth(id: string): void {
+  withLock(files.health(), () => {
+    const all = loadHealth();
+    writeJson(files.health(), Object.fromEntries(Object.entries(all).filter(([key]) => key !== id && !key.startsWith(`${id}/`))));
+  });
+}
+
 function writeHealth(merged: Record<string, AccountHealth>, update: Record<string, AccountHealth>): Record<string, AccountHealth> {
   const now = Date.now();
   for (const [id, h] of Object.entries(update)) merged[id] = { ...h, at: h.at ?? now };

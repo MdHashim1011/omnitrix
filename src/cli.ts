@@ -22,7 +22,7 @@ import { loadStats } from './stats.js';
 import { PROVIDERS, getProvider } from './providers.js';
 import { renderStatusLine } from './statusline.js';
 import { routeDef, routeList, subscriptionClaude } from './router.js';
-import { deleteSecret, dropModel, ensureHome, files, findAccount, homeDir, homeMayBeShared, inside, JOB_ID, loadConfig, loadHealth, updateConfig, readJson, redact, readSecrets, resolveKey, sayNames, saveConfig, saveHealth, setSecret, uniqueAccountId } from './store.js';
+import { deleteSecret, dropHealth, dropModel, ensureHome, files, findAccount, homeDir, homeMayBeShared, inside, JOB_ID, loadConfig, loadHealth, updateConfig, readJson, redact, readSecrets, resolveKey, sayNames, saveConfig, saveHealth, setSecret, uniqueAccountId, updateHealth } from './store.js';
 import { cleanOld } from './clean.js';
 import { EFFORTS, DriverError, TASK_TYPES, type Account, type Config, type Job, type Limits, type RouteDef, type TaskType, type UsageRecord } from './types.js';
 import { refreshQuotas } from './quota.js';
@@ -254,6 +254,20 @@ export function claudeWorkerWarning(id: string): string[] {
   ];
 }
 
+/**
+ * Signs in a CLI account. The provider may have refused it before, and that has no end time, so after a sign-in
+ * that worked it takes tasks again. A rest for another reason, such as a used-up quota, stays as it is, and so
+ * does the refusal of an account that uses a key, which a sign-in does not change.
+ */
+function signIn(account: Account): number {
+  const code = loginCli(account);
+  if (code !== 0 || account.apiKey) return code;
+  // a tool without a sign-in command only opens here, and it ends the same way when nobody signed in
+  if (CLI_TOOLS[providerTool(account.provider)]!.loginArgs.length) updateHealth(account.id, (h) => (!h || h.state === 'auth_error' ? { state: 'ready' } : undefined));
+  else console.log(`now run: omnitrix test ${account.id}   (it checks the sign-in and lets the account take tasks)`);
+  return code;
+}
+
 /** Shared by `add` and `init --apply`, so both connect an account in exactly the same way. */
 async function addAccount(providerId: string, o: Record<string, any>): Promise<void> {
   const spec = getProvider(providerId);
@@ -353,7 +367,7 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
   }
   if (driver === 'cli') {
     if (o.login) {
-      const code = loginCli(account);
+      const code = signIn(account);
       if (code !== 0) console.log(`login exited with code ${code}; try again with: omnitrix login ${id}`);
     } else if (!account.apiKey) {
       // each CLI account has its own empty profile, so it must sign in once before it can run jobs
@@ -370,7 +384,7 @@ program
     const acc = findAccount(loadConfig(), id) ?? die(`no account "${id}"`);
     if (acc.driver !== 'cli') die(`${id} uses an API key; nothing to sign in`);
     try {
-      process.exit(loginCli(acc));
+      process.exit(signIn(acc));
     } catch (err) {
       die(err instanceof Error ? err.message : String(err));
     }
@@ -490,6 +504,7 @@ program
       return found;
     });
     deleteSecret(id);
+    dropHealth(id);
     // only a folder omnitrix made for the account is deleted; a profile set to a folder of the user's own is kept
     const purge = o.purge && acc.profileDir && inside(acc.profileDir, files.profiles()) && !inside(files.profiles(), acc.profileDir);
     if (purge) fs.rmSync(acc.profileDir!, { recursive: true, force: true });
