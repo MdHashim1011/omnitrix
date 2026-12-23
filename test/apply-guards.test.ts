@@ -269,6 +269,16 @@ describe('omnitrix apply and letter case, where the disk ignores it', () => {
     refused([job('jaaaa1', { 'Notes.md': '1\n' }), job('jaaaa2', { 'notes.md': '2\n' })], /differ only in letter case.*Notes\.md/));
   it('refuses a new file in a folder whose name differs only in case', () =>
     refused([job('jaaaa1', { 'Folder/new.txt': '1\n' })], /differ only in letter case/));
+  it('takes a new file where git already has two spellings of the folder, unless its own name clashes', () => {
+    const blob = git(['hash-object', '-w', '--stdin'], { input: 'x\n' });
+    git(['-c', 'core.ignorecase=false', 'update-index', '--add', '--cacheinfo', `100644,${blob},Docs/one.md`, '--cacheinfo', `100644,${blob},docs/two.md`]);
+    git(['commit', '-q', '-m', 'docs']);
+    git(['checkout-index', '-a', '-f', '-u']);
+    base = git(['rev-parse', 'HEAD']);
+    expect(applyJobs([job('jaaaa1', { 'docs/new.md': 'n\n' })], fine)).toMatchObject({ status: 'applied', files: ['docs/new.md'] });
+    refused([job('jaaaa2', { 'Docs/two.md': 'n\n' })], /differ only in letter case.*two\.md/);
+  });
+
   it('refuses a change of case alone, and says what it is', () =>
     refused([job('jaaaa1', { 'a.txt': null, 'A.txt': 'a.txt\n' })], /changes only the letter case of A\.txt/));
   it('takes both names where case counts', () => {

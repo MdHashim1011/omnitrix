@@ -222,11 +222,13 @@ function caseClash(changed: Map<string, string>, names: string[]): { renamed: st
   const withFolders = (file: string) => file.split('/').map((_, n, parts) => parts.slice(0, n + 1).join('/'));
   const added = [...changed].filter(([, letter]) => letter === 'A').map(([file]) => file);
   const gone = new Set([...changed].filter(([, letter]) => letter === 'D').map(([file]) => key(file)));
+  // what git already held under two spellings is not for this change to refuse
+  const known = new Set([...names.filter((file) => changed.get(file) !== 'A'), ...[...changed].filter(([, letter]) => letter === 'D').map(([file]) => file)].flatMap(withFolders));
   const spellings = new Map<string, Set<string>>();
   for (const file of names) for (const name of withFolders(file)) spellings.set(key(name), (spellings.get(key(name)) ?? new Set()).add(name));
   return {
     renamed: added.filter((file) => gone.has(key(file))),
-    twice: [...new Set(added.flatMap(withFolders).filter((name) => spellings.get(key(name))!.size > 1).flatMap((name) => [...spellings.get(key(name))!]))],
+    twice: [...new Set(added.flatMap(withFolders).filter((name) => !known.has(name) && spellings.get(key(name))!.size > 1).flatMap((name) => [...spellings.get(key(name))!]))],
   };
 }
 
