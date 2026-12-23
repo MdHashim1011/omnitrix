@@ -433,6 +433,12 @@ export function behind(repo: string, branch: string, facts = new GitFacts(repo))
   return facts.movedSince(base);
 }
 
+/** Whether a branch has just one commit that HEAD lacks, which is all that a rebase onto HEAD carries over. */
+export function oneCommit(repo: string, branch: string): boolean {
+  const n = tryGit(repo, ['rev-list', '--count', `HEAD..refs/heads/${branch}`]);
+  return n.ok && n.out === '1';
+}
+
 /** Whether a branch is still one commit on top of the commit that the job's own `commit` was made on, as after an amend. */
 export function sameStart(repo: string, branch: string, commit: string | undefined): boolean {
   if (!commit || !/^[0-9a-f]{40,64}$/.test(commit)) return false;
