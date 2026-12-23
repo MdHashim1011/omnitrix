@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanOld } from '../src/clean.js';
 import { recentJobs } from '../src/dashboard.js';
 import { Engine } from '../src/engine.js';
@@ -430,5 +430,95 @@ describe('a record this version cannot judge', () => {
     const list: any = await client.callTool({ name: 'list_jobs', arguments: {} });
     expect(list.content[0].text.split('\n')).toHaveLength(2);
     await client.close();
+  });
+});
+
+describe('the file of a record that cannot be used', () => {
+  const GONE = '999999999.gone';
+  const test = { command: 'npm test', status: 'running', runner: GONE };
+  const open: Record<string, Record<string, unknown>> = {
+    'a pending check whose checker is gone': { check: { status: 'pending', jobId: 'jnowhere1' } },
+    'a pending check whose checker has ended': { check: { status: 'pending', jobId: 'jchecker1' } },
+    'a pending check that never started': { check: { status: 'pending' } },
+    'a running test whose runner is gone': { verify: { files: ['a'], test } },
+    'both, and its owner alive': { check: { status: 'pending' }, verify: { files: ['a'], test }, owner: `${process.pid}.elsewhere`, pid: process.pid },
+  };
+  const damage: Record<string, (r: Record<string, unknown>) => string> = {
+    'an unknown status': (r) => JSON.stringify({ ...r, status: 'paused' }),
+    'a damaged task': (r) => JSON.stringify({ ...r, task: { title: 't', type: 'code', prompt: 'the prompt', repo: 42, test: ['npm', 'test'] } }),
+    'a damaged task while it runs': (r) => JSON.stringify({ ...r, status: 'running', task: 5 }),
+    'a file cut off': (r) => JSON.stringify(r).slice(0, -30),
+  };
+  const table = Object.keys(damage).flatMap((d) => Object.keys(open).flatMap((o) => ['before', 'after'].map((when) => ({ d, o, when }))));
+
+  it.each(table)('stays as it is whatever is asked: $d, $o, engine started $when the damage', async ({ d, o, when }) => {
+    const old = Date.now() - 2 * 24 * 3600_000;
+    put('jchecker1', sound('jchecker1', { checkOf: BAD, preview: 'PASS\nfine' }));
+    const record = sound(BAD, { owner: GONE, pid: 999999999, worktree: { path: 'x', branch: 'b' }, ...open[o], createdAt: old, updatedAt: old });
+    const before = damage[d]!(record);
+    put(BAD, when === 'before' ? record : before);
+    const engine = new Engine();
+    put(BAD, before);
+    const saves = vi.spyOn(engine as any, 'saveJob');
+    const server = buildServer(engine);
+    const [one, two] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test', version: '1.0.0' });
+    await Promise.all([server.connect(one), client.connect(two)]);
+    const tool = (name: string, args: Record<string, unknown>) => () => client.callTool({ name, arguments: args });
+    const calls: Record<string, () => unknown> = {
+      start: () => new Engine(),
+      get_results: tool('get_results', { job_ids: [BAD], wait_seconds: 20 }),
+      list_jobs: tool('list_jobs', {}),
+      cancel_job: tool('cancel_job', { job_id: BAD }),
+      accept: tool('rate_result', { job_id: BAD, accepted: true }),
+      reject: tool('rate_result', { job_id: BAD, accepted: false, note: 'no' }),
+      retry: tool('rate_result', { job_id: BAD, accepted: false, note: 'no', retry: true }),
+      read_output: tool('read_output', { job_id: BAD }),
+      rebase: () => engine.rebase(BAD),
+      dashboard: () => recentJobs(engine),
+      hide: () => engine.hideJobs({ ids: [BAD] }),
+      'hide failed': () => engine.hideJobs({ failed: true }),
+      handover: () => openJobs(engine.listJobs(), process.cwd()),
+      clean: () => cleanOld({ days: 1 }),
+      'start again': () => new Engine(),
+    };
+    const changed: string[] = [];
+    try {
+      for (const [name, call] of Object.entries(calls)) {
+        const at = Date.now();
+        await call();
+        // nobody settles its check or its test, so nothing waits for them
+        if (Date.now() - at > 10_000) changed.push(`${name} waited`);
+        if (!fs.existsSync(file(BAD)) || fs.readFileSync(file(BAD), 'utf8') !== before) {
+          changed.push(name);
+          put(BAD, before);
+        }
+      }
+      expect(changed).toEqual([]);
+      expect(engine.getJob(BAD)?.damaged?.length).toBeGreaterThan(0);
+      expect(engine.cancel(BAD)).toBe(false);
+      expect(saves.mock.calls.filter(([job]) => (job as Job).id === BAD)).toEqual([]);
+    } finally {
+      await client.close();
+    }
+  }, 60_000);
+
+  it('is not written when the owner of a job seen running before is gone', async () => {
+    const engine = new Engine();
+    (engine as any).jobs.set(BAD, sound(BAD, { status: 'running', owner: GONE, pid: 999999999 }));
+    const before = JSON.stringify(sound(BAD, { status: 'paused', owner: GONE, pid: 999999999 }));
+    put(BAD, before);
+    const at = Date.now();
+    expect((await engine.wait([BAD], 20))[0]?.damaged).toEqual(['status']);
+    expect(Date.now() - at).toBeLessThan(10_000);
+    expect(fs.readFileSync(file(BAD), 'utf8')).toBe(before);
+  });
+
+  it('is not written by the end of its own checker either', () => {
+    const before = JSON.stringify(sound(BAD, { status: 'paused', check: { status: 'pending', jobId: 'jchecker1' } }));
+    put(BAD, before);
+    const engine = new Engine();
+    (engine as any).afterEnd(sound('jchecker1', { checkOf: BAD, preview: 'PASS\nfine' }));
+    expect(fs.readFileSync(file(BAD), 'utf8')).toBe(before);
   });
 });

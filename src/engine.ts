@@ -426,7 +426,7 @@ export class Engine {
     const targets = which.failed ? this.listJobs(500).filter((j) => j.status === 'failed' || j.status === 'cancelled') : (which.ids ?? []).map((id) => this.getJob(id)).filter((j): j is Job => !!j);
     let n = 0;
     for (const job of targets) {
-      // saving an unusable one would write over what its file still holds
+      // an unusable one is not saved, so it would not stay hidden
       if (!ended(job) || job.hidden || job.checkOf || unusable(job)) continue;
       this.mergeDisk(job);
       job.hidden = true;
@@ -973,7 +973,9 @@ export class Engine {
     }
     // Our copy of another process's job is a snapshot from startup; its file has the current state.
     const disk = loadJob(id);
-    return disk && unusable(disk) ? (mine ?? disk) : (disk ?? mine);
+    if (!disk || !unusable(disk)) return disk ?? mine;
+    // the snapshot still serves to show and cancel a job at work, and nobody but its owner saves that one
+    return mine && !ended(mine) && !this.ownerGone(mine.owner, mine.pid) ? mine : disk;
   }
 
   /**
@@ -1402,7 +1404,8 @@ export class Engine {
       this.resolveVerify(id);
       const j = this.getJob(id);
       if (!j) return true;
-      if (!ended(j) || j.check?.status === 'pending' || j.verify?.test?.status === 'running') return false;
+      // nobody settles the check or the test of an unusable one
+      if (!ended(j) || (!unusable(j) && (j.check?.status === 'pending' || j.verify?.test?.status === 'running'))) return false;
       if (follow && escalatesSoon(j)) return false;
       // a job that escalated is finished only when the stronger attempt is
       return !follow || !j.escalatedTo || settled(j.escalatedTo, false);
@@ -1475,6 +1478,7 @@ export class Engine {
    * so one cancel stops both.
    */
   private cancelAfterEnd(job: Job): boolean {
+    if (unusable(job)) return false;
     let stopped = false;
     const test = this.testControllers.get(job.id);
     if (test) {
@@ -1782,6 +1786,8 @@ export class Engine {
   // Only a finished job can be rated, so only its save reads the copy on disk first, under the lock that
   // verdict() holds, to keep a rating another process gave since this copy was read.
   private saveJob(job: Job, settle = true): void {
+    // its file still holds what this version could not read, and would lose it
+    if (unusable(job)) return;
     const file = path.join(files.jobs(), `${job.id}.json`);
     try {
       this.withJobLock(job.id, () => {
@@ -1910,7 +1916,7 @@ export class Engine {
    */
   private resolveCheck(id: string): void {
     const job = this.getJob(id);
-    if (!job || !ended(job) || job.check?.status !== 'pending') return;
+    if (!job || unusable(job) || !ended(job) || job.check?.status !== 'pending') return;
     const check = job.check.jobId ? this.getJob(job.check.jobId) : undefined;
     if (check && ended(check)) this.settleCheck(check);
     else if (check ? this.ownerGone(check.owner, check.pid) : this.ownerGone(job.owner, job.pid) || job.check.jobId) {
@@ -2489,7 +2495,7 @@ export class Engine {
   /** A test whose process died never reports; it is marked interrupted so nobody waits for it. */
   private resolveVerify(id: string): void {
     const first = this.getJob(id);
-    if (first?.verify?.test?.status !== 'running' || !this.runnerGone(first)) return;
+    if (!first || unusable(first) || first.verify?.test?.status !== 'running' || !this.runnerGone(first)) return;
     try {
       this.withJobLock(id, () => {
         // the runner may have saved its result since the first look
