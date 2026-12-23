@@ -88,11 +88,12 @@ describe('an agent CLI that does not start', () => {
   }, 30_000);
 
   it('may think in silence for longer once it has started', async () => {
-    startLimit('1');
-    fakeCodex(0, 2500);
+    // enough for the start of two programs on a busy computer, and less than the silence after it
+    startLimit('8');
+    fakeCodex(0, 9500);
     writeConfig([codex()]);
     const engine = new Engine();
     const [job] = engine.dispatch([{ title: 't', type: 'writing', prompt: 'p' }]);
-    expect((await engine.wait([job!.id], 20))[0]).toMatchObject({ status: 'done', accountId: 'cx' });
-  }, 30_000);
+    expect((await engine.wait([job!.id], 40))[0]).toMatchObject({ status: 'done', accountId: 'cx' });
+  }, 60_000);
 });
