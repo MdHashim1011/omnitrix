@@ -1338,6 +1338,8 @@ program
     const node = process.execPath;
     const mcpArgs = ['mcp', 'add', '--scope', o.scope, 'omnitrix', '--', node, script, 'mcp'];
     console.log(`1. claude ${mcpArgs.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`);
+    // the other steps are of no use without the server, so the end of the command says so when this one failed
+    let registered = !!o.dryRun;
     if (!o.dryRun) {
       const claude = resolveCommand('claude');
       if (!claude) {
@@ -1345,9 +1347,17 @@ program
       } else {
         // a .cmd program goes through cmd.exe with every argument quoted, so a path with a space or & stays one argument
         const start = launch(claude, mcpArgs);
-        const r = start.error ? undefined : spawnSync(start.file, start.args, { stdio: 'inherit', env: { ...process.env, ...start.env }, windowsVerbatimArguments: start.verbatim });
+        const run = (s: typeof start, stdio: 'inherit' | 'ignore', timeout?: number) => spawnSync(s.file, s.args, { stdio, timeout, env: { ...process.env, ...s.env }, windowsVerbatimArguments: s.verbatim }).status === 0;
         if (start.error) console.log(`   could not start Claude Code safely (${start.error}); run the line above yourself.`);
-        else if (r!.status !== 0) console.log('   that did not work; if omnitrix is already registered, remove it with "claude mcp remove omnitrix" and retry.');
+        else if (run(start, 'inherit')) registered = true;
+        else {
+          // Claude Code refuses to add a name it has, which is what happens on every later run
+          const look = launch(claude, ['mcp', 'get', 'omnitrix']);
+          registered = !look.error && run(look, 'ignore', 60_000);
+          console.log(registered
+            ? '   omnitrix is already registered, perhaps in another scope, so nothing was added. To replace that entry, run "claude mcp remove omnitrix" and then this command again.'
+            : '   that did not work; the message above, if there is one, comes from Claude Code.');
+        }
       }
     }
     const settingsFile = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'settings.json');
@@ -1401,7 +1411,8 @@ program
       }
       console.log(`4. the delegation skill in ${dir}${o.dryRun ? '' : ': done'}`);
     }
-    console.log('Restart Claude Code, then ask it to "use omnitrix" for big jobs.');
+    if (registered) console.log('Restart Claude Code, then ask it to "use omnitrix" for big jobs.');
+    else fail('omnitrix is not registered in Claude Code yet, so Claude has no omnitrix tools: run the line of step 1 in a terminal where the "claude" command works, then restart Claude Code.');
   });
 
 program
