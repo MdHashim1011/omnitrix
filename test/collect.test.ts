@@ -145,6 +145,45 @@ describe('results that come back whole', () => {
   }, 60_000);
 });
 
+describe('a retry that waits', () => {
+  const twice = async () => {
+    let n = 0;
+    const s = await start(() => ({ json: chatReply(n++ ? 'better' : 'poor') }));
+    // a retry goes to another account, so one alone would have nobody left to send it to
+    writeConfig(['one', 'two', 'three'].map((id) => account({ id, baseUrl: provider!.url, local: true })));
+    const id = (await s.call('dispatch', { wait: true, tasks: [task('a')] })).structuredContent.job_ids[0];
+    return { ...s, id };
+  };
+
+  it('brings the new result in the same answer, and only when asked', async () => {
+    const { call, id } = await twice();
+    const got = await call('rate_result', { job_id: id, accepted: false, note: 'too short', retry: true, wait: true });
+    expect(got.isError).toBeFalsy();
+    expect(got.content[0].text).toMatch(/^recorded: .* rejected for writing\nretry: \w+ -> /);
+    expect(got.content[0].text).toContain('"result":"better"');
+    expect(got.content[0].text).not.toMatch(/Call get_results/);
+    const next = /retry: (\w+)/.exec(got.content[0].text)![1];
+    const plain = await call('rate_result', { job_id: next, accepted: false, note: 'still short', retry: true });
+    expect(plain.content[0].text).toMatch(/Call get_results with \w+\.$/);
+    expect(plain.content[0].text).not.toContain('"result"');
+  });
+
+  it('gives the new job id when only the collecting fails', async () => {
+    const { engine, call, id } = await twice();
+    engine.wait = () => Promise.reject(new Error('disk gone'));
+    const got = await call('rate_result', { job_id: id, accepted: false, note: 'too short', retry: true, wait: true });
+    expect(got.isError).toBeFalsy();
+    expect(got.content[0].text).toMatch(/Call get_results with \w+\.$/);
+  });
+
+  it('refuses wait without a retry, and records nothing', async () => {
+    const { engine, call, id } = await twice();
+    const got = await call('rate_result', { job_id: id, accepted: true, wait: true });
+    expect(got.isError).toBe(true);
+    expect(engine.getJob(id)!.verdict).toBeUndefined();
+  });
+});
+
 describe('a dispatch that waits', () => {
   it('returns every result in the same answer', async () => {
     const { call } = await start(() => ({ json: chatReply('ready'), delayMs: 300 }));

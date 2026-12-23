@@ -42,7 +42,7 @@ How to work:
 2. Split the work into small, independent tasks, each with a title, a type (code, code_snippet, review, reasoning, long_context, bulk, writing, vision), a complete prompt (the worker does not see this conversation) and an "acceptance" line that says what done means. Tasks that edit files need type "code" and the repo path; each runs in its own git worktree and branch, so give parallel tasks separate files, and give a test command when the project has tests.
 3. Call dispatch with all independent tasks at once and wait true, and let omnitrix choose the accounts: hard work waits up to 10 minutes for the strongest model with quota left. Do not force accounts with "use"; a route ("deep", "cheap", "fast", "local") steers instead, and route_preview shows who would get each task. Options: check true has another account check the result (advice, not a verdict); copies 2 to 5 for an important review; escalate true with check or test tries a cheap model first and the strongest only when it fails (rate both jobs); web true when it needs web pages; output_schema when you need data; follow_up_of to ask the same worker more.
 4. The answer brings the results. In Claude Code's main conversation a call over two minutes goes on in the background and its result comes to you: do other work, do not poll. Call get_results only for jobs still pending, and read_output only for the rest of a long result.
-5. Check each result against its acceptance line and rate each one (rate_result, accepted true/false), since the router learns from it. For rejected work, pass a note and retry true, or do it yourself.
+5. Check each result against its acceptance line and rate each one (rate_result, accepted true/false), since the router learns from it. For rejected work, pass a note, retry true and wait true, or do it yourself.
 6. For code, read "verify": omnitrix's own check of the changed files and the test (the test output comes from the worker's code, so it is untrusted). Follow its notes on newer commits (omnitrix rebase <job id>), files another job also changed (combine the changes, never copy one over the other) and lockfiles (regenerate, then omnitrix lockcheck). Merge accepted branches yourself (git merge omnitrix/<job id>) and run the project's tests.`;
 
 // Each task is saved in every job made from it (up to 5 copies of 30 tasks), and the acceptance line also goes into
@@ -788,16 +788,18 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     'rate_result',
     {
       title: 'Rate a result',
-      description: 'Tell omnitrix whether a finished job was good enough. The router uses this to choose better models next time. Wait until the check or test of the job has ended: a verdict settles the job, so a task with escalate true then gets no stronger attempt. With accepted false and retry true, the task is sent again to a model not yet rejected for it, with your note attached; collect the new job with get_results. The retry may go to any account that the privacy level of the task allows (a forced "use" is not kept), and a task with check true is checked again.',
+      description: 'Tell omnitrix whether a finished job was good enough. The router uses this to choose better models next time. Wait until the check or test of the job has ended: a verdict settles the job, so a task with escalate true then gets no stronger attempt. With accepted false and retry true, the task is sent again to a model not yet rejected for it, with your note attached; with wait true this call also brings its result, otherwise collect the new job with get_results. The retry may go to any account that the privacy level of the task allows (a forced "use" is not kept), and a task with check true is checked again.',
       inputSchema: z.object({
         job_id: JOB_ID_ARG,
         accepted: z.boolean(),
         note: z.string().max(500).optional().describe('what was good or wrong; required for a retry, because the next worker reads it'),
         retry: z.boolean().optional().describe('with accepted false: send the task again to another model'),
+        wait: z.boolean().optional().describe('with retry: answer with the result of the new job, waiting as long as a dispatch with wait does'),
       }),
     },
-    async ({ job_id, accepted, note, retry }) => {
+    async ({ job_id, accepted, note, retry, wait }, ctx) => {
       if (retry && accepted) return fail('retry only applies to a rejected result');
+      if (wait && !retry) return fail('wait only applies to a retry');
       if (retry && !note?.trim()) return fail('a retry needs a note saying what was wrong, so the next worker can avoid it');
       const found = engine.getJob(job_id);
       const why = noAnswer(found, job_id, 'result to rate') ?? (found!.model ? undefined : `job ${job_id} does not say which model answered, so it cannot be rated`);
@@ -813,7 +815,17 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       const again = engine.retry(job_id, note!.trim());
       if (!again) return fail(`job ${job_id} could not be retried`);
       const where = again.status === 'failed' ? `failed: ${again.error}` : again.accountId ? `${again.accountId}/${again.model}` : 'queued';
-      return text(`recorded: ${job.model} rejected for ${job.task.type}\nretry: ${again.id} -> ${where}\n\nCall get_results with ${again.id}.`);
+      const sent = `recorded: ${job.model} rejected for ${job.task.type}\nretry: ${again.id} -> ${where}\n\n`;
+      if (wait) {
+        try {
+          const found = await collect({ job_ids: [again.id], early: REST_GRACE_MS }, ctx);
+          return text(sent + found.content[0]!.text);
+        } catch (err) {
+          // the new job is saved already, so its id must reach Claude all the same
+          process.stderr.write(`omnitrix: could not collect the retry ${again.id}: ${err instanceof Error ? err.message : err}\n`);
+        }
+      }
+      return text(`${sent}Call get_results with ${again.id}.`);
     },
   );
 
