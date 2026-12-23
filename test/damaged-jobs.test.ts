@@ -286,7 +286,7 @@ describe('any wrong value in any field of a record', () => {
   const now = Date.now();
   const full = (): Record<string, any> => sound(BAD, {
     task: { title: 't', type: 'code', prompt: 'p', repo: 'C:/none', files: ['a'], test: ['npm', 'test'], acceptance: 'a', copyGroup: 'g', outputSchema: { type: 'object' }, privacy: 'private' },
-    outputFile: 'x', outputChars: 5000, usage: { inputTokens: 1, outputTokens: 2, costUsd: 0.1 },
+    outputFile: 'x', outputChars: 5000, cut: true, usage: { inputTokens: 1, outputTokens: 2, costUsd: 0.1 },
     attempts: [{ accountId: 'a', model: 'm', startedAt: now, endedAt: now, ok: false, error: 'e', errorKind: 'server' }, { accountId: 'b', model: 'm', startedAt: now, endedAt: now, ok: true }],
     worktree: { path: 'x', branch: 'b', diffStat: '1 file', gitDir: 'g' }, movedFrom: { use: 'a', reason: 'busy', attempts: 0 }, rebased: { at: now, onto: 'c' },
     structured: { status: 'invalid', errors: ['e'] }, check: { status: 'pass', jobId: 'jcheck001', by: 'a/m', note: 'ok' }, escalatedTo: 'jmissing1', escalatedFrom: 'jmissing2',
@@ -318,8 +318,8 @@ describe('any wrong value in any field of a record', () => {
         for (const k of Object.keys(got)) seen.job.add(k);
         for (const k of Object.keys(got.verify)) seen.verify.add(k);
       }
-      // what is left comes from git or from the reader itself, not from a field of the record
-      expect(Object.keys(job.properties).filter((k) => !seen.job.has(k))).toEqual(['damaged']);
+      // what is left comes from git, the outputs folder or the reader itself, not from a field of the record
+      expect(Object.keys(job.properties).filter((k) => !seen.job.has(k))).toEqual(['file', 'damaged']);
       expect(Object.keys(job.properties.verify.properties).filter((k) => !seen.verify.has(k)).sort()).toEqual(['also_changed', 'behind', 'changed_since_check', 'more']);
     } finally {
       await client.close();
