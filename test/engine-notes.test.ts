@@ -111,9 +111,16 @@ it('does not send a rejected or failed task to the same model on another account
   await engine.wait([first!.id], 10);
   const again = engine.retry(first!.id, 'wrong')!;
   expect((await engine.wait([again.id], 10))[0]!.accountId).toBe('a3');
-  const [cheap] = engine.dispatch([{ ...task, avoid: ['a3'], escalate: true, outputSchema: { type: 'object' } }]);
+  // when a1 or a2 made the failed cheap attempt, the stronger one goes to a3; a3 is too weak to be the first choice
+  const [cheap] = engine.dispatch([{ ...task, escalate: true, outputSchema: { type: 'object' }, minFit: 0.1 }]);
   await engine.wait([cheap!.id], 10);
-  expect(engine.getJob(engine.getJob(cheap!.id)!.escalatedTo!)!.task.avoid).toEqual(expect.arrayContaining(['a1/gpt-x', 'a2/openai/GPT-x']));
+  const second = engine.getJob(engine.getJob(cheap!.id)!.escalatedTo!)!;
+  expect([engine.getJob(cheap!.id)!.accountId, second.accountId].filter((id) => id === 'a3')).toHaveLength(1);
+  // with no other model left, the same one on another account is better than none
+  writeConfig([api('a1', 'gpt-x', strong), api('a2', 'openai/GPT-x', strong)]);
+  const [only] = engine.dispatch([{ ...task, use: 'a1' }]);
+  await engine.wait([only!.id], 10);
+  expect((await engine.wait([engine.retry(only!.id, 'wrong')!.id], 10))[0]!.accountId).toBe('a2');
 }, 40_000);
 
 it('does not say that every account rests once a job waits for a busy one', async () => {

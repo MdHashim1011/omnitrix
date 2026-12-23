@@ -237,13 +237,6 @@ function modelName(provider: string | undefined, model: string): string {
   return name === 'default' ? `${provider}:default` : name;
 }
 
-/** A model under every account's name for it, since a model that failed fails on another account too. */
-function everywhere(cfg: Config, accountId: string, model: string): string[] {
-  const name = modelName(cfg.accounts.find((a) => a.id === accountId)?.provider, model);
-  const same = cfg.accounts.flatMap((a) => a.models.filter((m) => modelName(a.provider, m.id) === name).map((m) => `${a.id}/${m.id}`));
-  return [...new Set([`${accountId}/${model}`, ...same])];
-}
-
 /** What a job's record says of its checkout and its check. */
 const recordOf = (job: Job) => JSON.stringify([job.worktree, job.verify]);
 
@@ -1441,6 +1434,19 @@ export class Engine {
   }
 
   /**
+   * What a retry or an escalation of a job avoids: its model on every account that offers it, since a model that failed
+   * fails there too. Only when no other model could ever take the task is it left the same model on another account.
+   */
+  private avoidFailed(task: TaskSpec, job: Job): string[] {
+    const cfg = this.config();
+    const name = modelName(cfg.accounts.find((a) => a.id === job.accountId)?.provider, job.model!);
+    const same = cfg.accounts.flatMap((a) => a.models.filter((m) => modelName(a.provider, m.id) === name).map((m) => `${a.id}/${m.id}`));
+    const avoid = [...new Set([...(task.avoid ?? []), `${job.accountId}/${job.model}`])];
+    const all = [...new Set([...avoid, ...same])];
+    return route({ ...task, avoid: all }, { ...this.routeContext(cfg), health: {}, usage: {}, blocked: {} }).candidates.length ? all : avoid;
+  }
+
+  /**
    * Reject a finished job and send its task again with the reason attached. The new job avoids every model
    * already rejected for this task, and the worker sees the reason but not the rejected answer, which would
    * only anchor it to the same mistake.
@@ -1463,7 +1469,7 @@ export class Engine {
       const { use: _forced, strict: _strict, followUpOf: _built, ...task } = job.task;
       [again] = this.dispatch([{
         ...task,
-        avoid: [...(task.avoid ?? []), ...everywhere(this.config(), job.accountId!, job.model!)],
+        avoid: this.avoidFailed(task, job),
         prompt: `${otherModelPrompt(job.task)}\n\n## An earlier attempt was rejected\n${note}`,
       }], { retryOf: job.id });
       if (again) {
@@ -1758,7 +1764,7 @@ export class Engine {
         [again] = this.dispatch([{
           ...task,
           route: 'deep',
-          avoid: [...(task.avoid ?? []), ...everywhere(this.config(), job.accountId!, job.model!)],
+          avoid: this.avoidFailed({ ...task, route: 'deep' }, job),
           prompt: `${task.prompt}\n\n## An earlier attempt did not pass\n${redact(why)}`,
         }], { escalatedFrom: job.id });
         if (!again) return;
