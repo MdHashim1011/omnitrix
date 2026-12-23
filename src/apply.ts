@@ -102,51 +102,50 @@ function combine(jobs: Job[], since: Since, dryRun: boolean): ApplyOutcome {
   const busy = git('read the state of the repository', ['rev-parse', ...states.flatMap((s) => ['--git-path', s])]).split(/\r?\n/);
   if (busy.some((p) => fs.existsSync(path.resolve(root, p)))) return no(`a merge, rebase, cherry-pick or revert is under way in ${sayName(root)}; finish it first`);
 
-  // identity for commits that only git's three-way merge sees; no branch ever points at them
-  const commit = (tree: string, parent: string) => git('prepare the combination', ['-c', 'user.name=omnitrix', '-c', 'user.email=omnitrix@localhost', 'commit-tree', tree, '-p', parent, '-m', 'omnitrix apply']);
-  const head = git('read HEAD', ['rev-parse', 'HEAD']);
-  const before = git('read what is staged', ['write-tree']);
-  let tree = before;
-  for (const job of jobs) {
-    // the job's own commit alone: with HEAD on another branch, a merge would also bring that branch's commits
-    const r = run(['merge-tree', '--write-tree', '--no-messages', '--name-only', '-z', `--merge-base=${job.verify!.commit}~1`, commit(tree, head), job.verify!.commit!]);
-    if (r.error || (r.status !== 0 && r.status !== 1)) return no(`${gitFailed('combine the changes', r).message} (this needs Git 2.40 or later)`);
-    const [merged, ...conflicts] = r.stdout.split('\0').filter(Boolean);
-    if (r.status === 1) return { status: 'conflict', job: job.id, files: [...new Set(conflicts)] };
-    tree = merged!;
-  }
-  if (tree === before) return { status: 'nothing', root };
-
-  const changed = changes(git('list the changes', ['diff', '--name-status', '--no-renames', '-z', before, tree, '--']));
-  const list = [...changed.keys()];
-  const diffStat = git('list the changes', ['diff', '--no-ext-diff', '--no-textconv', '--stat', before, tree, '--']);
-  const notes = jobs.length > 1 ? ['no test has run on the combination: each job was tested on its own branch'] : [];
-  if (jobs.some((j) => !j.verify!.test)) notes.push(`no test ran for ${jobs.filter((j) => !j.verify!.test).map((j) => j.id).join(', ')}`);
-  if (jobs.some((j) => j.verify!.lockfiles?.length)) notes.push('a lockfile changed; run the package manager, then omnitrix lockcheck');
-
-  const look = list.filter(worthALook);
-  if (look.length) notes.push(`read before you go on, since agents take them as instructions or programs run what they say: ${sayNames(look, 20)}`);
-
-  // two names for one file on such a disk: the second write would replace the first
-  if (run(['config', '--type=bool', '--get', 'core.ignorecase']).stdout.trim() === 'true') {
-    const names = git('list the files', ['ls-tree', '-r', '--name-only', '-z', tree]).split('\0').filter(Boolean);
-    const { renamed, twice } = caseClash(changed, names);
-    if (renamed.length) return no(`the change changes only the letter case of ${sayNames(renamed)}, which this disk does not tell apart; make that change by hand. Nothing was changed`);
-    if (twice.length) return no(`there would be names that differ only in letter case, which this disk does not tell apart (${sayNames(twice)}). Nothing was changed`);
-  }
-  const links = throughLinks(root, changed);
-  if (links.length) return no(`${sayNames(links)} is a link in the folder, and the change would be written where it leads. Nothing was changed`);
-  const mine = inTheWay(root, changed);
-  const folders = mine.filter((at) => fs.lstatSync(path.join(root, at)).isDirectory());
-  if (folders.length) return no(`${sayNames(folders)} is a folder now, and the change puts a file in its place; make that change by hand. Nothing was changed`);
-  if (mine.length) return no(`${sayNames(mine)} would be replaced, and git does not track what is there now. Nothing was changed`);
   // From here to the end no other git command, nor a second apply, may write here: a file put back after a failure
   // could otherwise be one that the other has just written.
   const held = holdIndex(path.resolve(root, git('find the index', ['rev-parse', '--git-path', 'index'])));
   if (!held) return no(`another git command is at work in ${sayName(root)}, or one that was stopped left index.lock there. Nothing was changed`);
   try {
     index = held.file;
-    if (git('read what is staged', ['write-tree']) !== before) return no(`what is staged in ${sayName(root)} changed just now. Nothing was changed`);
+    // identity for commits that only git's three-way merge sees; no branch ever points at them
+    const commit = (tree: string, parent: string) => git('prepare the combination', ['-c', 'user.name=omnitrix', '-c', 'user.email=omnitrix@localhost', 'commit-tree', tree, '-p', parent, '-m', 'omnitrix apply']);
+    const head = git('read HEAD', ['rev-parse', 'HEAD']);
+    const before = git('read what is staged', ['write-tree']);
+    let tree = before;
+    for (const job of jobs) {
+      // the job's own commit alone: with HEAD on another branch, a merge would also bring that branch's commits
+      const r = run(['merge-tree', '--write-tree', '--no-messages', '--name-only', '-z', `--merge-base=${job.verify!.commit}~1`, commit(tree, head), job.verify!.commit!]);
+      if (r.error || (r.status !== 0 && r.status !== 1)) return no(`${gitFailed('combine the changes', r).message} (this needs Git 2.40 or later)`);
+      const [merged, ...conflicts] = r.stdout.split('\0').filter(Boolean);
+      if (r.status === 1) return { status: 'conflict', job: job.id, files: [...new Set(conflicts)] };
+      tree = merged!;
+    }
+    if (tree === before) return { status: 'nothing', root };
+
+    const changed = changes(git('list the changes', ['diff', '--name-status', '--no-renames', '-z', before, tree, '--']));
+    const list = [...changed.keys()];
+    const diffStat = git('list the changes', ['diff', '--no-ext-diff', '--no-textconv', '--stat', before, tree, '--']);
+    const notes = jobs.length > 1 ? ['no test has run on the combination: each job was tested on its own branch'] : [];
+    if (jobs.some((j) => !j.verify!.test)) notes.push(`no test ran for ${jobs.filter((j) => !j.verify!.test).map((j) => j.id).join(', ')}`);
+    if (jobs.some((j) => j.verify!.lockfiles?.length)) notes.push('a lockfile changed; run the package manager, then omnitrix lockcheck');
+
+    const look = list.filter(worthALook);
+    if (look.length) notes.push(`read before you go on, since agents take them as instructions or programs run what they say: ${sayNames(look, 20)}`);
+
+    // two names for one file on such a disk: the second write would replace the first
+    if (run(['config', '--type=bool', '--get', 'core.ignorecase']).stdout.trim() === 'true') {
+      const names = git('list the files', ['ls-tree', '-r', '--name-only', '-z', tree]).split('\0').filter(Boolean);
+      const { renamed, twice } = caseClash(changed, names);
+      if (renamed.length) return no(`the change changes only the letter case of ${sayNames(renamed)}, which this disk does not tell apart; make that change by hand. Nothing was changed`);
+      if (twice.length) return no(`there would be names that differ only in letter case, which this disk does not tell apart (${sayNames(twice)}). Nothing was changed`);
+    }
+    const links = throughLinks(root, changed);
+    if (links.length) return no(`${sayNames(links)} is a link in the folder, and the change would be written where it leads. Nothing was changed`);
+    const mine = inTheWay(root, changed);
+    const folders = mine.filter((at) => fs.lstatSync(path.join(root, at)).isDirectory());
+    if (folders.length) return no(`${sayNames(folders)} is a folder now, and the change puts a file in its place; make that change by hand. Nothing was changed`);
+    if (mine.length) return no(`${sayNames(mine)} would be replaced, and git does not track what is there now. Nothing was changed`);
     // a file whose time alone changed would otherwise count as edited
     run(['update-index', '-q', '--refresh']);
     // git would bring back a tracked file that the user deleted

@@ -204,17 +204,6 @@ describe('omnitrix apply puts back what a failed write changed', () => {
     refused([one], /index of the repository could not be replaced.*was put back\. Nothing was changed/);
   });
 
-  it('and writes nothing when something was staged after the change was worked out', () => {
-    const one = job('jaaaa1', changes);
-    write('mine.txt', 'mine\n');
-    instead = (args) => {
-      if (args.at(-1) === 'index') git(['add', 'mine.txt']);
-      return undefined;
-    };
-    expect(describeApply(applyJobs([one], fine))).toMatch(/what is staged .* changed just now\. Nothing was changed/);
-    expect(git(['status', '--porcelain'])).toBe('A  mine.txt');
-  });
-
   it('and touches nothing, nor the lock, when another git command has the index', () => {
     const one = job('jaaaa1', changes);
     write('.git/index.lock', 'theirs');
