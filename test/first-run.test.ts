@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Engine } from '../src/engine.js';
 import { makeModel } from '../src/models.js';
+import { renderStatusLine } from '../src/statusline.js';
 import { loadHealth, saveHealth } from '../src/store.js';
 import { fingerprint } from '../src/team.js';
 import { account, tempHome, writeConfig } from './helpers.js';
@@ -51,6 +52,12 @@ describe('a new user with no accounts is pointed to omnitrix init', () => {
     expect(done!.status).toBe('failed');
     expect(done!.error).toMatch(START);
     expect(done!.error).not.toMatch(/"omnitrix add"/);
+  });
+
+  it('by the status line, with a command that works as it is written', () => {
+    tempHome();
+    // "omnitrix add" alone stops with an error
+    expect(renderStatusLine('')).toBe('omnitrix: no accounts (omnitrix init --apply)');
   });
 
   it('while doctor counts one account in the singular', () => {

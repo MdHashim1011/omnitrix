@@ -43,7 +43,7 @@ export function renderStatusLine(stdinJson: string, now = Date.now()): string {
       const max = 4;
       parts.push(`omnitrix ${ready}/${accounts.length} ready · ${shown.slice(0, max).join(' · ')}${shown.length > max ? ` +${shown.length - max}` : ''}`);
     } else {
-      parts.push('omnitrix: no accounts (omnitrix add)');
+      parts.push('omnitrix: no accounts (omnitrix init --apply)');
     }
   } catch {
     parts.push('omnitrix: ?');
