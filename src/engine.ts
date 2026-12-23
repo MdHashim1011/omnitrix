@@ -1367,7 +1367,7 @@ export class Engine {
     // without opening or stat-ing every file.
     for (const id of this.jobIds().sort().reverse().slice(0, limit)) {
       if (all.has(id)) continue;
-      const job = loadJob(id);
+      const job = this.getJob(id);
       if (job) all.set(id, job);
     }
     return [...all.values()]

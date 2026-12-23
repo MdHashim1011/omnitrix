@@ -151,8 +151,8 @@ export function testSeconds(ms: number): number {
   return Math.max(1, Math.round(ms / 1000));
 }
 
-/** One line for Claude and the dashboard, such as "changed 2 files, all named in the task; tests passed (npm test, 4 s)". */
-/** `lost` says that the list of changed files was damaged in the job's record. */
+/** One line for Claude and the dashboard, such as "changed 2 files, all named in the task; tests passed (npm test, 4 s)".
+ * `lost` says that the list of changed files was damaged in the job's record. */
 export function verifySummary(v: JobVerify, lost = false): string {
   const n = v.files.length;
   const parts = [lost ? 'the changed files are not known' : n ? `changed ${n} file${n === 1 ? '' : 's'}` : 'changed no files'];

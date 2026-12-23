@@ -885,7 +885,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
         return (test ? `  test ${test}` : '') + (check ? `  check ${check}` : '') + (j.damaged?.length ? `  [damaged record: ${j.damaged.join(', ')}]` : '');
       };
       const link = (what: string, id?: string) => (typeof id === 'string' && JOB_ID.test(id) ? `  [${what} of ${id}]` : '');
-      return text(jobs.map((j) => `${j.id}  ${j.status.padEnd(9)} ${j.accountId ?? '-'}/${j.model ?? '-'}${state(j)}  ${j.task.title}${j.verdict ? `  [${j.verdict}]` : ''}${j.status === 'running' ? `  (${progressLine(j, engine.attemptLimitMs(j)) ?? 'running'})` : ''}${link('check', j.checkOf)}${link('retry', j.retryOf)}`).join('\n'));
+      return text(jobs.map((j) => `${j.id}  ${j.status.padEnd(9)} ${j.accountId ?? '-'}/${j.model ?? '-'}${state(j)}  ${shortName(j.task.title)}${j.verdict ? `  [${j.verdict}]` : ''}${j.status === 'running' ? `  (${progressLine(j, engine.attemptLimitMs(j)) ?? 'running'})` : ''}${link('check', j.checkOf)}${link('retry', j.retryOf)}`).join('\n'));
     },
   );
 
