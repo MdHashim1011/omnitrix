@@ -5,7 +5,7 @@ argument-hint: "[files, folder or git range; defaults to the uncommitted changes
 
 Review the following with omnitrix, using several independent reviewers: $ARGUMENTS
 
-1. Decide what to review. If the line above names files, a folder or a git range, use that. If it is empty, use the uncommitted changes (`git diff HEAD`); if there are none, use the last commit (`git show HEAD`). Send a change straight from git to a new file in the system's temporary folder, and do not copy code into the prompt: the reviewers read the files, and you read only what you need to check a finding.
+1. Decide what to review. If the line above names files, a folder or a git range, use that. If it is empty, use the uncommitted changes (`git diff HEAD`); if there are none, use the last commit (`git show HEAD`). Have git write a change to a new file in the system's temporary folder with its own option, `git diff HEAD --output=<file>` or `git show HEAD --output=<file>`, because `>` in Windows PowerShell saves another text format. Do not copy code into the prompt: the reviewers read the files, and you read only what you need to check a finding.
 2. Call the omnitrix `dispatch` tool with `wait` true and one task:
    - type `review`, a short title, and `copies` 3, so that up to three different models answer independently;
    - `files`: the absolute paths of the file with the change and of the changed files, new files that git does not track yet included, or of the files to review; leave out `repo`;

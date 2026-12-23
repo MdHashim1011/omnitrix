@@ -62,7 +62,7 @@ Leave out `test` when the repository has no tests the user would run.
 
 ## Independent review
 
-Put the change in a file first (for example `git diff main > <path to the diff>`) so every reviewer sees exactly what changed.
+Put the change in a file first with git's own option (for example `git diff main --output=<path to the diff>`), so every reviewer sees exactly what changed. In Windows PowerShell, `>` saves another text format.
 
 ```json
 {

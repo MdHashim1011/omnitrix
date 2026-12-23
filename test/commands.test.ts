@@ -18,8 +18,15 @@ describe('the plugin commands', () => {
 
   it('let the reviewers read a change from a file instead of having Claude write it again', () => {
     const text = command('review');
-    expect(text).toMatch(/do not copy code into the prompt/);
+    expect(text).toMatch(/do not copy code into the prompt/i);
     expect(text).toMatch(/`files`: the absolute paths of the file with the change/);
     expect(text).not.toMatch(/the prompt: the code or diff/);
+  });
+
+  it('have git write that file itself, since ">" in Windows PowerShell 5.1 saves UTF-16', () => {
+    expect(command('review')).toMatch(/`git diff HEAD --output=<file>` or `git show HEAD --output=<file>`/);
+    const templates = fs.readFileSync('skills/delegation/templates.md', 'utf8');
+    expect(templates).toContain('git diff main --output=<path to the diff>');
+    for (const text of [command('review'), templates]) expect(text).not.toMatch(/`git [^`]* > /);
   });
 });
