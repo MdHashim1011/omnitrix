@@ -278,6 +278,18 @@ describe('omnitrix apply puts back what a failed write changed', () => {
       expect([read('a.txt'), read('new/deep/d.txt'), read('b.txt')]).toEqual(['my own a\n', 'my own d\n', 'b.txt\n']);
     });
 
+    it('in the place of a missing file, right before git writes it again', () => {
+      const one = job('jaaaa1', changes);
+      instead = (args) => {
+        if (args.includes('checkout-index')) write('b.txt', 'my b\n');
+        return half(args);
+      };
+      const out = describeApply(applyJobs([one], fine));
+      expect(read('b.txt')).toBe('my b\n');
+      expect(read('a.txt')).toBe('a.txt\n');
+      expect(out).toMatch(/could not be put back: b\.txt\./);
+    });
+
     it('also in a file whose changes git was told to ignore', () => {
       git(['update-index', '--assume-unchanged', 'a.txt']);
       const one = job('jaaaa1', changes);
@@ -288,9 +300,10 @@ describe('omnitrix apply puts back what a failed write changed', () => {
 
     it('and removes nothing when git cannot compare the files with the change', () => {
       const one = job('jaaaa1', changes);
-      instead = (args) => (args.includes('--index-info') ? { status: 128, stdout: '', stderr: 'no' } : saving(() => write('a.txt', 'my a\n'), half)(args));
+      let compared = 0;
+      instead = (args) => (args.includes('--index-info') && ++compared === 1 ? { status: 128, stdout: '', stderr: 'no' } : saving(() => write('a.txt', 'my a\n'), half)(args));
       const out = describeApply(applyJobs([one], fine));
-      expect(out).toMatch(/could not be put back: a\.txt.*new\/deep\/d\.txt/);
+      expect(out).toMatch(/could not be put back: a\.txt, new\/deep\/d\.txt\. [^:]*$/);
       expect([read('a.txt'), read('b.txt'), read('new/deep/d.txt')]).toEqual(['my a\n', 'b.txt\n', 'd\n']);
     });
   });
