@@ -30,7 +30,7 @@ On Windows, omnitrix runs an agent program, such as `codex`, only from a PATH fo
 
 Several omnitrix processes, such as the MCP server, the dashboard and the command line, change the same files for the configuration, verdicts, account health, quota readings and keys. Each of these changes is made under a short lock file that names the process holding it. A lock left by a process that stopped is taken over at once, or after 10 seconds if its holder cannot be read, and when the same process has held it for 5 seconds, omnitrix makes the change without the lock and prints a warning. A command that waits for a provider, such as `omnitrix models <id> --refresh`, applies its change to the latest configuration afterwards, so a change made meanwhile is kept. Job records are changed under such a lock too, because processes other than the one that runs the job can write them, for example to save a verdict or a rebase.
 
-Each release from version 0.1.21 onward includes `omnitrix.tgz.sha256`, the SHA-256 checksum of the package, so a download can be checked before it is installed; the README shows how.
+Each release from version 0.1.21 onward includes `omnitrix.tgz.sha256`, the SHA-256 checksum of the package, so a download can be checked before it is installed; [Installation](docs/installation.md#check-the-download-first) shows how.
 
 ## Supported versions
 

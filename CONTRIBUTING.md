@@ -5,10 +5,14 @@ Thank you for your interest in contributing. The guidelines below help keep the 
 ## Setup
 
 ```bash
+git clone https://github.com/MdHashim1011/omnitrix.git
+cd omnitrix
 npm install
 npm run build
 npm test
 ```
+
+The tests use fake providers and fake agent CLIs on this computer, so they need neither API keys nor internet access.
 
 ## Adding a provider
 
