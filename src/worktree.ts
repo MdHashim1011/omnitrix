@@ -311,6 +311,22 @@ export function branchExists(repo: string, branch: string): boolean {
   return gitSync(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: repo, windowsHide: true, timeout: GIT_TIMEOUT_MS }).status === 0;
 }
 
+/** Whether a branch, tag or other ref holds a commit; `except` names a branch that does not count. Throws when git cannot answer. */
+export function heldByRef(repo: string, commit: string, except?: string): boolean {
+  const names = git(repo, ['for-each-ref', '--count=2', '--format=%(refname)', '--contains', commit]).split(/\r?\n/);
+  return names.some((n) => n && n !== `refs/heads/${except}`);
+}
+
+/**
+ * The commit that a job's checkout is at, as the repository itself lists it, for a checkout whose git folder is not on
+ * record. Undefined when git does not know the checkout. Throws when git cannot answer.
+ */
+export function listedHead(repo: string, dir: string): string | undefined {
+  // by folder name, which is unique to the job, since git may write the path in another form
+  const entry = git(repo, ['worktree', 'list', '--porcelain']).split(/\r?\n\r?\n/).find((e) => path.basename(/^worktree (.+)$/m.exec(e)?.[1] ?? '') === path.basename(dir));
+  return entry && /^HEAD ([0-9a-f]{40,64})$/m.exec(entry)?.[1];
+}
+
 export function deleteBranch(repo: string, branch: string): boolean {
   return gitSync(['branch', '-D', branch], { cwd: repo, windowsHide: true, timeout: GIT_TIMEOUT_MS }).status === 0;
 }
@@ -433,6 +449,18 @@ export function behind(repo: string, branch: string, facts = new GitFacts(repo))
   return facts.movedSince(base);
 }
 
+/**
+ * Whether the commit that a job's checkout is at is on its branch or under another name. One made on a detached HEAD
+ * is known only to the checkout's own git folder, which goes with it. An answer git cannot give counts as no.
+ */
+export function headKept(repo: string, branch: string, dir: string, gitDir: string): boolean {
+  const head = tryGit(dir, [...workerGit(dir, gitDir), 'rev-parse', '--verify', '--quiet', 'HEAD']);
+  if (!head.ok || !/^[0-9a-f]{40,64}$/.test(head.out)) return false;
+  if (head.out === branchTip(repo, branch)) return true;
+  const names = tryGit(repo, ['for-each-ref', '--count=1', '--format=%(refname)', '--contains', head.out]);
+  return names.ok && names.out !== '';
+}
+
 /** Whether a branch has just one commit that HEAD lacks, which is all that a rebase onto HEAD carries over. */
 export function oneCommit(repo: string, branch: string): boolean {
   const n = tryGit(repo, ['rev-list', '--count', `HEAD..refs/heads/${branch}`]);
@@ -522,7 +550,7 @@ export function untrackedFiles(dir: string, gitDir: string): string[] {
  * The first file in a folder git does not track, at any depth, that came or changed after `since`; without one, the
  * first such folder, since a folder moved in keeps the times of its files.
  */
-function newerInside(dir: string, folder: string, since: number): string | undefined {
+export function newerInside(dir: string, folder: string, since: number): string | undefined {
   const folders = [folder];
   let newer: string | undefined;
   while (folders.length) {
@@ -576,7 +604,7 @@ export function newerThan(dir: string, gitDir: string, since: number): string[] 
 }
 
 export type RebaseOutcome =
-  | { status: 'rebased'; path: string; gitDir: string; root: string; onto: string; diffStat: string }
+  | { status: 'rebased'; path: string; gitDir: string; root: string; onto: string; diffStat: string; detached?: boolean }
   | { status: 'up_to_date' }
   | { status: 'conflict'; files: string[] }
   | { status: 'not_possible'; reason: string };
@@ -652,10 +680,11 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
   }
   // From here on the branch holds the rebased commit, so the result is reported even if a step below fails:
   // the checkout may then stay detached or under its temporary name.
-  run(tmp, [...safe, 'switch', '-q', branch]);
+  // git leaves it detached when the branch is checked out elsewhere too, which the caller passes on
+  const detached = run(tmp, [...safe, 'switch', '-q', branch]).status !== 0;
   let where = tmp;
   if (gitSync(['worktree', 'move', tmp, oldPath], { cwd: root, windowsHide: true }).status === 0) where = oldPath;
   const gitDir = tryGit(where, ['rev-parse', '--absolute-git-dir']).out || path.join(root, '.git', 'worktrees', path.basename(where));
   const diffStat = tryGit(where, ['diff', '--no-ext-diff', '--no-textconv', '--stat', 'HEAD~1', 'HEAD', '--']).out;
-  return { status: 'rebased', path: where, gitDir, root, onto, diffStat };
+  return { status: 'rebased', path: where, gitDir, root, onto, diffStat, ...(detached ? { detached } : {}) };
 }

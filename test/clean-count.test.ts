@@ -78,7 +78,7 @@ describe('omnitrix clean', () => {
     const tree = path.join(files.worktrees(), 'jplanted1');
     fs.mkdirSync(tree, { recursive: true });
     fs.writeFileSync(path.join(tree, '.git'), `gitdir: ${path.join(other, '.git').replace(/\\/g, '/')}\n`);
-    writeJson(path.join(files.jobs(), 'jplanted1.json'), { id: 'jplanted1', task: { title: 't', type: 'code', prompt: 'p', repo: mine }, status: 'done', createdAt: old, updatedAt: old, attempts: [], worktree: { path: tree, branch: 'omnitrix/jplanted1' } });
+    writeJson(path.join(files.jobs(), 'jplanted1.json'), { id: 'jplanted1', task: { title: 't', type: 'code', prompt: 'p', repo: mine }, status: 'done', createdAt: old, updatedAt: old, attempts: [{ accountId: 'a', model: 'm', startedAt: old, endedAt: Date.now() + 60_000, ok: true }], worktree: { path: tree, branch: 'omnitrix/jplanted1' } });
     expect(cleanOld({ days: 14 })).toMatchObject({ jobs: 1, trees: 1 });
     expect(fs.existsSync(tree)).toBe(false);
     expect(listed()).toBe(2);

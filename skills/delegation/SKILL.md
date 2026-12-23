@@ -59,7 +59,7 @@ The worker sees only the task. It does not see this conversation, your plan or t
 - `type`: `code` (edits files in a repository), `code_snippet` (code in the answer, no files changed), `review`, `reasoning`, `long_context`, `bulk`, `writing` or `vision`. The type decides which model is chosen.
 - `prompt`: complete instructions. Say what to produce, the format, the length, and what to leave out. Name the files to read instead of pasting them.
 - `acceptance`: one line that says what done means, specific enough to check ("Lists every exported function in src/router.ts with a one-line purpose", not "a good summary"). It is required when you set `check`.
-- `privacy`: `private` is the default and keeps the task away from providers that may train on prompts. Use `secret` for material that must not leave this computer (local models only, and retries stay local too), and `public` only for material that is already public.
+- `privacy`: `private` is the default and keeps the task away from accounts flagged as possibly training on prompts, unless the user turned that protection off. Use `secret` for material that must not leave this computer (local models only, and retries stay local too), and `public` only for material that is already public.
 - `files`: up to 50 paths the worker reads, absolute or relative to `repo`. They are inputs, not permission to edit.
 
 Prompt templates for common jobs are in [templates.md](templates.md). Read only the section you need, and reuse a template already in your context.

@@ -67,6 +67,32 @@ describe('omnitrix doctor', () => {
     expect(r.status).toBe(1);
   });
 
+  it('does not fail because of an account that is switched off', () => {
+    const home = tempHome();
+    writeConfig([account({ id: 'k', apiKey: 'secret' }), account({ id: 'off', apiKey: 'env:DOCTOR_TEST_OFF_KEY', enabled: false, models: [] }), account({ id: 'gone', provider: 'gemini-cli', driver: 'cli', enabled: false })]);
+    setSecret('k', 'sk-demo-key-0123456789');
+    saveHealth({ off: { state: 'auth_error', reason: 'key refused' } });
+    const r = run(home, { DOCTOR_TEST_OFF_KEY: '', PATH: path.dirname(process.execPath) });
+    expect(r.stdout).not.toMatch(/FAIL/);
+    expect(r.stdout).toMatch(/^note\s+off: disabled, so not checked; "omnitrix enable off" switches it on$/m);
+    expect(r.stdout).toMatch(/^note\s+gone: disabled/m);
+    expect(r.stdout).toMatch(/ ok \s+k: API key saved/);
+    expect(r.status).toBe(0);
+  });
+
+  it('notes an account that is cooling down', () => {
+    const home = tempHome();
+    writeConfig([account({ id: 'k', apiKey: 'secret' })]);
+    setSecret('k', 'sk-demo-key-0123456789');
+    saveHealth({ k: { state: 'cooling', until: Date.now() + 2 * 3600_000, reason: 'too many requests' } });
+    const r = run(home);
+    expect(r.stdout).toMatch(/note\s+k: resting until .*: too many requests/);
+    expect(r.status).toBe(0);
+    // the rest is over
+    saveHealth({ k: { state: 'cooling', until: Date.now() - 1000, reason: 'too many requests' } });
+    expect(run(home).stdout).not.toContain('too many requests');
+  });
+
   it('notes an account that rests until a set time, and fails one that needs a person', () => {
     const home = tempHome();
     writeConfig([account({ id: 'k', apiKey: 'secret' })]);

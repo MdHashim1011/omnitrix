@@ -33,8 +33,12 @@ describe('secrets that only their name gives away', () => {
     expect(redact(text)).not.toContain('K7MDENG');
   });
 
-  it.each(['const secretKey = process.env.STRIPE_SECRET_KEY;', 'api_key = os.environ["SERVICE_KEY"]', 'token: process.env.SERVICE_TOKEN,'])('leaves code that names a variable alone: %s', (text) => {
+  it.each(['const secretKey = process.env.STRIPE_SECRET_KEY;', 'api_key = os.environ["SERVICE_KEY"]', 'token: process.env.SERVICE_TOKEN,', "password = process.env['DB_PASSWORD']", 'token = os.environ.get("SERVICE_TOKEN")', '{ password: process.env.DB_PASSWORD! }'])('leaves code that names a variable alone: %s', (text) => {
     expect(redact(text)).toBe(text);
+  });
+
+  it.each(['password=process.env.X||hunter2hunter2', 'password=process.env.X??hunter2hunter2;', 'secret: process.env.X+hunter2hunter2', "token=os.environ.get('X')or'hunter2hunter2'", 'password=process.environment-hunter2'])('masks a value that only starts with a variable: %s', (text) => {
+    expect(redact(text)).not.toContain('hunter2');
   });
 
   it('leaves a sentence about such a key alone', () => {

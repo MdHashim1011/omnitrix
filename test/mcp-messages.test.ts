@@ -111,6 +111,8 @@ describe('error messages name what is wrong', () => {
     seed('jelsewhere1', { status: 'running', owner: liveOwner(), pid: process.pid });
     seed('jtesting001', { owner: liveOwner(), pid: process.pid, verify: { files: [], test: { command: 'npm test', status: 'running', runner: liveOwner() } } });
     seed('jcheapone01', { escalatedTo: 'jelsewhere1' });
+    seed('jchecker001', { status: 'running', owner: liveOwner(), pid: process.pid, checkOf: 'jchecked001' });
+    seed('jchecked001', { owner: liveOwner(), pid: process.pid, check: { status: 'pending', jobId: 'jchecker001' } });
     const { client } = await connect();
     const write = fs.writeFileSync;
     const spy = vi.spyOn(fs, 'writeFileSync').mockImplementation(((file: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
@@ -123,6 +125,7 @@ describe('error messages name what is wrong', () => {
       expect(res.text).toMatch(/^the cancel request for job jelsewhere1 could not be saved, so it has not been stopped; try again/);
       expect((await call(client, 'cancel_job', { job_id: 'jtesting001' })).text).toMatch(/^the cancel request for job jtesting001 could not be saved/);
       expect((await call(client, 'cancel_job', { job_id: 'jcheapone01' })).text).toMatch(/^the cancel request for job jelsewhere1, the stronger attempt of job jcheapone01, could not be saved/);
+      expect((await call(client, 'cancel_job', { job_id: 'jchecked001' })).text).toMatch(/^the cancel request for job jchecked001 could not be saved, so it has not been stopped; try again/);
     } finally {
       spy.mockRestore();
     }
