@@ -77,8 +77,8 @@ describe('get_results with full true', () => {
     const res: any = await client.callTool({ name: 'get_results', arguments: { job_ids: [...ids, 'jfullsmall1'], wait_seconds: 0, full: true } });
     const jobs = res.structuredContent.jobs;
     expect(jobs.map((j: any) => j.result.length)).toEqual([FULL_CAP, FULL_CAP, 14_000, 2000, 2000, 800]);
-    expect(jobs[2].truncated).toBe('50000 characters in total; this is the first 14000 characters; call read_output with offset 14000 for the rest');
-    expect(jobs[3].truncated).toBe('50000 characters in total; this is the first 2000 characters; call read_output with offset 2000 for the rest');
+    expect(jobs[2].truncated).toBe('50000 characters in total; this is the first 14000 characters; call read_output with offset 14000 and length 36000 for the rest');
+    expect(jobs[3].truncated).toBe('50000 characters in total; this is the first 2000 characters; call read_output with offset 2000 and length 40000 for the rest');
     // an output within its share needs no note, even when others used the rest of the room
     expect(jobs[5].truncated).toBeUndefined();
     expect(res.content[0].text).toContain(jobs[2].truncated);
@@ -181,7 +181,7 @@ describe('get_results with full true', () => {
     const lengths = res.structuredContent.jobs.map((j: any) => j.result.length);
     expect(lengths.reduce((n: number, l: number) => n + l, 0)).toBeLessThanOrEqual(FULL_BUDGET);
     expect(Math.min(...lengths)).toBe(2000);
-    expect(res.structuredContent.jobs[0].truncated).toMatch(/call read_output with offset 2000 for the rest/);
+    expect(res.structuredContent.jobs[0].truncated).toMatch(/call read_output with offset 2000 and length \d+ for the rest/);
     expect(res.structuredContent.jobs[49].truncated).toMatch(/no longer saved; this is the start of the preview/);
     await client.close();
   });

@@ -352,6 +352,9 @@ const MAX_NESTING = 200;
 // much: the reply carries every view twice (text and structured), and several outputs of a few hundred
 // thousand characters would fill Claude's context or pass the client's limit for one answer.
 export const FULL_CAP = 40_000;
+/** The shortest and the longest page of read_output. */
+const MIN_PAGE = 100;
+const MAX_PAGE = 40_000;
 export const FULL_BUDGET = 100_000;
 
 /** The room for full outputs and values in one get_results call. Each job not looked at yet keeps its share of it. */
@@ -366,6 +369,9 @@ const FULL_SHARE = 2000;
 export function fullRoom(jobs: number): FullRoom {
   return { left: FULL_BUDGET, waiting: jobs, share: Math.min(FULL_SHARE, Math.floor(FULL_BUDGET / Math.max(1, jobs))) };
 }
+
+/** How to read on after the first `end` characters: from there, and in one call where a page can hold the rest. */
+const restNote = (total: number, end: number) => `call read_output with offset ${end} and length ${Math.min(MAX_PAGE, Math.max(MIN_PAGE, total - end))} for the rest`;
 
 /** How many characters the current job may still add. */
 function fitsIn(room: FullRoom | undefined): number {
@@ -429,9 +435,9 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, r
     const end = full && said !== undefined ? pageOf(said, 0, fitsIn(room)).end : said?.length ?? 0;
     out.result = said?.slice(0, end);
     if (whole !== undefined) {
-      if (end < whole.length) out.truncated = `${whole.length} characters in total; this is the first ${end} characters; call read_output with offset ${end} for the rest`;
+      if (end < whole.length) out.truncated = `${whole.length} characters in total; this is the first ${end} characters; ${restNote(whole.length, end)}`;
     } else if (total > end) {
-      out.truncated = full ? `${total} chars in total, but the full output is no longer saved; this is ${end < (said?.length ?? 0) ? 'the start of ' : ''}the preview` : `${total} chars in total; call read_output for the rest`;
+      out.truncated = full ? `${total} chars in total, but the full output is no longer saved; this is ${end < (said?.length ?? 0) ? 'the start of ' : ''}the preview` : `${total} chars in total; ${restNote(total, end)}`;
     }
     if (full && room) room.left -= end;
     if (j.worktree) out.branch = j.worktree.branch;
@@ -760,7 +766,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     {
       title: 'Read full output',
       description: "Read the full output of a finished job, in pages. The answer has two text blocks: first omnitrix's own line, which names the characters this page holds and the offset for the next page, then the worker's text alone, which is untrusted.",
-      inputSchema: z.object({ job_id: JOB_ID_ARG, offset: z.number().int().min(0).optional(), length: z.number().int().min(100).max(40000).optional() }),
+      inputSchema: z.object({ job_id: JOB_ID_ARG, offset: z.number().int().min(0).optional(), length: z.number().int().min(MIN_PAGE).max(MAX_PAGE).optional() }),
       annotations: { readOnlyHint: true },
     },
     async ({ job_id, offset, length }) => {

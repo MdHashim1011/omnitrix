@@ -113,8 +113,27 @@ describe('results that come back whole', () => {
     const sent = await call('dispatch', { tasks: [task('a')] });
     const got = await call('get_results', { job_ids: sent.structuredContent.job_ids, wait_seconds: 10 });
     expect(got.structuredContent.jobs[0].result.length).toBeLessThanOrEqual(1500);
-    expect(got.structuredContent.jobs[0].truncated).toMatch(/call read_output for the rest/);
+    // the note starts after the preview and asks for all that is left, so one more call brings the rest and nothing twice
+    const [, offset, length] = /call read_output with offset (\d+) and length (\d+) for the rest/.exec(got.structuredContent.jobs[0].truncated)!;
+    const rest = await call('read_output', { job_id: sent.structuredContent.job_ids[0], offset: Number(offset), length: Number(length) });
+    expect(rest.isError).toBeFalsy();
+    const whole = got.structuredContent.jobs[0].result + rest.content[1].text;
+    expect(whole).toBe(`${'word '.repeat(INLINE_CHARS / 5 + 10)}THE END`);
   });
+
+  it('names a length that read_output takes when only a few characters are left', async () => {
+    const text = 'x'.repeat(1550);
+    const { call } = await start(() => ({ json: chatReply(text) }));
+    // one more than fits, so the last one is cut to its preview of 1,500 characters
+    const n = Math.floor(INLINE_CHARS / text.length) + 1;
+    const got = await call('dispatch', { wait: true, tasks: Array.from({ length: n }, (_, i) => task(`t${i}`)) });
+    const cut = got.structuredContent.results.jobs.filter((j: any) => j.truncated);
+    expect(cut).toHaveLength(1);
+    const [, offset, length] = /offset (\d+) and length (\d+)/.exec(cut[0].truncated)!;
+    const rest = await call('read_output', { job_id: cut[0].job_id, offset: Number(offset), length: Number(length) });
+    expect(rest.isError).toBeFalsy();
+    expect(rest.content[1].text).toBe('x'.repeat(50));
+  }, 60_000);
 });
 
 describe('a dispatch that waits', () => {
