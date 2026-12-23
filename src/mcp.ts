@@ -80,9 +80,12 @@ const accountOut = z.object({
   percentUsed: z.number().nullable(),
   source: z.enum(['measured', 'estimated', 'untracked']),
   quota: z.array(z.string()).describe('each tracked window, for example "5 hours: 94% left (resets Wed, 5:02 am)"'),
-  requestsToday: z.number(),
+  requestsToday: z.number().describe('requests in the last 24 hours that count against a limit: the answered ones, those that a limit refused, and those the provider billed without an answer'),
+  answeredToday: z.number().describe('requests in the last 24 hours that were answered'),
   failedToday: z.number().optional().describe('requests in the last 24 hours that failed; left out when none did'),
   tokensToday: z.number(),
+  untokenedToday: z.number().optional().describe('answered requests in the last 24 hours whose provider reported no token count, so tokensToday leaves them out; left out when there are none'),
+  costEstimated: z.boolean().optional().describe('true when part of costToday is estimated from the prices set in omnitrix'),
   costToday: z.number(),
   remainingRequests: z.number().nullable().describe('what the provider itself last said is left'),
   until: z.number().nullable().describe('epoch ms when a cooling or exhausted account is back'),
@@ -323,7 +326,7 @@ export function describeAccount(a: PoolAccountView): string {
   }
   if (u.measured?.remainingRequests !== undefined) bits.push(`provider says ${u.measured.remainingRequests} requests left`);
   // a rolling day, and failures shown, so the line matches `omnitrix usage`
-  bits.push(`last 24 h: ${u.requestsToday} answered${u.failedToday ? `, ${u.failedToday} failed` : ''}, ${formatTokens(u.tokensToday)} tokens${u.untokenedToday ? ` (${u.untokenedToday} answers reported none)` : ''}${u.costToday ? `, ${u.costEstimated ? 'about ' : ''}$${u.costToday.toFixed(3)}` : ''}`);
+  bits.push(`last 24 h: ${u.answeredToday} answered${u.failedToday ? `, ${u.failedToday} failed` : ''}, ${formatTokens(u.tokensToday)} tokens${u.untokenedToday ? ` (${u.untokenedToday} answers reported none)` : ''}${u.costToday ? `, ${u.costEstimated ? 'about ' : ''}$${u.costToday.toFixed(3)}` : ''}`);
   if (a.until) bits.push(`back at ${new Date(a.until).toLocaleTimeString()}`);
   if (a.reason) bits.push(a.reason);
   bits.push(`runs ${a.seats} job${a.seats === 1 ? '' : 's'} at once${a.running ? `, ${a.running} running` : ''}`);
@@ -331,6 +334,9 @@ export function describeAccount(a: PoolAccountView): string {
   if (a.claudeLimit) bits.push(`uses the same Claude plan limit as you, so it gets a task only when no other account can take it or the task names it (use, or route claude); the user turns it off with "omnitrix disable ${a.id}"${a.advisor ? `; advisor ${a.advisor} on reviews and reasoning` : ''}`);
   return '- ' + bits.join(' | ');
 }
+
+/** The part of omnitrix's own look at a finished job that still runs, if any: its test or its second-model check. */
+const stillChecking = (j: Job) => (j.verify?.test?.status === 'running' ? 'test' : j.check?.status === 'pending' ? 'check' : undefined);
 
 const MAX_NESTING = 200;
 
@@ -551,8 +557,11 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
         source: a.usage.source,
         quota: a.usage.windows.map((w) => describeWindow(w)),
         requestsToday: a.usage.requestsToday,
+        answeredToday: a.usage.answeredToday,
         ...(a.usage.failedToday ? { failedToday: a.usage.failedToday } : {}),
         tokensToday: a.usage.tokensToday,
+        ...(a.usage.untokenedToday ? { untokenedToday: a.usage.untokenedToday } : {}),
+        ...(a.usage.costEstimated ? { costEstimated: true } : {}),
         costToday: a.usage.costToday,
         remainingRequests: a.usage.measured?.remainingRequests ?? null,
         until: a.until ?? null,
@@ -680,9 +689,11 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       const agreeNote = agree.length
         ? `Copies compared in "agreement": more than one copy reported a finding at ${sharedCount} place${sharedCount === 1 ? '' : 's'}. The comparison is by place only, so read what each copy says there, and check a finding that only one copy reports before you act on it.\n\n`
         : '';
-      const pending =jobs.filter((j) => j.status === 'queued' || j.status === 'running' || j.check?.status === 'pending' || j.verify?.test?.status === 'running').length;
+      const pending = jobs.filter((j) => j.status === 'queued' || j.status === 'running' || stillChecking(j)).length;
       // A report from another computer: 59 jobs, none rated, so the router had learned nothing from any of them.
-      const unrated = jobs.filter((j) => j.status === 'done' && !j.verdict && !j.checkOf).length;
+      // Not while its check or test runs: the result is not complete yet, and a verdict given now keeps a task with
+      // escalate from its stronger attempt.
+      const unrated = jobs.filter((j) => j.status === 'done' && !j.verdict && !j.checkOf && !stillChecking(j)).length;
       const head =
         (pending
           ? `${pending} still working; call get_results again for them${jobs.some((j) => j.task.copyGroup && j.task.outputSchema) ? ', together with the finished copies of the same task, so that their findings can be compared' : ''}.\n\n`
@@ -718,7 +729,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     'rate_result',
     {
       title: 'Rate a result',
-      description: 'Tell omnitrix whether a finished job was good enough. The router uses this to choose better models next time. With accepted false and retry true, the task is sent again to a model not yet rejected for it, with your note attached; collect the new job with get_results. The retry may go to any account that the privacy level of the task allows (a forced "use" is not kept), and a task with check true is checked again.',
+      description: 'Tell omnitrix whether a finished job was good enough. The router uses this to choose better models next time. Wait until the check or test of the job has ended: a verdict settles the job, so a task with escalate true then gets no stronger attempt. With accepted false and retry true, the task is sent again to a model not yet rejected for it, with your note attached; collect the new job with get_results. The retry may go to any account that the privacy level of the task allows (a forced "use" is not kept), and a task with check true is checked again.',
       inputSchema: z.object({
         job_id: JOB_ID_ARG,
         accepted: z.boolean(),
@@ -734,9 +745,10 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       if (why) return fail(why);
       // a verdict on a check would count for the checker's model, not for the work Claude meant to rate
       if (found!.checkOf) return fail(`job ${job_id} is a check of job ${found!.checkOf}; rate job ${found!.checkOf} instead`);
+      const early = found!.task.escalate && !found!.escalatedTo ? stillChecking(found!) : undefined;
       const job = retry ? found! : engine.verdict(job_id, accepted, note);
       if (!job) return fail(`job ${job_id} changed while it was being rated, so nothing was recorded; call get_results and try again`);
-      if (!retry) return text(`recorded: ${job.model} ${accepted ? 'accepted' : 'rejected'} for ${job.task.type}`);
+      if (!retry) return text(`recorded: ${job.model} ${accepted ? 'accepted' : 'rejected'} for ${job.task.type}${early && !job.escalatedTo ? `. Its ${early} was still running, and your verdict settles the job, so no stronger attempt follows even if the ${early} fails${accepted ? '' : '; to send the task again, call rate_result with retry true and a note'}` : ''}`);
       if (job.retriedAs) return fail(`job ${job_id} was already retried as ${job.retriedAs}; rate that job instead`);
       if (job.escalatedTo) return fail(`job ${job_id} was already sent to a stronger model as ${job.escalatedTo}; rate that job instead`);
       const again = engine.retry(job_id, note!.trim());

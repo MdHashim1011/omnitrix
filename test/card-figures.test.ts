@@ -80,7 +80,7 @@ const consts = ['STATES', 'SOURCES', 'GRIP', 'DOTS'].map((n) => line(new RegExp(
 const page = new Function(`${vars.join('\n')}\n${consts.join('\n')}\n${['icon', 'sourceOf', 'leftOf', 'windowHtml', 'cardHtml'].map(cut).join('\n')}\nreturn { cardHtml };`)() as {
   cardHtml: (a: Record<string, unknown>, open: Record<string, boolean>, movable: boolean) => string;
 };
-const base = { windows: [], source: 'untracked', requestsToday: 3, failedToday: 0, tokensToday: 900, untokenedToday: 0, costToday: 0 };
+const base = { windows: [], source: 'untracked', requestsToday: 3, answeredToday: 3, failedToday: 0, tokensToday: 900, untokenedToday: 0, costToday: 0 };
 const card = (usage: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
   page.cardHtml({ id: 'a', label: 'A', state: 'ready', driver: 'openai', models: ['m'], usage: { ...base, ...usage }, ...extra }, {}, false);
 const counted = { name: '24 hours', unit: 'requests', used: 3, limit: 100, remaining: 97, source: 'counted' };
@@ -104,6 +104,31 @@ describe('the figures on an account card', () => {
     expect(card({ untokenedToday: 3, tokensToday: 0 })).toContain('<span>tokens not reported</span>');
     expect(card({ untokenedToday: 1 })).toContain('<span><b>900</b> tokens, 1 answer without a count</span>');
     expect(card({})).toContain('<span><b>900</b> tokens</span>');
+  });
+
+  it('says that a model runs on this PC only when its server does', () => {
+    expect(card({}, { local: true, onThisPc: true })).toMatch(/Runs on this PC.*No usage limit\. It runs on this PC\./s);
+    const other = card({}, { local: true });
+    expect(other).toMatch(/Runs on a local server.*No usage limit\. It runs on a local server\./s);
+    expect(other).not.toContain('this PC');
+    writeConfig([account({ id: 'here', local: true }), account({ id: 'there', local: true, baseUrl: 'http://192.168.1.20:11434/v1' }), account({ id: 'cloud' })]);
+    expect(new Engine().pool().map((a) => [a.id, !!a.onThisPc])).toEqual([['here', true], ['there', false], ['cloud', false]]);
+  });
+
+  it('says when a full counted window has room again, on its own bar and on the bars it sets aside', () => {
+    const opensAt = Date.now() + 90 * 60_000;
+    const html = card({ windows: [{ ...counted, used: 100, remaining: 0, opensAt }, { ...counted, name: 'minute' }] });
+    expect(html).toMatch(/0 of 100 requests left.*Has room again in [^<]*, [^<]+</s);
+    expect(html).toMatch(/Not usable until the 24 hours limit has room again, [^<]+</);
+    // with two full windows, the one that opens last is what holds the others up
+    const two = card({ windows: [{ ...counted, name: '1 minute', remaining: 0, opensAt: Date.now() + 30_000 }, { ...counted, remaining: 0, opensAt }, { ...counted, name: '7 days' }] });
+    expect(two).toMatch(/7 days[\s\S]*Not usable until the 24 hours limit has room again/);
+    // a time that has passed says nothing
+    expect(card({ windows: [{ ...counted, remaining: 0, opensAt: Date.now() - 1000 }] })).not.toContain('Has room again');
+  });
+
+  it('shows how many requests were answered, not how many a limit refused', () => {
+    expect(card({ requestsToday: 5, answeredToday: 2, failedToday: 3, untokenedToday: 2 })).toMatch(/<b>2<\/b> answered<\/span><span class="warn"><b>3<\/b> failed<\/span><span>tokens not reported/);
   });
 
   it('marks an estimated cost as an estimate', () => {

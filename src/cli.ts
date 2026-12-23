@@ -105,6 +105,13 @@ function ownAccount(cfg: Config, id: string): Account {
 }
 
 // parseInt reads only the first digits, so "1e3" became a limit of 1 and "5abc" one of 5 without a word
+/** A skill score. */
+function score(v: string): number {
+  const n = int(v);
+  if (n > 10) throw new Error(`not a whole number from 0 to 10: ${v}`);
+  return n;
+}
+
 function int(v: string): number {
   const n = /^\s*\d+\s*$/.test(v) ? Number(v) : NaN;
   if (!Number.isSafeInteger(n)) throw new Error(`not a whole number of zero or more: ${v}`);
@@ -206,7 +213,7 @@ program
       console.log(`\n${title}`);
       for (const p of shown) {
         const pad = `\n  ${''.padEnd(17)} `;
-        console.log(`  ${p.id.padEnd(17)} ${p.name}${p.tested ? ` (tested with a real account, ${p.tested})` : ''}${p.signup ? `${pad}${p.signup}` : ''}${p.note ? `${pad}${p.note}` : ''}`);
+        console.log(`  ${p.id.padEnd(17)} ${p.name}${p.tested ? ` (tested with a real account, ${p.tested})` : ''}${p.signup ? `${pad}${p.signup}` : ''}${p.keyEnv ? `${pad}reads its key from ${p.keyEnv} when neither --key nor --key-env is given` : ''}${p.note ? `${pad}${p.note}` : ''}`);
       }
     }
     console.log('\nOnly the providers marked as tested were run with a real account; the automated tests cover the drivers that the others share.');
@@ -543,12 +550,12 @@ program
 program
   .command('model <id> <model>')
   .description('set skill scores (whole numbers from 0 to 10) or prices for one model, or add/remove it')
-  .option('--coding <n>', '', int)
-  .option('--reasoning <n>', '', int)
-  .option('--writing <n>', '', int)
-  .option('--long-context <n>', '', int)
-  .option('--vision <n>', '', int)
-  .option('--speed <n>', '', int)
+  .option('--coding <n>', '', score)
+  .option('--reasoning <n>', '', score)
+  .option('--writing <n>', '', score)
+  .option('--long-context <n>', '', score)
+  .option('--vision <n>', '', score)
+  .option('--speed <n>', '', score)
   .option('--input-price <usd>', 'USD per million input tokens', price)
   .option('--output-price <usd>', 'USD per million output tokens', price)
   .option('--add', 'add this model to the account')
@@ -572,12 +579,11 @@ program
         acc.models.push(m);
         if (acc.skipModels) delete acc.skipModels[modelId];
       }
-      const clamp = (n: number) => Math.max(0, Math.min(10, n));
       const map: Record<string, keyof typeof m.skills> = { coding: 'coding', reasoning: 'reasoning', writing: 'writing', longContext: 'longContext', vision: 'vision', speed: 'speed' };
       let touched = false;
       for (const [opt, skill] of Object.entries(map)) {
         if (o[opt] !== undefined) {
-          m.skills[skill] = clamp(o[opt]);
+          m.skills[skill] = o[opt];
           touched = true;
         }
       }
@@ -602,6 +608,12 @@ async function testAccount(id: string, o: { model?: string }): Promise<boolean> 
     fail(`no account "${id}"`);
     return false;
   }
+  // a test on a team account spends the team's money, so it keeps to the budget like any other request
+  const blocked = acc.team ? new Engine().teamBlock(id) : undefined;
+  if (blocked) {
+    fail(`${id} was not tested: ${blocked}`);
+    return false;
+  }
   // try the listed models in order until one answers; a provider may still list models it has retired
   // a code-completion or scoring model in the list would fail a chat test for reasons of its own
   const chat = acc.models.map((m) => m.id).filter(isChatModel);
@@ -620,7 +632,7 @@ async function testAccount(id: string, o: { model?: string }): Promise<boolean> 
         return false;
       }
       const costUsd = r.costUsd ?? estimateCost(acc.models.find((m) => m.id === model), r.inputTokens, r.outputTokens);
-      const rec = { ts: Date.now(), accountId: id, model, inputTokens: r.inputTokens, outputTokens: r.outputTokens, ok: true, latencyMs: ms, costUsd };
+      const rec = { ts: Date.now(), accountId: id, model, inputTokens: r.inputTokens, outputTokens: r.outputTokens, ok: true, latencyMs: ms, costUsd, ...(r.costUsd === undefined && costUsd !== undefined ? { costEstimated: true } : {}) };
       // a test on a team account spends the team's money like any other request
       const team = acc.team && cfg.settings.team ? loadTeam(cfg.settings.team) : undefined;
       const tagged = team?.team ? { ...rec, user: team.membership.user, team: team.team.name } : rec;
@@ -684,6 +696,8 @@ program
   .option('--quiet', 'leave out the account and token lines on stderr; a task that moved still says so')
   .action(async (words: string[], o) => {
     const engine = new Engine();
+    // a stopped local server is passed over, and a local model too large for the graphics card counts as slow
+    await engine.checkLocal();
     const prompt = words.join(' ');
     const [job] = engine.dispatch([{ title: prompt.slice(0, 60), type: o.type as TaskType, prompt, privacy: o.privacy, use: o.use, strict: o.strict, effort: o.effort, fast: o.fast, route: o.route, repo: o.repo ? path.resolve(o.repo) : undefined }]);
     // wait a moment first so the chosen account is printed before the answer arrives
@@ -709,8 +723,10 @@ program
   .addOption(new Option('--privacy <level>').choices(['public', 'private', 'secret']))
   .option('--fast', 'prefer models that answered quickly before')
   .option('--route <name>', 'use a named route (see omnitrix routes)')
-  .action((words: string[], o) => {
-    const { candidates, rejected } = new Engine().preview({ title: 'preview', type: o.type, prompt: words.join(' '), privacy: o.privacy, fast: o.fast, route: o.route });
+  .action(async (words: string[], o) => {
+    const engine = new Engine();
+    await engine.checkLocal();
+    const { candidates, rejected } = engine.preview({ title: 'preview', type: o.type, prompt: words.join(' '), privacy: o.privacy, fast: o.fast, route: o.route });
     if (!candidates.length) console.log('nobody can take this task');
     const shown = candidates.slice(0, 8);
     const width = Math.max(46, ...shown.map((c) => `${c.accountId}/${c.model}`.length));
@@ -1169,7 +1185,8 @@ program
   .option('--json', 'machine-readable output')
   .action((o: { days: number; json?: boolean }) => {
     const since = Date.now() - o.days * 24 * 3600_000;
-    const r = buildReport(jobsSince(since), since);
+    const jobs = jobsSince(since);
+    const r = buildReport(jobs, since, new Engine().jobSpend(jobs));
     console.log(o.json ? JSON.stringify(r, null, 2) : formatReport(r, o.days));
   });
 
@@ -1225,6 +1242,7 @@ program
       return;
     }
     let pick: { account: Account; model?: string } | undefined;
+    let kept: string | undefined;
     if (o.use) {
       const a = findAccount(cfg, o.use);
       if (!a) return die(`no account "${o.use}"`);
@@ -1239,12 +1257,17 @@ program
       for (const c of candidates) {
         const a = findAccount(cfg, c.accountId);
         if (a && canTakeOver(a) && installed(a)) {
+          // the router lets these through once private protection is off, but nobody chose this account
+          if (a.trainsOnData) {
+            kept ??= `${a.id} may train on prompts, and the brief is private work`;
+            continue;
+          }
           pick = { account: a, model: c.model };
           break;
         }
       }
     }
-    if (!pick) return die(`no Codex, Gemini or Qwen account is ready to take over. Run "omnitrix handover --print" and paste the brief into any assistant, or add an account with "omnitrix add codex --login"`);
+    if (!pick) return die(`no Codex, Gemini or Qwen account is ready to take over${kept ? ` (${kept})` : ''}. Run "omnitrix handover --print" and paste the brief into any assistant, or add an account with "omnitrix add codex --login"`);
     const saved = saveBrief(brief, path.basename(file, '.jsonl'));
     process.stderr.write(`Brief saved to ${saved}\nStarting ${pick.account.id}${pick.model && pick.model !== 'default' ? ` (${pick.model})` : ''} in ${cwd}. When Claude is back, ask it to read the brief and check the changes.\n`);
     try {

@@ -103,13 +103,16 @@ export function benchSpec(t: BenchTask, repo: string, lane: string): TaskSpec {
 
 const FENCE = '```';
 
+/** How the router words an account or model that only rests, with or without a known end. */
+const RESTING = /\b(?:cooling|exhausted|offline|paused) until |\bno quota left in the current window\b/;
+
 /** Pass or fail for one finished job, decided only by code. */
 export function score(t: BenchTask, job: Job, output: string | undefined): Pick<BenchRow, 'status' | 'reason'> {
   // a job that no account could ever start, such as a code task for an account without a code agent once its rest
   // ended, says nothing about a model, so it is left out of the count like a task skipped at the start; an account
   // that was still resting, as the router words it, is an outage and counts as an error
   const error = job.error ?? '';
-  if (job.status === 'failed' && !job.attempts.length && /^no account can take this task/.test(error) && !/\b(?:cooling|exhausted|offline) until /.test(error))
+  if (job.status === 'failed' && !job.attempts.length && /^no account can take this task/.test(error) && !RESTING.test(error))
     return { status: 'skipped', reason: job.error!.slice(0, 200) };
   if (job.status !== 'done') return { status: 'error', reason: (job.error ?? job.status).slice(0, 200) };
   if (t.kind === 'code') {
@@ -217,10 +220,11 @@ export async function runBench(engine: Engine, o: BenchOptions): Promise<BenchRu
 
 /**
  * Whether a task can run in its lane: some account can take it now, or one only rests for a while, such as after
- * a provider's 503, in which case the engine queues the job until then. Skipping it would change the lane's count.
+ * a provider's 503 or once its quota is used up. The engine then queues the job or fails it, which counts as an
+ * error. Skipping it would change the lane's count.
  */
 export function canRun(p: { candidates: unknown[]; rejected: Rejected[] }, now = Date.now()): boolean {
-  return p.candidates.length > 0 || p.rejected.some((r) => r.until !== undefined && r.until > now);
+  return p.candidates.length > 0 || p.rejected.some((r) => (r.until !== undefined && r.until > now) || RESTING.test(r.reason));
 }
 
 /** Tokens of every attempt as the usage records count them, failed ones included; a job's own usage holds

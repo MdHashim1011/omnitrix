@@ -191,6 +191,8 @@ export interface UsageRecord {
   costUsd?: number;
   /** costUsd is the estimate from the model's price */
   costEstimated?: boolean;
+  /** the request was a second model's check of another job */
+  check?: boolean;
   /** who sent it, and for which team, when the request used a team account */
   user?: string;
   team?: string;

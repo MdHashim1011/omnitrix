@@ -13,14 +13,14 @@ import { claimFile, releaseClaim } from './claim.js';
 import { reachable } from './init.js';
 import { budgetBlocks, budgetFor, estimateCost, loadTeam, periodStart, personSpend, readShared, shareRecord, type Reserved, type TeamSummary } from './team.js';
 import { loadQuotas, refreshQuotas } from './quota.js';
-import { route, splitUse, subscriptionClaude, routeDef, routeList, effectivePrivacy, fit, contextLimitKey, minuteLimitKey, modelHealthKey, answerRoom, answerTokens, type Candidate, type Rejected, type RouteContext } from './router.js';
+import { route, splitUse, subscriptionClaude, routeDef, routeList, effectivePrivacy, fit, contextLimitKey, minuteLimitKey, modelHealthKey, answerRoom, answerTokens, loopback, type Candidate, type Rejected, type RouteContext } from './router.js';
 import { freeSeat, seatCosts, seatsTaken, takeSeat, withTeamSeats } from './seats.js';
 import { loadStats, recordVerdict } from './stats.js';
 import { recordAccepted } from './setup-time.js';
 import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, networkPath, loadHealth, processAlive, readJson, redact, saveHealth, sayNames, updateHealth, withLock, writeJson } from './store.js';
 import { DriverError, type Account, type AccountHealth, type Config, type Effort, type Job, type JobCheck, type JobVerify, type TaskSpec, type TaskType, type UsageRecord } from './types.js';
 import { statsKey } from './models.js';
-import { compactLedger, headroom, LedgerTail, recordUsage, summarize, typicalLatency, type UsageSummary } from './usage.js';
+import { amount, compactLedger, headroom, LedgerTail, recordUsage, summarize, typicalLatency, type UsageSummary } from './usage.js';
 import { diffLock, isLockfile, MAX_LOCKFILE } from './lockfile.js';
 import { findProgram, outsideFiles, runTest } from './verify.js';
 import { answerFormat, readStructured, schemaProblem } from './schema.js';
@@ -171,6 +171,8 @@ export interface PoolAccountView {
   models: string[];
   usage: UsageSummary;
   local: boolean;
+  /** a local server at an address of this computer; another local server may run elsewhere in the network */
+  onThisPc?: boolean;
   /** models paused after a timeout or server error, until their break ends */
   pausedModels: string[];
   /** the provider may train on prompts, so only public tasks go here */
@@ -408,7 +410,7 @@ export class Engine {
   jobSpend(jobs: Job[]): Map<string, { tokens: number; check: number }> {
     const own = new Map<string, number>();
     for (const list of this.records().values()) {
-      for (const r of list) if (r.jobId) own.set(r.jobId, (own.get(r.jobId) ?? 0) + r.inputTokens + r.outputTokens);
+      for (const r of list) if (r.jobId) own.set(r.jobId, (own.get(r.jobId) ?? 0) + amount(r.inputTokens) + amount(r.outputTokens));
     }
     const out = new Map<string, { tokens: number; check: number }>();
     for (const j of jobs) {
@@ -492,6 +494,11 @@ export class Engine {
       const reason = `team budgets could not be checked (${err instanceof Error ? err.message : err})`;
       return Object.fromEntries(state.team.accounts.map((a) => [a.id, reason]));
     }
+  }
+
+  /** Why the team's budgets keep an account from being used now, or undefined. */
+  teamBlock(id: string, cfg = this.config()): string | undefined {
+    return findAccount(cfg, id)?.team ? this.teamBlocks(cfg, this.records())?.[id] : undefined;
   }
 
   private team(cfg: Config) {
@@ -619,17 +626,22 @@ export class Engine {
     if (hit && hit.days === days && Date.now() - hit.at < 15_000) return hit.value;
     const since = Date.now() - days * 24 * 3600_000;
     const verdicts = new Map<string, 'accepted' | 'rejected'>();
-    for (const j of this.listJobs(1000)) if (j.verdict && j.createdAt >= since - 24 * 3600_000) verdicts.set(j.id, j.verdict);
-    const value = { days, ...delegated([...this.records().values()].flat(), verdicts, since) };
-    this.delegatedCache = { days, at: Date.now(), value };
+    const checks = new Set<string>();
+    for (const j of this.listJobs(1000)) {
+      if (j.checkOf) checks.add(j.id);
+      else if (j.verdict && j.createdAt >= since - 24 * 3600_000) verdicts.set(j.id, j.verdict);
+    }
+    const value = { days, ...delegated([...this.records().values()].flat(), verdicts, since, checks) };
+    this.delegatedCache = { days, at: Date.now(), value, checks };
     return value;
   }
 
-  private delegatedCache?: { days: number; at: number; value: Delegated & { days: number } };
+  private delegatedCache?: { days: number; at: number; value: Delegated & { days: number }; checks: Set<string> };
 
   /** The same work day by day for the last 7 days, for the dashboard only: Claude reads the totals. */
   dailyWork(): DayWork[] {
-    return daily([...this.records().values()].flat());
+    this.delegated();
+    return daily([...this.records().values()].flat(), Date.now(), 7, this.delegatedCache?.checks);
   }
 
   pool(): PoolAccountView[] {
@@ -679,6 +691,7 @@ export class Engine {
         models: a.models.map((m) => m.id),
         usage: ctx.usage[a.id]!,
         local: a.local,
+        ...(a.local && loopback(a.baseUrl) ? { onThisPc: true } : {}),
         pausedModels,
         trainsOnData: a.trainsOnData,
         team: a.team || undefined,
@@ -2118,7 +2131,7 @@ export class Engine {
       );
       // the provider's own figure when it gives one, otherwise the model's price per million tokens
       const costUsd = result.costUsd ?? estimateCost(account.models.find((m) => m.id === cand.model), result.inputTokens, result.outputTokens);
-      const cost = { costUsd, ...(result.costUsd === undefined && costUsd !== undefined ? { costEstimated: true } : {}) };
+      const cost = { costUsd, ...(result.costUsd === undefined && costUsd !== undefined ? { costEstimated: true } : {}), ...(job.checkOf ? { check: true } : {}) };
       // a blank answer is the model's failure, so another account gets the task
       if (!edit && !result.text.trim()) {
         // the provider charged for it all the same

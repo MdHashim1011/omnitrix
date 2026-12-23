@@ -707,10 +707,12 @@ function windowHtml(w,held,from){
   // providers report whole percents, so a little use shows as 100% left; say so instead of looking unused
   var amount=pct?(left>=100&&w.used===0?'under 1% used':Math.round(left)+'% left'):fmt(w.remaining)+' of '+fmt(w.limit)+' '+esc(w.unit)+' left';
   var label=esc(w.name)+(pct?'':' ('+esc(w.unit)+')');
-  var reset=w.resetsAt?'<div class="when">Resets in '+esc(span(w.resetsAt-Date.now()))+', '+esc(clock(w.resetsAt))+'</div>':'';
+  var reset=w.resetsAt?'<div class="when">Resets in '+esc(span(w.resetsAt-Date.now()))+', '+esc(clock(w.resetsAt))+'</div>'
+    // a count over a rolling window has no reset; its oldest request leaves it
+    :left<=0&&w.opensAt>Date.now()?'<div class="when">Has room again in '+esc(span(w.opensAt-Date.now()))+', '+esc(clock(w.opensAt))+'</div>':'';
   var spoken=amount;
   if(cls==='held'){
-    var until=held.name?'the '+held.name+' limit resets'+(held.resetsAt?', '+clock(held.resetsAt):''):'the provider lets this account work again';
+    var until=held.name?'the '+held.name+' limit '+(held.resetsAt?'resets, '+clock(held.resetsAt):held.opensAt?'has room again, '+clock(held.opensAt):'resets'):'the provider lets this account work again';
     spoken+=', not usable until '+until;
     reset='<div class="when">Not usable until '+esc(until)+'</div>';
   }
@@ -726,7 +728,7 @@ function cardHtml(a,open,movable){
   var u=a.usage, st=STATES[a.state]||['Unknown','s-idle'];
   if(a.state==='auth_error'&&a.keyed)st=['Access refused','s-bad'];
   var ico=a.local?'chip':a.driver==='cli'?'terminal':'cloud';
-  var facts=[a.owner?'<span class="who">Owned by '+esc(a.owner)+'</span>':'','<code>'+esc(a.id)+'</code>',u.plan?esc(u.plan)+' plan':'',a.local?'Runs on this PC':'',a.trainsOnData?'May train on prompts':'',a.claudeLimit?'Uses your Claude limit, so last in line':'',a.advisor?'Advisor '+esc(a.advisor):'',a.running?a.running+' job'+(a.running>1?'s':'')+' running':''];
+  var facts=[a.owner?'<span class="who">Owned by '+esc(a.owner)+'</span>':'','<code>'+esc(a.id)+'</code>',u.plan?esc(u.plan)+' plan':'',a.local?(a.onThisPc?'Runs on this PC':'Runs on a local server'):'',a.trainsOnData?'May train on prompts':'',a.claudeLimit?'Uses your Claude limit, so last in line':'',a.advisor?'Advisor '+esc(a.advisor):'',a.running?a.running+' job'+(a.running>1?'s':'')+' running':''];
   var sub=facts.filter(Boolean).join(' · ');
   var notes='';
   if(a.state!=='ready'&&a.state!=='busy'){
@@ -752,10 +754,12 @@ function cardHtml(a,open,movable){
     var left=[m.remainingRequests!=null?fmt(m.remainingRequests)+' requests':'',m.remainingTokens!=null?fmt(m.remainingTokens)+' tokens':''].filter(Boolean).join(' and ');
     said='<div class="note">The provider&#39;s last reply, '+esc(ago(m.at))+', said '+esc(left)+' left'+(m.resetAt&&m.resetAt>Date.now()?' until '+esc(clock(m.resetAt)):'')+'.</div>';
   }
-  var empty=u.windows.filter(function(w){return leftOf(w)<=0});
+  // the one that opens last comes first: it is what holds the other windows up
+  var opens=function(w){return w.opensAt||w.resetsAt||Infinity};
+  var empty=u.windows.filter(function(w){return leftOf(w)<=0}).sort(function(a,b){return opens(a)===opens(b)?0:opens(b)>opens(a)?1:-1});
   var mixed=u.windows.some(function(w){return w.source!==u.windows[0].source});
   var quota=u.windows.length?u.windows.map(function(w){return windowHtml(w,empty.filter(function(o){return o!==w})[0]||(a.state==='exhausted'?{}:null),mixed?sourceOf(w,u.stale):'')}).join('')
-    :a.local?'<div class="note">No usage limit. It runs on this PC.</div>'
+    :a.local?'<div class="note">No usage limit. It runs on '+(a.onThisPc?'this PC':'a local server')+'.</div>'
     :a.state==='auth_error'||a.state==='disabled'?''
     // a reading drops out once its window resets; until the next one, say so rather than that there is none
     :a.driver==='cli'&&u.updatedAt?'<div class="note">The last reading of this plan&#39;s limits, from '+esc(clock(u.updatedAt))+', has passed its reset time. omnitrix keeps trying to read them while this page is open.</div>'
@@ -765,7 +769,7 @@ function cardHtml(a,open,movable){
   notes+=said;
   // answers whose provider gave no token count are not counted as zero tokens
   var untok=u.untokenedToday||0;
-  var tokens=untok&&untok>=u.requestsToday?'<span>tokens not reported</span>'
+  var tokens=untok&&untok>=u.answeredToday?'<span>tokens not reported</span>'
     :'<span><b>'+fmt(u.tokensToday)+'</b> tokens'+(untok?', '+untok+' answer'+(untok>1?'s':'')+' without a count':'')+'</span>';
   var cost=u.costToday?'<span'+(u.costEstimated?' title="Estimated from the prices set in omnitrix"':'')+'><b>'+about(u.costToday,u.costEstimated)+'</b></span>':'';
   var models=a.models||[], shown=models.slice(0,40);
@@ -775,7 +779,7 @@ function cardHtml(a,open,movable){
     +'<div class="head"><div class="title">'+grip+icon(ico)+'<div><div class="name"><h3>'+esc(a.label)+'</h3></div><div class="sub">'+sub+'</div></div></div>'
     +'<div class="side"><span class="state '+st[1]+'"><i aria-hidden="true"></i>'+st[0]+'</span><button type="button" class="more" data-menu="'+esc(a.id)+'" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for '+esc(a.label)+'" title="Actions">'+DOTS+'</button></div></div>'
     +(quota?'<div>'+quota+'</div>':'')+notes
-    +'<div class="stats"><span class="lbl" title="Requests to this account that omnitrix recorded in the last 24 hours: jobs, failed attempts, second-model checks and answered tests, including jobs no longer in the list below">Last 24 h, all requests</span><span><b>'+u.requestsToday+'</b> answered</span>'+(u.failedToday?'<span class="warn"><b>'+u.failedToday+'</b> failed</span>':'')+tokens+cost
+    +'<div class="stats"><span class="lbl" title="Requests to this account that omnitrix recorded in the last 24 hours: jobs, failed attempts, second-model checks and answered tests, including jobs no longer in the list below">Last 24 h, all requests</span><span><b>'+u.answeredToday+'</b> answered</span>'+(u.failedToday?'<span class="warn"><b>'+u.failedToday+'</b> failed</span>':'')+tokens+cost
     +(u.windows.length&&!mixed?'<span class="prov">'+esc(sourceOf(u.windows[0],u.stale))+'</span>':'')+'</div>'
     +(u.stale&&u.updatedAt?'<div class="note warn">omnitrix could not read these numbers again. They are from '+esc(clock(u.updatedAt))+' and may be out of date.</div>':'')
     +modelHtml+'</article>';
@@ -858,7 +862,7 @@ function draw(d){
   var sum=function(k){return acc.reduce(function(s,a){return s+(a.usage[k]||0)},0)};
   var attention=acc.filter(function(a){return a.enabled&&a.state!=='ready'&&a.state!=='busy'}).length;
   var kpisHtml='<div class="kpi"><span>Accounts ready</span><b>'+ready+' of '+acc.length+'</b>'+(attention?'<em>'+attention+' need'+(attention>1?'':'s')+' attention</em>':'')+'</div>'
-    +[['Requests, last 24 h',String(sum('requestsToday'))]]
+    +[['Requests, last 24 h',String(sum('answeredToday')+sum('failedToday'))]]
     .map(function(k){return '<div class="kpi"><span>'+k[0]+'</span><b>'+esc(k[1])+'</b></div>'}).join('')
     // the work other accounts did instead of Claude, counted from the usage log
     +(function(g,o,w){g=g||{jobs:0,tokens:0,accepted:0};return '<div class="kpi"><span>Done by connected accounts, 7 days</span><b>'+g.jobs+' job'+(g.jobs===1?'':'s')+'</b><small>'+esc(fmt(g.tokens))+' tokens'+(g.accepted?', '+g.accepted+' accepted':'')+'</small>'+dayChart(w)
