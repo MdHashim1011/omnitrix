@@ -52,5 +52,12 @@ describe('a job on the dashboard', () => {
     expect(shown({ status: 'done', verify: { files: 'a.txt' } })).toContain('the changed files are not known');
     // a job that counts as failed because of it says so once, with the reason of its end
     expect(shown({ task: undefined }).split('damaged and was left out').length).toBe(2);
+    // its file is left alone, so the page offers no button for it and says what to do
+    expect(shown({ task: undefined })).toContain('Delete it to remove the job from this list.');
+    expect(shown({ task: undefined })).not.toContain('data-hide');
+    expect(shown({ status: 'failed' })).toContain('data-hide');
+    const offered = new Function('d', `return ${PAGE.match(/getElementById\('clear-failed'\)\.hidden=!(.*?);$/m)![1]}`);
+    expect(offered({ jobs: [{ status: 'failed', stays: true }] })).toBe(false);
+    expect(offered({ jobs: [{ status: 'failed' }] })).toBe(true);
   });
 });

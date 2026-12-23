@@ -426,7 +426,8 @@ export class Engine {
     const targets = which.failed ? this.listJobs(500).filter((j) => j.status === 'failed' || j.status === 'cancelled') : (which.ids ?? []).map((id) => this.getJob(id)).filter((j): j is Job => !!j);
     let n = 0;
     for (const job of targets) {
-      if (!ended(job) || job.hidden || job.checkOf) continue;
+      // saving an unusable one would write over what its file still holds
+      if (!ended(job) || job.hidden || job.checkOf || unusable(job)) continue;
       this.mergeDisk(job);
       job.hidden = true;
       this.jobs.set(job.id, job);

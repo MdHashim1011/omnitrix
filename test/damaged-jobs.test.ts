@@ -384,6 +384,17 @@ describe('a record this version cannot judge', () => {
     expect(job.damaged).toEqual(['attempts', 'usage']);
   });
 
+  it('is left as it is when the failed jobs are removed from the list', () => {
+    const records = { jcutoff01: '{"id":"jcutoff01","task":{"title":"mine"', jpaused01: JSON.stringify(sound('jpaused01', { status: 'paused' })) };
+    for (const [id, r] of Object.entries(records)) put(id, r);
+    put(BAD, sound(BAD, { status: 'failed', error: 'e' }));
+    const engine = new Engine();
+    expect(engine.hideJobs({ failed: true })).toBe(1);
+    expect(engine.hideJobs({ ids: Object.keys(records) })).toBe(0);
+    for (const [id, r] of Object.entries(records)) expect(fs.readFileSync(file(id), 'utf8')).toBe(r);
+    expect(recentJobs(engine).filter((j) => j.stays).map((j) => j.id).sort()).toEqual(['jcutoff01', 'jpaused01']);
+  });
+
   it('is named by the owner too once another process rebased the job', () => {
     const engine = new Engine();
     const job = sound(BAD, { owner: OWNER, pid: process.pid, verify: { files: ['a'] } }) as unknown as Job;

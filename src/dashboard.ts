@@ -116,10 +116,11 @@ export function recentJobs(engine: Engine, limit = 30, behindOf?: (j: Job) => Be
     updatedAt: j.updatedAt,
     verdict: j.verdict,
     error: j.error?.slice(0, 200),
-    // a job that counts as failed because of it says so in error
     // times, not "2 min ago", so that the state changes only when the job does
     working: j.status === 'running' ? { since: j.attempts.at(-1)?.startedAt, lastOutputAt: j.lastOutputAt } : undefined,
+    // a job that counts as failed because of it says so in error
     damaged: unusable(j) ? undefined : damageNote(j),
+    stays: unusable(j) || undefined,
     usage: j.usage,
     task: { title: j.task.title, type: j.task.type } as Job['task'],
     // omnitrix's own check of a code job, as one line; a failed test or files outside the task stand out
@@ -814,10 +815,10 @@ function jobHtml(j,open){
   var sp=j.spent, own=sp&&sp.tokens?sp.tokens:(j.usage?j.usage.inputTokens+j.usage.outputTokens:0);
   var tokens=own?'<span title="All attempts of this job, failed ones included'+(sp&&sp.check?', and the second model&#39;s check':'')+'">'+fmt(own+(sp?sp.check:0))+' tokens'+(sp&&sp.check?' (check: '+fmt(sp.check)+')':'')+'</span>':'';
   var verdict=j.verdict?(j.verdict==='accepted'?'Accepted by Claude':'Rejected by Claude'):'';
-  var err=j.error&&j.status!=='done'?'<details data-key="e-'+esc(j.id)+'"'+(open['e-'+j.id]?' open':'')+'><summary>Why it '+(j.status==='failed'?'failed':'stopped')+'</summary><div class="err">'+esc(j.error)+'</div></details>':'';
+  var err=j.error&&j.status!=='done'?'<details data-key="e-'+esc(j.id)+'"'+(open['e-'+j.id]?' open':'')+'><summary>Why it '+(j.status==='failed'?'failed':'stopped')+'</summary><div class="err">'+esc(j.error)+(j.stays?'. omnitrix leaves this file as it is. Delete it to remove the job from this list.':'')+'</div></details>':'';
   return '<li class="job"><span class="state '+st[1]+'"><i aria-hidden="true"></i>'+st[0]+'</span>'
     +'<div><div class="t">'+esc(j.task.title)+'</div><div class="m">'+esc(j.task.type)+(j.accountId?' · '+esc(j.accountId)+(j.model?' / '+esc(j.model):''):'')+(j.effort?' · <span'+(j.effortAuto?' title="omnitrix chose this effort from the kind of task"':'')+'>'+esc(j.effort)+' effort'+(j.effortAuto?' (auto)':'')+'</span>':'')+(j.escalatedTo?' · sent on to a stronger model':'')+'</div></div>'
-    +'<div class="r">'+[tokens,ago(j.createdAt)].filter(Boolean).join(' · ')+(verdict?'<div>'+verdict+'</div>':'')+(j.status==='done'||j.status==='failed'||j.status==='cancelled'?'<div><button type="button" class="hide" data-hide="'+esc(j.id)+'" aria-label="Remove '+esc(j.task.title)+' from this list">Remove</button></div>':'')+'</div>'+err+workingHtml(j.working)
+    +'<div class="r">'+[tokens,ago(j.createdAt)].filter(Boolean).join(' · ')+(verdict?'<div>'+verdict+'</div>':'')+(!j.stays&&(j.status==='done'||j.status==='failed'||j.status==='cancelled')?'<div><button type="button" class="hide" data-hide="'+esc(j.id)+'" aria-label="Remove '+esc(j.task.title)+' from this list">Remove</button></div>':'')+'</div>'+err+workingHtml(j.working)
     +(j.damaged?'<div class="vf warn">'+esc(j.damaged.charAt(0).toUpperCase()+j.damaged.slice(1))+'.</div>':'')
     +(j.verify?'<div class="vf'+(j.verify.warn?' warn':'')+'">Checked by omnitrix'+(j.rebased?' after a rebase':'')+': '+esc(j.verify.summary)+'</div>':'')+sinceHtml(j)+behindHtml(j)+(j.gitUnread?'<div class="vf warn">Git could not be asked about this branch, so newer commits and edits made after the check are not known.</div>':'')+checkHtml(j.check)+'</li>';
 }
@@ -909,7 +910,7 @@ function draw(d){
   var jobsHtml=d.jobs.length?'<ul class="jobs">'+d.jobs.map(function(j){return jobHtml(j,open)}).join('')+'</ul>'
     :'<div class="empty"><h3>No jobs yet</h3>Ask Claude to hand out a task, and it shows up here.</div>';
   if(jobsHtml!==drawnJobs){document.getElementById('jobs').innerHTML=jobsHtml;drawnJobs=jobsHtml}
-  document.getElementById('clear-failed').hidden=!d.jobs.some(function(j){return j.status==='failed'||j.status==='cancelled'});
+  document.getElementById('clear-failed').hidden=!d.jobs.some(function(j){return !j.stays&&(j.status==='failed'||j.status==='cancelled')});
   if(focusKey){var ds=document.querySelectorAll('details[data-key]');for(var q=0;q<ds.length;q++)if(ds[q].getAttribute('data-key')===focusKey){var again=ds[q].querySelector('summary');if(again)again.focus({preventScroll:true})}}
   tick();
 }
