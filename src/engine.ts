@@ -13,7 +13,7 @@ import { claimFile, releaseClaim } from './claim.js';
 import { reachable } from './init.js';
 import { budgetBlocks, budgetFor, estimateCost, loadTeam, periodStart, personSpend, readShared, shareRecord, type Reserved, type TeamSummary } from './team.js';
 import { loadQuotas, refreshQuotas } from './quota.js';
-import { removeSteps, stepWriter, sweepSteps } from './live.js';
+import { stepWriter, sweepSteps } from './live.js';
 import { OUTPUT_SAVE_MS } from './progress.js';
 import { workerSkill } from './worker-skill.js';
 import { MAY_TRAIN, route, splitUse, subscriptionClaude, routeDef, routeList, effectivePrivacy, fit, contextLimitKey, minuteLimitKey, modelHealthKey, answerRoom, answerTokens, loopback, type Candidate, type Rejected, type RouteContext } from './router.js';
@@ -404,7 +404,6 @@ export class Engine {
         if (this.unsaved.delete(job.id)) return;
         latest = end;
         changed = true;
-        removeSteps(job.id);
       });
     } catch (err) {
       process.stderr.write(`omnitrix: could not end job ${job.id}: ${err instanceof Error ? err.message : err}\n`);

@@ -62,7 +62,7 @@ describe('the steps in the events of the agent programs', () => {
   });
 
   it('says nothing about an event it does not know', () => {
-    const odd = [null, 1, 'x', [], {}, { type: 'turn.started' }, { type: 'item.completed' }, { type: 'item.completed', item: { type: 'new_kind', text: 'x' } }, { type: 'item.completed', item: { type: 'agent_message', text: { a: 1 } } }, { type: 'item.completed', item: { type: 'agent_message', text: ' ' } }, { type: 'item.updated', item: { type: 'command_execution', command: 'x' } }, { type: 'item.completed', item: { type: 'file_change', changes: 'x' } }, { type: 'tool_use' }, { type: 'tool_use', part: { tool: 'bash' } }, { type: 'text' }];
+    const odd = [null, 1, 'x', [], {}, { type: 'turn.started' }, { type: 'item.completed' }, { type: 'item.completed', item: { type: 'new_kind', text: 'x' } }, { type: 'item.completed', item: { type: 'agent_message', text: { a: 1 } } }, { type: 'item.completed', item: { type: 'agent_message', text: ' ' } }, { type: 'item.updated', item: { type: 'command_execution', command: 'x' } }, { type: 'item.completed', item: { type: 'file_change', changes: 'x' } }, { type: 'item.started', item: { type: 'file_change', changes: [{ path: 'a' }] } }, { type: 'item.started', item: { type: 'agent_message', text: 'x' } }, { type: 'tool_use' }, { type: 'tool_use', part: { tool: 'bash' } }, { type: 'text' }];
     for (const e of odd) expect([codexStep(e), openCodeStep(e)], JSON.stringify(e)).toEqual([undefined, undefined]);
   });
 
@@ -79,8 +79,7 @@ describe('the steps in the events of the agent programs', () => {
     expect(found.at(-1)).toBe('Message: three');
     // the rest of a line that was given up must not pass for a line of its own
     read(' '.repeat(4_000_001));
-    read(line('hidden'));
-    read(`\n${line('four')}\n`);
+    read(`${line('hidden')}\n${line('four')}\n`);
     expect(found.slice(3)).toEqual(['Message: four']);
   });
 });
@@ -111,6 +110,7 @@ describe('the kept steps', () => {
 
   it('are the last five, and the end of a command takes the place of its start', () => {
     expect(written(...['1', '2', '3', '4', '5', '6'].map((text) => ({ text })))).toEqual(['2', '3', '4', '5', '6']);
+    expect(JSON.parse(fs.readFileSync(live(), 'utf8')).steps).toHaveLength(5);
     expect(written({ id: 'a', text: 'Started: x' }, { id: 'b', text: 'Started: y' }, { id: 'a', text: 'Ran: x' })).toEqual(['Started: y', 'Ran: x']);
   });
 
@@ -163,7 +163,7 @@ describe('the kept steps', () => {
     }
   });
 
-  it('go when a crashed job is ended, when no job runs any more, and with a removed job', () => {
+  it('go when an engine starts and their job runs no more, and with a removed job', () => {
     save(job({ pid: 999_999_999, owner: undefined }));
     save(job({ id: 'jlivedone1', status: 'done' }));
     save(job({ id: 'jliveruns1' }));

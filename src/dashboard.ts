@@ -639,7 +639,7 @@ summary:active{color:var(--ink)}
 .job details{grid-column:2/4;margin-top:4px}
 .job .err{color:var(--bad);font:12.5px/1.5 var(--mono);margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere}
 .job .vf{grid-column:2/4;color:var(--ink-2);font-size:12.5px;line-height:1.5;overflow-wrap:anywhere}
-.job .steps{grid-column:2/4;list-style:none;margin:2px 0 0;padding:6px 10px;background:var(--tile);border-radius:var(--r-sm);font:12px/1.6 var(--mono);color:var(--ink-2);overflow-wrap:anywhere}.job .steps li:last-child{color:var(--ink)}
+.job .steps{grid-column:2/4;list-style:none;margin:2px 0 0;padding:6px 10px;background:var(--tile);border-radius:var(--r-sm);font:12px/1.6 var(--mono);color:var(--ink-2);overflow-wrap:anywhere}.job .steps li:last-child{color:var(--ink)}.job .steps span{color:var(--ink-3);margin-right:8px}
 .job .vf.warn{color:var(--warn)}.stats .warn{color:var(--warn)}
 .jobs-h{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .hide{background:none;border:1px solid var(--line-strong);color:var(--ink-2);border-radius:6px;font:inherit;font-size:12.5px;padding:3px 10px;min-height:28px;cursor:pointer}
@@ -829,7 +829,7 @@ function workingHtml(w){
   if(!w||!w.since)return '';
   return '<div class="vf">Running since '+esc(clock(w.since))+(w.lastOutputAt?', last output at '+esc(clock(w.lastOutputAt)):', no output yet (most workers print only at the end)')+'.'+(w.withheld&&w.lastOutputAt?' Its steps are not shown, because the task is marked confidential.':'')+'</div>'
     // the worker's own words, so only ever as escaped text
-    +(w.steps&&w.steps.length?'<ol class="steps" aria-label="Last steps of the worker">'+w.steps.map(function(s){return '<li><span>'+esc(clock(s.at))+'</span> '+esc(s.text)+'</li>'}).join('')+'</ol>':'');
+    +(w.steps&&w.steps.length?'<ol class="steps" aria-label="Last steps of the worker">'+w.steps.map(function(s){return '<li><span>'+esc(clock(s.at))+'</span>'+esc(s.text)+'</li>'}).join('')+'</ol>':'');
 }
 // the branch or the checkout changed after omnitrix checked the job, so its check may not cover the code a merge takes
 function sinceHtml(j){
