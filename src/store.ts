@@ -638,6 +638,11 @@ export function redact(text: string): string {
   return hideShapes(out);
 }
 
+// A whole curl command, with the lines that a \ (or ^ or ` on Windows) joins to it, and the password after -u or --user
+// in it. A value that is a variable or a placeholder is left, as code in an answer has to stay usable.
+const CURL = /\bcurl(?:\.exe)?\s[^\n]*(?:(?<=[\\^`]\r?)\n[^\n]*)*/gi;
+const CURL_USER = /(\s(?:-[a-z]{0,8}u|--(?:proxy-)?user)[ =]?)(?:(["'])([^"':\n]*:)(?![$%<{])[^"'\n]+\2|([^\s:"']+:)(?![$%<{])[^\s"']+)/gi;
+
 /** Hides what has the form of a secret, whoever it belongs to. */
 function hideShapes(text: string): string {
   const out = hidePrivateKeys(text)
@@ -659,5 +664,6 @@ function hideShapes(text: string): string {
     // an AWS secret key has a fixed length, so it is also known after a space or a tag, as in "aws configure set"
     .replace(/(secret[_-]?access[_-]?key["'\s>]{1,4})[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])/gi, '$1***')
     // the password in an address such as https://user:password@host
-    .replace(/((?<=[a-z0-9+.-]):\/\/[^\s:/@]+:)[^\s@/]+@/gi, '$1***@');
+    .replace(/((?<=[a-z0-9+.-]):\/\/[^\s:/@]+:)[^\s@/]+@/gi, '$1***@')
+    .replace(CURL, (command) => command.replace(CURL_USER, (_all, option: string, quote = '', quoted = '', plain = '') => `${option}${quote}${quoted}${plain}***${quote}`));
 }

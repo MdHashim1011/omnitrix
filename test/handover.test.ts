@@ -462,6 +462,12 @@ describe('openJobs', () => {
     const none = job('none', 'running', { task: { title: 'a review', type: 'review', prompt: 'p' } as any });
     expect(openJobs([mine, other, none], cwd, NOW)).toEqual([mine]);
   });
+
+  it('leaves out a secret job, whose title may not leave this computer', () => {
+    const task = (privacy: string) => ({ title: privacy, type: 'code', prompt: 'p', repo: cwd, privacy }) as any;
+    const kept = job('private', 'running', { task: task('private') });
+    expect(openJobs([job('secret', 'running', { task: task('secret') }), kept], cwd, NOW)).toEqual([kept]);
+  });
 });
 
 describe('interactive takeover', () => {

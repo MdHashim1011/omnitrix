@@ -274,7 +274,7 @@ const MAX_LIST = 40;
 /** Jobs of this project that the worker should know about: still running, or finished in the last day and not
  * yet checked by Claude. Jobs of other projects stay out, since their titles are another project's business. */
 export function openJobs(jobs: Job[], project: string, now = Date.now()): Job[] {
-  return jobs.filter((j) => !j.hidden && !!j.task.repo && !networkPath(j.task.repo) && inside(j.task.repo, project) && (j.status === 'queued' || j.status === 'running' || (j.status === 'done' && !j.verdict && now - j.updatedAt < 24 * 3600_000)));
+  return jobs.filter((j) => !j.hidden && j.task.privacy !== 'secret' && !!j.task.repo && !networkPath(j.task.repo) && inside(j.task.repo, project) && (j.status === 'queued' || j.status === 'running' || (j.status === 'done' && !j.verdict && now - j.updatedAt < 24 * 3600_000)));
 }
 
 export function writeBrief(s: SessionBrief, cwd: string, git: GitState | undefined, jobs: Job[], now = new Date()): string {
