@@ -91,7 +91,8 @@ describe('a job another process ended as failed', () => {
     // nothing of the start that did not happen is saved over that end, nor kept in this process's copy
     expect(disk.accountId).toBeUndefined();
     expect(disk.model).toBeUndefined();
-    expect(engine.getJob(job!.id)).toEqual(disk);
+    // the file alone also says who may read the task
+    expect({ ...engine.getJob(job!.id), readers: 'private' }).toEqual(disk);
     expect(seatsTaken('a')).toBe(0);
   }, 20_000);
 
