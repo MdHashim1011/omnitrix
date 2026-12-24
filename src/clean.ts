@@ -31,6 +31,15 @@ function busy(job: Job | undefined): boolean {
   return !!job && !removable(job, Infinity) && ownerMaybeAlive(job.owner, job.pid);
 }
 
+/** Whether a folder itself is there, not a link to one. */
+function isFolder(dir: string): boolean {
+  try {
+    return fs.lstatSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /** When a file last changed; one already gone (clean releases a job's claim with the job) counts as new. */
 function changedAt(file: string): number {
   try {
@@ -49,7 +58,8 @@ export function cleanOld(o: { days: number; branches?: boolean; dryRun?: boolean
   for (const name of fs.existsSync(files.worktrees()) ? fs.readdirSync(files.worktrees()) : []) {
     const dir = path.join(files.worktrees(), name);
     const id = /^(j[0-9a-z]{4,40})-ro(-[0-9a-z]+)?$/.exec(name)?.[1];
-    if (!id || changedAt(dir) >= cutoff) continue;
+    // a link of that name is none of omnitrix's copies, and following one can lead to a network share
+    if (!id || !isFolder(dir) || changedAt(dir) >= cutoff) continue;
     const job = loadJob(id);
     if (busy(job)) continue; // with a small --days, the worker may still be reading it
     if (!o.dryRun && !prune(dir, repoOf(job), out)) stay.add(id);

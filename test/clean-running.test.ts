@@ -82,3 +82,21 @@ it('says the same about a checkout that is already gone in a dry run and in a re
   expect(cleanOld({ days: 0, dryRun: true })).toMatchObject({ jobs: 1, trees: 0 });
   expect(cleanOld({ days: 0 })).toMatchObject({ jobs: 1, trees: 0 });
 });
+
+it('never follows a link that is named like a read-only copy', () => {
+  const target = path.join(files.jobs(), '..', 'elsewhere');
+  fs.mkdirSync(target);
+  fs.utimesSync(target, 1, 1);
+  const link = path.join(files.worktrees(), 'jlinked01-ro-abc');
+  fs.symlinkSync(target, link, 'junction');
+  const seen: string[] = [];
+  for (const name of ['statSync', 'existsSync'] as const) {
+    const real = fs[name] as (...args: unknown[]) => unknown;
+    vi.spyOn(fs, name).mockImplementation(((p: fs.PathLike, ...rest: unknown[]) => {
+      seen.push(String(p));
+      return real(p, ...rest);
+    }) as never);
+  }
+  for (const dryRun of [true, false]) expect(cleanOld({ days: 14, dryRun }).trees).toBe(0);
+  expect(seen).not.toContain(link);
+});
