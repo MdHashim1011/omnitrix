@@ -16,6 +16,8 @@ export function networkPath(p: string): boolean {
   if (process.platform !== 'win32') return false;
   if (UNC.test(p)) return true;
   let rest = path.resolve(p);
+  // a relative path is on the share when the current folder is
+  if (UNC.test(rest)) return true;
   for (let links = 0; links <= 40; links++) {
     const target = firstLink(rest);
     if (target === undefined) return false;

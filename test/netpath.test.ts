@@ -44,6 +44,14 @@ describe.runIf(process.platform === 'win32')('a network path', () => {
     expect(networkPath('//server/share/repo')).toBe(true);
   });
 
+  it('is seen in a relative path when the current folder is on a share', () => {
+    const seen = links({});
+    vi.spyOn(process, 'cwd').mockReturnValue(String.raw`\\192.0.2.1\share\work`);
+    expect(networkPath(String.raw`repo\notes.md`)).toBe(true);
+    expect(networkPath(String.raw`C:\plain\folder`)).toBe(false);
+    expect(seen.opened).toEqual([]);
+  });
+
   it('is seen behind a link in a folder of the path, without the link being followed', () => {
     const seen = links({ [String.raw`C:\work\shared`]: String.raw`\\192.0.2.1\share` });
     expect(networkPath(String.raw`C:\work\shared\repo\notes.md`)).toBe(true);
