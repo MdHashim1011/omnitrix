@@ -238,7 +238,7 @@ const off = () => String(process.env.OMNITRIX_NUDGE ?? '').toLowerCase() === 'of
 /** Whether omnitrix has any account to hand work to; without one, a reminder would only cost Claude tokens. */
 function hasAccounts() {
   try {
-    const config = JSON.parse(fs.readFileSync(path.join(homeDir(), 'config.json'), 'utf8'));
+    const config = JSON.parse(fs.readFileSync(path.join(homeDir(), 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
     return Array.isArray(config?.accounts) && config.accounts.some((/** @type {any} */ a) => a && a.enabled !== false);
   } catch {
     return false;

@@ -106,7 +106,8 @@ export function officialHost(provider: string): string | undefined {
 export function parseTeam(text: string): TeamFile {
   let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    // Notepad and Windows PowerShell may start the file with a byte order mark
+    raw = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     fail('file', 'is not valid JSON');
   }

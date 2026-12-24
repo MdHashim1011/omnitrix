@@ -281,6 +281,11 @@ export function writeJson(file: string, data: unknown, mode?: number): void {
   }
 }
 
+/** Text without the byte order mark that Notepad and Windows PowerShell put at the start of a file; JSON has none. */
+export function withoutMark(text: string): string {
+  return text.replace(/^\uFEFF/, '');
+}
+
 export function readJson<T>(file: string, fallback: T): T {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8')) as T;
@@ -296,7 +301,7 @@ export function readJson<T>(file: string, fallback: T): T {
 function readConfig(): Config | null {
   let text: string;
   try {
-    text = fs.readFileSync(files.config(), 'utf8');
+    text = withoutMark(fs.readFileSync(files.config(), 'utf8'));
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw new Error(`the config file ${files.config()} cannot be read (${(err as NodeJS.ErrnoException).code ?? 'error'}); it was left as it is`);
@@ -402,7 +407,7 @@ type Secrets = Record<string, string>;
 export function readSecrets(): Secrets {
   let text: string;
   try {
-    text = fs.readFileSync(files.secrets(), 'utf8');
+    text = withoutMark(fs.readFileSync(files.secrets(), 'utf8'));
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return Object.create(null) as Secrets;
     throw new Error(`the secrets file ${files.secrets()} cannot be read (${(err as NodeJS.ErrnoException).code ?? 'error'}); it was left as it is`);

@@ -5,7 +5,8 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Engine } from '../src/engine.js';
 import { account, tempHome } from './helpers.js';
-import { dropModel, files, inside, loadConfig, loadHealth, processAlive, resolveKey, saveHealth, setSecret } from '../src/store.js';
+import { parseTeam } from '../src/team.js';
+import { dropModel, files, inside, loadConfig, loadHealth, processAlive, readSecrets, resolveKey, saveHealth, setSecret } from '../src/store.js';
 import { keyVariables } from '../src/drivers/cli.js';
 
 const later = Date.now() + 3600_000;
@@ -81,6 +82,22 @@ describe('null and missing values in config.json', () => {
       expect(() => dropModel('a', 'test-model')).toThrow('settings' in config ? /valid configuration/ : /account number 2 .* has no id/);
       expect(fs.readFileSync(files.config(), 'utf8')).toBe(before);
     }
+  });
+});
+
+describe('a file saved by Notepad or Windows PowerShell, with a byte order mark', () => {
+  const mark = '\uFEFF';
+
+  it('is read like any other', () => {
+    tempHome();
+    fs.writeFileSync(files.config(), mark + JSON.stringify({ version: 1, accounts: [account({ id: 'a' })], settings: {} }));
+    fs.writeFileSync(files.secrets(), `${mark}{"a":"key-0123456789"}`);
+    expect(loadConfig().accounts.map((a) => a.id)).toEqual(['a']);
+    expect(readSecrets().a).toBe('key-0123456789');
+    setSecret('b', 'key-9876543210');
+    expect(Object.keys(readSecrets())).toEqual(['a', 'b']);
+    const team = { version: 1, name: 'Acme', accounts: [{ id: 'acme', provider: 'openai', keyEnv: 'ACME_OPENAI_KEY', models: ['m'] }] };
+    expect(parseTeam(mark + JSON.stringify(team)).name).toBe('Acme');
   });
 });
 

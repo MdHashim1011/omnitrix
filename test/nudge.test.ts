@@ -431,3 +431,8 @@ it('counts nudges on and after the cutoff and skips malformed lines', () => {
   fs.appendFileSync(nudges, 'not JSON\n');
   expect(countNudges(nudges, NOW)).toBe(2);
 });
+
+it('reads a config file that starts with a byte order mark, as Windows PowerShell writes it', () => {
+  fs.writeFileSync(config, '\uFEFF' + JSON.stringify({ accounts: [{ id: 'a', enabled: true }] }));
+  expect(step(LONG_READ)).toBeDefined();
+});
