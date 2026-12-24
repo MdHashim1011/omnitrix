@@ -287,6 +287,9 @@ export interface LockDiff {
   additiveOnly?: boolean;
 }
 
+/** What is said of a lockfile that was not compared, for any reason: never that nothing changed. */
+export const notChecked = (file: string): LockDiff => ({ file, supported: !!readerOf(file), unreadable: true, added: [], changed: [], removed: [] });
+
 const sorted = (s: Set<string>) => [...s].sort();
 
 /** The largest lockfile that is read, in bytes: a worker can write one that takes gigabytes of memory to parse. */
@@ -385,7 +388,7 @@ export function describeLock(d: LockDiff): string {
   const n = lockTotals(d);
   if (d.deleted) return `${file} was deleted${n.removed ? `; it listed ${n.removed} package${n.removed === 1 ? '' : 's'} (${list(d.removed.map(sayName))})` : ''}`;
   if (!d.supported) return `${file} changed; omnitrix cannot read this format, so review it by hand`;
-  if (d.unreadable) return `${file} could not be read as a lockfile (it may be too large or hold merge conflict markers, or git may have failed to read it); review it by hand`;
+  if (d.unreadable) return `${file} was not checked: it could not be read as a lockfile (it may be too large or hold merge conflict markers, or git may have failed to read it); review it by hand`;
   if (!d.added.length && d.additiveOnly) return `${file}: no package changes`;
   const added = d.added.length ? ` (${list(d.added.map(sayName))})` : '';
   if (d.additiveOnly) return `${file}: ${n.added} added${added}, nothing changed or removed`;
@@ -465,7 +468,7 @@ export function checkLockfiles(repo: string, rev = 'HEAD', named?: string[]): Lo
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT' && (err as NodeJS.ErrnoException).code !== 'ENOTDIR') throw err;
     }
     // a link, here or in a parent folder, can lead outside the repository, and a folder cannot be read
-    if (stat && (!stat.isFile() || !inside(file, root))) return { file: f, supported: !!readerOf(f), unreadable: true, added: [], changed: [], removed: [] };
+    if (stat && (!stat.isFile() || !inside(file, root))) return notChecked(f);
     // cat-file fails in the same way for a file that is not there and for one it cannot read; the list of files tells
     const absent = () => {
       const listed = git(root, ['ls-tree', '-z', '--full-tree', rev, f]);

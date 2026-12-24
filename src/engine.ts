@@ -26,11 +26,12 @@ import { dropModel, ensureHome, files, findAccount, homeDir, follower, inside, J
 import { DriverError, type Account, type AccountHealth, type Config, type Effort, type Job, type JobCheck, type JobVerify, type TaskSpec, type TaskType, type UsageRecord } from './types.js';
 import { statsKey } from './models.js';
 import { amount, compactLedger, headroom, LedgerTail, recordUsage, summarize, typicalLatency, wasChecked, type UsageSummary } from './usage.js';
-import { diffLock, forRecord, isLockfile, MAX_LOCKFILE } from './lockfile.js';
+import { isLockfile } from './lockfile.js';
+import { compareLocks } from './lockrun.js';
 import { findProgram, outsideFiles, runTest } from './verify.js';
 import { answerFormat, completeJson, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
-import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, fileText, filledSubmodules, finishWorktree, factsFor, headKept, oneCommit, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, type GitCache, type RebaseOutcome } from './worktree.js';
+import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, filledSubmodules, finishWorktree, factsFor, headKept, oneCommit, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, type GitCache, type RebaseOutcome } from './worktree.js';
 
 const MAX_ATTEMPTS = 3;
 // A model the provider no longer serves (or gives this plan no allowance for) is dropped from the account,
@@ -1222,7 +1223,7 @@ export class Engine {
       return { status: 'not_possible', reason: err instanceof Error ? err.message : String(err) };
     }
     const verify: JobVerify = { files: changed, outside: outsideFiles(changed, job.task, out.root), commit: branchTip(repo, branch) };
-    const locks = changed.filter(isLockfile).map((f) => forRecord(diffLock(f, fileText(out.path, 'HEAD~1', f, out.gitDir, MAX_LOCKFILE), fileText(out.path, 'HEAD', f, out.gitDir, MAX_LOCKFILE))));
+    const locks = await compareLocks(out.path, out.gitDir, changed.filter(isLockfile));
     if (locks.length) verify.lockfiles = locks;
     if (job.task.test) {
       const command = job.task.test.join(' ');
@@ -2535,9 +2536,12 @@ export class Engine {
         text += `\n\n---\nbranch: ${worktree.branch}\n${fin.diffStat}`;
         // facts for Claude's review, found by omnitrix itself rather than reported by the worker
         const changed = fin.changed ? changedFiles(worktree.path, worktree.gitDir) : [];
-        job.verify = { files: changed, outside: outsideFiles(changed, job.task, worktree.root), commit: branchTip(worktree.root, worktree.branch) };
-        const wt = worktree;
-        const locks = changed.filter(isLockfile).map((f) => forRecord(diffLock(f, fileText(wt.path, 'HEAD~1', f, wt.gitDir, MAX_LOCKFILE), fileText(wt.path, 'HEAD', f, wt.gitDir, MAX_LOCKFILE))));
+        const verify: JobVerify = { files: changed, outside: outsideFiles(changed, job.task, worktree.root), commit: branchTip(worktree.root, worktree.branch) };
+        const locks = await compareLocks(worktree.path, worktree.gitDir, changed.filter(isLockfile), ctrl.signal);
+        // a cancel that came during this comparison ends the job; the branch keeps what was done
+        if (ctrl.signal.aborted && job.status === 'running') Object.assign(job, { status: 'cancelled', error: 'cancelled' });
+        if (job.status !== 'running') throw new DriverError('cancelled', 'cancelled');
+        job.verify = verify;
         if (locks.length) job.verify.lockfiles = locks;
       }
       const outFile = outputPath(job.id);
