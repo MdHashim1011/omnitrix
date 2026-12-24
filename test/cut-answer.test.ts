@@ -118,6 +118,14 @@ describe('a job whose answer was cut', () => {
     expect(loadStats()).toEqual({});
   });
 
+  it('advises the size large only when the task did not have it', async () => {
+    const { engine, results } = await pool();
+    const jobs = engine.dispatch([task({ use: 'cheap' }), task({ use: 'cheap', size: 'large' })]);
+    const [plain, large] = await results(jobs.map((j) => j.id));
+    expect(plain.cut).toMatch(/again with "size" large, or split it into parts$/);
+    expect(large.cut).toMatch(/size was "large" already, so split the task into parts$/);
+  });
+
   it('is checked by a model that knows it', async () => {
     const { engine, results, strong } = await pool();
     const [job] = engine.dispatch([task({ use: 'cheap', check: true, acceptance: 'complete' })]);

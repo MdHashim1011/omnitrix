@@ -432,7 +432,7 @@ function structuredView(j: Job, full: boolean, engine: Engine, room?: FullRoom):
 }
 
 /** For an answer that ended at a limit. Only some providers and programs report it. */
-export const CUT_NOTE = 'the model stopped at its length limit, so the end of this answer is missing. Do not use it as a complete one: send the task again with "size" large, or split it into parts';
+const cutNote = (j: Job) => `the model stopped at its length limit, so the end of this answer is missing. Do not use it as a complete one: ${j.task.size === 'large' ? 'its size was "large" already, so split the task into parts' : 'send the task again with "size" large, or split it into parts'}`;
 
 /** What happened to a task that left its forced account, said only from what the job did afterwards. */
 function movedLine(j: Job): string {
@@ -468,7 +468,7 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, r
       out.truncated = full ? `${total} chars in total, but the full output is no longer saved; this is ${end < (said?.length ?? 0) ? 'the start of ' : ''}the preview` : `${total} chars in total; ${restNote(total, end)}`;
     }
     if (full && room) room.left -= end;
-    if (j.cut) out.cut = CUT_NOTE;
+    if (j.cut) out.cut = cutNote(j);
     // forward slashes work in every shell on Windows, where some take a backslash for an escape
     const file = j.task.toFile ? engine.outputFile(j.id)?.replaceAll(path.sep, '/') : undefined;
     if (file) {

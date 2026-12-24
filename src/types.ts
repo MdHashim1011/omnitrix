@@ -326,6 +326,8 @@ export interface Job {
   model?: string;
   /** the model with its version, under which Claude's verdict on this job is counted */
   modelKey?: string;
+  /** how good that model is at reviews, from 0 to 1, as its account said when the attempt started */
+  reviewFit?: number;
   /** omnitrix's own check of a code job */
   verify?: JobVerify;
   outputFile?: string;
