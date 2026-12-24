@@ -45,8 +45,10 @@ export const fingerprint = (text: string): string => createHash('sha256').update
 const slashes = (p: string) => p.replace(/\\+/g, '/');
 /** A character that can belong to a longer path or name, so that "my-clean.ts" and "other/clean.ts" are not "clean.ts". */
 const IN_PATH = /[\p{L}\p{N}_./~@$+%-]/u;
-// after the file: ":46", ":46-60", "#L46", "`, line 46", " (lines 46-60)"
-const LINE = /[`*]{0,3}(?::L?|#L|,?[ \t]{0,3}\(?(?:at )?lines?[ \t]{1,3})(\d{1,7})(?:[ \t]?[-\u2013][ \t]?L?(\d{1,7}))?(?!\w)/iy;
+// after the file: ":46", ":46-60", "#L46", " L46", "`, line 46", ": line 46", " (lines 46-60)"
+const LINE = /[`*]{0,3}(?::L?|#L|[ \t]L|[,:]?[ \t]{0,3}\(?(?:at )?lines?[ \t]{1,3})(\d{1,7})(?:[ \t]?[-\u2013][ \t]?L?(\d{1,7}))?(?!\w)/iy;
+// before the file: "line 46 of ", "**Lines 46-60** in `"
+const LINE_BEFORE = /\blines?[ \t]{1,3}(\d{1,7})(?:[ \t]?[-\u2013][ \t]?(\d{1,7}))?[`*]{0,3}[ \t]{1,3}(?:of|in)[ \t]{1,3}[`*"']{0,3}(?:\.\/)?$/i;
 
 /** Whether the name that ends at `end` in the text is this file's path or an end of it; the length of the name if so. */
 function namedHere(text: string, end: number, full: string): number | undefined {
@@ -65,7 +67,7 @@ function namedHere(text: string, end: number, full: string): number | undefined 
 /** The places in a text that name a line of one of these files, in the order of the text. */
 export function placesIn(text: string, files: Pick<GivenFile, 'name' | 'full'>[]): { file: number; from: number; to: number }[] {
   const said = slashes(text);
-  const at = new Map<number, { file: number; exact: boolean }[]>();
+  const at = new Map<number, { file: number; exact: boolean; start: number }[]>();
   files.forEach((f, file) => {
     const full = slashes(f.full);
     const base = full.slice(full.lastIndexOf('/') + 1);
@@ -74,7 +76,7 @@ export function placesIn(text: string, files: Pick<GivenFile, 'name' | 'full'>[]
       const n = namedHere(said, end, full);
       if (n === undefined) continue;
       const name = slashes(f.name).replace(/^(?:\.\/)+/, '');
-      at.set(end, [...(at.get(end) ?? []), { file, exact: n === full.length || n === name.length }]);
+      at.set(end, [...(at.get(end) ?? []), { file, exact: n === full.length || n === name.length, start: end - n }]);
     }
   });
   const out: { file: number; from: number; to: number }[] = [];
@@ -83,7 +85,7 @@ export function placesIn(text: string, files: Pick<GivenFile, 'name' | 'full'>[]
     const exact = found.filter((f) => f.exact);
     const one = found.length === 1 ? found[0] : exact.length === 1 ? exact[0] : undefined;
     LINE.lastIndex = end;
-    const m = one && LINE.exec(said);
+    const m = one && (LINE.exec(said) ?? LINE_BEFORE.exec(said.slice(Math.max(0, one.start - 50), one.start)));
     if (!m) continue;
     const from = Number(m[1]);
     if (from) out.push({ file: one.file, from, to: Math.max(from, Number(m[2] ?? 0)) });
@@ -135,6 +137,7 @@ export function sourceLines(answers: Answer[]): SourceLines | undefined {
     else if (p.from > f.lines.length) skip(`${f.name}:${p.from}: the file ends at line ${f.lines.length}`);
     else {
       const last = Math.min(f.lines.length, Math.min(p.to, p.from + MAX_RANGE - 1) + AROUND);
+      if (Math.min(p.to, f.lines.length) > last) skip(`${f.name}:${p.from}-${p.to}: only the start is shown`);
       for (let n = Math.max(1, p.from - AROUND); n <= last; n++) if (!f.show.has(n)) added.push(n);
     }
     for (const n of added) f.show.add(n);

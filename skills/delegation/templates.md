@@ -70,7 +70,7 @@ Put the change in a file first with git's own option (for example `git diff main
   "type": "review",
   "copies": 3,
   "files": ["<path to the diff>", "<first changed file>", "<second changed file>"],
-  "prompt": "The diff shows a change that must <what it must do>. Review the change, using the full files for context. List real bugs, security problems and missed edge cases. For each, give the file, the line, a concrete input or state that fails, and a fix. Do not list style preferences. If you find no real problem, answer only: no findings.",
+  "prompt": "The diff shows a change that must <what it must do>. Review the change, using the full files for context. List real bugs, security problems and missed edge cases. For each, give the place as path:line (the path as listed and the line in that file, not in the diff), a concrete input or state that fails, and a fix. Do not list style preferences. If you find no real problem, answer only: no findings.",
   "acceptance": "Each finding names a file, a line, a concrete failure and a fix, with no style remarks; or the answer is: no findings."
 }
 ```
