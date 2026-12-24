@@ -591,7 +591,8 @@ export function describeLock(d: LockDiff): string {
 
 function git(cwd: string, args: string[], maxBuffer = 256 * 1024 * 1024): { ok: boolean; out: string; cut: boolean } {
   const r = gitSync(['-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', windowsHide: true, maxBuffer });
-  return { ok: r.status === 0, out: r.stdout ?? '', cut: (r.error as NodeJS.ErrnoException | undefined)?.code === 'ENOBUFS' };
+  // git can end well just as its output is cut off at the limit
+  return { ok: r.status === 0 && !r.error, out: r.stdout ?? '', cut: (r.error as NodeJS.ErrnoException | undefined)?.code === 'ENOBUFS' };
 }
 
 /**
