@@ -21,6 +21,8 @@
     "omnitrix": {
       "command": "npx",
       "args": [
+        "--prefix",
+        "${CLAUDE_PLUGIN_ROOT}/hooks",
         "-y",
         "omnitrix@0.9.0",
         "mcp"

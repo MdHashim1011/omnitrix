@@ -65,6 +65,7 @@ Know this about the plugin:
 - It brings the MCP server, [four commands](delegating.md#plugin-commands), the skill and the reminder hook, but no accounts.
 - Each plugin version starts exactly the omnitrix version that it was released with. A new release reaches you when Claude Code updates the plugin.
 - The `omnitrix` command itself comes only with the npm installation. Without it, put `npx` before every `omnitrix` command in these pages and in the messages of omnitrix.
+- Run such an `npx` command in your home folder, not in a project that you do not trust. npx starts a package named omnitrix from the project's own `node_modules` when there is one, and downloads from the registry that the project's `.npmrc` names. For the commands that work on the current folder, such as `omnitrix handover`, use the npm installation.
 - Do not run `omnitrix setup-claude` next to the plugin. It would add the server, the skill and the hook a second time.
 - The plugin does not add the status line. Only `setup-claude` does.
 

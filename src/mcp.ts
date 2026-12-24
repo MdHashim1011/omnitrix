@@ -664,7 +664,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
         ...(a.advisor ? { advisor: a.advisor } : {}),
       }));
       const pages = dashboard ? (await ping(Number(new URL(dashboard).port)))?.viewers ?? 0 : 0;
-      if (pool.some((a) => a.unchecked || a.reason?.includes('"omnitrix ')) && fromNpx()) lines.push('this omnitrix came with the plugin, so the user puts npx in front of its commands in a terminal: "npx omnitrix ..."');
+      if (pool.some((a) => a.unchecked || a.reason?.includes('"omnitrix ')) && fromNpx()) lines.push('this omnitrix came with the plugin, so the user puts npx in front of its commands in a terminal, in the home folder: "npx omnitrix ..."');
       const shown = dashboardLine(dashboard, pages);
       if (shown) lines.push(shown);
       const update = updateNote(VERSION, installedVersion());

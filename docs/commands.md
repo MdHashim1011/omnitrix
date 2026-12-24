@@ -2,7 +2,7 @@
 
 [All pages](README.md)
 
-Run `omnitrix <command> --help` for every option of a command. With the plugin and without the npm installation, put `npx` in front.
+Run `omnitrix <command> --help` for every option of a command. With the plugin and without the npm installation, put `npx` in front, and [run it in your home folder](installation.md).
 
 ## All commands
 
