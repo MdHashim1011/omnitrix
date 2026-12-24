@@ -148,6 +148,21 @@ describe('the number of times git is started', () => {
     for (const [step, names] of Object.entries(counted)) expect(names.length, `${step}: ${names.join(', ')}`).toBeLessThanOrEqual(most[step as keyof typeof most]);
   }, 180_000);
 
+  it('stays small when a failed test runs again on the starting commit, and nothing it changed is missed', async () => {
+    const engine = new Engine();
+    // the test commits to the repository itself, in the job's checkout and once more on the starting commit
+    const test = [process.execPath, '-e', `require('child_process').spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x'], { cwd: ${JSON.stringify(dir)} }); process.exit(1)`];
+    taken('setup');
+    const [job] = engine.dispatch([{ title: 'one', type: 'code', prompt: 'write one.txt', repo: dir, test }]);
+    await engine.wait([job!.id], 120);
+    await vi.waitFor(() => expect(engine.getJob(job!.id)!.verify!.test).toMatchObject({ status: 'failed', before: { status: 'failed', same: true } }), { timeout: 60_000 });
+    const forJob = taken('a code job whose test failed');
+    // seven more than with a test that passed
+    expect(forJob.length, forJob.join(', ')).toBeLessThanOrEqual(18);
+    const [view] = await results(engine, [engine.getJob(job!.id)!]);
+    expect(view).toMatchObject({ verify: { files: ['one.txt'], behind: { commits: 2 } } });
+  }, 180_000);
+
   it('stays small for several jobs, in get_results and on the dashboard', async () => {
     const engine = new Engine();
     const jobs = await finished(engine, ['one.txt', 'two.txt', 'three.txt', 'four.txt']);
