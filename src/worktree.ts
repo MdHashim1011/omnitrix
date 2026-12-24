@@ -21,33 +21,59 @@ function git(cwd: string, args: string[]) {
   return r.stdout.trim();
 }
 
-export function isGitRepo(dir: string): boolean {
-  const r = gitSync(['rev-parse', '--is-inside-work-tree'], { cwd: dir, encoding: 'utf8', windowsHide: true });
-  return r.status === 0 && r.stdout.trim() === 'true';
+/** The top folder of a repository's checkout and the commit it is at, which a repository without commits has not. */
+type Repo = { root: string; head?: string };
+
+/** One git process for both answers, or undefined when the folder is not in a checkout. */
+export function openRepo(dir: string): Repo | undefined {
+  const ask = (...names: string[]) => gitSync(['rev-parse', '--show-toplevel', ...names], { cwd: dir, encoding: 'utf8', windowsHide: true });
+  const both = ask('HEAD');
+  // the last line, since the name of a folder can hold a line break
+  const m = both.status === 0 ? /^([^]+?)\r?\n([0-9a-f]{40,64})\s*$/.exec(both.stdout) : null;
+  if (m) return { root: m[1]!, head: m[2]! };
+  const top = ask();
+  return top.status === 0 && top.stdout.trim() ? { root: top.stdout.trim() } : undefined;
 }
 
+export const isGitRepo = (dir: string): boolean => openRepo(dir) !== undefined;
+
 /** Why no task can use this folder as its repo, or undefined when one can. Without Git, no folder looks like one. */
-export function repoProblem(dir: string): string | undefined {
-  if (isGitRepo(dir)) return undefined;
+export function repoProblem(dir: string, repo = openRepo(dir)): string | undefined {
+  if (repo) return undefined;
   if (!gitProgram()) return 'Git was not found, and a task with "repo" needs it. Install it from https://git-scm.com, then restart Claude Code or the terminal so that omnitrix finds it on PATH';
   return `"repo" is not a git repository: ${dir}`;
 }
 
+function mustOpen(repo: string): Repo {
+  const found = openRepo(repo);
+  if (!found) throw new Error(repoProblem(repo, found));
+  return found;
+}
+
+/** The git folder of a checkout that was made just now, as git wrote it in the checkout's .git file. */
+function newGitDir(dir: string): string | undefined {
+  const named = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(fs.readFileSync(path.join(dir, '.git'), 'utf8'))?.[1];
+  if (!named) return undefined;
+  // git can be set to write it relative to the checkout
+  const full = path.isAbsolute(named) ? named : path.resolve(dir, named);
+  return path.basename(path.dirname(full)) === 'worktrees' && fs.existsSync(path.join(full, 'HEAD')) ? full : undefined;
+}
+
 /**
  * Give a job its own copy of the repo on a new branch, so parallel workers never touch each other's files.
- * The branch starts from the repo's current HEAD.
+ * The branch starts from the repo's current HEAD, as `opened` found it a moment ago.
  */
-export function createWorktree(repo: string, jobId: string): { path: string; branch: string; root: string; gitDir: string; base: string } {
-  const root = git(repo, ['rev-parse', '--show-toplevel']);
+export function createWorktree(repo: string, jobId: string, opened = mustOpen(repo)): { path: string; branch: string; root: string; gitDir: string; base: string } {
+  const { root, head } = opened;
   const branch = `omnitrix/${jobId}`;
   const dir = path.join(files.worktrees(), jobId);
   fs.mkdirSync(path.dirname(dir), { recursive: true });
-  git(root, [...workerGit(root, undefined), 'worktree', 'add', '-b', branch, dir, 'HEAD']);
+  git(root, [...workerGit(root, undefined), 'worktree', 'add', '-b', branch, dir, head ?? 'HEAD']);
   try {
     // read before any worker runs: afterwards the worker could point .git anywhere
-    // one git process for both answers, one line each
-    const [gitDir, base, extra] = git(dir, ['rev-parse', '--absolute-git-dir', 'HEAD']).split(/\r?\n/);
-    if (!gitDir || !base || extra !== undefined) throw new Error(`git rev-parse gave an unexpected answer in ${dir}`);
+    const gitDir = gitDirOf(dir);
+    // the branch was made from this very commit
+    const base = head ?? git(dir, ['rev-parse', 'HEAD']);
     stripAgentConfig(dir);
     return { path: dir, branch, root, gitDir, base };
   } catch (err) {
@@ -94,8 +120,7 @@ function emptyHooks(): string {
  * agent CLIs run here, so a worker can neither change the real repo nor load the repo's own hooks. A job's test
  * runs in one at the commit the job started from; fetchNothing makes it as rebaseBranch makes its checkouts.
  */
-export function createScratch(repo: string, jobId: string, commit = 'HEAD', fetchNothing = false): { path: string; root: string } {
-  const root = git(repo, ['rev-parse', '--show-toplevel']);
+export function createScratch(repo: string, jobId: string, { root } = mustOpen(repo), commit = 'HEAD', fetchNothing = false): { path: string; root: string } {
   // a new name for each attempt, so a copy that Windows would not let go of never blocks the next one
   const dir = path.join(files.worktrees(), `${jobId}-ro-${Date.now().toString(36)}`);
   fs.mkdirSync(path.dirname(dir), { recursive: true });
@@ -116,7 +141,7 @@ const noFetchEnv = () => ({ ...process.env, GIT_LFS_SKIP_SMUDGE: '1' });
 
 /** The git folder of a checkout omnitrix has just made. Afterwards, what runs there could point its .git anywhere. */
 export function gitDirOf(dir: string): string {
-  return git(dir, ['rev-parse', '--absolute-git-dir']);
+  return newGitDir(dir) ?? git(dir, ['rev-parse', '--absolute-git-dir']);
 }
 
 /** Remove a throwaway copy made by createScratch. */
@@ -150,26 +175,36 @@ interface Submodule {
   conflict: boolean;
 }
 
+/**
+ * What the index of a worker's checkout holds: "<tag> <mode> <id> <stage>", a tab and the name, one character per byte.
+ * A lower-case tag is assume-unchanged, S or s skip-worktree.
+ */
+function indexEntries(dir: string, gitDir: string): string[] {
+  const r = gitSync([...workerGit(dir, gitDir), 'ls-files', '-v', '--stage', '-z'], { cwd: dir, encoding: 'latin1', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT, timeout: GIT_TIMEOUT_MS });
+  if (r.status !== 0 || r.error) throw new Error('git could not list the files and submodules in the checkout');
+  return r.stdout.split('\0').filter(Boolean);
+}
+
 /** The submodules git records in a worker's checkout. */
-function submodules(dir: string, gitDir: string): Submodule[] {
-  const r = gitSync([...workerGit(dir, gitDir), 'ls-files', '-t', '--stage', '-z'], { cwd: dir, encoding: 'latin1', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT, timeout: GIT_TIMEOUT_MS });
-  if (r.status !== 0 || r.error) throw new Error('git could not list the submodules in the checkout');
+function submodules(entries: string[]): Submodule[] {
   const found = new Map<string, Submodule>();
-  for (const line of r.stdout.split('\0')) {
-    // "<tag> 160000 <id> <stage>", a tab and the name
+  for (const line of entries) {
     const m = /^(\S) 160000 ([0-9a-f]+) (\d)\t([^]*)$/.exec(line);
-    if (m) found.set(m[4]!, { name: m[4]!, id: m[2]!, sparse: m[1] === 'S', conflict: m[3] !== '0' });
+    if (m) found.set(m[4]!, { name: m[4]!, id: m[2]!, sparse: /s/i.test(m[1]!), conflict: m[3] !== '0' });
   }
   return [...found.values()];
 }
+
+/** A name in the checkout as a path, with the very bytes git holds, since its names need not be UTF-8. */
+const bytePath = (dir: string, name: string) => Buffer.concat([Buffer.from(dir + path.sep), Buffer.from(name, 'latin1')]);
 
 /**
  * Stages everything in a worker's checkout, as `git add -A` does, without looking inside submodules. For one that
  * git already knows, `add` looks for edits inside it, and that runs the commands its own settings name, which the
  * worker wrote. So `add` passes over them, and then only the commit each is at is taken.
  */
-function stageAll(dir: string, gitDir: string, safe: string[]): void {
-  const links = submodules(dir, gitDir).filter((l) => !l.sparse);
+function stageAll(dir: string, gitDir: string, safe: string[], entries = indexEntries(dir, gitDir)): void {
+  const links = submodules(entries).filter((l) => !l.sparse);
   if (!links.length) {
     git(dir, [...safe, 'add', '-A']);
     return;
@@ -189,7 +224,7 @@ function stageAll(dir: string, gitDir: string, safe: string[]): void {
   git(dir, [...safe, '-c', 'sparse.expectFilesOutsideOfPatterns=true', 'add', '-A']);
   // one whose parent folder became a file is gone from the index now
   const passed = new Set(links.map((l) => l.name));
-  const left = submodules(dir, gitDir).map((l) => l.name).filter((n) => passed.has(n));
+  const left = submodules(indexEntries(dir, gitDir)).map((l) => l.name).filter((n) => passed.has(n));
   must(index(['--no-skip-worktree', '--stdin'], left));
   // one that cannot be read keeps the commit it had, and must not keep the others from being taken
   if (index(['--remove', '--stdin'], left)) for (const n of left) index(['--remove', '--stdin'], [n]);
@@ -200,9 +235,9 @@ function stageAll(dir: string, gitDir: string, safe: string[]): void {
  * there. An unfetched one is an empty folder. Git lists nothing inside them, and what they hold may be nowhere else.
  */
 export function filledSubmodules(dir: string, gitDir: string): string[] {
-  return submodules(dir, gitDir).map((l) => l.name).filter((f) => {
+  return submodules(indexEntries(dir, gitDir)).map((l) => l.name).filter((f) => {
     try {
-      return fs.readdirSync(Buffer.concat([Buffer.from(dir + path.sep), Buffer.from(f, 'latin1')])).length > 0;
+      return fs.readdirSync(bytePath(dir, f)).length > 0;
     } catch (err) {
       // gone, or a file in its place, which git reports like any other change
       if (['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '')) return false;
@@ -211,9 +246,63 @@ export function filledSubmodules(dir: string, gitDir: string): string[] {
   }).map((f) => Buffer.from(f, 'latin1').toString());
 }
 
-/** Commit whatever the worker changed and report a short diff summary. */
-export function finishWorktree(dir: string, message: string, gitDir?: string, start?: { base: string; branch: string }): { diffStat: string; changed: boolean } {
+/** The files a commit changed, and the summary of the change. */
+type Made = { commit: string; files: string[]; diffStat: string };
+
+/**
+ * The files in what `git diff --raw --stat -z` prints, each with git's letter for its change, and the summary after
+ * them. A file that moved counts as one deleted and one added, so a move cannot hide a change to a file.
+ */
+export function rawAndStat(out: string): { changed: Map<string, string>; diffStat: string } {
+  const found: [string, string][] = [];
+  let at = 0;
+  const next = () => {
+    const end = out.indexOf('\0', at);
+    if (end < 0) throw new Error('git gave an unexpected list of the changed files');
+    const field = out.slice(at, end);
+    at = end + 1;
+    return field;
+  };
+  // ":old-mode new-mode old-id new-id letter" and the name; two names for a file that moved or was copied
+  while (out[at] === ':') {
+    const letter = next().split(' ')[4]?.[0] ?? '';
+    const name = next();
+    if (letter === 'R') found.push([name, 'D']);
+    if (letter === 'R' || letter === 'C') found.push([next(), 'A']);
+    else found.push([name, letter]);
+  }
+  // in git's own order, that of the bytes
+  found.sort(([a], [b]) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+  return { changed: new Map(found), diffStat: out.slice(at).trim() };
+}
+
+/**
+ * The commit a job's branch points at with what it changed, read in the repository itself in one git call. Undefined
+ * when it is not one commit on top of `base`, or git cannot say; then nothing here is about the job's own work.
+ */
+function madeOn(root: string, branch: string, base: string): Made | undefined {
+  // a signature check would start the program that the settings name
+  const args = ['show', '--no-color', '--no-show-signature', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', '--raw', '--no-abbrev', '--stat', '-z', '--format=%H %P'];
+  const r = gitSync([...workerGit(root, undefined), ...args, `refs/heads/${branch}`, '--'], { cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT });
+  const m = r.status === 0 && !r.error ? /^([0-9a-f]{40,64}) ([0-9a-f]{40,64})\0\n(?=:)/.exec(r.stdout) : null;
+  if (!m || m[2] !== base) return undefined;
+  const { changed, diffStat } = rawAndStat(r.stdout.slice(m[0].length));
+  return { commit: m[1]!, files: [...changed.keys()], diffStat };
+}
+
+/** Whether a branch is an ordinary one at `commit`, and the one that HEAD of the checkout stands for. */
+function onBranchAt(dir: string, safe: string[], branch: string, commit: string): boolean {
+  const ref = `refs/heads/${branch}`;
+  const r = gitSync([...safe, 'for-each-ref', '--format=%(refname) %(objectname) %(HEAD)%(symref)', ref], { cwd: dir, encoding: 'utf8', windowsHide: true });
+  return r.status === 0 && r.stdout.trimEnd() === `${ref} ${commit} *`;
+}
+
+const agentSetting = (file: string) => AGENT_CONFIG.some((name) => file === name || file.startsWith(`${name}/`));
+
+/** Commit whatever the worker changed and report a short diff summary. `made` is left out when git could not give it in one call. */
+export function finishWorktree(dir: string, message: string, gitDir?: string, start?: { base: string; branch: string; root?: string }): { diffStat: string; changed: boolean; made?: Made } {
   const safe = workerGit(dir, gitDir);
+  let entries: string[] | undefined;
   if (start && gitDir) {
     // The worker may have committed, switched branches, detached HEAD, deleted its branch or left a merge
     // half done. Whatever it did, the job's result is the folder as it is now, as one commit on the job
@@ -222,37 +311,48 @@ export function finishWorktree(dir: string, message: string, gitDir?: string, st
     for (const name of ['MERGE_HEAD', 'MERGE_MSG', 'MERGE_MODE', 'AUTO_MERGE', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer']) {
       fs.rmSync(path.join(gitDir, name), { recursive: true, force: true });
     }
-    // --no-deref: a job branch the worker made symbolic would otherwise move the branch it points to
-    git(dir, [...safe, 'update-ref', '--no-deref', `refs/heads/${start.branch}`, start.base]);
-    git(dir, [...safe, 'symbolic-ref', 'HEAD', `refs/heads/${start.branch}`]);
+    // most workers touch none of this, and one question is less than two commands
+    if (!onBranchAt(dir, safe, start.branch, start.base)) {
+      // --no-deref: a job branch the worker made symbolic would otherwise move the branch it points to
+      git(dir, [...safe, 'update-ref', '--no-deref', `refs/heads/${start.branch}`, start.base]);
+      git(dir, [...safe, 'symbolic-ref', 'HEAD', `refs/heads/${start.branch}`]);
+    }
     // the index is the worker's too: assume-unchanged or skip-worktree marks would leave edits out of the
     // commit. A skip-worktree file absent from the folder is how sparse checkout leaves it out, so it keeps
     // its mark; clearing that would commit it as deleted.
-    const entries = git(dir, [...safe, 'ls-files', '-v', '-z']).split('\0');
+    entries = indexEntries(dir, gitDir);
+    const nameOf = (e: string) => e.slice(e.indexOf('\t') + 1);
     // git applies only one of these flags per call: a lower-case tag is assume-unchanged, S or s skip-worktree
     const marks: [string, string[]][] = [
-      ['--no-assume-unchanged', entries.filter((e) => /^[a-z] /.test(e)).map((e) => e.slice(2))],
-      ['--no-skip-worktree', entries.filter((e) => /^[Ss] /.test(e)).map((e) => e.slice(2)).filter((f) => fs.existsSync(path.join(dir, f)))],
+      ['--no-assume-unchanged', entries.filter((e) => /^[a-z] /.test(e)).map(nameOf)],
+      ['--no-skip-worktree', entries.filter((e) => /^[Ss] /.test(e)).map(nameOf).filter((f) => fs.existsSync(bytePath(dir, f)))],
     ];
     for (const [flag, files] of marks) {
       if (!files.length) continue;
-      const r = gitSync([...safe, 'update-index', flag, '-z', '--stdin'], { cwd: dir, encoding: 'utf8', windowsHide: true, input: files.join('\0') + '\0' });
+      const r = gitSync([...safe, 'update-index', flag, '-z', '--stdin'], { cwd: dir, encoding: 'utf8', windowsHide: true, input: Buffer.from(files.join('\0') + '\0', 'latin1') });
       if (r.status !== 0) throw new Error(`git update-index ${flag} failed: ${quoted(r.stderr || '')}`);
+      // the list above shows the marks as they were
+      entries = undefined;
     }
   }
-  if (gitDir) stageAll(dir, gitDir, safe);
+  if (gitDir) stageAll(dir, gitDir, safe, entries);
   else git(dir, [...safe, 'add', '-A']);
+  // no rename detection, so a file moved out of an agent's folder shows there as deleted
+  const staged = gitSync([...safe, 'diff', '--cached', '--name-only', '--no-renames', '--ignore-submodules=none', '-z'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT });
+  if (staged.status !== 0 || staged.error) throw gitFailed('list what is to be committed', staged);
+  const names = staged.stdout.split('\0').filter(Boolean);
   // the files removed by stripAgentConfig must not show up as deletions; one call for all of them, since each
   // git process costs a fifth of a second on Windows, and names that do not exist are no error
-  gitSync([...safe, 'reset', '-q', 'HEAD', '--', ...AGENT_CONFIG], { cwd: dir, windowsHide: true });
-  const staged = gitSync([...safe, 'diff', '--cached', '--quiet', '--ignore-submodules=none'], { cwd: dir, windowsHide: true });
-  if (staged.status === 0) return { diffStat: 'no changes', changed: false };
+  if (names.some(agentSetting)) gitSync([...safe, 'reset', '-q', 'HEAD', '--', ...AGENT_CONFIG], { cwd: dir, windowsHide: true });
+  if (names.every(agentSetting)) return { diffStat: 'no changes', changed: false };
   // use the repo owner's git identity; only fall back when none is set
   const hasIdentity = gitSync([...safe, 'config', 'user.email'], { cwd: dir, encoding: 'utf8', windowsHide: true }).stdout.trim() !== '';
   const identity = hasIdentity ? [] : ['-c', 'user.name=omnitrix', '-c', 'user.email=omnitrix@localhost'];
   // the hooks folder is checked again right before the commit, which runs post-commit: another worker may still
   // be running since the check above
   git(dir, [...workerGit(dir, gitDir), ...identity, 'commit', '-q', '--no-verify', '-m', message]);
+  const made = start?.root ? madeOn(start.root, start.branch, start.base) : undefined;
+  if (made) return { diffStat: made.diffStat, changed: true, made };
   const stat = git(dir, [...safe, 'diff', '--stat', '--ignore-submodules=none', 'HEAD~1', 'HEAD', '--']);
   return { diffStat: stat, changed: true };
 }
@@ -430,8 +530,10 @@ export class GitFacts {
   private readonly ids = new Map<string, string>();
   private merged?: Set<string>;
   private readonly moved = new Map<string, Moved | undefined>();
-  /** `git status` of checkouts read ahead by readCheckouts; undefined for one git could not read */
+  /** the changes `git status` lists in checkouts, some read ahead by readCheckouts; undefined for one git could not read */
   readonly checkouts = new Map<string, string | undefined>();
+  /** the commit each of those was at in the same reading, '' for none */
+  readonly heads = new Map<string, string>();
   /** the job record each of those was read for, as recordOf in engine.ts writes it */
   readonly readFor = new Map<string, string>();
   // A git that failed once in this look is not asked again: each call can wait the whole time limit, and a
@@ -455,6 +557,13 @@ export class GitFacts {
     const asked = names.filter((n) => !this.ids.has(n));
     if (asked.length) for (const [n, v] of this.once(() => objectIds(this.repo, asked))) this.ids.set(n, v);
     return (name) => this.ids.get(name) ?? '';
+  }
+
+  /** Keeps one answer of `git status`, or that there was none. */
+  readCheckout(dir: string, out: string | undefined): void {
+    const lines = out?.split('\0').filter(Boolean);
+    this.checkouts.set(dir, lines?.filter((l) => !l.startsWith('# ')).join('\0'));
+    this.heads.set(dir, lines?.map((l) => /^# branch\.oid ([0-9a-f]{40,64})$/.exec(l)?.[1]).find(Boolean) ?? '');
   }
 
   /** True when everything on the branch is already in HEAD. Every job branch is answered by one listing. */
@@ -504,8 +613,12 @@ function movedSince(repo: string, base: string): Moved {
  */
 export function behind(repo: string, branch: string, facts = new GitFacts(repo)): { readonly commits: number; readonly files: readonly string[] } | undefined {
   const start = `refs/heads/${branch}~1`;
-  const base = facts.idsOf([start])(start);
-  if (!base || facts.isMerged(branch)) return undefined;
+  const id = facts.idsOf([start, 'HEAD']);
+  const base = id(start);
+  if (!base) return undefined;
+  // HEAD is still where the job started, so it holds nothing newer and cannot hold the branch either
+  if (base === id('HEAD')) return { commits: 0, files: [] };
+  if (facts.isMerged(branch)) return undefined;
   return facts.movedSince(base);
 }
 
@@ -513,11 +626,14 @@ export function behind(repo: string, branch: string, facts = new GitFacts(repo))
  * Whether the commit that a job's checkout is at is on its branch or under another name. One made on a detached HEAD
  * is known only to the checkout's own git folder, which goes with it. An answer git cannot give counts as no.
  */
-export function headKept(repo: string, branch: string, dir: string, gitDir: string): boolean {
-  const head = tryGit(dir, [...workerGit(dir, gitDir), 'rev-parse', '--verify', '--quiet', 'HEAD']);
-  if (!head.ok || !/^[0-9a-f]{40,64}$/.test(head.out)) return false;
-  if (head.out === branchTip(repo, branch)) return true;
-  const names = tryGit(repo, ['for-each-ref', '--count=1', '--format=%(refname)', '--contains', head.out]);
+export function headKept(repo: string, branch: string, dir: string, gitDir: string, facts?: GitFacts): boolean {
+  // sinceCheck in the same look has read both already
+  const seen = facts?.heads.get(dir);
+  const head = seen ?? tryGit(dir, [...workerGit(dir, gitDir), 'rev-parse', '--verify', '--quiet', 'HEAD']).out;
+  if (!/^[0-9a-f]{40,64}$/.test(head)) return false;
+  const ref = `refs/heads/${branch}`;
+  if (head === (seen === undefined ? branchTip(repo, branch) : facts!.idsOf([ref])(ref))) return true;
+  const names = tryGit(repo, ['for-each-ref', '--count=1', '--format=%(refname)', '--contains', head]);
   return names.ok && names.out !== '';
 }
 
@@ -560,23 +676,30 @@ export function sinceCheck(repo: string, branch: string, commit: string, dir: st
   let uncommitted: string[] = [];
   // only with the git folder recorded when the checkout was made, never through the worker's own .git file
   if (gitDir && fs.existsSync(dir)) {
-    let out: string | undefined;
-    if (facts.checkouts.has(dir)) out = facts.checkouts.get(dir);
-    else {
+    if (!facts.checkouts.has(dir)) {
       const r = gitSync(statusArgs(dir, gitDir), { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: GIT_TIMEOUT_MS });
-      if (r.status === 0 && !r.error) out = r.stdout;
+      facts.readCheckout(dir, r.status === 0 && !r.error ? r.stdout : undefined);
     }
+    const out = facts.checkouts.get(dir);
     // no answer is not "no edits": a rebase would replace the checkout and lose them
     // what git prints there comes from the worker's checkout, so it is left out
     if (out === undefined) throw new Error('git could not read the state of the checkout');
-    uncommitted = out.split('\0').filter(Boolean).map((line) => line.slice(3))
+    uncommitted = out.split('\0').filter(Boolean).map(changedName)
       // omnitrix removed these before the worker ran; their absence is not a change
-      .filter((f) => !AGENT_CONFIG.some((name) => f === name || f.startsWith(`${name}/`)));
+      .filter((f) => !agentSetting(f));
   }
   return { branchMoved: tip !== commit, uncommitted };
 }
 
-const statusArgs = (dir: string, gitDir: string) => ['--no-optional-locks', ...workerGit(dir, gitDir), 'status', '--porcelain=v1', '-z', '--untracked-files=no', '--no-renames', '--ignore-submodules=dirty'];
+/** The name in a line of `git status --porcelain=v2`: after 8 fields for a changed file, 10 for one with a conflict. */
+function changedName(line: string): string {
+  const name = /^(?:1(?: [^ ]+){7}|u(?: [^ ]+){9}) ([^]+)$/.exec(line)?.[1];
+  if (!name) throw new Error('git gave the state of the checkout in a form that omnitrix does not know');
+  return name;
+}
+
+// this format can name the commit the checkout is at too
+const statusArgs = (dir: string, gitDir: string) => ['--no-optional-locks', ...workerGit(dir, gitDir), 'status', '--porcelain=v2', '--branch', '-z', '--untracked-files=no', '--no-renames', '--ignore-submodules=dirty'];
 
 /**
  * Reads the state of several checkouts for sinceCheck, a few at a time and without holding up this process:
@@ -592,7 +715,7 @@ export async function readCheckouts(list: { dir: string; gitDir: string; facts: 
       } catch {
         // kept as unread, which sinceCheck reports
       }
-      c.facts.checkouts.set(c.dir, out);
+      c.facts.readCheckout(c.dir, out);
     }
   };
   await Promise.all(Array.from({ length: atOnce }, next));
@@ -609,7 +732,7 @@ export const MAX_LEFT = 10_000;
 export function untrackedFiles(dir: string, gitDir: string): string[] {
   const r = gitSync(['--no-optional-locks', ...workerGit(dir, gitDir), 'ls-files', '--others', '--exclude-standard', '-z'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT, timeout: GIT_TIMEOUT_MS });
   if (r.status !== 0 || r.error) throw new Error('git could not list the files it does not track in the checkout');
-  return r.stdout.split('\0').filter(Boolean).filter((f) => !AGENT_CONFIG.some((name) => f === name || f.startsWith(`${name}/`)));
+  return r.stdout.split('\0').filter(Boolean).filter((f) => !agentSetting(f));
 }
 
 /**
@@ -619,7 +742,7 @@ export function untrackedFiles(dir: string, gitDir: string): string[] {
 export function untrackedEntries(dir: string, gitDir: string): string[] {
   const r = gitSync(['--no-optional-locks', ...workerGit(dir, gitDir), 'ls-files', '--others', '--directory', '-z'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT, timeout: GIT_TIMEOUT_MS });
   if (r.status !== 0 || r.error) throw new Error('git could not list the files it does not track in the checkout');
-  return r.stdout.split('\0').filter(Boolean).filter((f) => !AGENT_CONFIG.includes(f.split('/')[0]!));
+  return r.stdout.split('\0').filter(Boolean).filter((f) => !agentSetting(f.replace(/\/$/, '')));
 }
 
 /**
@@ -680,7 +803,7 @@ export function newerThan(dir: string, gitDir: string, since: number): string[] 
 }
 
 export type RebaseOutcome =
-  | { status: 'rebased'; path: string; gitDir: string; root: string; onto: string; diffStat: string; detached?: boolean }
+  | { status: 'rebased'; path: string; gitDir: string; root: string; onto: string; diffStat: string; made?: Made; detached?: boolean }
   | { status: 'up_to_date' }
   | { status: 'conflict'; files: string[] }
   | { status: 'not_possible'; reason: string };
@@ -731,7 +854,12 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
     if (!conflicts.length) return { status: 'not_possible', reason: gitFailed('rebase the branch', r).message };
     return { status: 'conflict', files: conflicts };
   }
-  const newTip = git(tmp, ['rev-parse', 'HEAD']);
+  // the git folder keeps its name and place when the checkout is moved below
+  const [newTip, gitDir, more] = git(tmp, ['rev-parse', 'HEAD', '--absolute-git-dir']).split(/\r?\n/);
+  if (!newTip || !gitDir || more !== undefined) {
+    dropCheckout(root, tmp);
+    throw new Error(`git rev-parse gave an unexpected answer in ${tmp}`);
+  }
   // git skips a commit whose change HEAD already holds; the branch would then show HEAD's own last commit as the job's
   if (newTip === onto) {
     dropCheckout(root, tmp);
@@ -765,7 +893,7 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
   const detached = run(tmp, [...safe, 'switch', '-q', branch]).status !== 0;
   let where = tmp;
   if (gitSync(['worktree', 'move', tmp, oldPath], { cwd: root, windowsHide: true }).status === 0) where = oldPath;
-  const gitDir = tryGit(where, ['rev-parse', '--absolute-git-dir']).out || path.join(root, '.git', 'worktrees', path.basename(where));
-  const diffStat = tryGit(where, ['diff', '--no-ext-diff', '--no-textconv', '--stat', 'HEAD~1', 'HEAD', '--']).out;
-  return { status: 'rebased', path: where, gitDir, root, onto, diffStat, ...(detached ? { detached } : {}) };
+  const made = madeOn(root, branch, onto);
+  const diffStat = made ? made.diffStat : tryGit(where, ['diff', '--no-ext-diff', '--no-textconv', '--stat', 'HEAD~1', 'HEAD', '--']).out;
+  return { status: 'rebased', path: where, gitDir, root, onto, diffStat, ...(made ? { made } : {}), ...(detached ? { detached } : {}) };
 }

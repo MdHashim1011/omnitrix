@@ -80,7 +80,7 @@ export class TestsBefore {
 
   private async start(ask: BeforeAsk): Promise<StartRun> {
     // the name of a read-only copy, which `omnitrix clean` removes when a crash leaves one
-    const copy = createScratch(ask.repo, ask.jobId, ask.commit, ask.rebased);
+    const copy = createScratch(ask.repo, ask.jobId, undefined, ask.commit, ask.rebased);
     try {
       // read before the test's code can change it
       const gitDir = gitDirOf(copy.path);

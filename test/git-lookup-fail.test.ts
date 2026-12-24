@@ -14,7 +14,7 @@ import { account, tempHome, writeConfig } from './helpers.js';
 
 // git fails for one kind of call only, as it can on a locked index, a broken fsmonitor hook or a repository that a
 // clean-up is moving; every other git call works.
-let failing: string | undefined;
+let failing: string | string[] | undefined;
 let failText = 'fatal: cannot lock';
 const calls: string[][] = [];
 vi.mock('../src/programs.js', async (importOriginal) => {
@@ -23,7 +23,7 @@ vi.mock('../src/programs.js', async (importOriginal) => {
     ...real,
     gitSync: (args: string[], options?: object) => {
       calls.push(args);
-      if (failing && (args.includes(failing) || args.join(' ').endsWith(failing))) {
+      if (failing && [failing].flat().some((f) => args.includes(f) || args.join(' ').endsWith(f))) {
         return { pid: 0, output: [null, '', failText], stdout: '', stderr: failText, status: 128, signal: null };
       }
       return (real.gitSync as (a: string[], o?: object) => unknown)(args, options);
@@ -200,7 +200,8 @@ describe('a finished code job when git cannot be asked about it', () => {
     const engine = new Engine();
     cleanups.push(() => engine.close());
     const [dispatched] = engine.dispatch([{ title: 'add hello', type: 'code', prompt: 'write hello.txt', repo: makeRepo().dir, files: ['hello.txt'] }]);
-    failing = `rev-parse --verify --quiet refs/heads/omnitrix/${dispatched!.id}`;
+    // git is asked for the commit together with its files, and by itself when that fails
+    failing = ['show', `rev-parse --verify --quiet refs/heads/omnitrix/${dispatched!.id}`];
     const [job] = await engine.wait([dispatched!.id], 120);
     failing = undefined;
     expect(job).toMatchObject({ status: 'done', verify: { files: ['hello.txt'] } });

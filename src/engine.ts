@@ -35,7 +35,7 @@ import { TestsBefore } from './test-before.js';
 import { interruptedTest, stoppedLooking, testEscalates } from './test-failures.js';
 import { answerFormat, completeJson, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
-import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, filledSubmodules, finishWorktree, factsFor, headKept, oneCommit, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, startOf, type GitCache, type RebaseOutcome } from './worktree.js';
+import { behind, branchTip, GitFacts, openRepo, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, filledSubmodules, finishWorktree, factsFor, headKept, oneCommit, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, startOf, type GitCache, type RebaseOutcome } from './worktree.js';
 
 const MAX_ATTEMPTS = 3;
 // A model the provider no longer serves (or gives this plan no allowance for) is dropped from the account,
@@ -1049,6 +1049,8 @@ export class Engine {
       }
       return this.checkable(t.followUpOf ? this.followUp(t) : t, check.cfg, check.ctx);
     };
+    // each repository is asked about once
+    const opened = new Set<string>();
     for (const t of tasks) {
       if (fresh) knownRoute(t, settings);
       // without a repo the agent would edit a temp folder that is deleted afterwards
@@ -1079,7 +1081,8 @@ export class Engine {
       // found now, before a worker spends quota on a change whose test could never start
       if (fresh && t.test && !findProgram(t.test[0]!)) throw new Error(`task "${t.title}": the test program "${t.test[0]}" was not found; give a program on PATH, such as npm, or the full path of one that exists`);
       // checked last, since it starts git
-      const noRepo = fresh && t.repo ? repoProblem(t.repo) : undefined;
+      const noRepo = fresh && t.repo && !opened.has(t.repo) ? repoProblem(t.repo) : undefined;
+      if (t.repo) opened.add(t.repo);
       if (noRepo) throw new Error(`task "${t.title}": ${noRepo}`);
     }
   }
@@ -1222,7 +1225,7 @@ export class Engine {
       if (j.status !== 'done' || !j.worktree || !j.task.repo) continue;
       const repo = path.resolve(j.task.repo);
       const ref = `refs/heads/${j.worktree.branch}`;
-      names.set(repo, [...(names.get(repo) ?? []), ref, `${ref}~1`]);
+      names.set(repo, [...(names.get(repo) ?? ['HEAD']), ref, `${ref}~1`]);
     }
     for (const [repo, list] of names) {
       try {
@@ -1284,7 +1287,16 @@ export class Engine {
 
   private async rebaseClaimed(job: Job, repo: string, branch: string, where: string): ReturnType<Engine['rebase']> {
     if (!job.worktree) return { status: 'not_possible', reason: 'only a finished code job with its own branch can be rebased' };
-    if (!branchExists(repo, branch)) return { status: 'not_possible', reason: `its branch ${branch} is gone` };
+    // git's answers for this first look; the one right before the old checkout goes asks anew
+    const facts = new GitFacts(repo);
+    let branchId: string;
+    try {
+      const ref = `refs/heads/${branch}`;
+      branchId = facts.idsOf([ref])(ref);
+    } catch (err) {
+      return { status: 'not_possible', reason: err instanceof Error ? err.message : String(err) };
+    }
+    if (!branchId) return { status: 'not_possible', reason: `its branch ${branch} is gone` };
     if (branchMerged(repo, branch)) return { status: 'not_possible', reason: `its branch ${branch} is already merged` };
     // the rebase replaces the checkout, so edits made there and not committed would be lost
     const gitDir = job.worktree.gitDir && path.basename(path.dirname(path.resolve(job.worktree.gitDir))) === 'worktrees' ? job.worktree.gitDir : undefined;
@@ -1292,7 +1304,7 @@ export class Engine {
     if (!gitDir && fs.existsSync(where)) return { status: 'not_possible', reason: 'its checkout cannot be checked for changes that are not committed, because its record does not name the git folder omnitrix made for it' };
     // files git does not track are looked for later, only when the checkout is to go: a test that died left some that
     // no record names, and its next run in the same checkout loses nothing
-    const first = this.wouldLose(job, repo, branch, where, gitDir, false);
+    const first = this.wouldLose(job, repo, branch, where, gitDir, false, facts);
     if (first.reason) return { status: 'not_possible', reason: first.reason };
     const { since } = first;
     let out: RebaseOutcome;
@@ -1306,11 +1318,11 @@ export class Engine {
     if (out.status !== 'rebased') return out;
     let changed: string[];
     try {
-      changed = changedFiles(out.path, out.gitDir);
+      changed = out.made?.files ?? changedFiles(out.path, out.gitDir);
     } catch (err) {
       return { status: 'not_possible', reason: err instanceof Error ? err.message : String(err) };
     }
-    const verify: JobVerify = { files: changed, outside: outsideFiles(changed, job.task, out.root), commit: branchTip(repo, branch) };
+    const verify: JobVerify = { files: changed, outside: outsideFiles(changed, job.task, out.root), commit: out.made?.commit ?? branchTip(repo, branch) };
     const locks = await compareLocks(out.path, out.gitDir, changed.filter(isLockfile));
     if (locks.length) verify.lockfiles = locks;
     if (job.task.test) {
@@ -1331,10 +1343,10 @@ export class Engine {
   }
 
   /** Why a rebase, which replaces the job's checkout, would lose something in it; and what changed since the check. */
-  private wouldLose(job: Job, repo: string, branch: string, where: string, gitDir: string | undefined, untracked = true): { reason?: string; since?: ReturnType<typeof sinceCheck> } {
+  private wouldLose(job: Job, repo: string, branch: string, where: string, gitDir: string | undefined, untracked = true, facts = new GitFacts(repo)): { reason?: string; since?: ReturnType<typeof sinceCheck> } {
     let since: ReturnType<typeof sinceCheck>;
     try {
-      since = sinceCheck(repo, branch, job.verify?.commit ?? '', where, gitDir);
+      since = sinceCheck(repo, branch, job.verify?.commit ?? '', where, gitDir, facts);
     } catch (err) {
       return { reason: `its checkout could not be checked for changes that are not committed (${err instanceof Error ? err.message : err})` };
     }
@@ -1343,7 +1355,7 @@ export class Engine {
     // a rebase moves the last commit of the branch only, so a commit added after the job's own would leave that one behind
     if (since?.branchMoved && !oneCommit(repo, branch) && !sameStart(repo, branch, job.verify?.commit)) return { reason: `its branch ${branch} no longer holds just the one commit omnitrix made, and a rebase would lose the others; make them one commit, or rebase the branch with git` };
     // a commit made there on no branch is in neither the edits nor the branch
-    if (gitDir && fs.existsSync(where) && !headKept(repo, branch, where, gitDir)) return { reason: 'its checkout is at a commit that no branch holds, and a rebase would lose it; put it on a branch (git branch <name>) first' };
+    if (gitDir && fs.existsSync(where) && !headKept(repo, branch, where, gitDir, facts)) return { reason: 'its checkout is at a commit that no branch holds, and a rebase would lose it; put it on a branch (git branch <name>) first' };
     if (untracked && gitDir && fs.existsSync(where)) {
       let strays: string[];
       try {
@@ -2555,17 +2567,18 @@ export class Engine {
       const edit = job.task.type === 'code';
       let cwd: string | undefined;
       if (job.task.repo) {
-        const noRepo = repoProblem(job.task.repo);
+        const opened = openRepo(job.task.repo);
+        const noRepo = repoProblem(job.task.repo, opened);
         if (noRepo) throw new DriverError(noRepo, 'bad_request');
         if (edit) {
-          worktree = createWorktree(job.task.repo, job.id);
+          worktree = createWorktree(job.task.repo, job.id, opened);
           cwd = worktree.path;
           job.worktree = { path: worktree.path, branch: worktree.branch };
           // saved at once, so `omnitrix clean` finds the worktree even if this process dies during the task
           this.saveJob(job);
         } else if (account.driver === 'cli') {
           // an agent CLI acts in its folder, so a read-only task gets a stripped copy it may scribble on
-          scratch = createScratch(job.task.repo, job.id);
+          scratch = createScratch(job.task.repo, job.id, opened);
           cwd = scratch.path;
         } else {
           cwd = job.task.repo;
@@ -2645,12 +2658,12 @@ export class Engine {
       // print it; the answer is saved and shown to Claude, so keys are hidden here, where every driver's answer passes.
       let text = redact(result.text);
       if (worktree) {
-        const fin = finishWorktree(worktree.path, `${job.task.title}\n\nomnitrix job ${job.id}`, worktree.gitDir, worktree.base ? { base: worktree.base, branch: worktree.branch } : undefined);
+        const fin = finishWorktree(worktree.path, `${job.task.title}\n\nomnitrix job ${job.id}`, worktree.gitDir, worktree.base ? { base: worktree.base, branch: worktree.branch, root: worktree.root } : undefined);
         job.worktree = { path: worktree.path, branch: worktree.branch, diffStat: fin.diffStat, ...(worktree.gitDir ? { gitDir: worktree.gitDir } : {}) };
         text += `\n\n---\nbranch: ${worktree.branch}\n${fin.diffStat}`;
         // facts for Claude's review, found by omnitrix itself rather than reported by the worker
-        const changed = fin.changed ? changedFiles(worktree.path, worktree.gitDir) : [];
-        const verify: JobVerify = { files: changed, outside: outsideFiles(changed, job.task, worktree.root), commit: branchTip(worktree.root, worktree.branch) };
+        const changed = fin.made?.files ?? (fin.changed ? changedFiles(worktree.path, worktree.gitDir) : []);
+        const verify: JobVerify = { files: changed, outside: outsideFiles(changed, job.task, worktree.root), commit: fin.made?.commit ?? branchTip(worktree.root, worktree.branch) };
         const locks = await compareLocks(worktree.path, worktree.gitDir, changed.filter(isLockfile), ctrl.signal);
         // a cancel that came during this comparison ends the job; the branch keeps what was done
         if (ctrl.signal.aborted && job.status === 'running') Object.assign(job, { status: 'cancelled', error: 'cancelled' });

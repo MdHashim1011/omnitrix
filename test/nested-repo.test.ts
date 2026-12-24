@@ -87,6 +87,19 @@ describe('a repository a worker makes inside its checkout', () => {
     expect(git(repo, 'ls-tree', wt.branch, 'sub')).toContain(git(path.join(wt.path, 'sub'), 'rev-parse', 'HEAD'));
   }, 180_000);
 
+  it('is not fooled by a mark that tells git to skip the submodule', () => {
+    const repo = makeRepo(true);
+    const wt = createWorktree(repo, 'jnest10');
+    const mark = plantRepo(wt.path);
+    const at = git(path.join(wt.path, 'sub'), 'rev-parse', 'HEAD');
+    // git looks inside for edits once the commit it has recorded is the one checked out there
+    git(wt.path, 'update-index', '--cacheinfo', `160000,${at},sub`);
+    git(wt.path, 'update-index', '--skip-worktree', 'sub');
+    finishWorktree(wt.path, 'work', wt.gitDir, { base: wt.base, branch: wt.branch });
+    expect(fs.existsSync(mark)).toBe(false);
+    expect(git(repo, 'ls-tree', wt.branch, 'sub')).toContain(at);
+  }, 60_000);
+
   it('leaves a submodule that was not fetched as it is', () => {
     const repo = makeRepo(true);
     const wt = createWorktree(repo, 'jnest3');
