@@ -1,0 +1,159 @@
+// A review names places such as "src/clean.ts:46", and Claude checks each one in the source before it believes it.
+// Opening the files takes a request of its own, which reads the whole conversation again, and brings far more than the
+// few lines in question. So omnitrix puts those lines beside the results. This module finds the places in an answer
+// and lays out the lines; which files may be read, and whether they are still the same, is decided in engine.ts.
+import { createHash } from 'node:crypto';
+import { findingsOf } from './agreement.js';
+import { extractJson } from './schema.js';
+
+/** The most that one call adds, in characters of JSON: about 1,300 tokens. */
+export const SOURCE_CHARS = 4000;
+/** Lines shown before and after a place. */
+const AROUND = 4;
+/** Lines of a range, such as "46-90", that are shown. */
+const MAX_RANGE = 16;
+const MAX_LINE = 200;
+/** Places looked at in one call; more would only cost time, since the room ends long before. */
+const MAX_PLACES = 200;
+
+export interface SourceLines {
+  files: { file: string; lines: string }[];
+  /** places that found no room */
+  more?: number;
+  /** places whose lines are not shown, with the reason */
+  not_shown?: string[];
+}
+
+/** A file of a task: its name there, its full path, and the version the worker read. */
+export interface GivenFile {
+  name: string;
+  full: string;
+  seen: string;
+}
+
+export interface Answer {
+  text: string;
+  value?: unknown;
+  files: GivenFile[];
+  /** the text of a file, or why it cannot be shown */
+  read(file: GivenFile): { text: string } | { why: string };
+}
+
+/** What identifies the version of a file that a worker read. */
+export const fingerprint = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16);
+
+const slashes = (p: string) => p.replace(/\\+/g, '/');
+/** A character that can belong to a longer path or name, so that "my-clean.ts" and "other/clean.ts" are not "clean.ts". */
+const IN_PATH = /[\p{L}\p{N}_./~@$+%-]/u;
+// after the file: ":46", ":46-60", "#L46", "`, line 46", " (lines 46-60)"
+const LINE = /[`*]{0,3}(?::L?|#L|,?[ \t]{0,3}\(?(?:at )?lines?[ \t]{1,3})(\d{1,7})(?:[ \t]?[-\u2013][ \t]?L?(\d{1,7}))?(?!\w)/iy;
+
+/** Whether the name that ends at `end` in the text is this file's path or an end of it; the length of the name if so. */
+function namedHere(text: string, end: number, full: string): number | undefined {
+  let n = 0;
+  while (n < full.length && n < end && text[end - 1 - n] === full[full.length - 1 - n]) n++;
+  // an end of the path starts at a folder or file name
+  if (n < full.length && full[full.length - 1 - n] !== '/') {
+    const cut = full.indexOf('/', full.length - n);
+    if (cut < 0) return undefined;
+    n = full.length - cut - 1;
+  }
+  const before = text.slice(Math.max(0, end - n - 3), end - n).replace(/\.\/$/, '');
+  return IN_PATH.test(before.slice(-1)) ? undefined : n;
+}
+
+/** The places in a text that name a line of one of these files, in the order of the text. */
+export function placesIn(text: string, files: Pick<GivenFile, 'name' | 'full'>[]): { file: number; from: number; to: number }[] {
+  const said = slashes(text);
+  const at = new Map<number, { file: number; exact: boolean }[]>();
+  files.forEach((f, file) => {
+    const full = slashes(f.full);
+    const base = full.slice(full.lastIndexOf('/') + 1);
+    for (let i = said.indexOf(base); i >= 0; i = said.indexOf(base, i + 1)) {
+      const end = i + base.length;
+      const n = namedHere(said, end, full);
+      if (n === undefined) continue;
+      const name = slashes(f.name).replace(/^(?:\.\/)+/, '');
+      at.set(end, [...(at.get(end) ?? []), { file, exact: n === full.length || n === name.length }]);
+    }
+  });
+  const out: { file: number; from: number; to: number }[] = [];
+  for (const [end, found] of [...at].sort((a, b) => a[0] - b[0])) {
+    // "index.ts:5" says nothing when the task has two files of that name in folders
+    const exact = found.filter((f) => f.exact);
+    const one = found.length === 1 ? found[0] : exact.length === 1 ? exact[0] : undefined;
+    LINE.lastIndex = end;
+    const m = one && LINE.exec(said);
+    if (!m) continue;
+    const from = Number(m[1]);
+    if (from) out.push({ file: one.file, from, to: Math.max(from, Number(m[2] ?? 0)) });
+    if (out.length >= MAX_PLACES) break;
+  }
+  return out;
+}
+
+/** Every text inside a parsed value. */
+const texts = (v: unknown): string[] => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(texts) : []);
+
+/** The lines at the places these answers name, once each, within SOURCE_CHARS; undefined when there is nothing to show. */
+export function sourceLines(answers: Answer[]): SourceLines | undefined {
+  // by version too: two jobs can have read the same file before and after a change
+  const files = new Map<string, { name: string; open: () => ReturnType<Answer['read']>; got?: ReturnType<Answer['read']>; lines: string[]; show: Set<number> }>();
+  const places = new Map<string, { at: string; from: number; to: number; nth: number }>();
+  for (const a of answers) {
+    const found = findingsOf(a.value ?? extractJson(a.text)?.value) ?? [];
+    const said = [...found.flatMap((f) => (f.file && f.line ? [`${f.file}:${f.line}`] : [])), a.text, ...texts(a.value)].join('\n');
+    placesIn(said, a.files).forEach((p, nth) => {
+      const file = a.files[p.file]!;
+      const at = `${file.seen} ${file.full}`;
+      if (!files.has(at)) files.set(at, { name: file.name, open: () => a.read(file), lines: [], show: new Set() });
+      const key = `${p.from}-${p.to} ${at}`;
+      if (!places.has(key)) places.set(key, { at, from: p.from, to: p.to, nth });
+    });
+  }
+  const notShown: string[] = [];
+  const skip = (why: string) => {
+    if (!notShown.includes(why)) notShown.push(why);
+  };
+  const out = (more: number): SourceLines => ({
+    files: [...files.values()].filter((f) => f.show.size).map((f) => ({ file: f.name, lines: layOut(f.lines, f.show) })),
+    ...(more ? { more } : {}),
+    ...(notShown.length ? { not_shown: notShown } : {}),
+  });
+  const size = () => JSON.stringify(out(MAX_PLACES)).length;
+  let more = 0;
+  // the first findings of every answer before the later ones of any
+  for (const p of [...places.values()].sort((x, y) => x.nth - y.nth)) {
+    const f = files.get(p.at)!;
+    if (!f.got) {
+      f.got = f.open();
+      if ('text' in f.got) f.lines = f.got.text.replace(/\n$/, '').split('\n');
+    }
+    const noted = notShown.length;
+    const added: number[] = [];
+    if ('why' in f.got) skip(`${f.name}: ${f.got.why}`);
+    else if (p.from > f.lines.length) skip(`${f.name}:${p.from}: the file ends at line ${f.lines.length}`);
+    else {
+      const last = Math.min(f.lines.length, Math.min(p.to, p.from + MAX_RANGE - 1) + AROUND);
+      for (let n = Math.max(1, p.from - AROUND); n <= last; n++) if (!f.show.has(n)) added.push(n);
+    }
+    for (const n of added) f.show.add(n);
+    if (size() <= SOURCE_CHARS) continue;
+    for (const n of added) f.show.delete(n);
+    notShown.length = noted;
+    more++;
+  }
+  const result = out(more);
+  return result.files.length || notShown.length ? result : undefined;
+}
+
+/** "46| text" on each line, with "..." where lines are left out. */
+function layOut(lines: string[], show: Set<number>): string {
+  let last = 0;
+  return [...show].sort((a, b) => a - b).flatMap((n) => {
+    const gap = last && n > last + 1 ? ['...'] : [];
+    last = n;
+    const line = lines[n - 1]!;
+    return [...gap, `${n}| ${line.length > MAX_LINE ? `${line.slice(0, MAX_LINE).replace(/[\ud800-\udbff]$/, '')} [...]` : line}`];
+  }).join('\n');
+}

@@ -15,6 +15,7 @@ import { budgetBlocks, budgetFor, estimateCost, loadTeam, periodStart, personSpe
 import { loadQuotas, refreshQuotas } from './quota.js';
 import { stepWriter, sweepSteps } from './live.js';
 import { OUTPUT_SAVE_MS } from './progress.js';
+import { fingerprint, type GivenFile } from './source-lines.js';
 import { workerSkill } from './worker-skill.js';
 import { MAY_TRAIN, route, splitUse, subscriptionClaude, routeDef, routeList, effectivePrivacy, fit, contextLimitKey, minuteLimitKey, modelHealthKey, answerRoom, answerTokens, loopback, type Candidate, type Rejected, type RouteContext } from './router.js';
 import { freeSeat, seatCosts, seatsTaken, takeSeat, withTeamSeats } from './seats.js';
@@ -1735,6 +1736,31 @@ export class Engine {
     return { text, lost: whole === undefined && (job.outputChars ?? 0) > text.length };
   }
 
+  /**
+   * Whether lines of a job's files may stand beside its answer: for work whose places Claude checks in the source.
+   * Not for secret work or work kept on this computer, whose files Claude has not asked to see.
+   */
+  private showsLines(t: TaskSpec, cfg: Config): boolean {
+    return LINED_TYPES.has(t.type) && !!t.files?.length && !t.toFile && effectivePrivacy(t) !== 'secret' && !localRoute(t, cfg);
+  }
+
+  /** The files of a job whose lines may be shown. */
+  givenFiles(job: Job): GivenFile[] {
+    return (job.task.files ?? []).flatMap((name, i) => {
+      const [seen, full] = [job.seen?.[i], fullPath(job.task, name)];
+      return seen && full ? [{ name, full, seen }] : [];
+    });
+  }
+
+  /** The text of one of those files with keys hidden, or why it is not shown. */
+  givenFile(job: Job, file: GivenFile): { text: string } | { why: string } {
+    const now = givenText(file.full, job.task.repo);
+    if (now === undefined || fingerprint(now) !== file.seen) return { why: 'gone, or not the version the worker read, so the line numbers may not fit' };
+    const text = redact(now);
+    // a hidden private key takes one line instead of many, and every line after it would get a wrong number
+    return text.split('\n').length === now.split('\n').length ? { text } : { why: 'it holds a private key' };
+  }
+
   /** Where a job's whole answer is saved, or undefined when it no longer is. */
   outputFile(id: string): string | undefined {
     const job = this.getJob(id);
@@ -2423,6 +2449,7 @@ export class Engine {
           cwd = job.task.repo;
         }
       }
+      job.seen = this.showsLines(job.task, cfg) ? seenFiles(job.task, scratch) : undefined;
       // files come from the real repo, so a read-only task sees uncommitted work too
       const agent = runsAsAgent(account, edit);
       const prompt = buildPrompt(job.task, account, cwd, scratch ? job.task.repo : cwd);
@@ -2948,6 +2975,50 @@ function realOf(dir: string): string {
   } catch {
     return dir;
   }
+}
+
+/** Reading work, whose answers name places that Claude looks up. */
+const LINED_TYPES = new Set<TaskType>(['review', 'reasoning', 'long_context']);
+
+/** The full path of a file of a task. A relative one without a repository depends on the process, so it has none. */
+function fullPath(task: TaskSpec, file: string | undefined): string | undefined {
+  if (!file) return undefined;
+  return path.isAbsolute(file) ? path.resolve(file) : task.repo ? path.resolve(task.repo, file) : undefined;
+}
+
+/** The text of a regular file that is in the place it was named, reached through no link below `root`, or undefined. */
+function plainText(full: string, root: string): string | undefined {
+  if (networkPath(full)) return undefined;
+  try {
+    const named = path.relative(root, full);
+    const real = path.relative(realOf(root), fs.realpathSync.native(full));
+    if (process.platform === 'win32' ? named.toLowerCase() !== real.toLowerCase() : named !== real) return undefined;
+    const at = fs.statSync(full);
+    if (!at.isFile() || at.size > MAX_FILE_BYTES) return undefined;
+    const text = readStart(full, MAX_FILE_BYTES);
+    return text.includes('\0') ? undefined : text.replace(/\r\n/g, '\n');
+  } catch {
+    return undefined;
+  }
+}
+
+/** The text of a file that a task may attach, under stricter rules than an attachment has. */
+function givenText(full: string, repo: string | undefined): string | undefined {
+  return attachable(full, repo) && !imageType(full) ? plainText(full, repo ?? path.parse(full).root) : undefined;
+}
+
+/**
+ * Which version of each file the worker is about to read. An agent reads the last commit, in a copy, so its line
+ * numbers do not fit a file with later edits, and the copy's version is the one to compare with.
+ */
+function seenFiles(task: TaskSpec, copy: { path: string; root: string } | undefined): (string | null)[] | undefined {
+  const seen = task.files!.map((f) => {
+    const full = fullPath(task, f);
+    let text = full && givenText(full, task.repo);
+    if (text !== undefined && copy) text = plainText(path.join(copy.path, path.relative(realOf(copy.root), realOf(full!))), copy.path);
+    return text === undefined ? null : fingerprint(text);
+  });
+  return seen.some(Boolean) ? seen : undefined;
 }
 
 /**

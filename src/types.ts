@@ -330,6 +330,8 @@ export interface Job {
   reviewFit?: number;
   /** omnitrix's own check of a code job */
   verify?: JobVerify;
+  /** for each of the task's files, the version the worker read, or null when none may be shown; see source-lines.ts */
+  seen?: (string | null)[];
   outputFile?: string;
   outputChars?: number;
   preview?: string;

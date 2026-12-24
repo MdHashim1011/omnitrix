@@ -60,6 +60,7 @@ const OPTIONAL: Record<string, (v: unknown) => boolean> = {
   structured: shape({ status: isOneOf('valid', 'invalid', 'not_json'), errors: optional(isTexts) }),
   check: shape({ status: isOneOf('pending', 'pass', 'fail', 'unclear', 'unavailable'), jobId: text, by: text, note: text }),
   verify: isObject,
+  seen: listOf((v) => v === null || isText(v)),
 };
 
 /** The same for the fields inside verify; files is always there. */
