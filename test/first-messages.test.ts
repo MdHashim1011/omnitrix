@@ -97,3 +97,16 @@ describe('omnitrix add for an agent program that is connected already', () => {
     expect(ids()).toEqual(['codex', 'second', 'third', 'qwen-code']);
   }, 60_000);
 });
+
+describe('small messages', () => {
+  it('gives the port of a dashboard on another port with the command that stops it', () => {
+    const port = 47_000 + (process.pid % 900);
+    const env = { PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+    const started = run(['dashboard', '--port', String(port), '--no-open'], env);
+    const stop = /stop it with "omnitrix (dashboard --stop --port \d+)"/.exec(started.stdout)?.[1];
+    const stopped = run((stop ?? `dashboard --stop --port ${port}`).split(' '), env);
+    expect(stop).toBe(`dashboard --stop --port ${port}`);
+    expect(stopped.stdout).toContain('dashboard stopped');
+    expect(run(['dashboard', '--stop', '--port', String(port)], env).stdout).toMatch(/no dashboard of this data folder was stopped: none answered on port \d+\. For one on another port, add --port/);
+  }, 90_000);
+});

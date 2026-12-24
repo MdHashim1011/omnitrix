@@ -997,7 +997,7 @@ program
   .option('--stop', 'stop the background dashboard')
   .option('--serve', 'run the dashboard in this terminal until Ctrl+C')
   .action(async (o) => {
-    if (o.stop) return console.log((await stopDashboard(o.port)) ? 'dashboard stopped' : 'no dashboard of this data folder was stopped');
+    if (o.stop) return console.log((await stopDashboard(o.port)) ? 'dashboard stopped' : `no dashboard of this data folder was stopped: none answered on port ${o.port}. For one on another port, add --port and its number`);
     if (o.serve) return serveDashboard(o.port);
     await showDashboard(o.port, o.open);
   });
@@ -1007,7 +1007,7 @@ async function showDashboard(port: number, open: boolean, onlyToLook = false): P
   const how = dashboardOpening(open, onlyToLook);
   if (!how.start) return console.log('See everything live with "omnitrix dashboard".');
   const d = await ensureDashboard({ port, open: how.browser ? undefined : false });
-  console.log(`dashboard: ${d.url}${d.started ? ' (started in the background; stop it with "omnitrix dashboard --stop")' : ''}${how.browser && !d.opened ? ' (no new browser tab was opened)' : ''}`);
+  console.log(`dashboard: ${d.url}${d.started ? ` (started in the background; stop it with "omnitrix dashboard --stop${port === DEFAULT_PORT ? '' : ` --port ${port}`}")` : ''}${how.browser && !d.opened ? ' (no new browser tab was opened)' : ''}`);
   if (how.paneHint) console.log(paneHint(d.url));
 }
 
