@@ -3,6 +3,7 @@
 // This module tells, for a lockfile, which packages were added, changed or removed between two versions.
 import { gitSync } from './programs.js';
 import { inside, leaves, sayName } from './store.js';
+import { parseToml, type Table } from './toml.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -128,32 +129,29 @@ function npm(text: string): Entries {
   return e;
 }
 
+const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : v === undefined ? [] : [v]);
+/** The fields of a table that hold text, such as "git https://example.com/x reference main"; text stays as it is. */
+const said = (v: unknown): string =>
+  typeof v === 'string' ? v : v && typeof v === 'object' ? Object.entries(v).filter(([, x]) => typeof x === 'string').map(([k, x]) => `${k} ${x}`).join(' ') : '';
+
 /** Cargo.lock, poetry.lock and uv.lock: one [[package]] table per package, with name and version keys. */
 function tomlPackages(text: string): Entries {
+  const data = parseToml(noConflict(text));
   const e: Entries = new Map();
-  let inPackage = false;
-  let name = '';
-  let version = '';
-  const flush = () => {
-    if (inPackage) put(e, name, versionOf(version));
-    name = version = '';
-  };
-  for (const line of noConflict(text).split(/\r?\n/)) {
-    if (line.startsWith('[')) {
-      flush();
-      // TOML allows a comment after a table header
-      inPackage = line.replace(/#.*$/, '').trim() === '[[package]]';
-      continue;
-    }
-    if (!inPackage) continue;
-    // a basic "string" or a literal 'string'
-    const m = /^(name|version)\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(line);
-    if (m) {
-      if (m[1] === 'name') name = m[2] ?? m[3]!;
-      else version = m[2] ?? m[3]!;
-    }
+  if (data.package !== undefined && !Array.isArray(data.package)) throw new Error('"package" is not a list');
+  // until 2020 Cargo and until 2022 Poetry kept the hashes in a table of their own
+  const old = (data.metadata ?? {}) as Table;
+  const files = (old.files ?? {}) as Table;
+  for (const p of listOf(data.package) as Table[]) {
+    const version = versionOf(p.version);
+    put(e, p.name, version);
+    const name = p.name as string;
+    pin(e, name, version, ADDRESS, [said(p.source), said(p.replace)].filter(Boolean).join(' replaced by '));
+    const sum = old[`checksum ${name} ${version} (${said(p.source)})`];
+    // each file that can be installed: Cargo has one, the Python tools a source package and a wheel per system
+    const hashes = [...listOf(p.checksum ?? (sum === '<none>' ? undefined : sum)), ...listOf(p.files ?? files[name]), ...listOf(p.sdist), ...listOf(p.wheels)];
+    for (const h of hashes.length ? hashes : ['']) pin(e, name, version, 'hash', (h as Table | undefined)?.hash ?? said(h));
   }
-  flush();
   return e;
 }
 

@@ -134,3 +134,137 @@ it('reads a lockfile that starts with a byte order mark', () => {
   expect(diffLock('package-lock.json', text, mark + text)).toMatchObject({ additiveOnly: true, added: [] });
   expect(diffLock('go.sum', 'm v1.0.0 h1:a=\n', `${mark}m v1.0.0 h1:a=\n`)).toMatchObject({ additiveOnly: true, added: [] });
 });
+
+describe('a Cargo, Poetry or uv package that keeps its version', () => {
+  const changed = (file: string, before: string, after: string) => {
+    const d = diffLock(file, before, after);
+    expect(d.unreadable).toBeUndefined();
+    expect(diffLock(file, before, before)).toMatchObject({ added: [], changed: [], removed: [] });
+    // the same with Windows line ends
+    expect(diffLock(file, before.replace(/\n/g, '\r\n'), after)).toEqual(d);
+    return d.changed;
+  };
+  const cargo = `version = 4
+
+[[package]]
+name = "app"
+version = "0.1.0"
+dependencies = [
+ "lib",
+ "serde 1.0.1", # two versions
+]
+
+[[package]]
+name = "lib"
+version = "1.0.0"
+source = "git+https://example.com/lib?rev=main#0123abc"
+
+[[package]]
+name = "serde"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa11"
+
+[[package]]
+name = "serde"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bb22"
+`;
+
+  it('is reported for Cargo: another commit, another registry, another or no checksum, or a crate from a folder', () => {
+    expect(changed('Cargo.lock', cargo, cargo.replace('#0123abc', '#4567def'))).toEqual([
+      { name: 'lib', from: '1.0.0 from git+https://example.com/lib?rev=main#0123abc', to: '1.0.0 from git+https://example.com/lib?rev=main#4567def' },
+    ]);
+    expect(changed('Cargo.lock', cargo, cargo.replace('aa11', 'cc33'))).toEqual([{ name: 'serde', from: '1.0.1 with hash aa11', to: '1.0.1 with hash cc33' }]);
+    expect(changed('Cargo.lock', cargo, cargo.replace('checksum = "bb22"\n', ''))).toEqual([{ name: 'serde', from: '2.0.0 with hash bb22', to: '2.0.0 without hash' }]);
+    expect(changed('Cargo.lock', cargo, cargo.replace('registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "aa11', 'sparse+https://example.invalid/"\nchecksum = "aa11'))).toHaveLength(1);
+    expect(changed('Cargo.lock', cargo, cargo.replace(/source = "git.*\n/, ''))).toEqual([expect.objectContaining({ name: 'lib', to: '1.0.0 without an address' })]);
+  });
+
+  it('is reported for the older Cargo format, and rewriting that in the newer one is no change', () => {
+    const source = '(registry+https://github.com/rust-lang/crates.io-index)';
+    const old = cargo.replace(/checksum = .*\n/g, '') + `\n[metadata]\n"checksum lib 1.0.0 (git+https://example.com/lib?rev=main#0123abc)" = "<none>"\n"checksum serde 1.0.1 ${source}" = "aa11"\n"checksum serde 2.0.0 ${source}" = "bb22"\n`;
+    expect(changed('Cargo.lock', old, old.replace('bb22', 'cc33'))).toEqual([{ name: 'serde', from: '2.0.0 with hash bb22', to: '2.0.0 with hash cc33' }]);
+    expect(changed('Cargo.lock', old, cargo)).toEqual([]);
+  });
+
+  const poetry = `[[package]]
+name = "demo"
+version = "1.0.0"
+description = "It says \\"hi\\" [[package]] # not a comment"
+optional = false
+python-versions = ">=3.8"
+files = [
+    {file = "demo-1.0.0-py3-none-any.whl", hash = "sha256:aa"},
+    {file = "demo-1.0.0.tar.gz", hash = "sha256:bb"},
+]
+
+[package.dependencies]
+other = {version = ">=1", markers = "python_version < \\"3.9\\""}
+
+[package.source]
+type = "git"
+url = "https://example.com/demo.git"
+reference = "main"
+resolved_reference = "0123abc"
+
+[metadata]
+lock-version = "2.0"
+content-hash = "ff"
+`;
+
+  it('is reported for Poetry: another commit, another hash, or one more file', () => {
+    expect(changed('poetry.lock', poetry, poetry.replace('0123abc', '4567def'))).toHaveLength(1);
+    expect(changed('poetry.lock', poetry, poetry.replace('sha256:bb', 'sha256:cc'))).toEqual([{ name: 'demo', from: '1.0.0 with hash sha256:bb, sha256:aa', to: '1.0.0 with hash sha256:cc, sha256:aa' }]);
+    expect(changed('poetry.lock', poetry, poetry.replace('files = [\n', 'files = [\n    {file = "x.whl", hash = "sha256:evil"},\n'))).toHaveLength(1);
+    const old = '[[package]]\nname = "demo"\nversion = "1.0.0"\n\n[metadata]\nlock-version = "1.1"\n\n[metadata.files]\ndemo = [\n    {file = "demo.whl", hash = "sha256:aa"},\n]\n';
+    expect(changed('poetry.lock', old, old.replace('sha256:aa', 'sha256:cc'))).toEqual([{ name: 'demo', from: '1.0.0 with hash sha256:aa', to: '1.0.0 with hash sha256:cc' }]);
+  });
+
+  const uv = `version = 1
+
+[[package]]
+name = "app"
+version = "0.1.0"
+source = { editable = "." }
+
+[[package]]
+name = "demo"
+version = "1.0.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.example.com/demo.tar.gz", hash = "sha256:aa", size = 10, upload-time = "2025-01-01T00:00:00Z" }
+wheels = [
+    { url = "https://files.example.com/demo.whl", hash = "sha256:bb", size = 20 },
+]
+`;
+
+  it('is reported for uv: another registry, another source hash, another wheel hash', () => {
+    expect(changed('uv.lock', uv, uv.replace('https://pypi.org/simple', 'https://example.invalid/simple'))).toEqual([
+      { name: 'demo', from: '1.0.0 from registry https://pypi.org/simple', to: '1.0.0 from registry https://example.invalid/simple' },
+    ]);
+    expect(changed('uv.lock', uv, uv.replace('sha256:aa', 'sha256:cc'))).toHaveLength(1);
+    expect(changed('uv.lock', uv, uv.replace('sha256:bb', 'sha256:cc'))).toHaveLength(1);
+  });
+
+  it('is seen however the TOML is written, and TOML that cannot be read is said', () => {
+    const plain = '[[package]]\nname = "demo"\nversion = "1.0.0"\n';
+    for (const text of [
+      '  [[package]]\n  name = "demo"\n\tversion = "2.0.0"\n',
+      '[[ package ]]\n"name" = "demo"\n\'version\' = \'2.0.0\' # note\n',
+      '[["package"]]\nname = """demo"""\nversion = "2.0.\\u0030"\n',
+      'package = [{ name = "demo", version = "2.0.0" }]',
+    ]) expect(diffLock('Cargo.lock', plain, text).changed, text).toEqual([{ name: 'demo', from: '1.0.0', to: '2.0.0' }]);
+    for (const text of ['[[package]]\nname = "demo\n', '[[package]\nname = "demo"\n', `${plain}version = "2.0.0"\n`, plain.replace('"demo"\n', '"demo" '), 'package = "x"', '[package]\nname = "x"\n', `${plain}what is this\n`, `${plain}x = [1`, '[a]\n[a]\n', 'x = "\\q"'])
+      expect(diffLock('Cargo.lock', plain, text).unreadable, text).toBe(true);
+    // a text of several lines can look like a package
+    expect(diffLock('Cargo.lock', plain, `${plain}note = """\n[[package]]\nname = "x"\n"""\n`)).toMatchObject({ additiveOnly: true, added: [] });
+  });
+
+  it('reads a very large file in a few seconds', () => {
+    const big = Array.from({ length: 100_000 }, (_, i) => `[[package]]\nname = "p${i}"\nversion = "1.0.0"\nsource = "registry+https://example.com"\nchecksum = "h${i}"\n`).join('\n');
+    const start = Date.now();
+    expect(diffLock('Cargo.lock', big, big.replace('"h99999"', '"x"')).changed).toHaveLength(1);
+    expect(Date.now() - start).toBeLessThan(20_000);
+  }, 60_000);
+});
