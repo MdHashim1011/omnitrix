@@ -8,7 +8,7 @@ import { gitSync } from './programs.js';
 import { inside, processAlive, sayName, sayNames } from './store.js';
 import { describeBefore, failedBefore } from './test-failures.js';
 import type { Job } from './types.js';
-import { AGENT_CONFIG, branchTip, gitFailed, workerGit } from './worktree.js';
+import { AGENT_CONFIG, gitFailed, objectIds, rawAndStat, workerGit } from './worktree.js';
 
 export type ApplyOutcome =
   | { status: 'applied' | 'would_apply'; root: string; files: string[]; diffStat: string; notes: string[]; undo?: string }
@@ -96,24 +96,37 @@ function combine(jobs: Job[], since: Since, dryRun: boolean): ApplyOutcome {
     if (r.status !== 0 || r.error) throw gitFailed(what, r);
     return r.stdout.replace(/\r?\n$/, '');
   };
+  // The top folder of each repository, the user's own folder for hooks, and where git keeps the index and, under these
+  // names, what is under way there. A commit made during one of those would become part of it.
+  const states = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply'];
+  const look = (repo: string) => {
+    const lines = git('find the repository', ['rev-parse', '--path-format=absolute', '--show-toplevel', ...[...states, 'index'].flatMap((s) => ['--git-path', s])], repo).split(/\r?\n/);
+    const paths = lines.splice(-states.length - 1).map((p) => path.resolve(p));
+    // what is left is one name, which can hold a line break
+    const top = path.resolve(lines.join('\n'));
+    return { top, hooks: hooksFolder(top), index: paths.pop()!, busy: paths };
+  };
+  const repos = new Map<string, ReturnType<typeof look>>();
+  let found: ReturnType<typeof look> | undefined;
   for (const job of jobs) {
     const repo = job.task.repo;
     if (repo && networkPath(repo)) return no(`job ${job.id}: its repository is in a network folder`);
     if (!repo) return no(`job ${job.id}: it is not a finished code job`);
-    const top = path.resolve(git('find the repository', ['rev-parse', '--show-toplevel'], path.resolve(repo)));
-    const why = refusal(job, since, top, hooksFolder(top));
+    const at = path.resolve(repo);
+    found = repos.get(at) ?? look(at);
+    repos.set(at, found);
+    const { top } = found;
+    const why = refusal(job, since, top, found.hooks);
     if (why) return no(`job ${job.id}: ${why}`);
     if (root && top !== root) return no(`jobs ${jobs[0]!.id} and ${job.id} belong to different checkouts; apply them one at a time`);
     root = top;
   }
-  // a commit made now would become part of what is under way there
-  const states = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply'];
-  const busy = git('read the state of the repository', ['rev-parse', ...states.flatMap((s) => ['--git-path', s])]).split(/\r?\n/);
-  if (busy.some((p) => fs.existsSync(path.resolve(root, p)))) return no(`a merge, rebase, cherry-pick or revert is under way in ${sayName(root)}; finish it first`);
+  if (!found) return no('no job was named');
+  if (found.busy.some((p) => fs.existsSync(p))) return no(`a merge, rebase, cherry-pick or revert is under way in ${sayName(root)}; finish it first`);
 
   // From here to the end no other git command, nor a second apply, may write here: a file put back after a failure
   // could otherwise be one that the other has just written.
-  const real = path.resolve(root, git('find the index', ['rev-parse', '--git-path', 'index']));
+  const real = found.index;
   const held = holdIndex(real);
   if (!held) return no(`another git command is at work in ${sayName(root)}, or one that was stopped left its lock. Nothing was changed by this call. If no git program is running, delete "${real}.lock" and look at git status first: a command that was stopped may have left files with half of a change`);
   try {
@@ -133,16 +146,15 @@ function combine(jobs: Job[], since: Since, dryRun: boolean): ApplyOutcome {
     }
     if (tree === before) return { status: 'nothing', root };
 
-    const changed = changes(git('list the changes', ['diff', '--name-status', '--no-renames', '-z', before, tree, '--']));
+    const { changed, diffStat } = rawAndStat(git('list the changes', ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--raw', '--no-abbrev', '--stat', '-z', before, tree, '--']));
     const list = [...changed.keys()];
-    const diffStat = git('list the changes', ['diff', '--no-ext-diff', '--no-textconv', '--stat', before, tree, '--']);
     const notes = jobs.length > 1 ? ['no test has run on the combination: each job was tested on its own branch'] : [];
     if (jobs.some((j) => !j.verify!.test)) notes.push(`no test ran for ${jobs.filter((j) => !j.verify!.test).map((j) => j.id).join(', ')}`);
     for (const j of jobs) if (failedBefore(j.verify!.test)) notes.push(`the test of ${j.id} fails (${j.verify!.test!.command}); ${describeBefore(j.verify!.test!.before!)}. So the test does not show whether this work is right; read the change`);
     if (jobs.some((j) => j.verify!.lockfiles?.length)) notes.push('a lockfile changed; run the package manager, then omnitrix lockcheck');
 
-    const look = list.filter(worthALook);
-    if (look.length) notes.push(`read before you go on, since agents take them as instructions or programs run what they say: ${sayNames(look, 20)}`);
+    const read = list.filter(worthALook);
+    if (read.length) notes.push(`read before you go on, since agents take them as instructions or programs run what they say: ${sayNames(read, 20)}`);
 
     // two names for one file on such a disk: the second write would replace the first
     if (run(['config', '--type=bool', '--get', 'core.ignorecase']).stdout.trim() === 'true') {
@@ -167,7 +179,9 @@ function combine(jobs: Job[], since: Since, dryRun: boolean): ApplyOutcome {
     if (trial.status !== 0 || trial.error) return no(`${gitFailed('put the changes into the checkout', trial).message}. Nothing was changed`);
     if (dryRun) return { status: 'would_apply', root, files: list, diffStat, notes };
     // The branches are read again right before the write; a job checked above may have been rebased since
-    for (const job of jobs) if (branchTip(root, job.worktree!.branch) !== job.verify!.commit) return no(`job ${job.id}: its branch changed just now. Nothing was changed`);
+    const refOf = (job: Job) => `refs/heads/${job.worktree!.branch}`;
+    const tips = objectIds(root, jobs.map(refOf));
+    for (const job of jobs) if (tips.get(refOf(job)) !== job.verify!.commit) return no(`job ${job.id}: its branch changed just now. Nothing was changed`);
     const putBack = keep(root, changed, before, tree, held, run);
     const done = run([...move, before, tree]);
     if (done.status !== 0 || done.error || !held.publish()) {
@@ -257,14 +271,6 @@ function removeLeftovers(index: string): void {
   } catch {
     // they do no harm; the next call tries again
   }
-}
-
-/** Each changed file with its status letter, from what `git diff --name-status -z` prints: the two in turn. */
-function changes(out: string): Map<string, string> {
-  const parts = out.split('\0');
-  const status = new Map<string, string>();
-  for (let i = 0; i + 1 < parts.length; i += 2) status.set(parts[i + 1]!, parts[i]!);
-  return status;
 }
 
 /** New names that the disk cannot tell from another one in the result: of a file that goes away, and of one that stays. */
