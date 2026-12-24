@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { getProvider } from './providers.js';
 import { loadTeam } from './team.js';
 import type { Account, AccountHealth, Config, Settings } from './types.js';
 
@@ -329,6 +330,8 @@ export function loadConfig(): Config {
     if (!Number.isInteger(a.concurrency) || a.concurrency < 1) a.concurrency = 1;
     // a key setting is text such as "env:NAME" or "secret"; a number here stopped every worker from starting
     if (a.apiKey !== undefined && typeof a.apiKey !== 'string') delete a.apiKey;
+    // without this, private work would go to a provider that may train on prompts; what the provider is known for decides
+    if (typeof a.trainsOnData !== 'boolean') a.trainsOnData = !!getProvider(a.provider)?.trainsOnData;
     if (!Array.isArray(a.models)) a.models = [];
   }
   return cfg;

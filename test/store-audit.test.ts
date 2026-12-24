@@ -22,6 +22,17 @@ describe('a hand-edited account in config.json', () => {
   });
 });
 
+describe('an account in config.json that does not say whether its provider trains on prompts', () => {
+  it('counts as what the provider is known for, so private work stays away from one that may', () => {
+    tempHome();
+    const accounts = [undefined, null, 'no', false].map((trainsOnData, i) => ({ id: `g${i}`, label: 'g', provider: 'gemini', driver: 'openai', models: [], limits: {}, trainsOnData }));
+    accounts.push({ id: 'own', label: 'own', provider: 'custom-openai', driver: 'openai', models: [], limits: {}, trainsOnData: undefined });
+    fs.writeFileSync(files.config(), JSON.stringify({ version: 1, accounts, settings: {} }));
+    // only the last Gemini account says that it does not, as after "omnitrix set --no-trains-on-data"
+    expect(loadConfig().accounts.map((a) => a.trainsOnData)).toEqual([true, true, true, false, false]);
+  });
+});
+
 describe('a secrets file that does not hold keys', () => {
   it('is refused and left as it is, rather than rewritten as one key per character', () => {
     tempHome();
