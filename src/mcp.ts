@@ -89,6 +89,7 @@ const accountOut = z.object({
   label: z.string(),
   state: z.string(),
   unchecked: z.boolean().optional().describe('true while nothing has shown yet that the account works; it takes tasks all the same'),
+  public_only: z.boolean().optional().describe('true when only tasks with privacy "public" go here, because the provider may train on prompts'),
   provider: z.string(),
   owner: z.string(),
   plan: z.string().nullable(),
@@ -353,6 +354,7 @@ export function describeAccount(a: PoolAccountView): string {
   bits.push(`last 24 h: ${u.answeredToday} answered${u.failedToday ? `, ${u.failedToday} failed` : ''}, ${formatTokens(u.tokensToday)} tokens${u.untokenedToday ? ` (${u.untokenedToday} answers reported none)` : ''}${u.costToday ? `, ${u.costEstimated ? 'about ' : ''}$${u.costToday.toFixed(3)}` : ''}`);
   if (a.until) bits.push(`back at ${new Date(a.until).toLocaleTimeString()}`);
   if (a.reason) bits.push(a.reason);
+  if (a.publicOnly) bits.push('takes only tasks marked public, because the provider may train on prompts');
   if (a.unchecked) bits.push(`takes tasks, but nothing has been answered yet; "omnitrix test ${a.id}" sends one small request`);
   bits.push(`runs ${a.seats} job${a.seats === 1 ? '' : 's'} at once${a.running ? `, ${a.running} running` : ''}`);
   bits.push(`models: ${a.models.slice(0, 6).join(', ')}${a.models.length > 6 ? ` +${a.models.length - 6}` : ''}`);
@@ -620,6 +622,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
         label: a.label,
         state: a.state,
         ...(a.unchecked ? { unchecked: true } : {}),
+        ...(a.publicOnly ? { public_only: true } : {}),
         provider: a.provider,
         owner: a.owner,
         // quota.json can be edited by hand; a bad value here must not fail the whole reply

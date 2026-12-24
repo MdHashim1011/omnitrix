@@ -45,7 +45,7 @@ export function renderStatusLine(stdinJson: string, now = Date.now()): string {
         else if (s.measured?.remainingRequests !== undefined) tag = `${s.measured.remainingRequests} left`;
         else if (s.percentUsed !== undefined) tag = `${100 - s.percentUsed}%`;
         else tag = `${s.requestsToday}req`;
-        shown.push(`${a.id} ${tag}`);
+        shown.push(`${a.id} ${tag}${!blocked && a.trainsOnData && cfg.settings.protectPrivate ? ' (public tasks only)' : ''}`);
       }
       const max = 4;
       parts.push(`omnitrix ${ready}/${accounts.length} ready · ${shown.slice(0, max).join(' · ')}${shown.length > max ? ` +${shown.length - max}` : ''}`);

@@ -226,6 +226,8 @@ export interface PoolAccountView {
   pausedModels: string[];
   /** the provider may train on prompts, so only public tasks go here */
   trainsOnData: boolean;
+  /** private protection is on, so tasks that are not marked public pass this account by */
+  publicOnly?: boolean;
   /** comes from the team file, which also sets its name */
   team?: boolean;
   /** how many jobs it runs at once */
@@ -778,6 +780,7 @@ export class Engine {
         ...(a.local && loopback(a.baseUrl) ? { onThisPc: true } : {}),
         pausedModels,
         trainsOnData: a.trainsOnData,
+        ...(a.trainsOnData && cfg.settings.protectPrivate ? { publicOnly: true } : {}),
         team: a.team || undefined,
         seats: a.concurrency,
         ...(subscriptionClaude(a) ? { claudeLimit: true, ...(a.advisor ? { advisor: a.advisor } : {}) } : {}),
