@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { cleanRefusal, files, JOB_ID } from './store.js';
+import { effectivePrivacy } from './router.js';
 import type { Job } from './types.js';
 
 type Fields = Record<string, unknown>;
@@ -29,11 +30,21 @@ const text = optional(isText);
 const flag = optional((v) => typeof v === 'boolean');
 const number = optional(isTime);
 
-const isTask = shape({
+const isTaskShape = shape({
   title: isText, type: isText, prompt: isText,
-  acceptance: text, use: text, repo: text, route: text, skill: text, copyGroup: text, followUpOf: text, privacy: text, effort: text,
+  acceptance: text, use: text, repo: text, route: text, skill: text, copyGroup: text, followUpOf: text, privacy: optional(isOneOf('public', 'private', 'secret')), effort: text,
   files: optional(isTexts), test: optional(isTexts), avoid: optional(isTexts), outputSchema: optional(isObject),
 });
+/** A task never says null for its privacy or its route, so there a null is damage and does not count as left out. */
+const isTask = (v: unknown) => isObject(v) && v.privacy !== null && v.route !== null && isTaskShape(v);
+
+/**
+ * Who may read a task, as one text. It is saved beside the task, because a task that lost its privacy or its route
+ * looks like one that never named any, and its prompt could then go to an account it was kept from. A record without
+ * this text is from a version before it: there a task without a privacy is private, as it always was.
+ */
+const readersOf = (task: Job['task']) => `${effectivePrivacy(task)} ${task.route ?? ''}`.trim();
+
 const isStatus = isOneOf('queued', 'running', 'done', 'failed', 'cancelled');
 
 /** The fields a job may lack, each with what it must look like when it is there. */
@@ -95,10 +106,12 @@ function repaired(id: string, raw: unknown, changedAt: () => number): Job {
   // set here only, never taken from a file
   delete job.damaged;
   delete job.lost;
+  const { readers } = job;
+  delete job.readers;
   if (!isObject(raw)) damaged.add('record');
   else {
     if (job.id !== id) damaged.add('id');
-    if (!isTask(job.task)) damaged.add('task');
+    if (!isTask(job.task) || (readers !== undefined && readers !== readersOf(job.task as unknown as Job['task']))) damaged.add('task');
     if (!isStatus(job.status)) damaged.add('status');
     if (damaged.has('task') || damaged.has('status')) lost.status = job.status;
     if (!listOf(shape({ accountId: isText, model: isText, startedAt: number, endedAt: number, error: text }))(job.attempts)) {
@@ -120,7 +133,7 @@ function repaired(id: string, raw: unknown, changedAt: () => number): Job {
     for (const name of Object.keys(lost)) if (name !== 'status') damaged.add(name);
   }
   job.id = id;
-  if (!isTask(job.task)) job.task = { title: isObject(job.task) && isText(job.task.title) ? job.task.title : '(damaged job record)', type: 'unknown', prompt: '' };
+  if (damaged.has('task') || !isTask(job.task)) job.task = { title: isObject(job.task) && isText(job.task.title) ? job.task.title : '(damaged job record)', type: 'unknown', prompt: '' };
   if (!Array.isArray(job.attempts) || damaged.has('attempts')) job.attempts = [];
   // the time of the file, so that an old record still counts as old
   for (const at of ['createdAt', 'updatedAt']) if (!isTime(job[at])) job[at] = changedAt();
@@ -183,7 +196,7 @@ export function replaced(job: Job, ...parts: string[]): void {
  */
 export function forFile(job: Job): object {
   const { damaged: _named, lost, ...rest } = job;
-  const out: Fields = { ...rest };
+  const out: Fields = { ...rest, readers: readersOf(job.task) };
   if (rest.verify) out.verify = { ...rest.verify };
   for (const [name, value] of Object.entries(lost ?? {})) {
     const [part, key] = name.startsWith('verify.') ? [out.verify, name.slice('verify.'.length)] : [out, name];
