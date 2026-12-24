@@ -96,6 +96,7 @@ export function parseYaml(text: string): Table {
     const next = peek();
     return next > indent ? block(next) : '';
   };
+  /** The lines at this indentation; one that fits no block is left over, which the end of the file does not allow. */
   const block = (indent: number): unknown => {
     if (lines[n]!.startsWith('- ', indent)) {
       const list: unknown[] = [];
@@ -104,7 +105,7 @@ export function parseYaml(text: string): Table {
         if (!line.startsWith('- ')) bad('a list');
         list.push(inline(bare(line.slice(2))));
       }
-      return peek() > indent ? bad('indentation') : list;
+      return list;
     }
     const map = Object.create(null) as Table;
     for (let at = indent; at === indent; at = peek()) {
@@ -121,7 +122,7 @@ export function parseYaml(text: string): Table {
       if (key in map || key === '<<') bad('a key given twice');
       map[key] = after(rest, indent);
     }
-    return peek() > indent ? bad('indentation') : map;
+    return map;
   };
   if (/\r(?!\n)|^(?:---|\.\.\.)(?:\s|$)/m.test(text)) bad('a line break or a second document');
   const first = peek();

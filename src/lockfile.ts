@@ -223,14 +223,13 @@ function tomlPackages(text: string): Entries {
     if ((looked += hashes.length) > MAX_HASHES) throw new Error('the lockfile lists too many hashes');
     for (const h of hashes.length ? hashes : ['']) pin(e, name, version, 'hash', (h as Table | undefined)?.hash ?? said(h));
   }
-  // Cargo and uv keep to the version that a package's own list names, as long as its requirement allows it. A name
-  // without a version is the only one there is.
+  // Cargo and uv keep to the version that a package's own list names, as long as its requirement allows it. They
+  // name one only when there are several.
   for (const p of packages) {
     for (const d of Array.isArray(p.dependencies) ? p.dependencies : []) {
       const [name, version] = typeof d === 'string' ? d.split(' ') : [(d as Table).name, (d as Table).version];
       if (typeof name !== 'string') throw new Error('a dependency has no name');
-      const only = e.get(name);
-      if (version || only?.size === 1) place(e, `${p.name} ${versionOf(p.version)} > ${name}`, name, version ? versionOf(version) : [...only!][0]!);
+      if (version) place(e, `${p.name} ${versionOf(p.version)} > ${name}`, name, versionOf(version));
     }
   }
   return e;

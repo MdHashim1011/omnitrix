@@ -16,7 +16,7 @@ describe('the part of YAML that lockfiles use', () => {
 
   it.each([
     'a: 1\na: 2', 'a: {b: 1, b: 2}', 'a: &x 1', 'a: *x', 'a: !!str 1', '<<: {a: 1}', 'a: b # note', 'a: b: c', 'a: "x" y', 'a: "\\x41"',
-    'a', '- a', 'a:\n    b: 1\n  c: 2', 'a: 1\n  b: 2', '  a: 1\nb: 2', '\ta: 1', 'a: 1\rb: 2', 'a: {b: 1', 'a: [b', 'a: {b:1}', 'a:b', 'a: 1\n---\nb: 2',
+    'a', '- a', 'a:\n    b: 1\n  c: 2', 'a: 1\n  b: 2', '  a: 1\nb: 2', '\ta: 1', 'a: 1\rb: 2', 'a: {b: 1', 'a: [b', 'a: {b:1}', 'a:b', 'a: 1\n---\nb: 2', '# note\ra: 1', 'a: 1\n... b: 2',
     'a: 1\n...\nb: 2', '? a\nb: 1', '%YAML 1.2', 'a:\n  - b\n  c: d', 'a:\n- b', `a: ${'['.repeat(100)}${']'.repeat(100)}`, 'a: x\ty', 'a:\n  - b\n    c: d',
   ])('refuses %j', (text) => {
     expect(() => parseYaml(text)).toThrow();
@@ -41,6 +41,8 @@ describe('pnpm-lock.yaml', () => {
     expect(line(f, base, nine({ a: '1.1.0', b: '2.0.0' }, { 'a@1.1.0': { needs: { b: '1.0.0' } }, 'b@1.0.0': {}, 'b@2.0.0': {} }))).toBe('pnpm-lock.yaml: 0 added, 1 changed (a 1.0.0 -> 1.1.0), 0 removed');
     // the project moves to a version that is new, and the old one stays for another package
     expect(line(f, base, nine({ a: '1.0.0', b: '3.0.0' }, { 'a@1.0.0': { needs: { b: '1.0.0' } }, 'b@1.0.0': {}, 'b@3.0.0': {} }))).toBe('pnpm-lock.yaml: 0 added, 1 changed (b 2.0.0 -> 3.0.0), 0 removed');
+    // the version that the project had is gone, so the list tells it already
+    expect(line(f, base, nine({ a: '1.0.0', b: '1.0.0' }, { 'a@1.0.0': { needs: { b: '1.0.0' } }, 'b@1.0.0': {} }))).toBe('pnpm-lock.yaml: 0 added, 1 changed (b "1.0.0, 2.0.0" -> 1.0.0), 0 removed');
     expect(line(f, base, nine({ b: '2.0.0' }, { 'b@2.0.0': {} }))).toBe('pnpm-lock.yaml: 0 added, 1 changed (b "1.0.0, 2.0.0" -> 2.0.0), 1 removed (a@1.0.0)');
   });
 
@@ -103,12 +105,15 @@ describe('yarn.lock of yarn 1', () => {
     expect(changed(base.replace(hash('2.0.0'), hash('x')))).toHaveLength(1);
     expect(changed(base.replace(entry('b@^1.0.0', '1.0.0'), entry('b@^1.0.0', '2.0.0')).replace(entry('b@^2.0.0', '2.0.0'), entry('b@^2.0.0', '1.0.0')))).toEqual([{ name: 'b@^1.0.0', from: '1.0.0', to: '2.0.0' }, { name: 'b@^2.0.0', from: '2.0.0', to: '1.0.0' }]);
     expect(changed(base.replace('b "^1.0.0"', 'b "^2.0.0"'))).toEqual([{ name: '@s/a', from: '1.1.0 with dependencies b ^1.0.0, @s/c 1 || 2', to: '1.1.0 with dependencies b ^2.0.0, @s/c 1 || 2' }]);
+    // a comma belongs to the range here
+    const range = (v: string) => lock(entry('"b@>=1, <3"', v), entry('b@1', '1.0.0'), entry('b@2', '2.0.0'));
+    expect(diffLock(f, range('1.0.0'), range('2.0.0')).changed).toEqual([{ name: 'b@>=1, <3', from: '1.0.0', to: '2.0.0' }]);
     // another package under the name that stays
     expect(changed(base.replace('b@^2.0.0:\n', 'b@^2.0.0:\n  name evil\n'))).toEqual([{ name: 'b', from: '2.0.0', to: 'npm:evil@2.0.0' }]);
   });
 
   it('is not checked when a line is written in another way', () => {
-    for (const bad of [base.replace('  version', '   version'), base.replace('version "2.0.0"', 'version: "2.0.0"'), base + entry('b@^1.0.0', '9.0.0'), base.replace('    b "', '      b "'), `${base}x\n`, `${base}    c "1"\n`, base.replace('version "2.0.0"', 'version "2.0.0"\n  version "3.0.0"')]) {
+    for (const bad of [base.replace('  version', '   version'), base.replace('version "2.0.0"', 'version: "2.0.0"'), base + entry('b@^1.0.0', '9.0.0'), base.replace('    b "', '      b "'), `${base}x\n`, `${base}    c "1"\n`, base.replace(needs, `${needs}  uid x\n    c "1"\n`), base.replace(needs, `${needs}\nc@1:\n    d "1"\n`), base.replace('version "2.0.0"', 'version "2.0.0"\n  version "3.0.0"')]) {
       expect(diffLock(f, base, bad), bad).toMatchObject({ unreadable: true });
     }
   });
@@ -127,6 +132,10 @@ describe('yarn.lock of yarn 2 and later', () => {
 
   it('says in few words what an ordinary update did', () => {
     expect(line(f, base, base)).toBe('yarn.lock: no package changes');
+    expect(diffLock(f, undefined, base)).toMatchObject({ added: ['@s/a@1.1.0', 'b@1.0.0', 'b@2.0.0'], additiveOnly: true });
+    // a folder beside the project can need other packages at any time
+    const linked = (needs: string) => `${base}\n"l@portal:../l::locator=app%40workspace%3A.":\n  version: 0.0.0-use.local\n  resolution: "l@portal:../l::locator=app%40workspace%3A."\n  dependencies:\n    b: "npm:${needs}"\n  languageName: node\n  linkType: soft\n`;
+    expect(line(f, linked('^1.0.0'), linked('^2.0.0'))).toBe('yarn.lock: no package changes');
     expect(line(f, base, base.replace('b: "npm:^2.0.0"', 'b: "npm:^2.0.0"\n    c: "npm:^3.0.0"') + entry('c@npm:^3.0.0', 'c@npm:3.0.1', '3.0.1'))).toBe('yarn.lock: 1 added (c@3.0.1), nothing changed or removed');
     expect(line(f, base, base.replace(b2, entry('b@npm:^2.0.0', 'b@npm:2.1.0', '2.1.0')))).toBe('yarn.lock: 0 added, 1 changed (b 2.0.0 -> 2.1.0), 0 removed');
     const later = base.replace(head(), head('9', '11')).replaceAll('10c0/', '11/f');
