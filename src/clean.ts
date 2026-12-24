@@ -26,6 +26,11 @@ function removable(job: Job, cutoff: number): boolean {
   return true;
 }
 
+/** Whether the job is waiting, running, tested or checked in a process that may still be there. */
+function busy(job: Job | undefined): boolean {
+  return !!job && !removable(job, Infinity) && ownerMaybeAlive(job.owner, job.pid);
+}
+
 /** When a file last changed; one already gone (clean releases a job's claim with the job) counts as new. */
 function changedAt(file: string): number {
   try {
@@ -45,7 +50,9 @@ export function cleanOld(o: { days: number; branches?: boolean; dryRun?: boolean
     const dir = path.join(files.worktrees(), name);
     const id = /^(j[0-9a-z]{4,40})-ro(-[0-9a-z]+)?$/.exec(name)?.[1];
     if (!id || changedAt(dir) >= cutoff) continue;
-    if (!o.dryRun && !prune(dir, repoOf(loadJob(id)), out)) stay.add(id);
+    const job = loadJob(id);
+    if (busy(job)) continue; // with a small --days, the worker may still be reading it
+    if (!o.dryRun && !prune(dir, repoOf(job), out)) stay.add(id);
     else out.trees++;
   }
   for (const name of fs.existsSync(files.jobs()) ? fs.readdirSync(files.jobs()) : []) {

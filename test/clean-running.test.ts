@@ -1,0 +1,55 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanOld } from '../src/clean.js';
+import { OWNER } from '../src/owner.js';
+import { files, writeJson } from '../src/store.js';
+import type { Job } from '../src/types.js';
+import { tempHome } from './helpers.js';
+
+// `omnitrix clean --days 0` treats everything as old, also what a job uses at this moment.
+
+const HOUR = 3600_000;
+beforeEach(() => {
+  tempHome();
+  fs.mkdirSync(files.jobs(), { recursive: true });
+  fs.mkdirSync(files.worktrees(), { recursive: true });
+});
+afterEach(() => vi.restoreAllMocks());
+
+const record = (id: string) => path.join(files.jobs(), `${id}.json`);
+const save = (id: string, over: Partial<Job>) =>
+  writeJson(record(id), { id, task: { title: 't', type: 'review', prompt: 'p' }, status: 'done', createdAt: Date.now() - HOUR, updatedAt: Date.now() - HOUR, attempts: [], ...over });
+/** A process id that no process has. */
+const gone = () => spawnSync(process.execPath, ['-e', '']).pid;
+
+describe('the read-only copy of a job', () => {
+  const copy = (id: string) => {
+    const dir = path.join(files.worktrees(), `${id}-ro-abc`);
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'a');
+    fs.utimesSync(dir, (Date.now() - HOUR) / 1000, (Date.now() - HOUR) / 1000);
+    return dir;
+  };
+
+  it.each<[string, Partial<Job>]>([
+    ['runs', { status: 'running' }],
+    ['is being checked', { check: { status: 'pending' } } as Partial<Job>],
+  ])('stays while the job %s', (_what, over) => {
+    save('jrunning1', { owner: OWNER, pid: process.pid, ...over });
+    const dir = copy('jrunning1');
+    for (const dryRun of [true, false]) expect(cleanOld({ days: 0, dryRun })).toMatchObject({ jobs: 0, trees: 0 });
+    expect(fs.existsSync(path.join(dir, 'a.txt'))).toBe(true);
+  });
+
+  it.each<[string, Partial<Job>]>([
+    ['the job has ended', { owner: OWNER, pid: process.pid }],
+    ['the process that ran the job is gone', { status: 'running', owner: `${gone()}.abcd1234` }],
+  ])('goes when %s', (_what, over) => {
+    save('jcrashed1', over);
+    const dir = copy('jcrashed1');
+    expect(cleanOld({ days: 0 }).trees).toBe(1);
+    expect(fs.existsSync(dir)).toBe(false);
+  });
+});
