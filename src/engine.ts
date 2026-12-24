@@ -239,6 +239,9 @@ export interface PoolAccountView {
   advisor?: string;
 }
 
+/** How long after its dispatch a queued job keeps a process running that has nothing else to do. */
+const STAY_FOR_QUEUED_MS = 30 * 60_000;
+
 // A free account counts as strong enough for a job when it has at least this share of the strength of the best
 // busy account ranked above it; below that, the job waits for the stronger one.
 const STRONG_ENOUGH = 0.9;
@@ -1849,6 +1852,7 @@ export class Engine {
     }
     // A seat freed by another process sends us no signal, so queued jobs look again.
     if ([...this.jobs.values()].some((j) => j.status === 'queued' && isMine(j))) this.pump();
+    else this.stayForQueued();
   }
 
   private notify(): void {
@@ -2104,8 +2108,25 @@ export class Engine {
     this.setHealth(accountId, h);
   }
 
-  /** Start every queued job that has a free account. */
+  /**
+   * A server whose client has gone ends once nothing holds it, and a request that runs does. A job that only waits,
+   * for a rest to end or for a seat of another process, has no request, so the timer holds the process for it; but
+   * not for ever, since a damaged config.json, for one, would keep the job waiting without end.
+   */
+  private stayForQueued(): void {
+    if (this.closed) return;
+    const since = Date.now() - STAY_FOR_QUEUED_MS;
+    if ([...this.jobs.values()].some((j) => j.status === 'queued' && isMine(j) && j.createdAt > since)) this.timer.ref();
+    else this.timer.unref();
+  }
+
   private pump(): void {
+    this.startQueued();
+    this.stayForQueued();
+  }
+
+  /** Start every queued job that has a free account. */
+  private startQueued(): void {
     if (this.closed) return;
     // starting a job can take a while and save other jobs, which must not happen while a job's lock is held
     if (this.lockedJobs.size) {
