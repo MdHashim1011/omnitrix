@@ -16,6 +16,7 @@ export function installPrograms(...names: string[]): () => void {
   process.env.PATH = bin + path.delimiter + old;
   return () => {
     process.env.PATH = old;
-    fs.rmSync(bin, { recursive: true, force: true });
+    // Windows can hold a program for a moment after it was started or looked at
+    fs.rmSync(bin, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   };
 }
