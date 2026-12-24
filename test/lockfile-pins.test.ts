@@ -77,3 +77,24 @@ describe('an npm package that keeps its version', () => {
     expect(changed(at(...many), at(...many, { ...pinned, integrity: 'sha512-Z' }))[0]!.to).toBe('1.0.0 with integrity sha512-Z, sha512-A, sha512-B and 2 more');
   });
 });
+
+describe('an entry that does not say what it is', () => {
+  it('is listed without a version, so that adding or moving it shows', () => {
+    const plain = { 'node_modules/a': { version: '1.0.0' } };
+    const added = npm({ ...plain, 'node_modules/evil': { resolved: 'https://example.invalid/evil.tgz' } });
+    expect(diffLock('package-lock.json', npm(plain), added).added).toEqual(['evil@(no version)']);
+    expect(diffLock('package-lock.json', added, added.replace('evil.tgz', 'other.tgz')).changed).toEqual([
+      { name: 'evil', from: '(no version) from https://example.invalid/evil.tgz', to: '(no version) from https://example.invalid/other.tgz' },
+    ]);
+    // a folder inside node_modules that is not named like a package
+    expect(diffLock('package-lock.json', npm(plain), npm({ ...plain, 'node_modules/a/': { version: '2.0.0' } })).added).toEqual(['node_modules/a/@2.0.0']);
+    expect(diffLock('npm-shrinkwrap.json', JSON.stringify({ dependencies: {} }), JSON.stringify({ dependencies: { evil: {} } })).added).toEqual(['evil@(no version)']);
+    expect(diffLock('Pipfile.lock', '{"default":{}}', '{"default":{"evil":{"index":"pypi"}}}').added).toEqual(['evil@(no version)']);
+    expect(diffLock('uv.lock', '', '[[package]]\nname = "app"\n').added).toEqual(['app@(no version)']);
+  });
+
+  it('makes the lockfile unreadable when it has no name', () => {
+    expect(diffLock('composer.lock', undefined, '{"packages":[{"version":"1.0"}]}').unreadable).toBe(true);
+    expect(diffLock('Cargo.lock', undefined, '[[package]]\nversion = "1.0.0"\n').unreadable).toBe(true);
+  });
+});

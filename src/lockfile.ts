@@ -20,9 +20,13 @@ export function isLockfile(file: string): boolean {
 /** Package name to the set of versions the lockfile holds for it. */
 type Entries = Map<string, Set<string>>;
 
-// a lockfile from a worker is untrusted, so a name or version that is not text is left out
-function put(e: Entries, name: unknown, version: unknown): void {
-  if (typeof name !== 'string' || !name || typeof version !== 'string' || !version) return;
+// a lockfile from a worker is untrusted: an entry that does not say its version is still listed, and one without
+// a name makes the lockfile unreadable
+const NO_VERSION = '(no version)';
+const versionOf = (v: unknown): string => (typeof v === 'string' && v ? v : NO_VERSION);
+
+function put(e: Entries, name: unknown, version: string): void {
+  if (typeof name !== 'string' || !name) throw new Error('the lockfile lists a package without a name');
   let set = e.get(name);
   if (!set) e.set(name, (set = new Set()));
   set.add(version);
@@ -43,8 +47,7 @@ type Pins = Map<string, Set<string>>;
 const PINS = new WeakMap<Entries, Map<string, Pins>>();
 const ADDRESS = 'address';
 
-function pin(e: Entries, name: string, version: unknown, kind: string, value: unknown): void {
-  if (typeof version !== 'string') return;
+function pin(e: Entries, name: string, version: string, kind: string, value: unknown): void {
   let all = PINS.get(e);
   if (!all) PINS.set(e, (all = new Map()));
   const key = `${name}@${version}`;
@@ -90,12 +93,12 @@ function npm(text: string): Entries {
   if (data.packages !== undefined) {
     if (!data.packages || typeof data.packages !== 'object' || Array.isArray(data.packages)) throw new Error('"packages" is not an object');
     for (const [key, pkg] of Object.entries(data.packages)) {
-      const at = INSTALLED.exec(key);
-      if (!at) continue; // the project itself, or a workspace folder
+      // the project itself, or a workspace folder
+      if (!/(?:^|\/)node_modules(?:\/|$)/.test(key)) continue;
       // Packages are known by the folder they are installed in. A different "name" there is an alias, written
       // as npm writes one, so a lockfile cannot pass another package off under a name that stays.
-      const name = at[1]!;
-      const version = typeof pkg.version === 'string' && typeof pkg.name === 'string' && pkg.name !== name ? `npm:${pkg.name}@${pkg.version}` : pkg.version;
+      const name = INSTALLED.exec(key)?.[1] ?? key;
+      const version = typeof pkg.name === 'string' && pkg.name !== name ? `npm:${pkg.name}@${versionOf(pkg.version)}` : versionOf(pkg.version);
       // a linked package has no version; where it points is what changes
       put(e, name, pkg.link ? `link:${pkg.resolved}` : version);
       if (pkg.link) continue;
@@ -108,9 +111,10 @@ function npm(text: string): Entries {
   const walk = (deps: Record<string, unknown> | undefined) => {
     for (const [name, raw] of Object.entries(deps ?? {})) {
       const pkg = raw as { version?: string; resolved?: string; integrity?: string; bundled?: boolean; dependencies?: Record<string, unknown> };
-      put(e, name, pkg.version);
-      if (pkg.resolved || !pkg.bundled) pin(e, name, pkg.version, ADDRESS, pkg.resolved);
-      if (pkg.integrity || !pkg.bundled) pin(e, name, pkg.version, 'integrity', pkg.integrity);
+      const version = versionOf(pkg.version);
+      put(e, name, version);
+      if (pkg.resolved || !pkg.bundled) pin(e, name, version, ADDRESS, pkg.resolved);
+      if (pkg.integrity || !pkg.bundled) pin(e, name, version, 'integrity', pkg.integrity);
       walk(pkg.dependencies);
     }
   };
@@ -125,7 +129,7 @@ function tomlPackages(text: string): Entries {
   let name = '';
   let version = '';
   const flush = () => {
-    if (inPackage) put(e, name, version);
+    if (inPackage) put(e, name, versionOf(version));
     name = version = '';
   };
   for (const line of noConflict(text).split(/\r?\n/)) {
@@ -159,7 +163,7 @@ function goSum(text: string): Entries {
 function composer(text: string): Entries {
   const data = object(text) as { packages?: { name?: string; version?: string }[]; 'packages-dev'?: { name?: string; version?: string }[] };
   const e: Entries = new Map();
-  for (const p of [...(data.packages ?? []), ...(data['packages-dev'] ?? [])]) put(e, p.name ?? '', p.version);
+  for (const p of [...(data.packages ?? []), ...(data['packages-dev'] ?? [])]) put(e, p.name, versionOf(p.version));
   return e;
 }
 
@@ -171,7 +175,7 @@ function pipfile(text: string): Entries {
     // the first field that holds text: an empty version or ref does not hide the folder after it
     const text = (v: unknown) => (typeof v === 'string' ? v : '');
     for (const [name, p] of Object.entries(data[group] ?? {})) {
-      put(e, name, text(p.version).replace(/^==/, '') || (text(p.ref) && `git:${p.ref}`) || (text(p.path) && `path:${p.path}`) || (text(p.file) && `file:${p.file}`));
+      put(e, name, versionOf(text(p.version).replace(/^==/, '') || (text(p.ref) && `git:${p.ref}`) || (text(p.path) && `path:${p.path}`) || (text(p.file) && `file:${p.file}`)));
     }
   }
   return e;
