@@ -95,7 +95,7 @@ describe('a task on the sign-in that the user already had', () => {
     expect(calls().at(-1)!.args).not.toContain('--ignore-user-config');
   }, 60_000);
 
-  it.each(['AGENTS.md', 'AGENTS.override.md', '.env', 'hooks.json'])('does not start while the folder holds %s', async (name) => {
+  it.each(['AGENTS.md', 'AGENTS.override.md', '.env', 'hooks.json', 'managed_config.toml'])('does not start while the folder holds %s', async (name) => {
     fs.writeFileSync(path.join(user, name), 'x');
     await expect(runCli(task(codex()), false)).rejects.toThrow(`your Codex folder now holds ${name}`);
     expect(calls()).toEqual([]);

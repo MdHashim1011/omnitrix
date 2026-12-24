@@ -18,10 +18,11 @@ export function userCodexFolder(env: Record<string, string | undefined> = proces
  * What would reach a task from this folder although omnitrix starts Codex without the user's settings: Codex 0.167.1 has
  * no switch for the first three. Its hooks do have one, but that also turns off hooks a company requires. A skill can be
  * hidden, but a task that holds its name after a dollar sign still loads it. The skills in ".system" are Codex's own.
+ * On Windows managed_config.toml has its place here too; 0.167.1 skips it, an older version may not.
  * What cannot be looked at counts as there.
  */
 export function settingsInTheWay(folder: string): string | undefined {
-  for (const name of ['AGENTS.md', 'AGENTS.override.md', '.env', 'hooks.json']) {
+  for (const name of ['AGENTS.md', 'AGENTS.override.md', '.env', 'hooks.json', 'managed_config.toml']) {
     try {
       const stat = fs.statSync(path.join(folder, name));
       if (!stat.isFile() || stat.size > 0) return name;

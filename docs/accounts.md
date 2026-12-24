@@ -78,7 +78,7 @@ Codex has no safe switch for some files. If your Codex folder holds one of these
 
 - `AGENTS.md` or `AGENTS.override.md`
 - `.env`
-- `hooks.json`
+- `hooks.json` or `managed_config.toml`
 - skills of your own in the `skills` folder
 
 omnitrix looks again before every task. If you add such a file later, the account stops until you run `omnitrix login codex` or remove the file.
