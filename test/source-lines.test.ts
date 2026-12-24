@@ -2,8 +2,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { Engine } from '../src/engine.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { attachedSize, buildPrompt, Engine } from '../src/engine.js';
 import { buildServer } from '../src/mcp.js';
 import { fingerprint, placesIn, SOURCE_CHARS, sourceLines, type Answer } from '../src/source-lines.js';
 import { files, writeJson } from '../src/store.js';
@@ -72,6 +72,25 @@ describe('source lines beside a review', () => {
     const { source } = (await call('get_results', { job_ids: [id] })).structuredContent;
     expect(source.files).toEqual([]);
     expect(source.not_shown).toEqual([expect.stringMatching(/^src\/clean\.ts: gone, or not the version the worker read/)]);
+  });
+
+  it('look up the folders that are closed to workers once, not again for every file', async () => {
+    const names = Array.from({ length: 12 }, (_, i) => `src/part${i}.ts`);
+    for (const n of names) write(n, numbered(9));
+    const { call, id } = await run(names.map((n) => `${n}:5`).join(' '), { files: names });
+    const lookUps = vi.spyOn(fs.realpathSync, 'native');
+    cleanups.push(() => lookUps.mockRestore());
+    const { source } = (await call('get_results', { job_ids: [id] })).structuredContent;
+    expect(source.files.length).toBeGreaterThan(5);
+    const closed = () => lookUps.mock.calls.filter(([p]) => String(p).endsWith('.gnupg')).length;
+    expect(closed()).toBe(1);
+    lookUps.mockClear();
+    const task = { title: 'review', type: 'review' as const, prompt: 'Review it.', repo, files: names };
+    expect(buildPrompt(task, account({ id: 'a' }), repo)).toContain('text of 9');
+    expect(closed()).toBe(1);
+    lookUps.mockClear();
+    expect(attachedSize(task)).toBeGreaterThan(1000);
+    expect(closed()).toBe(1);
   });
 
   it('are not confused by other line endings', async () => {

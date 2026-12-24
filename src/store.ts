@@ -72,11 +72,21 @@ export function homeMayBeShared(): boolean {
   return process.platform === 'win32' && !inside(homeDir(), os.homedir());
 }
 
+/** Follows links as `inside` does, each path once: for a check of many files against the same folders, done in one go. */
+export function follower(): (p: string) => string {
+  const seen = new Map<string, string>();
+  return (p) => {
+    const real = seen.get(p) ?? realish(p);
+    seen.set(p, real);
+    return real;
+  };
+}
+
 /** True when `child` is `parent` or inside it, after following links as far as each path exists. */
-export function inside(child: string, parent: string): boolean {
+export function inside(child: string, parent: string, follow: (p: string) => string = realish): boolean {
   try {
-    const c = realish(child);
-    const p = realish(parent);
+    const c = follow(child);
+    const p = follow(parent);
     const rel = path.relative(p, c);
     return !leaves(rel);
   } catch {

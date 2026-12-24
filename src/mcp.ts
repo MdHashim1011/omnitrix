@@ -552,7 +552,7 @@ function linesFor(engine: Engine, jobs: Job[], views: Map<string, Record<string,
   try {
     return sourceLines(jobs.filter((j) => j.status === 'done' && j.seen && !j.verdict && !j.escalatedTo).map((j) => {
       const view = views.get(j.id)!;
-      return { text: String(view.result ?? ''), value: (view.structured as { value?: unknown } | undefined)?.value, files: engine.givenFiles(j), read: (f) => engine.givenFile(j, f) };
+      return { text: String(view.result ?? ''), value: (view.structured as { value?: unknown } | undefined)?.value, files: engine.givenFiles(j), read: engine.givenReader(j) };
     }));
   } catch (err) {
     // the lines are extra: a fault here must not cost Claude the results
