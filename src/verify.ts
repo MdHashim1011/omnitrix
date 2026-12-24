@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { childEnv, launch, resolveCommand, stopTree, stripTerminalCodes, type Resolved } from './drivers/cli.js';
-import { redact, sayName } from './store.js';
+import { redact, sayName, sayNames } from './store.js';
 import { describeBefore, failingTests, type TestRun } from './test-failures.js';
 import { describeLock } from './lockfile.js';
 import type { JobVerify, TaskSpec } from './types.js';
@@ -165,6 +165,8 @@ export function verifySummary(v: JobVerify, lost = false): string {
   if (locks.length > 5) parts.push(`${locks.length - 5} more lockfiles changed`);
   // the branch's commit could not be read then, and changedSinceCheck has nothing to compare with
   if (n && !v.commit) parts.push('omnitrix has no record of which commit it checked, so commits or edits made since are not reported; compare the branch yourself before merging');
+  // not said to be the worker's doing: the user, another job or any program can have written there meanwhile
+  if (v.shared?.length) parts.push(`${sayNames(v.shared)} changed in the git folder of the repository while the job ran; git can now show, ignore or leave out something there, so look at it before you trust a diff or merge (omnitrix itself passes over replacements and grafts; git replace -d <id> removes a replacement)`);
   const t = v.test;
   if (t) {
     const took = t.durationMs !== undefined ? `, ${testSeconds(t.durationMs)} s` : '';

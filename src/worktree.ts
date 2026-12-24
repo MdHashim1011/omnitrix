@@ -82,6 +82,49 @@ export function createWorktree(repo: string, jobId: string, opened = mustOpen(re
   }
 }
 
+/** What the git folder that all checkouts of a repository share holds of the things below: each name with its content. */
+type SharedState = Map<string, string>;
+
+/**
+ * Reads what makes git show something else than is there, or pass over it: replaced objects, grafts, a cut history,
+ * attributes, ignored names and the files of a sparse checkout. A worker can write all of them, and they stay in the
+ * user's repository. `gitDir` is the git folder of a job's checkout. No git is started; a repository that keeps its
+ * references in reftables does not show replaced objects here.
+ */
+export function sharedState(gitDir: string): SharedState {
+  const common = path.dirname(path.dirname(path.resolve(gitDir)));
+  const found: SharedState = new Map();
+  const read = (name: string): string | undefined => {
+    const file = path.join(common, name);
+    try {
+      const s = fs.lstatSync(file, { throwIfNoEntry: false });
+      return s && (s.isFile() ? fs.readFileSync(file, 'latin1') : 'not a file');
+    } catch {
+      return 'not readable';
+    }
+  };
+  for (const name of ['info/attributes', 'info/exclude', 'info/grafts', 'info/sparse-checkout', 'shallow']) {
+    const text = read(name);
+    if (text !== undefined) found.set(name, text);
+  }
+  // a reference in a file of its own counts before the same one in the packed list
+  for (const [, id, name] of (read('packed-refs') ?? '').matchAll(/^([0-9a-f]{40,64}) (refs\/replace\/[0-9a-f]{40,64})$/gm)) found.set(name!, id!);
+  let own: string[] = [];
+  try {
+    own = fs.readdirSync(path.join(common, 'refs', 'replace'));
+  } catch {
+    // most repositories have none
+  }
+  for (const id of own) if (/^[0-9a-f]{40,64}$/.test(id)) found.set(`refs/replace/${id}`, (read(`refs/replace/${id}`) ?? '').trim());
+  return found;
+}
+
+/** The names of what came, went or changed there since `before`, at most a hundred. */
+export function sharedChanges(before: SharedState, gitDir: string): string[] {
+  const now = sharedState(gitDir);
+  return [...new Set([...before.keys(), ...now.keys()])].filter((name) => before.get(name) !== now.get(name)).sort().slice(0, 100);
+}
+
 // Options for every git command in a worker's folder. The worker may have edited anything there, so git
 // uses the git folder recorded when the worktree was made, and runs no hooks and no file monitor. A commit or
 // rebase would also start git's automatic maintenance, one more git process (about 0.2 s on Windows) per job;

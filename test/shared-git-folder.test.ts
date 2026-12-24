@@ -2,15 +2,20 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Engine } from '../src/engine.js';
+import { makeModel } from '../src/models.js';
 import { gitAsync } from '../src/programs.js';
-import { behind, branchMerged, branchTip, changedFiles, createWorktree, fileText, finishWorktree } from '../src/worktree.js';
-import { tempHome } from './helpers.js';
+import type { JobVerify } from '../src/types.js';
+import { verifySummary } from '../src/verify.js';
+import { behind, branchMerged, branchTip, changedFiles, createWorktree, fileText, finishWorktree, sharedChanges, sharedState } from '../src/worktree.js';
+import { account, tempHome, writeConfig } from './helpers.js';
 
 // All checkouts of a repository share one git folder. A worker can write there that git is to show another commit or
 // file in place of the real one, and that counts for omnitrix and for the user as well.
 
 const cleanups: (() => unknown)[] = [];
+let home = '';
 const git = (dir: string, ...a: string[]) => {
   const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'maintenance.auto=false', ...a], { cwd: dir, encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`);
@@ -34,7 +39,7 @@ function later(repo: string): void {
   git(repo, 'commit', '-q', '-m', 'later');
 }
 beforeEach(() => {
-  tempHome();
+  home = tempHome();
 });
 afterEach(() => {
   while (cleanups.length) cleanups.pop()!();
@@ -75,4 +80,66 @@ describe('what a worker puts in place of a real object', () => {
       expect(behind(repo, wt.branch)).toEqual({ commits: 1, files: ['later.txt'] });
     }, 90_000);
   }
+});
+
+describe('what changed in the shared git folder', () => {
+  it('is found by name, also in packed references, and what was there before is not named', () => {
+    const repo = makeRepo();
+    fs.writeFileSync(infoOf(repo, 'attributes'), '*.png binary\n');
+    fs.rmSync(infoOf(repo, 'exclude'), { force: true });
+    const blob = (text: string) => spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: text, encoding: 'utf8' }).stdout.trim();
+    const [a, b, c] = ['1', '2', '3'].map(blob) as [string, string, string];
+    git(repo, 'replace', a, c);
+    const wt = createWorktree(repo, 'jshared3');
+    const before = sharedState(wt.gitDir);
+    expect(sharedChanges(before, wt.gitDir)).toEqual([]);
+    git(repo, 'pack-refs', '--all');
+    expect(sharedChanges(before, wt.gitDir)).toEqual([]);
+    git(repo, 'replace', b, c);
+    git(repo, 'pack-refs', '--all');
+    fs.writeFileSync(infoOf(repo, 'exclude'), 'secret.txt\n');
+    fs.writeFileSync(infoOf(repo, 'grafts'), '');
+    expect(sharedChanges(before, wt.gitDir)).toEqual(['info/exclude', 'info/grafts', `refs/replace/${b}`]);
+    fs.writeFileSync(infoOf(repo, 'attributes'), '* -diff\n');
+    git(repo, 'replace', '-f', a, b);
+    git(repo, 'replace', '-d', b);
+    fs.writeFileSync(path.join(repo, '.git', 'shallow'), `${wt.base}\n`);
+    expect(sharedChanges(before, wt.gitDir)).toEqual(['info/attributes', 'info/exclude', 'info/grafts', `refs/replace/${a}`, 'shallow']);
+  }, 90_000);
+
+  it('is told with the result', () => {
+    const v: JobVerify = { files: ['a.txt'], commit: 'x' };
+    expect(verifySummary(v)).not.toMatch(/git folder/);
+    expect(verifySummary({ ...v, shared: ['info/grafts'] })).toMatch(/info\/grafts changed in the git folder/);
+  });
+
+  it('is on the result of the job and stays there after a rebase, also when only the test did it', async () => {
+    const repo = makeRepo();
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-codex-shared-'));
+    const script = path.join(bin, 'fake-codex.js');
+    fs.writeFileSync(script, `const fs=require('fs'),path=require('path');const args=process.argv.slice(2);
+process.stdin.resume();process.stdin.on('end',()=>{
+  fs.writeFileSync(path.join(args[args.indexOf('-C')+1],'b.txt'),'b');
+  fs.appendFileSync(${JSON.stringify(infoOf(repo, 'exclude'))},'hidden.txt\\n');
+  fs.writeFileSync(args[args.indexOf('-o')+1],'done');
+  console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:1,output_tokens:1}}));
+});`);
+    if (process.platform === 'win32') fs.writeFileSync(path.join(bin, 'codex.cmd'), `@ECHO off\r\nnode "${script}" %*\r\n`);
+    else fs.writeFileSync(path.join(bin, 'codex'), `#!/usr/bin/env node\nrequire(${JSON.stringify(script)})\n`, { mode: 0o755 });
+    vi.stubEnv('PATH', bin + path.delimiter + process.env.PATH);
+    cleanups.push(() => fs.rmSync(bin, { recursive: true, force: true, maxRetries: 3 }), () => vi.unstubAllEnvs());
+    writeConfig([account({ id: 'cx', provider: 'codex', driver: 'cli', concurrency: 1, models: [makeModel('default')], profileDir: path.join(home, 'profiles', 'cx') })]);
+    const engine = new Engine();
+    cleanups.push(() => engine.close());
+    // the first run of the test writes one file, the second run another one
+    const plant = path.join(bin, 'plant.js');
+    fs.writeFileSync(plant, `const fs=require('fs');const f=${JSON.stringify(path.join(repo, '.git', 'info'))};fs.writeFileSync(f+(fs.existsSync(f+'/grafts')?'/attributes':'/grafts'),'');`);
+    const [job] = engine.dispatch([{ title: 'b', type: 'code', prompt: 'write', repo, test: [process.execPath, plant] }]);
+    await engine.wait([job!.id], 120);
+    await vi.waitFor(() => expect(engine.getJob(job!.id)!.verify!.test!.status).toBe('passed'), { timeout: 60_000 });
+    expect(engine.getJob(job!.id)!.verify!.shared).toEqual(['info/exclude', 'info/grafts']);
+    later(repo);
+    expect((await engine.rebase(job!.id)).status).toBe('rebased');
+    expect(engine.getJob(job!.id)!.verify!.shared).toEqual(['info/attributes', 'info/exclude', 'info/grafts']);
+  }, 240_000);
 });

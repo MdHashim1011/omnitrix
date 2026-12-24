@@ -285,6 +285,8 @@ export interface JobVerify {
   outside?: string[];
   /** for each changed lockfile, which packages the job added, changed or removed */
   lockfiles?: LockDiff[];
+  /** what changed, while the job or its test ran, in the parts of the repository's git folder that change what git shows */
+  shared?: string[];
   test?: {
     command: string;
     status: 'running' | 'passed' | 'failed' | 'error' | 'interrupted' | 'cancelled';

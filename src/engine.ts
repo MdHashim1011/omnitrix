@@ -35,7 +35,7 @@ import { TestsBefore } from './test-before.js';
 import { interruptedTest, stoppedLooking, testEscalates } from './test-failures.js';
 import { answerFormat, completeJson, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
-import { behind, branchTip, GitFacts, openRepo, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, filledSubmodules, finishWorktree, factsFor, headKept, oneCommit, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, startOf, type GitCache, type RebaseOutcome } from './worktree.js';
+import { behind, branchTip, GitFacts, openRepo, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, filledSubmodules, finishWorktree, factsFor, headKept, oneCommit, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, sharedChanges, sharedState, startOf, type GitCache, type RebaseOutcome } from './worktree.js';
 
 const MAX_ATTEMPTS = 3;
 // A model the provider no longer serves (or gives this plan no allowance for) is dropped from the account,
@@ -321,6 +321,17 @@ const recordOf = (job: Job) => JSON.stringify([job.worktree, job.verify]);
 
 type JobTest = NonNullable<JobVerify['test']>;
 
+/** Adds names to what a job's result says about the shared git folder. */
+function addShared(verify: JobVerify, names: string[]): void {
+  if (names.length) verify.shared = [...new Set([...(verify.shared ?? []), ...names])].sort();
+}
+
+/** Tells, whenever it is asked, what changed in the shared git folder since this call. A test can write there as the worker can. */
+function sharedSince(gitDir: string | undefined): () => string[] {
+  const before = gitDir ? sharedState(gitDir) : undefined;
+  return () => (before ? sharedChanges(before, gitDir!) : []);
+}
+
 export class Engine {
   private jobs = new Map<string, Job>();
   private controllers = new Map<string, AbortController>();
@@ -337,6 +348,8 @@ export class Engine {
   /** tests that run after a code job, so cancel_job can stop them */
   private testControllers = new Map<string, AbortController>();
   private readonly testsBefore = new TestsBefore();
+  /** the shared git folder as it was before the first attempt at each code job that runs here */
+  private readonly gitBefore = new Map<string, ReturnType<typeof sharedState>>();
   /** other processes' jobs this one left a cancel note for; ended here if their owner turns out gone */
   private notesLeft = new Set<string>();
   /** other processes' unfinished jobs whose owner's pid runs but whose heartbeat was old when this one looked */
@@ -1325,6 +1338,7 @@ export class Engine {
     const verify: JobVerify = { files: changed, outside: outsideFiles(changed, job.task, out.root), commit: out.made?.commit ?? branchTip(repo, branch) };
     const locks = await compareLocks(out.path, out.gitDir, changed.filter(isLockfile));
     if (locks.length) verify.lockfiles = locks;
+    if (job.verify?.shared) verify.shared = job.verify.shared;
     if (job.task.test) {
       const command = job.task.test.join(' ');
       // A cancel note is written only while a test shows as running, so one found now was meant for an
@@ -1332,9 +1346,14 @@ export class Engine {
       fs.rmSync(this.cancelNote(job.id), { force: true });
       // Saved as running first, with this process as its runner: the branch has already moved, so wait and
       // get_results wait for the new result rather than show the old one, and cancel_job can stop the test.
-      const save = (test: JobTest) => this.saveRebase(job, out, { ...verify, test: { ...test, runner: OWNER } });
+      const shared = sharedSince(out.gitDir);
+      const save = (test: JobTest) => {
+        addShared(verify, shared());
+        this.saveRebase(job, out, { ...verify, test: { ...test, runner: OWNER } });
+      };
       save({ command, status: 'running' });
       verify.test = await this.runJobTest(job, { dir: out.path, gitDir: out.gitDir, start: out.onto, rebased: true }, save);
+      addShared(verify, shared());
     }
     this.saveRebase(job, out, verify);
     // a cancel that came as the test ended; `omnitrix rebase` exits now and would not read it
@@ -1446,22 +1465,24 @@ export class Engine {
     fs.rmSync(this.cancelNote(job.id), { force: true });
     // what a test left is named only when nothing of the user's can be among it
     const own = ({ left, leftAt, ...test }: JobTest): JobTest => (others ? test : { ...test, left, leftAt });
-    const save = (test: JobTest) => this.saveTest(job, { ...test, runner: OWNER, ...(test.found ? { found: own(test.found) } : {}) });
+    const shared = sharedSince(job.worktree?.gitDir);
+    const save = (test: JobTest) => this.saveTest(job, { ...test, runner: OWNER, ...(test.found ? { found: own(test.found) } : {}) }, shared());
     save({ command: job.task.test.join(' '), status: 'running' });
     const commit = job.verify!.commit!;
     // a job that changed no files has no commit of its own; with a damaged list nobody can tell
     const start = job.damaged?.includes('verify.files') ? undefined : job.verify!.files.length ? startOf(path.resolve(job.task.repo!), commit) : commit;
     const test = await this.runJobTest(job, { dir: where, gitDir: job.worktree?.gitDir, start, rebased: !!job.rebased }, save);
-    const verify = this.saveTest(job, own(test));
+    const verify = this.saveTest(job, own(test), shared());
     fs.rmSync(this.cancelNote(job.id), { force: true });
     return { status: 'up_to_date', verify };
   }
 
   /** Saves a test result on the latest copy of the job from disk, as saveRebase does, and changes nothing else. */
-  private saveTest(job: Job, test: JobTest): JobVerify {
+  private saveTest(job: Job, test: JobTest, shared: string[] = []): JobVerify {
     return this.changeLatest(job, (latest) => {
       // later than the save it replaces even if the clock went back
       latest.verify = { ...(latest.verify ?? job.verify ?? { files: [] }), test: { ...test, at: Math.max(Date.now(), (latest.verify?.test?.at ?? 0) + 1) } };
+      addShared(latest.verify, shared);
     }).verify!;
   }
 
@@ -2573,6 +2594,8 @@ export class Engine {
         if (edit) {
           worktree = createWorktree(job.task.repo, job.id, opened);
           cwd = worktree.path;
+          // an attempt that failed can have written there too
+          if (worktree.gitDir && !this.gitBefore.has(job.id)) this.gitBefore.set(job.id, sharedState(worktree.gitDir));
           job.worktree = { path: worktree.path, branch: worktree.branch };
           // saved at once, so `omnitrix clean` finds the worktree even if this process dies during the task
           this.saveJob(job);
@@ -2669,6 +2692,7 @@ export class Engine {
         if (ctrl.signal.aborted && job.status === 'running') Object.assign(job, { status: 'cancelled', error: 'cancelled' });
         if (job.status !== 'running') throw new DriverError('cancelled', 'cancelled');
         job.verify = verify;
+        this.noteShared(job, worktree.gitDir);
         if (locks.length) job.verify.lockfiles = locks;
       }
       const outFile = outputPath(job.id);
@@ -2795,10 +2819,12 @@ export class Engine {
       const { verify } = job;
       const save = (test: JobTest) => {
         verify.test = test;
+        this.noteShared(job, worktree.gitDir);
         this.saveJob(job);
       };
       verify.test = await this.runJobTest(job, { dir: worktree.path, gitDir: worktree.gitDir, start: worktree.base }, save);
       this.mergeDisk(job);
+      this.noteShared(job, worktree.gitDir);
       job.updatedAt = Date.now();
       this.saveJob(job);
       this.notify();
@@ -2806,6 +2832,14 @@ export class Engine {
       const t = job.verify.test;
       if (t && testEscalates(t)) this.escalate(job, failedTestNote(t));
     }
+    if (job.status !== 'queued') this.gitBefore.delete(job.id);
+  }
+
+  /** Puts on the result what changed in the shared git folder since the first attempt at the job. */
+  private noteShared(job: Job, gitDir: string | undefined): void {
+    const before = this.gitBefore.get(job.id);
+    const changed = before && gitDir ? sharedChanges(before, gitDir) : [];
+    if (job.verify && changed.length) job.verify.shared = changed;
   }
 
   /** A test whose process died never reports; it is marked interrupted so nobody waits for it. */

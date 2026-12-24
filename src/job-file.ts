@@ -74,7 +74,7 @@ const TEST: Record<string, (v: unknown) => boolean> = {
 
 /** The same for the fields inside verify; files is always there. */
 const VERIFY: Record<string, (v: unknown) => boolean> = {
-  commit: isText, outside: isTexts,
+  commit: isText, outside: isTexts, shared: isTexts,
   lockfiles: listOf(shape({
     file: isText, supported: (v) => typeof v === 'boolean', unreadable: flag, deleted: flag, additiveOnly: flag, added: isTexts, removed: isTexts, changed: listOf(shape({ name: isText, from: isText, to: isText })),
     total: optional(shape({ added: isTime, changed: isTime, removed: isTime })),

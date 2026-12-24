@@ -142,6 +142,16 @@ It refuses as well when the branch holds more than the one commit of the job, be
 
 The command never uses the `.git` file in the checkout of the worker, because the worker could have changed it. It reads that checkout through the git folder that omnitrix recorded when it made it, with git hooks turned off.
 
+## Changes in the shared git folder
+
+The checkout of a job shares the git folder of your repository, and some of what is written there makes git show something else than is there. omnitrix does not use replaced objects (`refs/replace`) or grafts (`info/grafts`), so a worker cannot hide a changed file from the check with them.
+
+Your own git does use them. `get_results` therefore names what changed there while the job or its test ran: `refs/replace`, `info/grafts`, `shallow`, `info/attributes`, `info/exclude` and `info/sparse-checkout`. omnitrix does not say who changed it, since another program can write there too, and it removes nothing. Look at these before you read a diff or merge. `git replace -d <id>` removes a replacement. A file whose name is in `info/exclude` is not in the commit of the job.
+
+This list is not complete: a worker without a sandbox can also change `.git/config` or the hooks of your repository. In a repository that keeps its references in the reftable format, replaced objects are not named.
+
+If you use replacements or grafts yourself, they stay as they are. omnitrix then sees the real history and files instead, so a branch that is merged only through a replacement or graft counts as not merged. A job cannot start where the current commit needs a replacement because the real object is missing.
+
 ## Lockfiles
 
 Lockfiles such as `package-lock.json`, `Cargo.lock` or `go.sum` get their own check. Two jobs that each add a package both change the lockfile, and combining lockfiles by hand rarely works.
