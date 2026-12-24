@@ -129,8 +129,15 @@ export function gitProgram(): string | undefined {
  */
 export const GIT_LOCATION = /^GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|COMMON_DIR|NAMESPACE|PREFIX|CONFIG_PARAMETERS|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+)$/i;
 
-function withoutGitLocation(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([k]) => !GIT_LOCATION.test(k)));
+/**
+ * Git shows another object in place of a real one where refs/replace says so, and other parents of a commit where
+ * info/grafts does. Every checkout shares both with the repository, so a worker could hide a changed file with them,
+ * or make work look merged. omnitrix reads what is really there. Git turns /dev/null into its own name on Windows.
+ */
+const REAL_OBJECTS = { GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null' };
+
+function gitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return { ...Object.fromEntries(Object.entries(env).filter(([k]) => !GIT_LOCATION.test(k))), ...REAL_OBJECTS };
 }
 
 /** spawnSync for git. Without a trusted git it fails the way a missing program does, instead of searching. */
@@ -144,7 +151,7 @@ export function gitSync(args: string[], { index, ...options }: SpawnSyncOptions 
   // with the user's login hash. git is never started there.
   const remote = options.cwd !== undefined && networkPath(String(options.cwd));
   const git = remote ? undefined : gitProgram();
-  if (git) return spawnSync(git, args, { ...options, env: { ...withoutGitLocation(options.env ?? process.env), ...(index ? { GIT_INDEX_FILE: index } : {}) } });
+  if (git) return spawnSync(git, args, { ...options, env: { ...gitEnv(options.env ?? process.env), ...(index ? { GIT_INDEX_FILE: index } : {}) } });
   const message = remote ? 'git is not run in a network folder' : 'git was not found in any trusted PATH folder';
   const text = !!options.encoding && options.encoding !== 'buffer';
   const stdout = text ? '' : Buffer.alloc(0);
@@ -162,7 +169,7 @@ export function gitAsync(args: string[], options: { cwd: string; timeout: number
   if (!git) return Promise.resolve(undefined);
   return new Promise((resolve) => {
     try {
-      execFile(git, args, { ...options, encoding: 'utf8', windowsHide: true, env: withoutGitLocation(process.env) }, (err, stdout) => resolve(err ? undefined : stdout));
+      execFile(git, args, { ...options, encoding: 'utf8', windowsHide: true, env: gitEnv(process.env) }, (err, stdout) => resolve(err ? undefined : stdout));
     } catch {
       resolve(undefined);
     }
