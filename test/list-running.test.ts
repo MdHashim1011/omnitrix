@@ -181,7 +181,7 @@ describe("marking another process's job interrupted from the list", () => {
     rename.mockRestore();
     (engine as unknown as { tick(): void }).tick();
     expect(onDisk(id)!.status).toBe('done');
-  }, 90_000);
+  }, 30_000);
 
   it('keeps a result the runner saves just before the mark', async () => {
     const engine = await steadyEngineWithOldCopy();
@@ -200,7 +200,7 @@ describe("marking another process's job interrupted from the list", () => {
     open.mockRestore();
     expect(wrote).toBe(true);
     expect(onDisk(id)!.verify!.test!.status).toBe('passed');
-  }, 90_000);
+  }, 30_000);
 });
 
 describe('omnitrix rebase when saving its result fails', () => {

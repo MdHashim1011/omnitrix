@@ -7,11 +7,10 @@ import { configDefaults, defineConfig } from 'vitest/config';
 // Tests take longer here than alone, so a time limit of a test in these files should be 60 seconds or more.
 const sideBySide = [
   'add-refused', 'apply', 'apply-guards', 'audit-review', 'base-url', 'bench', 'busy-checkout', 'clean-count',
-  'clean-keeps-work', 'clean-rebasing', 'cli-input', 'cli-worker-output', 'damaged-jobs', 'doctor-exit', 'free-only',
-  'git-lookup-fail', 'handover-cli', 'init', 'late-changes', 'list-running', 'lockfile', 'lockfile-size',
-  'nested-repo', 'overlaps-batch', 'rebase-limit', 'rebase-running', 'rebase-untracked', 'rebase-words',
-  'results-not-blocking', 'settings-values', 'small-messages', 'upkeep', 'users-worktrees', 'verify',
-  'worktree-audit', 'worktree-hooks', 'worktree-planted-hooks',
+  'clean-keeps-work', 'clean-rebasing', 'cli-input', 'cli-worker-output', 'doctor-exit', 'free-only',
+  'git-lookup-fail', 'handover-cli', 'init', 'late-changes', 'lockfile', 'lockfile-size', 'nested-repo',
+  'overlaps-batch', 'rebase-limit', 'rebase-untracked', 'rebase-words', 'results-not-blocking', 'settings-values',
+  'small-messages', 'upkeep', 'users-worktrees', 'worktree-audit', 'worktree-hooks', 'worktree-planted-hooks',
 ].map((name) => `test/${name}.test.ts`);
 
 export default defineConfig({

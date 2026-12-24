@@ -66,7 +66,7 @@ describe('the check omnitrix makes of a code job', () => {
     expect(done!.verify!.files.sort()).toEqual(['extra.txt', 'hello.txt']);
     expect(done!.verify!.outside).toEqual(['extra.txt']);
     expect(verifySummary(done!.verify!)).toMatch(/changed 2 files; 1 not named in the task: extra\.txt/);
-  }, 90_000);
+  }, 40_000);
 
   it('reports which packages a changed lockfile added, changed or removed', async () => {
     const engine = setup();
@@ -115,7 +115,7 @@ describe('the check omnitrix makes of a code job', () => {
     const [done] = await engine.wait([job!.id], 30);
     expect(done!.verify!.files).toEqual(['hello.txt']);
     expect(done!.verify!.outside).toBeUndefined();
-  }, 90_000);
+  }, 40_000);
 
   it('runs the named test in the job\'s own copy and waits for it before the job counts as finished', async () => {
     const engine = setup();
@@ -127,7 +127,7 @@ describe('the check omnitrix makes of a code job', () => {
     // the real checkout never had the worker's file, so the test ran in the job's worktree
     expect(fs.existsSync(path.join(r, 'hello.txt'))).toBe(false);
     expect(verifySummary(done!.verify!)).toMatch(/tests passed/);
-  }, 90_000);
+  }, 40_000);
 
   it('reports a failing test with its exit code and the end of its output, without keys', async () => {
     process.env.ACME_VERIFY_TOKEN = 'very-secret-value';
@@ -139,7 +139,7 @@ describe('the check omnitrix makes of a code job', () => {
     expect(done!.verify!.test).toMatchObject({ status: 'failed', exitCode: 3 });
     expect(done!.verify!.test!.output).toContain('boom no token');
     expect(verifySummary(done!.verify!)).toMatch(/tests failed \(exit code 3, /);
-  }, 90_000);
+  }, 40_000);
 
   it('stops a test that runs past the job time limit', async () => {
     const engine = setup({ jobTimeoutSec: 3 });
@@ -147,7 +147,7 @@ describe('the check omnitrix makes of a code job', () => {
     const [done] = await engine.wait([job!.id], 30);
     expect(done!.verify!.test).toMatchObject({ status: 'error' });
     expect(done!.verify!.test!.output).toMatch(/stopped after 3 s/);
-  }, 90_000);
+  }, 40_000);
 
   it.runIf(process.platform === 'win32')('starts a Windows .cmd program from a folder with spaces, with arguments passed safely', async () => {
     const { runTest } = await import('../src/verify.js');
@@ -210,7 +210,7 @@ describe('the check omnitrix makes of a code job', () => {
     const [job] = engine.dispatch([{ title: 'move', type: 'code', prompt: 'MOVE', repo: r, files: ['src/', 'hello.txt'] }]);
     const [done] = await engine.wait([job!.id], 30);
     expect(done!.verify!.outside).toEqual(['secret/x.txt']);
-  }, 90_000);
+  }, 40_000);
 
   it('gives the test its own empty home folder and no passwords inside addresses', async () => {
     process.env.ACME_DB_URL = 'postgres://admin:hunter2@db.example.com/prod';
@@ -225,7 +225,7 @@ describe('the check omnitrix makes of a code job', () => {
     expect(out).not.toMatch(new RegExp(`home=${os.homedir().replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}\\s`));
     expect(out).toContain('db=none');
     if (process.platform === 'win32') expect(out).toContain('nocwd=1');
-  }, 90_000);
+  }, 40_000);
 
   it('can be cancelled while the test runs', async () => {
     const engine = setup();
@@ -237,7 +237,7 @@ describe('the check omnitrix makes of a code job', () => {
     expect(done!.verify!.test!.output).toMatch(/cancelled/);
     expect(verifySummary(done!.verify!)).toMatch(/tests cancelled \(/);
     expect(verifySummary(done!.verify!)).not.toMatch(/could not run/);
-  }, 90_000);
+  }, 40_000);
 
   it('keeps the time limit as the reason when a cancel comes after it', async () => {
     const stop = new AbortController();
@@ -247,14 +247,14 @@ describe('the check omnitrix makes of a code job', () => {
     const t = await run;
     expect(t.status).toBe('error');
     expect(t.output).toMatch(/stopped after/);
-  }, 90_000);
+  }, 20_000);
 
   it('never hangs on an argument that cannot be passed to a program', async () => {
     const { runTest } = await import('../src/verify.js');
     expect((await runTest([process.execPath, 'a\u0000b'], os.tmpdir(), 10_000)).status).toBe('error');
     const engine = setup();
     expect(() => engine.dispatch([{ title: 'nul', type: 'code', prompt: 'p', repo: repo(), test: ['npm', 'a\u0000b'] }])).toThrow(/test/);
-  }, 90_000);
+  }, 40_000);
 
   it('keeps a character whole when the test prints it in two pieces', async () => {
     const { runTest } = await import('../src/verify.js');
@@ -349,7 +349,7 @@ describe('a test that leaves a program running', () => {
     const r = await run;
     expect(r.status).toBe('cancelled');
     expect(r.output).toMatch(/cancelled$/);
-  }, 90_000);
+  }, 30_000);
 
   it.skipIf(process.platform === 'win32')('keeps the time limit as the reason when a cancel comes while the output is still open', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-test-held-'));
@@ -361,7 +361,7 @@ describe('a test that leaves a program running', () => {
     const r = await run;
     expect(r.status).toBe('error');
     expect(r.output).toMatch(/stopped after 1 s$/);
-  }, 90_000);
+  }, 30_000);
 });
 
 // Found by the Part 26 review of verify.ts.
