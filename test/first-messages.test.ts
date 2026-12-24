@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Engine } from '../src/engine.js';
-import { describeAccount } from '../src/mcp.js';
+import { describeAccount, fromNpx } from '../src/mcp.js';
 import { makeModel } from '../src/models.js';
 import { renderStatusLine } from '../src/statusline.js';
 import { loadHealth, saveHealth } from '../src/store.js';
@@ -99,6 +99,22 @@ describe('omnitrix add for an agent program that is connected already', () => {
 });
 
 describe('small messages', () => {
+  it('names the accounts that exist when an id does not', () => {
+    writeConfig([account({ id: 'my-chatgpt-plus' }), account({ id: 'b' })]);
+    for (const args of [['test', 'codex'], ['login', 'codex'], ['models', 'codex']]) expect(run(args).stderr, args[0]).toContain('no account "codex"; the accounts are: my-chatgpt-plus, b');
+  }, 30_000);
+
+  it('tells a user without accounts how to start', () => {
+    expect(run(['route', 'hi']).stdout).toMatch(/nobody can take this task: no accounts yet\. Run "omnitrix init"/);
+    expect(run(['test', 'x']).stderr).toMatch(/no account "x": no accounts yet\. Run "omnitrix init"/);
+  }, 30_000);
+
+  it('knows an omnitrix that npx started', () => {
+    expect(fromNpx(String.raw`C:\Users\x\AppData\Local\npm-cache\_npx\1a2b\node_modules\omnitrix\dist\cli.js`)).toBe(true);
+    expect(fromNpx('/home/x/.npm/_npx/1a2b/node_modules/omnitrix/dist/cli.js')).toBe(true);
+    expect(fromNpx(cli)).toBe(false);
+  });
+
   it('gives the port of a dashboard on another port with the command that stops it', () => {
     const port = 47_000 + (process.pid % 900);
     const env = { PATH: `${bin}${path.delimiter}${process.env.PATH}` };
@@ -142,5 +158,44 @@ describe('setup-claude', () => {
     fs.writeFileSync(file(), '[]');
     expect(run(['setup-claude', '--no-skill']).status).toBe(1);
     expect(fs.readFileSync(file(), 'utf8')).toBe('[]');
+  }, 60_000);
+
+  it('names the program that is missing, and how to keep a status line of your own', () => {
+    fs.writeFileSync(file(), JSON.stringify({ statusLine: { type: 'command', command: 'my-line' } }));
+    const r = run(['setup-claude', '--no-skill']);
+    expect(r.stdout).toMatch(/"claude" command was not found\..*npm install -g @anthropic-ai\/claude-code/);
+    expect(r.stdout).toMatch(/already have a status line \(my-line\).*"omnitrix statusline"/);
+    expect(r.stderr).toContain('omnitrix mcp-config');
+  }, 30_000);
+});
+
+describe('omnitrix init', () => {
+  // no name can be looked up, so nothing leaves this computer and no local model server is found
+  const offline = () => {
+    const file = path.join(bin, 'offline.cjs');
+    fs.writeFileSync(file, `const fail=(h,o,cb)=>process.nextTick(typeof o==='function'?o:cb,Object.assign(new Error('getaddrinfo ENOTFOUND '+h),{code:'ENOTFOUND'}));require('node:dns').lookup=fail;require('node:module').syncBuiltinESMExports();`);
+    return { NODE_OPTIONS: `--require "${file.replaceAll('\\', '/')}"` };
+  };
+
+  it('names two ways to start when it finds nothing', () => {
+    const r = run(['init'], offline());
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toMatch(/Nothing to connect was found\. Two ways to start:\n.*npm install -g @openai\/codex.*\n.*GROQ_API_KEY "?.*open a new terminal/);
+  }, 30_000);
+
+  it('repeats at the end what it could not connect', () => {
+    const r = run(['init', '--apply', '--no-open'], { ...offline(), DEEPSEEK_API_KEY: 'demo-key-0123456789' });
+    expect(r.stdout).toContain('could not list models (cannot reach api.deepseek.com');
+    expect(r.stdout.trimEnd().split('\n').at(-1)).toMatch(/^Not connected: DeepSeek\. The reason is given above/);
+    expect(r.status).toBe(1);
+  }, 60_000);
+
+  it('says at the end which accounts nothing has checked yet', () => {
+    writeConfig([account({ id: 'api', apiKey: 'env:FIRST_TEST_KEY' })]);
+    program('codex', 1);
+    const env = { ...offline(), FIRST_TEST_KEY: 'demo-key-0123456789' };
+    expect(run(['init', '--apply', '--no-open'], env).stdout).toMatch(/Not checked yet: api\. "omnitrix test --all" sends each account one small request\./);
+    saveHealth({ api: { state: 'ready' } });
+    expect(run(['init', '--apply', '--no-open'], env).stdout).not.toContain('Not checked yet');
   }, 60_000);
 });

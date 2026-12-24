@@ -86,6 +86,12 @@ program.hook('preAction', (_, cmd) => {
   }
 });
 
+/** For an id that does not exist, with the ones that do: the id is often not the name of the provider. */
+function noAccount(id: string): string {
+  const ids = loadConfig().accounts.map((a) => a.id);
+  return `no account "${id}"${ids.length ? `; the accounts are: ${ids.slice(0, 20).join(', ')}${ids.length > 20 ? ` and ${ids.length - 20} more` : ''}` : `: ${NO_ACCOUNTS}`}`;
+}
+
 /** Report a failure after network work without calling process.exit: exiting while a connection is still
  *  closing trips a libuv assertion on Windows (UV_HANDLE_CLOSING). Node exits once its handles are done. */
 function fail(msg: string): void {
@@ -113,7 +119,7 @@ function keyNameOrDie(name: string, example = 'DEEPSEEK_API_KEY'): string {
 
 /** Team accounts come from the team file; a local change would be lost on the next load, so refuse it. */
 function ownAccount(cfg: Config, id: string): Account {
-  const acc = findAccount(cfg, id) ?? die(`no account "${id}"`);
+  const acc = findAccount(cfg, id) ?? die(noAccount(id));
   if (acc.team) die(`${id} is managed by the team file ${cfg.settings.team?.file ?? ''}; change it there`);
   return acc;
 }
@@ -178,7 +184,7 @@ function targetsOrDie(accounts: Account[], list: string): string[] {
   const targets = list.split(',').map((x) => x.trim()).filter(Boolean);
   for (const t of targets) {
     const [acc, model] = [t.split('/')[0]!, t.split('/').slice(1).join('/')];
-    const a = accounts.find((x) => x.id === acc) ?? die(`no account "${acc}"`);
+    const a = accounts.find((x) => x.id === acc) ?? die(noAccount(acc));
     if (model && !a.models.some((m) => m.id === model)) die(`account "${acc}" has no model "${model}"`);
   }
   return targets;
@@ -437,7 +443,7 @@ program
   .command('login <id>')
   .description('sign in a CLI account inside its own profile folder')
   .action((id: string) => {
-    const acc = findAccount(loadConfig(), id) ?? die(`no account "${id}"`);
+    const acc = findAccount(loadConfig(), id) ?? die(noAccount(id));
     if (acc.driver !== 'cli') die(`${id} uses an API key; nothing to sign in`);
     try {
       process.exit(signIn(acc));
@@ -577,7 +583,7 @@ program
   .description('show an account\'s models and their skill scores')
   .option('--refresh', 'ask the provider for its current model list')
   .action(async (id: string, o) => {
-    let acc = o.refresh ? ownAccount(loadConfig(), id) : findAccount(loadConfig(), id) ?? die(`no account "${id}"`);
+    let acc = o.refresh ? ownAccount(loadConfig(), id) : findAccount(loadConfig(), id) ?? die(noAccount(id));
     if (o.refresh) {
       const listed = await discoverModels(acc);
       const found = capped(acc, wanted(acc, listed));
@@ -677,7 +683,7 @@ async function testAccount(id: string, o: { model?: string }): Promise<boolean> 
   const cfg = loadConfig();
   const acc = findAccount(cfg, id);
   if (!acc) {
-    fail(`no account "${id}"`);
+    fail(noAccount(id));
     return false;
   }
   // a test on a team account spends the team's money, so it keeps to the budget like any other request
@@ -806,7 +812,7 @@ program
     const engine = new Engine();
     await engine.checkLocal(false);
     const { candidates, rejected } = engine.preview({ title: 'preview', type: o.type, prompt: words.join(' '), privacy: o.privacy, fast: o.fast, route: o.route });
-    if (!candidates.length) console.log('nobody can take this task');
+    if (!candidates.length) console.log(rejected.length ? 'nobody can take this task' : `nobody can take this task: ${NO_ACCOUNTS}`);
     const shown = candidates.slice(0, 8);
     const width = Math.max(46, ...shown.map((c) => `${c.accountId}/${c.model}`.length));
     shown.forEach((c, i) => console.log(`${String(i + 1).padStart(2)}. ${`${c.accountId}/${c.model}`.padEnd(width)} ${c.score.toFixed(3)}  ${c.why.join(', ')}`));
@@ -1035,7 +1041,10 @@ program
       else console.log('See the pool live with "omnitrix dashboard".');
     };
     if (!found.length) {
-      console.log('Nothing to connect was found. Run "omnitrix providers" to see what omnitrix supports.');
+      console.log(`Nothing to connect was found. Two ways to start:
+  with a ChatGPT plan: run "${CLI_TOOLS.codex!.install.replace(/^run "|"$/g, '')}", then "omnitrix init --apply"
+  with a free API key: make one at https://console.groq.com, run ${setKeyCommand('GROQ_API_KEY')}, open a new terminal and run "omnitrix init --apply" there
+"omnitrix providers" lists everything that omnitrix can connect.`);
       await dashboard();
       return;
     }
@@ -1047,12 +1056,14 @@ program
       console.log(`  ${mark} ${f.name.padEnd(26)} ${f.how.padEnd(44)} ${state}`);
     }
     const todo = found.filter((f) => f.action === 'add');
+    const refused: string[] = [];
     if (!o.apply) {
       console.log(todo.length ? `\nNothing was changed. Run "omnitrix init --apply" to connect the ${todo.length} marked with +.` : found.every((f) => f.action === 'connected') ? '\nEverything found is already connected.' : '\nNothing was changed. The lines marked with - say why init leaves those out.');
     } else {
       for (const f of todo) {
         console.log(`\n${f.name}:`);
         await addAccount(f.provider, { owner: 'me' });
+        if (!loadConfig().accounts.some((a) => a.provider === f.provider)) refused.push(f.name);
       }
     }
     // the plugin brings the same server, skill and hook, so setup-claude next to it would add each a second time
@@ -1064,6 +1075,7 @@ program
       console.log(`\nStill to do before the first task, unless you did it before: sign in to ${unsigned.length === 1 ? 'this account' : 'these accounts'} for omnitrix, which keeps its own sign-in even if you already use the tool:`);
       for (const a of unsigned) console.log(`  omnitrix login ${a.id}`);
     }
+    if (refused.length) console.log(`\nNot connected: ${refused.join(', ')}. The reason is given above; once it is put right, run "omnitrix init --apply" again.`);
     const health = loadHealth();
     const unchecked = o.apply ? loadConfig().accounts.filter((a) => a.enabled && !unsigned.some((x) => x.id === a.id) && !missingProgram(a) && !lacksKey(a) && !health[a.id]) : [];
     if (unchecked.length) console.log(`\nNot checked yet: ${unchecked.map((a) => a.id).join(', ')}. "omnitrix test --all" sends each account one small request.`);
@@ -1363,7 +1375,7 @@ program
     let kept: string | undefined;
     if (o.use) {
       const a = findAccount(cfg, o.use);
-      if (!a) return die(`no account "${o.use}"`);
+      if (!a) return die(noAccount(o.use));
       if (!canTakeOver(a)) return die(`${a.id} cannot take over a task: use an enabled Codex, Gemini or Qwen account`);
       // the brief holds private work, so the rules that keep it from such accounts apply when one is named too
       if (a.trainsOnData) return die(`${a.id} may train on prompts, and the brief is private work; if its terms rule that out, say so with "omnitrix set ${a.id} --no-trains-on-data"`);
@@ -1517,7 +1529,7 @@ program
     if (!o.dryRun) {
       const claude = resolveCommand('claude');
       if (!claude) {
-        console.log('   Claude Code CLI not found on PATH; run the line above yourself after installing it.');
+        console.log('   the "claude" command was not found. The Claude app works without it, but this step needs it: run "npm install -g @anthropic-ai/claude-code", then this command again.');
       } else {
         // a .cmd program goes through cmd.exe with every argument quoted, so a path with a space or & stays one argument
         const start = launch(claude, mcpArgs);
@@ -1553,7 +1565,7 @@ program
         // statusline-command.sh, so only a command naming omnitrix, or a cli.js run with "statusline", is ours
         const current = String(settings.statusLine?.command ?? '');
         if (settings.statusLine && !current.includes('omnitrix') && !/cli\.js"?\s+statusline\s*$/.test(current)) {
-          console.log(`   you already have a status line (${settings.statusLine.command}); left it alone. Use --no-statusline to skip this step.`);
+          console.log(`   you already have a status line (${settings.statusLine.command}); left it alone. To show omnitrix in it too, let your own command pass its input on to "omnitrix statusline" and print the line that comes back.`);
         } else {
           // Claude Code stops redrawing while it waits on tools, so refresh on a timer as well
           settings.statusLine = { type: 'command', command, refreshInterval: 15 };
@@ -1583,7 +1595,7 @@ program
       console.log(`4. the delegation skill in ${dir}${o.dryRun ? '' : ': done'}`);
     }
     if (registered) console.log('Restart Claude Code, then ask it to "use omnitrix" for big jobs.');
-    else fail('omnitrix is not registered in Claude Code yet, so Claude has no omnitrix tools: run the line of step 1 in a terminal where the "claude" command works, then restart Claude Code.');
+    else fail('omnitrix is not registered in Claude Code yet, so Claude has no omnitrix tools: run the line of step 1 in a terminal where the "claude" command works, then restart Claude Code. For another app, "omnitrix mcp-config" prints the entry to put into its settings.');
   });
 
 program

@@ -330,6 +330,9 @@ export function describeWindow(w: WindowUse, now = Date.now()): string {
   return `${w.name}: ${n(w.remaining)}/${n(w.limit)} ${w.unit} left${pace}`;
 }
 
+/** Whether npx started this omnitrix, as the plugin does: there is no "omnitrix" command in a terminal then. */
+export const fromNpx = (script = process.argv[1] ?? '') => /[\\/]_npx[\\/]/.test(script);
+
 /** How many accounts can take tasks, and how many of them nothing has shown to work yet. */
 export function availableLine(pool: PoolAccountView[]): string {
   const ready = pool.filter((a) => a.state === 'ready' || a.state === 'busy').length;
@@ -651,6 +654,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
         ...(a.advisor ? { advisor: a.advisor } : {}),
       }));
       const pages = dashboard ? (await ping(Number(new URL(dashboard).port)))?.viewers ?? 0 : 0;
+      if (pool.some((a) => a.unchecked || a.reason?.includes('"omnitrix ')) && fromNpx()) lines.push('this omnitrix came with the plugin, so the user puts npx in front of its commands in a terminal: "npx omnitrix ..."');
       const shown = dashboardLine(dashboard, pages);
       if (shown) lines.push(shown);
       const update = updateNote(VERSION, installedVersion());
