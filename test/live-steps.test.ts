@@ -39,7 +39,7 @@ describe('the steps in the events of the agent programs', () => {
   it('reads those of Codex, without what a command printed', () => {
     const item = (type: string, i: object) => codexStep({ type, item: { id: 'i1', ...i } });
     expect(item('item.started', { type: 'command_execution', command: 'npm test', aggregated_output: '' })).toEqual({ id: 'i1', text: 'Started: npm test' });
-    expect(item('item.completed', { type: 'command_execution', command: 'npm test', aggregated_output: 'PRINTED', exit_code: 1 })).toEqual({ id: 'i1', text: 'Ran: npm test (exit code 1)' });
+    expect(item('item.completed', { type: 'command_execution', command: 'npm test', aggregated_output: 'PRINTED', exit_code: 1 })).toEqual({ id: 'i1', text: 'Ran (exit code 1): npm test' });
     expect(item('item.completed', { type: 'command_execution', command: 'npm test', exit_code: 0 })?.text).toBe('Ran: npm test');
     expect(item('item.started', { type: 'command_execution', command: '"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command \'Get-Content a.ts\'' })?.text).toBe("Started: 'Get-Content a.ts'");
     expect(item('item.started', { type: 'command_execution', command: "/bin/bash -lc 'cat a.ts'" })?.text).toBe("Started: 'cat a.ts'");
@@ -48,6 +48,25 @@ describe('the steps in the events of the agent programs', () => {
     expect(item('item.completed', { type: 'reasoning', text: 'Look first' })?.text).toBe('Thought: Look first');
     expect(item('item.completed', { type: 'web_search', query: 'vitest' })?.text).toBe('Searched the web: vitest');
     expect(item('item.started', { type: 'mcp_tool_call', server: 's', tool: 'x' })?.text).toBe('Started tool: s, x');
+  });
+
+  it('says when a command or a change was refused or failed', () => {
+    const codex = (i: object) => codexStep({ type: 'item.completed', item: { id: 'i1', ...i } })?.text;
+    expect(codex({ type: 'command_execution', command: 'rm -rf x', status: 'declined' })).toBe('Command declined: rm -rf x');
+    expect(codex({ type: 'command_execution', command: 'rm -rf x', status: 'declined', exit_code: -1 })).toBe('Command declined: rm -rf x');
+    expect(codex({ type: 'command_execution', command: 'x', status: 'failed' })).toBe('Command failed: x');
+    expect(codex({ type: 'command_execution', command: 'x', status: 'failed', exit_code: 2 })).toBe('Ran (exit code 2): x');
+    expect(codex({ type: 'file_change', changes: [{ path: 'a.ts' }], status: 'failed' })).toBe('Change failed: a.ts');
+    expect(codex({ type: 'mcp_tool_call', server: 's', tool: 'x', status: 'failed' })).toBe('Tool failed: s, x');
+    const open = (tool: string, input: object) => openCodeStep({ type: 'tool_use', part: { tool, state: { status: 'error', input } } })?.text;
+    expect([open('bash', { command: 'x' }), open('read', { filePath: 'a' }), open('edit', { filePath: 'a' }), open('grep', { pattern: 'p' })]).toEqual(['Command failed: x', 'Read failed: a', 'Change failed: a', 'Tool failed: grep, p']);
+  });
+
+  it('takes away the shell Codex starts, and no script that only ends like one', () => {
+    const text = (command: string) => codexStep({ type: 'item.started', item: { type: 'command_execution', command } })?.text;
+    expect(text('"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command ls')).toBe('Started: ls');
+    expect(text('sh -c ls')).toBe('Started: ls');
+    expect(text('./run.sh -c deploy')).toBe('Started: ./run.sh -c deploy');
   });
 
   it('reads those of OpenCode', () => {
@@ -98,8 +117,20 @@ describe('the kept steps', () => {
     const key = `sk-${'a1B2'.repeat(10)}`;
     expect(written({ text: `${'x'.repeat(148)} ${key}` })[0]).not.toContain('sk-a1');
     expect(written({ text: `${key.slice(0, 9)}\u200b${key.slice(9)}` })).toEqual(['sk-***']);
+    for (const c of ['\u034f', '\u3164', '\ufe0f']) expect(written({ text: `${key.slice(0, 9)}${c}${key.slice(9)}` })).toEqual(['sk-***']);
     expect(written({ text: `${' '.repeat(19_990)}${key}` })).toEqual(['sk-***']);
     expect(fs.readFileSync(live(), 'utf8')).not.toContain('a1B2');
+  });
+
+  it('hides passwords given to a command', () => {
+    const commands = ['x --password hunter2 -v', 'x --password=hunter2 -v', 'x --password "a hunter2 b" -v', 'x --db-password \'hunter2 b\' -v', 'x -Password \\"a hunter2\\" -v', 'x --api-key hunter2 -v', 'x --token hunter2 -v', 'curl -u me:hunter2 -v', 'curl -u "me:a hunter2" -v', 'curl --user me:hunter2 -v', 'mysql -h db -phunter2 -v', 'sshpass -p hunter2 -v', 'setx OPENAI_API_KEY hunter2 -v', '$env:DB_PASSWORD="hunter2" -v', 'x --password --password hunter2 -v'];
+    for (const text of commands) {
+      const [shown] = written({ text });
+      expect(shown, text).not.toContain('hunter2');
+      expect(shown, text).toMatch(/\*\*\* -v$/);
+    }
+    expect(written({ text: 'x -----BEGIN RSA PRIVATE KEY-----\nMIIEhunter2' })).toEqual(['x ***']);
+    for (const text of ['docker login --password-stdin', 'npm test -- --max-tokens 500', 'git push -u origin main', 'mkdir -p src']) expect(written({ text })).toEqual([text]);
   });
 
   it('are short single lines of plain text', () => {
@@ -130,6 +161,29 @@ describe('the kept steps', () => {
     w.end();
     vi.runAllTimers();
     expect(fs.existsSync(live())).toBe(false);
+  });
+
+  it('cost nothing for a step that is never written, so that a flood does not hold up the job', () => {
+    vi.useFakeTimers();
+    const w = stepWriter(job(), START);
+    // looking for keys asks for the state of the settings files each time
+    const stat = vi.spyOn(fs, 'statSync');
+    for (let i = 0; i < 1000; i++) w.add({ text: 'x' });
+    expect(stat).not.toHaveBeenCalled();
+    stat.mockRestore();
+    w.end();
+  });
+
+  it('go on when the clock is set back', () => {
+    vi.useFakeTimers();
+    const w = stepWriter(job(), START);
+    w.add({ text: '1' });
+    vi.advanceTimersByTime(1);
+    vi.setSystemTime(Date.now() - 3600_000);
+    w.add({ text: '2' });
+    vi.advanceTimersByTime(2100);
+    expect(texts()).toEqual(['1', '2']);
+    w.end();
   });
 
   it('are not written for a task marked private or secret', () => {
@@ -168,8 +222,10 @@ describe('the kept steps', () => {
     save(job({ id: 'jlivedone1', status: 'done' }));
     save(job({ id: 'jliveruns1' }));
     for (const id of [ID, 'jlivedone1', 'jliveruns1', 'jlivegone1']) leave([{ at: 1, text: 'x' }], START, id);
+    // a crash in the middle of a write leaves the file it wrote to
+    for (const id of ['jlivedone1', 'jliveruns1']) fs.writeFileSync(`${live(id)}.123.456.tmp`, 'x');
     new Engine();
-    expect(fs.readdirSync(files.jobs()).filter((n) => n.endsWith('.live'))).toEqual(['jliveruns1.live']);
+    expect(fs.readdirSync(files.jobs()).filter((n) => n.includes('.live')).sort()).toEqual(['jliveruns1.live', 'jliveruns1.live.123.456.tmp']);
     leave([], START, 'jlivedone1');
     expect(cleanOld({ days: 1 }).jobs).toBeGreaterThan(0);
     expect(fs.existsSync(live('jlivedone1'))).toBe(false);
@@ -200,24 +256,45 @@ describe('the dashboard', () => {
     expect(shown()).toContain('Ran: echo &quot;&lt;img src=x onerror=alert(1)&gt;&quot; &amp; &#39;x&#39;</li></ol>');
   });
 
+  it('does not keep the steps in the browser', () => {
+    const line = PAGE.match(/^  if\(live\)\{try\{localStorage.*$/m)![0];
+    const kept: Record<string, string> = {};
+    const d = { version: '1', jobs: [{ id: ID, working: { since: 1, steps: [{ at: 1, text: 'Ran: x' }] } }] };
+    new Function('live', 'd', 'raw', 'localStorage', line)(true, d, JSON.stringify(d), { setItem: (k: string, v: string) => (kept[k] = v) });
+    expect(JSON.parse(kept['omnitrix-state']!)).toEqual({ version: '1', jobs: [{ id: ID, working: { since: 1 } }] });
+  });
+
   it('says why a confidential task shows none', () => {
-    save(job({ lastOutputAt: START }, 'private'));
-    expect(shown()).toContain('Its steps are not shown, because the task is marked confidential.');
+    const reason = 'Its steps are not shown, because the task is private.';
+    const on = (over: object) => writeConfig([account({ id: 'a', driver: 'cli', provider: 'codex', baseUrl: undefined, ...over })]);
+    save(job({ lastOutputAt: START, accountId: 'a' }, 'private'));
+    on({});
+    expect(shown()).toContain(reason);
+    // Claude Code reports no steps for any task
+    on({ provider: 'claude' });
+    expect(shown()).not.toContain('steps');
+    // an API account reports them only in a code task, which OpenCode does
+    writeConfig([account({ id: 'a' })]);
+    expect(shown()).not.toContain('steps');
+    save(job({ lastOutputAt: START, accountId: 'a', task: { title: 't', type: 'code', prompt: 'p', privacy: 'private' } }));
+    expect(shown()).toContain(reason);
+    on({});
     save(job({ lastOutputAt: START }));
-    expect(shown()).not.toContain('confidential');
+    expect(shown()).not.toContain('steps are');
   });
 });
 
 it('lists the open jobs and their steps in the terminal', () => {
   const jobs = () => spawnSync(process.execPath, [path.join(__dirname, '..', 'dist', 'cli.js'), 'jobs'], { encoding: 'utf8' }).stdout;
   expect(jobs()).toBe('no job is running or waiting\n');
+  writeConfig([account({ id: 'a', driver: 'cli', provider: 'codex', baseUrl: undefined })]);
   save(job({ accountId: 'a', model: 'm', lastOutputAt: START }));
   save(job({ id: 'jlivedone1', status: 'done' }));
-  save(job({ id: 'jlivehide1', lastOutputAt: START }, 'secret'));
+  save(job({ id: 'jlivehide1', accountId: 'a', lastOutputAt: START }, 'secret'));
   leave([{ at: START, text: 'Ran: npm test' }]);
   const out = jobs();
   expect(out).toMatch(/jlivesteps1  a\/m  t\n  running for \d+ min, last output .*\n  .*  Ran: npm test\n/);
-  expect(out).toMatch(/jlivehide1 .*\n  running for .*\n  its steps are not shown, because the task is marked confidential\n/);
+  expect(out).toMatch(/jlivehide1 .*\n  running for .*\n  its steps are not shown, because the task is private\n/);
   expect(out).not.toContain('jlivedone1');
 }, 60_000);
 

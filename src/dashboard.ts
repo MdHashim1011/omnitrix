@@ -11,7 +11,7 @@ import { checkLabel } from './label.js';
 import type { Job } from './types.js';
 import type { PoolAccountView } from './engine.js';
 import { damageNote, unusable } from './job-file.js';
-import { readSteps, stepsWithheld } from './live.js';
+import { readSteps, stepsHidden } from './live.js';
 import { verifySummary } from './verify.js';
 import { ICON_SVG } from './icon.js';
 import { leadOut, loadLeadQuota } from './lead.js';
@@ -103,6 +103,7 @@ export function overheadReader(ttlMs = 10 * 60_000, measure: (dir: string, since
 export function recentJobs(engine: Engine, limit = 30, behindOf?: (j: Job) => Behind | Unread | undefined, sinceOf?: (j: Job) => SinceCheck | Unread | undefined): Record<string, unknown>[] {
   const jobs = engine.listJobs(limit * 2).filter((j) => !j.checkOf && !j.hidden).slice(0, limit);
   const spend = engine.jobSpend(jobs);
+  const accounts = engine.config().accounts;
   return jobs.map((j) => ({
     id: j.id,
     status: j.status,
@@ -118,7 +119,7 @@ export function recentJobs(engine: Engine, limit = 30, behindOf?: (j: Job) => Be
     verdict: j.verdict,
     error: j.error?.slice(0, 200),
     // times, not "2 min ago", so that the state changes only when the job does
-    working: j.status === 'running' ? { since: j.attempts.at(-1)?.startedAt, lastOutputAt: j.lastOutputAt, steps: readSteps(j), withheld: stepsWithheld(j) || undefined } : undefined,
+    working: j.status === 'running' ? { since: j.attempts.at(-1)?.startedAt, lastOutputAt: j.lastOutputAt, steps: readSteps(j), withheld: stepsHidden(j, accounts) || undefined } : undefined,
     // a job that counts as failed because of it says so in error
     damaged: unusable(j) ? undefined : damageNote(j),
     stays: unusable(j) || undefined,
@@ -827,7 +828,7 @@ function jobHtml(j,open){
 // when a running job last printed something, so that one at work can be told from one that hangs
 function workingHtml(w){
   if(!w||!w.since)return '';
-  return '<div class="vf">Running since '+esc(clock(w.since))+(w.lastOutputAt?', last output at '+esc(clock(w.lastOutputAt)):', no output yet (most workers print only at the end)')+'.'+(w.withheld&&w.lastOutputAt?' Its steps are not shown, because the task is marked confidential.':'')+'</div>'
+  return '<div class="vf">Running since '+esc(clock(w.since))+(w.lastOutputAt?', last output at '+esc(clock(w.lastOutputAt)):', no output yet (most workers print only at the end)')+'.'+(w.withheld&&w.lastOutputAt?' Its steps are not shown, because the task is private.':'')+'</div>'
     // the worker's own words, so only ever as escaped text
     +(w.steps&&w.steps.length?'<ol class="steps" aria-label="Last steps of the worker">'+w.steps.map(function(s){return '<li><span>'+esc(clock(s.at))+'</span>'+esc(s.text)+'</li>'}).join('')+'</ol>':'');
 }
@@ -933,7 +934,8 @@ function show(raw,live){
   if(raw===lastRaw&&minute===drawnMinute){tick();return}
   if(!d)d=JSON.parse(raw);
   lastRaw=raw;drawnMinute=minute;
-  if(live){try{localStorage.setItem('omnitrix-state',raw);localStorage.setItem('omnitrix-state-at',String(Date.now()))}catch(e){}}
+  // the steps of a worker go when its job ends, so the browser does not keep them
+  if(live){try{localStorage.setItem('omnitrix-state',JSON.stringify(d,function(k,v){return k==='steps'?undefined:v}));localStorage.setItem('omnitrix-state-at',String(Date.now()))}catch(e){}}
   draw(d);
 }
 // The last state this browser saw is drawn at once, then the live stream takes over.

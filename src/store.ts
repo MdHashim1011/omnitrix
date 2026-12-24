@@ -603,6 +603,8 @@ export function redact(text: string): string {
   return hideTokens(out)
     .replace(/\bAIza[0-9A-Za-z_-]{30,}/g, 'AIza***')
     .replace(/\bfw_[A-Za-z0-9]{16,}/g, 'fw_***')
+    .replace(/\bglpat-[A-Za-z0-9_-]{16,}/g, 'glpat-***')
+    .replace(/\bnpm_[A-Za-z0-9]{30,}/g, 'npm_***')
     .replace(/\b(sk|pk|rk|gsk|xai|nvapi|hf)[-_][A-Za-z0-9_\-]{12,}/g, '$1-***')
     .replace(/(Bearer\s+)[A-Za-z0-9._\-]{12,}/gi, '$1***')
     // Basic carries the user name and password, only encoded

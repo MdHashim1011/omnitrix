@@ -285,13 +285,17 @@ export function codexStep(e: any): WorkerStep | undefined {
   const done = e.type === 'item.completed';
   if (i.type === 'command_execution' && typeof i.command === 'string') {
     // the shell that Codex puts before every command would take up most of the line
-    const command = i.command.replace(/^"?\S*?\b(?:powershell|pwsh|bash|zsh|sh)(?:\.exe)?"? (?:-NoProfile )?-(?:Command|lc|c) /i, '');
-    return says(done ? 'Ran' : 'Started', command + (done && Number.isInteger(i.exit_code) && i.exit_code !== 0 ? ` (exit code ${i.exit_code})` : ''), i.id);
+    const command = i.command.replace(/^(?:"[^"]*[\\/]|\S*[\\/])?(?:powershell|pwsh|bash|zsh|sh)(?:\.exe)?"? (?:-NoProfile )?-(?:Command|lc|c) /i, '');
+    const code = Number.isInteger(i.exit_code) ? i.exit_code : undefined;
+    // the outcome comes first, because the end of a long command is cut off
+    const ran = i.status === 'declined' || (i.status === 'failed' && code === undefined) ? `Command ${i.status}` : code ? `Ran (exit code ${code})` : 'Ran';
+    return says(done ? ran : 'Started', command, i.id);
   }
+  const undone = i.status === 'failed' || i.status === 'declined' ? i.status : undefined;
   if (i.type === 'web_search') return says('Searched the web', i.query, i.id);
-  if (i.type === 'mcp_tool_call') return says(done ? 'Used tool' : 'Started tool', names([i.server, i.tool]), i.id);
+  if (i.type === 'mcp_tool_call') return says(undone ? `Tool ${undone}` : done ? 'Used tool' : 'Started tool', names([i.server, i.tool]), i.id);
   if (!done) return undefined;
-  if (i.type === 'file_change' && Array.isArray(i.changes)) return says('Changed', names(i.changes.map((c: any) => c?.path)), i.id);
+  if (i.type === 'file_change' && Array.isArray(i.changes)) return says(undone ? `Change ${undone}` : 'Changed', names(i.changes.map((c: any) => c?.path)), i.id);
   if (i.type === 'agent_message') return says('Message', i.text, i.id);
   if (i.type === 'reasoning') return says('Thought', i.text, i.id);
   return undefined;
@@ -303,10 +307,11 @@ export function openCodeStep(e: any): WorkerStep | undefined {
   if (e?.type !== 'tool_use' || typeof e.part?.tool !== 'string') return undefined;
   const { tool, state } = e.part;
   const input = state?.input ?? {};
-  if (tool === 'bash') return says('Ran', input.command);
-  if (tool === 'read') return says('Read', input.filePath);
-  if (tool === 'edit' || tool === 'write') return says('Changed', input.filePath);
-  return says('Used tool', names([tool, input.pattern ?? input.query ?? input.url]));
+  const failed = state?.status === 'error';
+  if (tool === 'bash') return says(failed ? 'Command failed' : 'Ran', input.command);
+  if (tool === 'read') return says(failed ? 'Read failed' : 'Read', input.filePath);
+  if (tool === 'edit' || tool === 'write') return says(failed ? 'Change failed' : 'Changed', input.filePath);
+  return says(failed ? 'Tool failed' : 'Used tool', names([tool, input.pattern ?? input.query ?? input.url]));
 }
 
 // a longer event is not looked at; it can hold all that a command printed
@@ -670,6 +675,11 @@ const MAX_OUTPUT = 20 * 1024 * 1024;
 /** Whether a task on this account runs as an agent in a folder (an agent CLI, or OpenCode for an API account's code task). */
 export function runsAsAgent(account: Account, edit: boolean): boolean {
   return account.driver === 'cli' || (edit && account.driver === 'openai');
+}
+
+/** Whether the program that does such a task reports its steps while it works. */
+export function reportsSteps(account: Account, edit: boolean): boolean {
+  return runsAsAgent(account, edit) && !!CLI_TOOLS[account.driver === 'cli' ? providerTool(account.provider) : 'opencode']?.step;
 }
 
 /** OpenCode is installed, so API accounts can do code tasks. */

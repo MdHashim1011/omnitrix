@@ -26,7 +26,7 @@ import { deleteSecret, dropHealth, dropModel, ensureHome, files, findAccount, ho
 import { applyJobs, describeApply } from './apply.js';
 import { cleanOld } from './clean.js';
 import { loadJob } from './job-file.js';
-import { readSteps, stepsWithheld } from './live.js';
+import { readSteps, stepsHidden } from './live.js';
 import { progressLine } from './progress.js';
 import { EFFORTS, DriverError, TASK_TYPES, type Account, type Config, type Job, type Limits, type RouteDef, type TaskType, type UsageRecord } from './types.js';
 import { refreshQuotas } from './quota.js';
@@ -1264,7 +1264,7 @@ program
       const progress = progressLine(j, engine.attemptLimitMs(j));
       console.log(`  ${progress ?? (j.waitingFor ? `waiting: ${shortName(j.waitingFor)}` : 'waiting')}`);
       for (const s of readSteps(j)) console.log(`  ${new Date(s.at).toLocaleTimeString()}  ${s.text}`);
-      if (progress && j.lastOutputAt && stepsWithheld(j)) console.log('  its steps are not shown, because the task is marked confidential');
+      if (progress && j.lastOutputAt && stepsHidden(j, engine.config().accounts)) console.log('  its steps are not shown, because the task is private');
     }
   });
 

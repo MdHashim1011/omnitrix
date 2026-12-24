@@ -41,6 +41,11 @@ describe('secrets that only their name gives away', () => {
     expect(redact(text)).not.toContain('hunter2');
   });
 
+  it('masks the tokens of GitLab and npm, not the names npm gives its variables', () => {
+    expect(redact(`glpat-${'a1B2'.repeat(5)} npm_${'a1B2'.repeat(9)}`)).toBe('glpat-*** npm_***');
+    expect(redact('npm_config_registry npm_package_dependencies_typescript')).toBe('npm_config_registry npm_package_dependencies_typescript');
+  });
+
   it('leaves a sentence about such a key alone', () => {
     const text = 'Set aws_secret_access_key in the profile, then read the secret key from there.';
     expect(redact(text)).toBe(text);
