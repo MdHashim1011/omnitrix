@@ -4,6 +4,7 @@ import os from 'node:os';
 import { createInterface } from 'node:readline';
 import { childEnv, launch, resolveCommand, stopTree } from './drivers/cli.js';
 import { files, readJson, withLock, writeJson } from './store.js';
+import { codexFolder } from './existing-signin.js';
 import type { Account } from './types.js';
 import { VERSION } from './version.js';
 
@@ -87,7 +88,7 @@ export function loadQuotas(): Record<string, AccountQuota> {
 
 /** Whether omnitrix can ask for this account's quota: Codex reports it, for the plan signed in to its profile. */
 export function readsQuota(account: Account): boolean {
-  return account.enabled && account.provider === 'codex' && !!account.profileDir;
+  return account.enabled && account.provider === 'codex' && !!codexFolder(account);
 }
 
 const reading = new Map<string, Promise<void>>();
@@ -136,7 +137,7 @@ export async function refreshQuotas(accounts: Account[], maxAgeMs = 60_000, wait
     if (!read) {
       if (now - Math.max(saved[account.id]?.at ?? 0, saved[account.id]?.failedAt ?? 0, lastTried.get(account.id) ?? 0) < maxAgeMs) continue;
       lastTried.set(account.id, now);
-      read = refreshOne(account, account.profileDir!);
+      read = refreshOne(account, codexFolder(account)!);
       reading.set(account.id, read);
     }
     pending.push(read);

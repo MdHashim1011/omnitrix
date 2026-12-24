@@ -1,5 +1,6 @@
 import { missingProgram, neverSignedIn } from './drivers/cli.js';
 import { keyArrived, lacksKey } from './drivers/http.js';
+import { existingSignInBlocked } from './existing-signin.js';
 import { readLeadInput, saveLeadQuota } from './lead.js';
 import { loadQuotas } from './quota.js';
 import { loadConfig, loadHealth } from './store.js';
@@ -41,7 +42,7 @@ export function renderStatusLine(stdinJson: string, now = Date.now()): string {
         const checked = wasChecked(h, byAccount.get(a.id) ?? []);
         if (!blocked && !full && !held && checked) ready++;
         let tag: string;
-        if (blocked) tag = absent ? 'not installed' : keyless ? 'no key' : unsigned ? 'login?' : h!.state === 'offline' ? 'off' : 'wait';
+        if (blocked) tag = absent ? (existingSignInBlocked(a) ? 'login?' : 'not installed') : keyless ? 'no key' : unsigned ? 'login?' : h!.state === 'offline' ? 'off' : 'wait';
         else if (held) tag = `held, ${Math.floor((held.remaining / held.limit) * 100)}% left`;
         else if (!checked && !full) tag = 'not checked';
         else if (s.measured?.remainingRequests !== undefined) tag = `${s.measured.remainingRequests} left`;

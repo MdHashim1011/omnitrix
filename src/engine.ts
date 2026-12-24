@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { existingSignInBlocked } from './existing-signin.js';
 import { apiAgentInstalled, clipQuoted, missingProgram, neverSignedIn, runsAsAgent } from './drivers/cli.js';
 import { accessHelp, keyArrived, lacksKey, missingKey, notPulled } from './drivers/http.js';
 import { runDriver, upgradeCodexModels } from './drivers/index.js';
@@ -240,6 +241,8 @@ export interface PoolAccountView {
   seats: number;
   /** Claude Code on the user's own Claude plan: it spends the lead's limit, so it gets work last */
   claudeLimit?: boolean;
+  /** a Codex account on the sign-in that the user already had */
+  existingSignIn?: boolean;
   /** the advisor model Claude Code consults on review and reasoning tasks */
   advisor?: string;
 }
@@ -780,7 +783,7 @@ export class Engine {
       // A process keeps the PATH and the variables it started with. When the account has answered since, another process
       // has the program or the key, and what this one misses (the dashboard runs for days) says nothing about the account.
       const answered = (this.records().get(a.id) ?? []).some((r) => r.ok && r.ts >= this.startedAt);
-      const absent = a.enabled && !answered ? ctx.notInstalled?.[a.id] : undefined;
+      const absent = a.enabled ? (existingSignInBlocked(a) ?? (answered ? undefined : ctx.notInstalled?.[a.id])) : undefined;
       if (absent) {
         state = 'offline';
         note = absent;
@@ -839,6 +842,7 @@ export class Engine {
         ...(a.trainsOnData && cfg.settings.protectPrivate ? { publicOnly: true } : {}),
         team: a.team || undefined,
         seats: a.concurrency,
+        ...(a.existingSignIn ? { existingSignIn: true } : {}),
         ...(subscriptionClaude(a) ? { claudeLimit: true, ...(a.advisor ? { advisor: a.advisor } : {}) } : {}),
       };
     });

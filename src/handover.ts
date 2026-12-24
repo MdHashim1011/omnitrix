@@ -16,6 +16,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { CLI_TOOLS, launch, profileEnv, providerTool, resolveCommand, childEnv, stripTerminalCodes } from './drivers/cli.js';
 import { files, inside, leaves, networkPath, redact } from './store.js';
+import { codexFolder } from './existing-signin.js';
 import type { Account, Job } from './types.js';
 
 export interface SessionBrief {
@@ -372,7 +373,9 @@ export function startWorker(a: Account, args: string[], cwd: string): number {
   if (start.error) throw new Error(`cannot start ${tool.command} safely: ${start.error}`);
   // the same environment a job of this account gets, so a key kept by omnitrix reaches the tool and the
   // user's other provider settings do not
-  const env = childEnv(process.env, { ...(a.profileDir ? profileEnv(tool, a.profileDir) : {}), ...(tool.env?.(a) ?? {}), ...start.env });
+  // the user works in this Codex themselves, so with their own sign-in it is their own Codex, settings included
+  const folder = codexFolder(a);
+  const env = childEnv(process.env, { ...(folder ? profileEnv(tool, folder) : {}), ...(tool.env?.(a) ?? {}), ...start.env });
   const r = spawnSync(start.file, start.args, { stdio: 'inherit', cwd, env, windowsVerbatimArguments: start.verbatim });
   if (r.error) throw new Error(`could not start ${tool.command} for ${a.id}: ${r.error.message}`);
   return r.status ?? 1;

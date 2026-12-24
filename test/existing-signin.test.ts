@@ -1,0 +1,265 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { codexModels, findExistingSignIn, missingProgram, neverSignedIn, runCli } from '../src/drivers/cli.js';
+import { Engine } from '../src/engine.js';
+import { saysYes, settingsInTheWay } from '../src/existing-signin.js';
+import { describeAccount } from '../src/mcp.js';
+import { makeModel } from '../src/models.js';
+import { refreshQuotas } from '../src/quota.js';
+import { loadConfig, loadHealth, saveHealth } from '../src/store.js';
+import type { Account } from '../src/types.js';
+import { recordUsage } from '../src/usage.js';
+import { account, tempHome, writeConfig } from './helpers.js';
+
+// Most people who install omnitrix are signed in to Codex already. They can let omnitrix use that sign-in, but their
+// own Codex settings, MCP servers, hooks and instructions must stay out of the tasks, as with a profile of its own.
+const cli = path.resolve(__dirname, '..', 'dist', 'cli.js');
+let home = '';
+let bin = '';
+let user = '';
+const old = { PATH: process.env.PATH, CODEX_HOME: process.env.CODEX_HOME };
+
+// A codex that notes how it was started. Like the real one, "login status" names the kind of sign-in on stderr.
+const FAKE = `
+const fs = require('fs'), path = require('path');
+const args = process.argv.slice(2), dir = process.env.CODEX_HOME || '(none)';
+fs.appendFileSync(path.join(__dirname, 'calls.jsonl'), JSON.stringify({ args, dir }) + '\\n');
+const how = fs.existsSync(path.join(__dirname, 'kind')) ? fs.readFileSync(path.join(__dirname, 'kind'), 'utf8') : 'Logged in using ChatGPT';
+if (args[0] === 'login' && args[1] === 'status') {
+  if (!fs.existsSync(path.join(dir, 'auth.json'))) { console.error('Not logged in'); process.exit(1); }
+  console.error(how); process.exit(0);
+}
+if (args[0] === 'login') {
+  if (fs.existsSync(path.join(__dirname, 'refuse'))) process.exit(3);
+  fs.writeFileSync(path.join(dir, 'auth.json'), 'own'); process.exit(0);
+}
+if (args[0] === 'exec' && args[1] === '--help') { console.log(fs.existsSync(path.join(__dirname, 'old')) ? '--json' : '--ignore-user-config --ignore-rules'); process.exit(0); }
+if (args[0] === 'exec') {
+  process.stdin.resume().on('end', () => console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'done' } })));
+} else process.exit(1);
+`;
+
+beforeEach(() => {
+  home = tempHome();
+  bin = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-codex-'));
+  user = fs.mkdtempSync(path.join(os.tmpdir(), 'user-codex-'));
+  fs.writeFileSync(path.join(bin, 'fake.js'), FAKE);
+  if (process.platform === 'win32') fs.writeFileSync(path.join(bin, 'codex.cmd'), '@ECHO off\r\n"node" "%dp0%\\fake.js" %*\r\n');
+  else fs.writeFileSync(path.join(bin, 'codex'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(bin, 'fake.js')}" "$@"\n`, { mode: 0o755 });
+  process.env.PATH = bin + path.delimiter + old.PATH;
+  process.env.CODEX_HOME = user;
+  fs.writeFileSync(path.join(user, 'auth.json'), 'the sign-in of the user');
+  fs.writeFileSync(path.join(user, 'config.toml'), '[mcp_servers.mine]\ncommand = "x"\n');
+});
+afterEach(() => {
+  process.env.PATH = old.PATH;
+  if (old.CODEX_HOME === undefined) delete process.env.CODEX_HOME;
+  else process.env.CODEX_HOME = old.CODEX_HOME;
+  for (const d of [bin, user]) fs.rmSync(d, { recursive: true, force: true });
+});
+
+const calls = (): { args: string[]; dir: string }[] => (fs.existsSync(path.join(bin, 'calls.jsonl')) ? fs.readFileSync(path.join(bin, 'calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+/** Only the fake codex and no key, so init on this computer finds nothing else but a local model server. */
+const run = (...args: string[]) => start(args);
+function start(args: string[], extra: Record<string, string> = {}, input = '') {
+  const env = { SystemRoot: process.env.SystemRoot, PATH: bin + path.delimiter + path.dirname(process.execPath), PATHEXT: process.env.PATHEXT, TEMP: os.tmpdir(), TMPDIR: os.tmpdir(), OMNITRIX_HOME: home, CODEX_HOME: user, OMNITRIX_NO_BROWSER: '1', ...extra };
+  const r = spawnSync(process.execPath, [cli, ...args], { env: env as NodeJS.ProcessEnv, encoding: 'utf8', timeout: 60_000, input });
+  return { status: r.status, out: r.stdout + r.stderr };
+}
+const codex = (over: Partial<Account> = {}) => account({ id: 'cx', provider: 'codex', driver: 'cli', baseUrl: undefined, models: [makeModel('default')], concurrency: 1, profileDir: path.join(home, 'profiles', 'cx'), existingSignIn: user, ...over });
+const task = (a: Account, over = {}) => ({ account: a, model: 'default', prompt: 'hi', timeoutMs: 20_000, ...over }) as Parameters<typeof runCli>[0];
+const saved = () => loadConfig().accounts.find((a) => a.provider === 'codex')!;
+
+describe('a task on the sign-in that the user already had', () => {
+  it('starts Codex in that folder without the settings, rules and memories of the user', async () => {
+    for (const edit of [false, true]) {
+      expect((await runCli(task(codex()), edit)).text).toBe('done');
+      const { args, dir } = calls().at(-1)!;
+      expect(dir).toBe(user);
+      expect(args).toContain('--ignore-user-config');
+      expect(args).toContain('--ignore-rules');
+      expect(args).toContain('cli_auth_credentials_store=file');
+      expect(args).toContain('features.memories=false');
+      expect(args).toContain('features.plugins=false');
+    }
+  }, 60_000);
+
+  it('leaves an account with a profile of its own as it was', async () => {
+    const own = codex({ existingSignIn: undefined });
+    fs.mkdirSync(own.profileDir!, { recursive: true });
+    await runCli(task(own), false);
+    expect(calls().at(-1)!.dir).toBe(own.profileDir);
+    expect(calls().at(-1)!.args).not.toContain('--ignore-user-config');
+  }, 60_000);
+
+  it.each(['AGENTS.md', 'AGENTS.override.md', '.env', 'hooks.json'])('does not start while the folder holds %s', async (name) => {
+    fs.writeFileSync(path.join(user, name), 'x');
+    await expect(runCli(task(codex()), false)).rejects.toThrow(`your Codex folder now holds ${name}`);
+    expect(calls()).toEqual([]);
+    expect(missingProgram(codex())).toContain('omnitrix login cx');
+    fs.writeFileSync(path.join(user, name), '');
+    expect(missingProgram(codex())).toBeUndefined();
+  }, 60_000);
+
+  it('does not start with a skill of the user, but the skills Codex brings are fine', () => {
+    const skills = path.join(user, 'skills');
+    fs.mkdirSync(path.join(skills, '.system', 'one'), { recursive: true });
+    fs.writeFileSync(path.join(skills, 'notes.txt'), 'x');
+    expect(settingsInTheWay(user)).toBeUndefined();
+    fs.mkdirSync(path.join(skills, 'mine'));
+    expect(settingsInTheWay(user)).toBe('skills');
+    fs.rmdirSync(path.join(skills, 'mine'));
+    fs.writeFileSync(path.join(skills, 'SKILL.md'), 'x');
+    expect(settingsInTheWay(user)).toBe('skills');
+  });
+
+  it('gives no task to such an account, and says why', async () => {
+    writeConfig([codex()]);
+    fs.writeFileSync(path.join(user, 'AGENTS.md'), 'x');
+    const engine = new Engine();
+    try {
+      // also when it answered before the file was there
+      recordUsage({ ts: Date.now() + 1, accountId: 'cx', model: 'default', inputTokens: 1, outputTokens: 1, ok: true } as Parameters<typeof recordUsage>[0]);
+      expect(engine.pool()[0]).toMatchObject({ state: 'offline', reason: expect.stringContaining('AGENTS.md') });
+    } finally {
+      await engine.close();
+    }
+  }, 30_000);
+
+  it('is told apart in the pool, and its model list and limits come from that folder', async () => {
+    writeConfig([codex()]);
+    fs.writeFileSync(path.join(user, 'models_cache.json'), JSON.stringify({ models: [{ slug: 'gpt-x', visibility: 'list' }] }));
+    expect(codexModels(codex())).toEqual(['gpt-x']);
+    expect(neverSignedIn(codex(), undefined)).toBe(false);
+    await refreshQuotas([codex()]);
+    expect(calls().at(-1)).toMatchObject({ dir: user, args: ['app-server'] });
+    const engine = new Engine();
+    try {
+      expect(describeAccount(engine.pool()[0]!)).toContain("uses the user's own Codex sign-in, without their Codex settings");
+    } finally {
+      await engine.close();
+    }
+  }, 30_000);
+});
+
+describe('finding the sign-in', () => {
+  it('takes a ChatGPT sign-in, and asks only the codex program', () => {
+    expect(findExistingSignIn()).toEqual({ folder: user });
+    expect(calls().every((c) => c.dir === user)).toBe(true);
+  }, 30_000);
+
+  it('finds nothing when nobody is signed in, and starts nothing then', () => {
+    fs.rmSync(path.join(user, 'auth.json'));
+    expect(findExistingSignIn()).toBeUndefined();
+    expect(calls()).toEqual([]);
+  });
+
+  it('refuses an API key, and never repeats what codex says about it', () => {
+    fs.writeFileSync(path.join(bin, 'kind'), 'API key configured - sk-proj-***ABCDE');
+    expect(findExistingSignIn()).toEqual({ why: 'your Codex is not signed in with a ChatGPT plan' });
+    const r = run('add', 'codex', '--existing-signin');
+    expect(r.status).toBe(1);
+    expect(r.out).not.toContain('ABCDE');
+    expect(loadConfig().accounts).toEqual([]);
+  }, 60_000);
+
+  it('refuses a Codex too old to leave the settings out, a folder with instructions, and a folder of omnitrix', () => {
+    fs.writeFileSync(path.join(bin, 'old'), '');
+    expect(findExistingSignIn()).toEqual({ why: expect.stringContaining('too old') });
+    fs.rmSync(path.join(bin, 'old'));
+    fs.writeFileSync(path.join(user, 'AGENTS.md'), 'x');
+    expect(findExistingSignIn()).toEqual({ why: expect.stringContaining('AGENTS.md') });
+    const own = path.join(home, 'profiles', 'cx');
+    fs.mkdirSync(own, { recursive: true });
+    fs.writeFileSync(path.join(own, 'auth.json'), 'x');
+    process.env.CODEX_HOME = own;
+    expect(findExistingSignIn()).toBeUndefined();
+  }, 60_000);
+
+  it('reads Enter and yes as a yes, and nothing else', () => {
+    expect(['', 'y', 'YES ', 'Y'].every(saysYes)).toBe(true);
+    expect(['n', 'no', 'yesterday', '?'].some(saysYes)).toBe(false);
+  });
+});
+
+describe('the commands', () => {
+  it('init --apply --existing-signin needs no login, and says whose sign-in it is', () => {
+    const r = run('init', '--apply', '--no-open', '--existing-signin');
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('codex uses the Codex sign-in that you already have on this computer');
+    expect(r.out).toContain(user);
+    expect(r.out).toContain('To give omnitrix a sign-in of its own later, run: omnitrix login codex');
+    expect(r.out).not.toContain('Still to do before the first task');
+    expect(saved()).toMatchObject({ existingSignIn: user, concurrency: 1 });
+    // an omnitrix that does not know the field uses this folder, where nobody is signed in
+    expect(fs.readdirSync(saved().profileDir!)).toEqual(['config.toml']);
+    expect(fs.readFileSync(path.join(user, 'auth.json'), 'utf8')).toBe('the sign-in of the user');
+  }, 90_000);
+
+  it('without the flag or an answer it takes nothing, and names the command that would', () => {
+    const r = run('init', '--apply', '--no-open');
+    expect(saved().existingSignIn).toBeUndefined();
+    expect(r.out).toContain('to use that sign-in instead, run: omnitrix login codex --existing-signin');
+    expect(run('init', '--apply', '--no-open', '--no-existing-signin').out).not.toContain('--existing-signin');
+  }, 90_000);
+
+  it.each([['\n', true], ['y\n', true], ['n\n', false], ['', false]])('asks once in a terminal: the answer %j', (answer, takes) => {
+    const tty = path.join(bin, 'tty.cjs');
+    fs.writeFileSync(tty, 'process.stdin.isTTY = true; process.stdout.isTTY = true;');
+    const r = start(['init', '--apply', '--no-open'], { NODE_OPTIONS: `--require "${tty.replace(/\\/g, '/')}"` }, answer);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out.split('Use that sign-in for omnitrix, without your Codex settings? [Y/n]')).toHaveLength(2);
+    expect(saved().existingSignIn).toBe(takes ? user : undefined);
+  }, 90_000);
+
+  it('init goes on with a sign-in of its own when the one here cannot be used', () => {
+    fs.writeFileSync(path.join(user, 'AGENTS.md'), 'x');
+    const r = run('init', '--apply', '--no-open', '--existing-signin');
+    expect(r.out).toContain('your Codex folder holds AGENTS.md');
+    expect(saved().existingSignIn).toBeUndefined();
+    expect(r.out).toContain('omnitrix login codex');
+  }, 90_000);
+
+  it('login switches both ways, and never changes the sign-in of the user', () => {
+    run('add', 'codex');
+    saveHealth({ codex: { state: 'auth_error', reason: 'not logged in' } });
+    const there = run('login', 'codex', '--existing-signin');
+    expect(there.status, there.out).toBe(0);
+    expect(saved().existingSignIn).toBe(user);
+    expect(loadHealth().codex).toMatchObject({ state: 'ready', unchecked: true });
+
+    fs.writeFileSync(path.join(bin, 'refuse'), '');
+    expect(run('login', 'codex').status).toBe(3);
+    expect(saved().existingSignIn).toBe(user);
+    fs.rmSync(path.join(bin, 'refuse'));
+
+    const back = run('login', 'codex');
+    expect(back.status, back.out).toBe(0);
+    expect(calls().at(-1)).toMatchObject({ args: ['login'], dir: saved().profileDir });
+    expect(saved().existingSignIn).toBeUndefined();
+    expect(fs.readFileSync(path.join(user, 'auth.json'), 'utf8')).toBe('the sign-in of the user');
+  }, 90_000);
+
+  it('gives it to one account only, one job at a time, and remove --purge leaves the folder of the user alone', () => {
+    expect(run('add', 'codex', '--existing-signin').status).toBe(0);
+    const second = run('add', 'codex', '--id', 'two', '--existing-signin');
+    expect(second.status).toBe(1);
+    expect(second.out).toContain('codex uses it already');
+    expect(run('set', 'codex', '--concurrency', '2').out).toContain('one job at a time');
+    expect(saved().concurrency).toBe(1);
+    expect(run('rename', 'codex', 'My plan').status).toBe(0);
+    expect(saved()).toMatchObject({ label: 'My plan', existingSignIn: user });
+    expect(run('remove', 'codex', '--purge').out).toContain('your own Codex is still signed in');
+    expect(fs.existsSync(path.join(user, 'auth.json'))).toBe(true);
+  }, 90_000);
+
+  it('refuses the flag together with --login, and for other tools', () => {
+    expect(run('add', 'codex', '--existing-signin', '--login').out).toContain('use either --existing-signin or --login');
+    expect(run('add', 'ollama', '--existing-signin').out).toContain('works for Codex only');
+    expect(run('add', 'codex', '--existing-signin', '--concurrency', '3').out).toContain('one job at a time');
+    expect(loadConfig().accounts).toEqual([]);
+  }, 90_000);
+});

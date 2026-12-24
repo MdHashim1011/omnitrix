@@ -6,14 +6,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { gitSync } from './programs.js';
 import { fileURLToPath } from 'node:url';
 import { serveDashboard } from './dashboard.js';
 import { DEFAULT_PORT, dashboardOpening, ensureDashboard, paneHint, stopDashboard } from './dashboard-launch.js';
 import { accessHelp, keyArrived, lacksKey, missingKey, notPulled, setKeyCommand } from './drivers/http.js';
 import { discoverModels, runDriver, upgradeCodexModels } from './drivers/index.js';
-import { ADVISOR_NAME, CLI_TOOLS, launch, loginCli, missingProgram, neverSignedIn, providerTool, resolveCommand } from './drivers/cli.js';
+import { ADVISOR_NAME, CLI_TOOLS, findExistingSignIn, launch, loginCli, missingProgram, neverSignedIn, providerTool, resolveCommand } from './drivers/cli.js';
 import { Engine } from './engine.js';
+import { saysYes } from './existing-signin.js';
 import { verifySummary } from './verify.js';
 import { checkLabel, cleanName } from './label.js';
 import { FREE_ENDING, capped, freeIds, mergeModels, modelsFor, skipped, wanted } from './refresh.js';
@@ -266,7 +268,9 @@ limitOptions(
     .option('--trains-on-data', 'mark that this provider may train on your prompts')
     .option('--no-trains-on-data', 'mark that this provider does not train on your prompts')
     .option('--free-only', 'OpenRouter: use only the free models (ids ending in ":free"), for a key without credits')
-    .option('--login', 'for CLI accounts: sign in right away'),
+    .option('--login', 'for CLI accounts: sign in right away')
+    .option('--existing-signin', 'Codex: use the ChatGPT sign-in that your own Codex already has on this computer, without your Codex settings')
+    .option('--no-existing-signin', 'Codex: do not ask about that sign-in'),
 ).action(addAccount);
 
 /**
@@ -298,11 +302,57 @@ function signIn(account: Account): number {
   return code;
 }
 
+/** What the user is told when an account takes the Codex sign-in that was already there: whose it is, and the way back. */
+function existingSignInNotes(id: string, folder: string): string[] {
+  return [
+    `${id} uses the Codex sign-in that you already have on this computer (${folder}), so its tasks count toward that ChatGPT plan.`,
+    'omnitrix only starts the official codex program there. It does not open or copy the sign-in, and it keeps your Codex settings, MCP servers, hooks, plugins, rules and memories out of the tasks.',
+    `To give omnitrix a sign-in of its own later, run: omnitrix login ${id}`,
+  ];
+}
+
+/** Asks in this terminal; a closed input is a no. */
+function askYes(question: string): Promise<boolean> {
+  return new Promise((done) => {
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    rl.on('close', () => done(false));
+    rl.question(question, (answer) => {
+      done(saysYes(answer));
+      rl.close();
+    });
+  });
+}
+
+/**
+ * The user's own Codex folder for a new Codex account, when the flag or their answer says so. It is never taken without
+ * one of the two. With --login, --id or --label the user means an account with a sign-in of its own.
+ */
+async function chooseExistingSignIn(cfg: Config, o: Record<string, any>): Promise<string | undefined> {
+  if (o.existingSignin === false || (!o.existingSignin && (o.login || o.id || o.label !== undefined))) return undefined;
+  const taken = cfg.accounts.find((a) => a.existingSignIn);
+  const found = taken ? { why: `${taken.id} uses it already` } : findExistingSignIn();
+  if (found && 'folder' in found) {
+    if (o.existingSignin) return found.folder;
+    if (!process.stdin.isTTY || !process.stdout.isTTY) return undefined;
+    console.log(`Your own Codex is signed in with a ChatGPT plan on this computer (${found.folder}).`);
+    return (await askYes('Use that sign-in for omnitrix, without your Codex settings? [Y/n] ')) ? found.folder : undefined;
+  }
+  if (!o.existingSignin) return undefined;
+  const why = `the Codex sign-in on this computer cannot be used: ${found?.why ?? 'nobody is signed in to Codex here, or Codex keeps the sign-in in the keychain of the system'}`;
+  // init goes on with the other tools, and the account gets a sign-in of its own as without the flag
+  if (!o.fromInit) die(`${why}. Nothing was changed`);
+  console.log(`${why}. The account gets a sign-in of its own.`);
+  return undefined;
+}
+
 /** Agent CLIs that sign in with a plan and, as far as omnitrix knows, have not done so: each has its own empty profile. */
 function needSignIn(): Account[] {
   const health = loadHealth();
   return loadConfig().accounts.filter((a) => a.enabled && a.driver === 'cli' && !a.apiKey && !missingProgram(a) && (neverSignedIn(a, health[a.id]) || health[a.id]?.state === 'auth_error'));
 }
+
+// OpenAI: do not share one sign-in file between concurrent jobs (https://learn.chatgpt.com/docs/auth/ci-cd-auth)
+const ONE_AT_A_TIME = 'an account on the sign-in of your own Codex runs one job at a time, because Codex may renew the sign-in while it works. For more at once, give omnitrix a sign-in of its own with "omnitrix login <id>"';
 
 /** Shared by `add` and `init --apply`, so both connect an account in exactly the same way. */
 async function addAccount(providerId: string, o: Record<string, any>): Promise<void> {
@@ -346,6 +396,11 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
   const same = driver === 'cli' && !o.id && o.label === undefined && !apiKey && !baseUrl && cfg.accounts.find((a) => a.provider === spec.id && !a.apiKey && !a.baseUrl && !a.team);
   if (same) die(`${same.id} already connects ${spec.name}. To sign it in, run: omnitrix login ${same.id}. To add another account of yours, give it a name of its own: omnitrix add ${spec.id} --label "My second account" --login`);
 
+  if (o.existingSignin && spec.id !== 'codex' && !o.fromInit) die('--existing-signin works for Codex only');
+  if (o.existingSignin && o.login) die('use either --existing-signin or --login, not both');
+  const existingSignIn = spec.id === 'codex' ? await chooseExistingSignIn(cfg, o) : undefined;
+  if (existingSignIn && (o.concurrency ?? 1) > 1) die(ONE_AT_A_TIME);
+
   const account: Account = {
     id,
     label,
@@ -371,6 +426,7 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
     account.profileDir = path.join(files.profiles(), id);
     fs.mkdirSync(account.profileDir, { recursive: true });
     tool?.initProfile?.(account.profileDir);
+    if (existingSignIn) account.existingSignIn = existingSignIn;
   }
 
   if (o.model) {
@@ -418,6 +474,7 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
   updateConfig((latest) => {
     // another command may have added an account with this id while this one asked the provider
     if (findAccount(latest, id)) die(`an account "${id}" was added meanwhile; run the command again`);
+    if (existingSignIn && latest.accounts.some((a) => a.existingSignIn)) die('another account took that sign-in meanwhile; run the command again');
     latest.accounts.push(account);
   });
   console.log(`added ${id} (${spec.name}, ${account.models.length} model${account.models.length === 1 ? '' : 's'}, owner ${account.owner})`);
@@ -443,6 +500,8 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
     if (o.login) {
       const code = signIn(account);
       if (code !== 0) console.log(`login exited with code ${code}; try again with: omnitrix login ${id}`);
+    } else if (existingSignIn) {
+      for (const line of existingSignInNotes(id, existingSignIn)) console.log(line);
     } else if (!account.apiKey) {
       // each CLI account has its own empty profile, so it must sign in once before it can run jobs
       console.log(`next: omnitrix login ${id}`);
@@ -455,11 +514,33 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
 program
   .command('login <id>')
   .description('sign in a CLI account inside its own profile folder')
-  .action((id: string) => {
-    const acc = findAccount(loadConfig(), id) ?? die(noAccount(id));
+  .option('--existing-signin', 'Codex: use the ChatGPT sign-in that your own Codex already has on this computer instead, without your Codex settings')
+  .action(async (id: string, o: { existingSignin?: boolean }) => {
+    const cfg = loadConfig();
+    const acc = findAccount(cfg, id) ?? die(noAccount(id));
     if (acc.driver !== 'cli') die(`${id} uses an API key; nothing to sign in`);
+    if (o.existingSignin) {
+      if (acc.provider !== 'codex' || acc.apiKey) die('--existing-signin works for Codex accounts without an API key only');
+      const folder = (await chooseExistingSignIn({ ...cfg, accounts: cfg.accounts.filter((a) => a.id !== id) }, o))!;
+      updateConfig((latest) => {
+        const a = ownAccount(latest, id);
+        a.existingSignIn = folder;
+        a.concurrency = 1;
+      });
+      // the refusal was for the other sign-in; nothing has been answered with this one yet
+      updateHealth(id, (h) => (h?.state === 'auth_error' ? { state: 'ready', unchecked: true } : undefined));
+      for (const line of existingSignInNotes(id, folder)) console.log(line);
+      console.log(`not checked yet; check it with: omnitrix test ${id}`);
+      return;
+    }
     try {
-      process.exit(signIn(acc));
+      // the sign-in goes into the account's own profile, so the one of the user's own Codex stays as it is
+      const code = signIn(acc);
+      if (code === 0 && acc.existingSignIn) {
+        updateConfig((latest) => void delete ownAccount(latest, id).existingSignIn);
+        console.log(`${id} now uses its own sign-in, and no longer the one of your own Codex, which was not changed`);
+      }
+      process.exit(code);
     } catch (err) {
       die(err instanceof Error ? err.message : String(err));
     }
@@ -524,6 +605,7 @@ limitOptions(
     else if (o.reserve !== undefined) delete acc.reserve;
     if (o.label !== undefined) acc.label = nameOrDie(o.label);
     if (o.owner) acc.owner = o.owner;
+    if (acc.existingSignIn && o.concurrency > 1) die(ONE_AT_A_TIME);
     if (o.concurrency !== undefined) acc.concurrency = Math.max(1, o.concurrency);
     if (o.priority !== undefined) acc.priority = o.priority;
     if (o.effort) acc.effort = o.effort === 'model' || o.effort === 'auto' ? undefined : o.effort;
@@ -596,7 +678,7 @@ program
     // only a folder omnitrix made for the account is deleted; a profile set to a folder of the user's own is kept
     const purge = o.purge && acc.profileDir && inside(acc.profileDir, files.profiles()) && !inside(files.profiles(), acc.profileDir);
     if (purge) fs.rmSync(acc.profileDir!, { recursive: true, force: true });
-    console.log(`removed ${id}${acc.profileDir && !purge ? ` (profile kept at ${acc.profileDir})` : ''}`);
+    console.log(`removed ${id}${acc.profileDir && !purge ? ` (profile kept at ${acc.profileDir})` : ''}${acc.existingSignIn ? '; your own Codex is still signed in' : ''}`);
   });
 
 function checkFreeOnly(provider: string): void {
@@ -1055,6 +1137,8 @@ program
   .description('find AI tools, API keys and local models on this computer and connect them')
   .option('--apply', 'connect what was found, except tools listed with a reason; without it, nothing is changed')
   .option('--no-open', 'do not open the dashboard afterwards')
+  .option('--existing-signin', 'with --apply: let omnitrix use the ChatGPT sign-in that your own Codex already has, without your Codex settings')
+  .option('--no-existing-signin', 'with --apply: do not ask about that sign-in')
   .action(async (o) => {
     const startedAt = Date.now();
     // looking changes nothing; addAccount creates the data folder when something is connected
@@ -1087,7 +1171,7 @@ program
     } else {
       for (const f of todo) {
         console.log(`\n${f.name}:`);
-        await addAccount(f.provider, { owner: 'me' });
+        await addAccount(f.provider, { owner: 'me', existingSignin: o.existingSignin, fromInit: true });
         if (!loadConfig().accounts.some((a) => a.provider === f.provider)) refused.push(f.name);
       }
     }
@@ -1099,6 +1183,9 @@ program
     if (unsigned.length) {
       console.log(`\nStill to do before the first task, unless you did it before: sign in to ${unsigned.length === 1 ? 'this account' : 'these accounts'} for omnitrix, which keeps its own sign-in even if you already use the tool:`);
       for (const a of unsigned) console.log(`  omnitrix login ${a.id}`);
+      const own = o.existingSignin !== false && unsigned.find((a) => a.provider === 'codex');
+      const there = own && !loadConfig().accounts.some((a) => a.existingSignIn) ? findExistingSignIn() : undefined;
+      if (own && there) console.log('folder' in there ? `  (your own Codex is signed in already; to use that sign-in instead, run: omnitrix login ${own.id} --existing-signin)` : `  (omnitrix cannot use the sign-in of your own Codex: ${there.why})`);
     }
     if (refused.length) console.log(`\nNot connected: ${refused.join(', ')}. The reason is given above; once it is put right, run "omnitrix init --apply" again.`);
     const health = loadHealth();

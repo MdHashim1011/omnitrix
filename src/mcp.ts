@@ -384,6 +384,7 @@ export function describeAccount(a: PoolAccountView): string {
   if (a.reason) bits.push(a.reason);
   if (a.publicOnly) bits.push('takes only tasks marked public, because the provider may train on prompts');
   if (a.unchecked) bits.push(`takes tasks, but nothing has been answered yet; "omnitrix test ${a.id}" sends one small request`);
+  if (a.existingSignIn) bits.push("uses the user's own Codex sign-in, without their Codex settings");
   bits.push(`runs ${a.seats} job${a.seats === 1 ? '' : 's'} at once${a.running ? `, ${a.running} running` : ''}`);
   bits.push(`models: ${a.models.slice(0, 6).join(', ')}${a.models.length > 6 ? ` +${a.models.length - 6}` : ''}`);
   if (a.claudeLimit) bits.push(`uses the same Claude plan limit as you, so it gets a task only when no other account can take it or the task names it (use, or route claude); the user turns it off with "omnitrix disable ${a.id}"${a.advisor ? `; advisor ${a.advisor} on reviews and reasoning` : ''}`);

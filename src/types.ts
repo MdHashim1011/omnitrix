@@ -70,6 +70,11 @@ export interface Account {
   apiKey?: string;
   /** isolated config folder for CLI accounts */
   profileDir?: string;
+  /**
+   * Codex accounts: the user's own Codex folder, when they chose the sign-in that is already there. profileDir stays the
+   * account's own, empty one, so an omnitrix too old to know this field finds nobody signed in and runs nothing.
+   */
+  existingSignIn?: string;
   /** how hard this account's reasoning models think when a task does not say; the model's own default otherwise */
   effort?: Effort;
   /** Claude Code subscription accounts: the model Claude Code consults as its advisor on review and reasoning tasks */

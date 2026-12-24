@@ -6,10 +6,11 @@ import { getProvider } from '../providers.js';
 import { stoppedAtLimit } from './anthropic.js';
 import { tokenCount } from './http.js';
 import { cmdProgram, GIT_LOCATION, pathMatches, systemProgram } from '../programs.js';
-import { files, loadConfig, redact, resolveKey } from '../store.js';
+import { files, inside, loadConfig, redact, resolveKey } from '../store.js';
 import { loadTeam } from '../team.js';
 import { DriverError, type Account, type AccountHealth, type DriverRequest, type DriverResult, type Effort, type ErrorKind, type WorkerStep } from '../types.js';
 import { contained, couldNotStart } from '../contain.js';
+import { codexFolder, existingSignInBlocked, inTheWay, settingsInTheWay, userCodexFolder } from '../existing-signin.js';
 
 /**
  * Agent CLIs (Codex, Claude Code, Gemini, Qwen, Antigravity, OpenCode).
@@ -22,7 +23,7 @@ export interface CliTool {
   /** env var that points the tool at a config folder; "HOME" means override the home folder */
   profileEnv: string;
   /** args for a run; edit=true when the task may change files */
-  args(opts: { model?: string; edit: boolean; cwd: string; outFile: string; effort?: Effort; off?: string[]; advisor?: string; web?: boolean }): string[];
+  args(opts: { model?: string; edit: boolean; cwd: string; outFile: string; effort?: Effort; off?: string[]; advisor?: string; web?: boolean; existing?: boolean }): string[];
   /**
    * `failure` is a failure the tool reported even though it also wrote an answer; it explains a bad exit. `cut` is set
    * by the tools that say why the model stopped, Claude Code and OpenCode; Codex and Gemini CLI do not say it.
@@ -103,10 +104,11 @@ function lastJson(stdout: string): any {
  * hides from the picker are left out. Without that file the list is empty.
  */
 export function codexModels(account: Account): string[] {
-  if (!account.profileDir) return [];
+  const folder = codexFolder(account);
+  if (!folder) return [];
   let cache: unknown;
   try {
-    cache = JSON.parse(fs.readFileSync(path.join(account.profileDir, 'models_cache.json'), 'utf8'));
+    cache = JSON.parse(fs.readFileSync(path.join(folder, 'models_cache.json'), 'utf8'));
   } catch {
     return [];
   }
@@ -118,6 +120,11 @@ export function codexModels(account: Account): string[] {
     .map((m) => m.slug);
 }
 
+// a Codex without this store setting would look for the sign-in where the settings it now skips say
+const FILE_STORE = ['-c', 'cli_auth_credentials_store=file'];
+/** Start Codex in the user's own folder without their settings, MCP servers, rules, plugins and memories. A Codex too old for a flag refuses to run. */
+const EXISTING_SIGN_IN_ARGS = ['--ignore-user-config', '--ignore-rules', ...FILE_STORE, '-c', 'features.memories=false', '-c', 'features.plugins=false'];
+
 export const CLI_TOOLS: Record<string, CliTool> = {
   codex: {
     id: 'codex',
@@ -125,8 +132,9 @@ export const CLI_TOOLS: Record<string, CliTool> = {
     reportsStart: true,
     command: 'codex',
     profileEnv: 'CODEX_HOME',
-    args: ({ model, edit, cwd, outFile, effort, off, web }) => [
+    args: ({ model, edit, cwd, outFile, effort, off, web, existing }) => [
       'exec', '--json', '--skip-git-repo-check', '--ephemeral',
+      ...(existing ? EXISTING_SIGN_IN_ARGS : []),
       ...(effort ? ['-c', `model_reasoning_effort=${effort}`] : []),
       // as config settings rather than --disable, which refuses the whole run over a name it does not know
       ...(off ?? []).flatMap((f) => ['-c', `features.${f}=false`]),
@@ -892,18 +900,22 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
   // Routing leaves out an account without its program (missingProgram), so this is one that went away a moment ago,
   // or "omnitrix test". No sign-in error: once the program is back, the account works.
   if (!resolved) throw new DriverError(notInstalled(tool), 'network');
+  // routing looked already; the user may have added such a file since
+  const blocked = via ? undefined : existingSignInBlocked(account);
+  if (blocked) throw new DriverError(blocked, 'network');
 
   const tempCwd = req.cwd ? undefined : fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-'));
   const cwd = req.cwd ?? tempCwd!;
   const outFile = path.join(os.tmpdir(), `omnitrix-out-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`);
-  const profile = account.profileDir ? profileEnv(tool, account.profileDir) : {};
+  const folder = codexFolder(account);
+  const profile = folder ? profileEnv(tool, folder) : {};
   const off = tool.id === 'codex' && !via && req.lean ? leanFeatures(await codexFeatures(resolved, childEnv(process.env, profile))) : [];
   if (req.signal?.aborted) {
     if (tempCwd) fs.rmSync(tempCwd, { recursive: true, force: true });
     throw new DriverError('cancelled', 'cancelled');
   }
   // on Windows through the helper that stops what the tool leaves running (see contain.ts)
-  const start = contained(launch(resolved, tool.args({ model: req.model, edit, cwd, outFile, effort: req.effort, off, advisor: req.advisor, web: req.web })));
+  const start = contained(launch(resolved, tool.args({ model: req.model, edit, cwd, outFile, effort: req.effort, off, advisor: req.advisor, web: req.web, existing: !via && !!account.existingSignIn })));
   if (start.error) {
     if (tempCwd) fs.rmSync(tempCwd, { recursive: true, force: true });
     throw new DriverError(`cannot start ${tool.command} safely: ${start.error}`, 'bad_request');
@@ -1055,6 +1067,7 @@ const GONE_MS = 120_000;
  * for it, so it works again as soon as the program is installed. Routing asks on every pass, and a search for a program
  * that is missing reads every PATH folder, so a miss is kept for a few seconds. A program that was here in the last two
  * minutes does not count as missing: a task sent to it meanwhile fails as with a lost connection, and waits.
+ * An account on the user's own Codex sign-in also stops while their folder holds settings that Codex cannot leave out.
  */
 export function missingProgram(account: Account): string | undefined {
   const tool = account.driver === 'cli' ? CLI_TOOLS[providerTool(account.provider)] : undefined;
@@ -1064,11 +1077,11 @@ export function missingProgram(account: Account): string | undefined {
   if (now - (missedAt.get(key) ?? 0) >= MISS_MS) {
     if (resolveCommand(tool.command)) {
       foundAt.set(key, now);
-      return undefined;
+      return existingSignInBlocked(account);
     }
     missedAt.set(key, now);
   }
-  return now - (foundAt.get(key) ?? 0) < GONE_MS ? undefined : notInstalled(tool);
+  return now - (foundAt.get(key) ?? 0) < GONE_MS ? existingSignInBlocked(account) : notInstalled(tool);
 }
 
 /**
@@ -1078,10 +1091,11 @@ export function missingProgram(account: Account): string | undefined {
  */
 export function neverSignedIn(account: Account, health: AccountHealth | undefined): boolean {
   // without a profile folder of its own, the tool uses the sign-in the user already has
-  if (account.driver !== 'cli' || account.apiKey || health || !account.profileDir) return false;
+  const folder = codexFolder(account);
+  if (account.driver !== 'cli' || account.apiKey || health || !folder) return false;
   const file = CLI_TOOLS[providerTool(account.provider)]?.loginFile;
   try {
-    return !file || !fs.readdirSync(account.profileDir).includes(file);
+    return !file || !fs.readdirSync(folder).includes(file);
   } catch {
     return true;
   }
@@ -1098,4 +1112,36 @@ export function loginCli(account: Account): number {
   const env = childEnv(process.env, { ...(account.profileDir ? profileEnv(tool, account.profileDir) : {}), ...start.env });
   const r = spawnSync(start.file, start.args, { stdio: 'inherit', env, windowsVerbatimArguments: start.verbatim });
   return r.status ?? 1;
+}
+
+/**
+ * The Codex sign-in that is already on this computer, if omnitrix can use it: its folder, or why not. Nothing when nobody
+ * is signed in there. The official program is asked; omnitrix never opens the sign-in file, and does not pass on what the
+ * program says, because with an API key that holds part of the key.
+ */
+export function findExistingSignIn(): { folder: string } | { why: string } | undefined {
+  const folder = userCodexFolder();
+  // a worker's own folder is no sign-in of the user
+  if (inside(folder, files.profiles())) return undefined;
+  try {
+    if (!fs.readdirSync(folder).includes(CLI_TOOLS.codex!.loginFile!)) return undefined;
+  } catch {
+    return undefined;
+  }
+  const resolved = resolveCommand('codex');
+  if (!resolved) return undefined;
+  const name = settingsInTheWay(folder);
+  if (name) return { why: `your Codex folder holds ${inTheWay(name)}` };
+  const ask = (args: string[]) => {
+    const start = launch(resolved, args);
+    if (start.error) return undefined;
+    const r = spawnSync(start.file, start.args, { cwd: os.tmpdir(), env: childEnv(process.env, { CODEX_HOME: folder, ...start.env }), encoding: 'utf8', timeout: 15_000, windowsHide: true, windowsVerbatimArguments: start.verbatim, stdio: ['ignore', 'pipe', 'pipe'] });
+    return r.status === 0 ? `${r.stdout}\n${r.stderr}` : undefined;
+  };
+  const status = ask(['login', 'status', ...FILE_STORE]);
+  if (!status) return undefined;
+  if (!/^Logged in using ChatGPT\s*$/m.test(status)) return { why: 'your Codex is not signed in with a ChatGPT plan' };
+  const help = ask(['exec', '--help']) ?? '';
+  if (!help.includes('--ignore-user-config') || !help.includes('--ignore-rules')) return { why: 'this Codex is too old to leave your settings out of a task; update it with "npm install -g @openai/codex"' };
+  return { folder };
 }
