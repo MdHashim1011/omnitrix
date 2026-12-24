@@ -7,7 +7,7 @@ import { loadJob } from './job-file.js';
 import { removeSteps } from './live.js';
 import { files, homeDir, inside, JOB_ID, networkPath, sayNames, withLock } from './store.js';
 import type { Job } from './types.js';
-import { branchExists, branchMerged, branchTip, deleteBranch, filledSubmodules, headKept, heldByRef, listedHead, newerInside, newerThan, oneCommit, pruneWorktree, sinceCheck, untrackedFiles } from './worktree.js';
+import { branchExists, branchMerged, branchTip, checkedOutElsewhere, deleteBranch, filledSubmodules, headKept, heldByRef, listedHead, newerInside, newerThan, oneCommit, pruneWorktree, sinceCheck, untrackedFiles } from './worktree.js';
 
 /** `added` marks the branch of unwanted work that is kept because it holds a commit omnitrix did not make. */
 export type Branch = { repo: string; name: string; added?: boolean };
@@ -223,8 +223,11 @@ function removeJob(job: Job, file: string, o: { branches?: boolean; dryRun?: boo
     if (!merged && (!unwanted || added)) {
       out.kept.push({ repo, name: branch, ...(added ? { added } : {}) });
       keepRecord = true;
-    } else if (o.dryRun) out.deleted.push({ repo, name: branch });
-    else drop = true;
+    } else if (!o.dryRun) drop = true;
+    else if (checkedOutElsewhere(repo, branch, tree)) {
+      out.stuck++;
+      keepRecord = true;
+    } else out.deleted.push({ repo, name: branch });
   }
   // a kept branch keeps its record, so a later clean can still decide about it once it is merged or rejected
   if (keepRecord) return;

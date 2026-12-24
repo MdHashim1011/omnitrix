@@ -77,6 +77,15 @@ it('keeps the branch of work that is accepted while clean looks at the branch', 
   expect(readJson(record(), {})).toMatchObject({ verdict: 'accepted' });
 });
 
+it('says in a dry run that a branch checked out in another folder cannot be deleted', () => {
+  const dry = () => cleanOld({ days: 14, branches: true, dryRun: true });
+  // the checkout of the job itself is removed first, so it is not in the way
+  expect(dry()).toMatchObject({ jobs: 1, deleted: [{ name: branch }], stuck: 0 });
+  git('worktree', 'add', '-f', path.join(repo, '..', 'other'), branch);
+  expect(dry()).toMatchObject({ jobs: 0, trees: 1, deleted: [], kept: [], stuck: 1 });
+  expect(cleanOld({ days: 14, branches: true })).toMatchObject({ jobs: 0, trees: 1, deleted: [], kept: [], stuck: 1 });
+});
+
 it('holds the lock of the job record while it deletes the branch, so that no verdict is saved in between', () => {
   let locked = false;
   during.delete = () => (locked = fs.existsSync(`${record()}.lock`));

@@ -365,6 +365,13 @@ export function listedHead(repo: string, dir: string): string | undefined {
   return entry && /^HEAD ([0-9a-f]{40,64})$/m.exec(entry)?.[1];
 }
 
+/** Whether a checkout other than `dir` has the branch, so that git does not delete it. False when git cannot answer. */
+export function checkedOutElsewhere(repo: string, branch: string, dir: string | undefined): boolean {
+  const r = gitSync(['worktree', 'list', '--porcelain'], { cwd: repo, encoding: 'utf8', windowsHide: true, timeout: GIT_TIMEOUT_MS });
+  return (r.stdout ?? '').split(/\r?\n\r?\n/).some((e) => e.split(/\r?\n/).includes(`branch refs/heads/${branch}`)
+    && !(dir && path.basename(/^worktree (.+)$/m.exec(e)?.[1] ?? '') === path.basename(dir)));
+}
+
 export function deleteBranch(repo: string, branch: string): boolean {
   return gitSync(['branch', '-D', branch], { cwd: repo, windowsHide: true, timeout: GIT_TIMEOUT_MS }).status === 0;
 }
