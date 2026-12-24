@@ -107,6 +107,7 @@ describe('an account whose agent program is not installed', () => {
 
   it('is not shown as missing by a process with another PATH, once it has answered another one', async () => {
     writeConfig([codex()]);
+    saveHealth({ cx: { state: 'ready' } });
     const engine = new Engine();
     cleanups.push(() => engine.close());
     recordUsage({ ts: Date.now() - 3_600_000, accountId: 'cx', model: 'default', inputTokens: 1, outputTokens: 1, ok: true, latencyMs: 5 });
