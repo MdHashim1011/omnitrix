@@ -23,10 +23,10 @@ export interface CliTool {
   command: string;
   /** env var that points the tool at a config folder; "HOME" means override the home folder */
   profileEnv: string;
+  /** what the tool needs in a file for one run, written next to outFile (see settingsFile) and deleted with it */
+  settings?(run: { edit: boolean; cwd: string }): object;
   /** args for a run; edit=true when the task may change files, existing=the user's own folder when the task uses their sign-in */
-  args(opts: { model?: string; edit: boolean; cwd: string; outFile: string; effort?: Effort; off?: string[]; advisor?: string; web?: boolean; existing?: string; shell?: boolean; settingsFile?: string }): string[];
-  /** settings for one run, written to a file of their own that args() names and that goes when the run ends */
-  settings?(edit: boolean): object;
+  args(opts: { model?: string; edit: boolean; cwd: string; outFile: string; effort?: Effort; off?: string[]; advisor?: string; web?: boolean; existing?: string; shell?: boolean }): string[];
   /** the prompt as the tool reads it from standard input, when that is not the plain text */
   input?(prompt: string): string;
   /** what the tool's own error text means, where the general rules (classifyCliError) would read it wrongly */
@@ -134,6 +134,22 @@ const EXISTING_SIGN_IN_ARGS = ['--ignore-user-config', '--ignore-rules', ...FILE
 /** The same for `codex app-server`, which has no switch to leave the user's settings out: it reads the limits of the sign-in that tasks use. */
 export const EXISTING_SIGN_IN_SERVER_ARGS = EXISTING_SIGN_IN_ARGS.slice(2);
 
+const settingsFile = (outFile: string) => outFile.replace(/(\.\w+)?$/, '.settings.json');
+
+/** The instruction files that Claude Code would find above a folder, as the patterns of its claudeMdExcludes. */
+export function instructionsAbove(cwd: string): string[] {
+  const above = new Set<string>();
+  // it may know the folder by its real name, such as /private/tmp for /tmp
+  for (const from of [path.resolve(cwd), fs.realpathSync(cwd)]) {
+    for (let dir = path.dirname(from), last = from; dir !== last; last = dir, dir = path.dirname(dir)) above.add(dir);
+  }
+  return [...above].flatMap((dir) => {
+    // "?" stands for any one character, so a sign that means something in a pattern is no trouble
+    const base = dir.replace(/\\/g, '/').replace(/\/$/, '').replace(/[^\p{L}\p{N}\p{M}/:._ -]/gu, (c) => '?'.repeat(c.length));
+    return ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', '.claude/**'].map((name) => `${base}/${name}`);
+  });
+}
+
 export const CLI_TOOLS: Record<string, CliTool> = {
   codex: {
     id: 'codex',
@@ -197,14 +213,19 @@ export const CLI_TOOLS: Record<string, CliTool> = {
     install: 'run "npm install -g @anthropic-ai/claude-code"',
     command: 'claude',
     profileEnv: 'CLAUDE_CONFIG_DIR',
-    args: ({ model, edit, advisor, web }) => [
+    settings: ({ cwd }) => ({ claudeMdExcludes: instructionsAbove(cwd) }),
+    args: ({ model, edit, outFile, advisor, web }) => [
       // documented as `cat file | claude -p '...'`: the short prompt here, the task on standard input
       '-p', 'Follow the instructions given on standard input.',
       '--output-format', 'json', '--permission-prompts', 'none',
       '--permission-mode', edit ? 'acceptEdits' : 'dontAsk',
-      // it opens any address, so a web task gets no tool that reads local files, and none of the user's MCP servers;
-      // the task's files are in the prompt. --allowedTools alone removes nothing: it only approves beforehand
-      ...(web && !edit ? ['--strict-mcp-config', '--tools', 'WebSearch,WebFetch'] : []),
+      // Claude Code also looks in the folders above the worker's, and those are the user's home folder: it read their
+      // CLAUDE.md and rules and started the servers in their .mcp.json (seen with 2.1.322). No settings.local.json
+      // either, which it takes from the main checkout of a worktree
+      '--strict-mcp-config', '--setting-sources', 'user,project', '--settings', settingsFile(outFile),
+      // it opens any address, so a web task gets no tool that reads local files; the task's files are in the prompt.
+      // --allowedTools alone removes nothing: it only approves beforehand
+      ...(web && !edit ? ['--tools', 'WebSearch,WebFetch'] : []),
       '--allowedTools',
       edit ? 'Read,Edit,Write,Glob,Grep' : web ? 'WebSearch,WebFetch' : 'Read,Glob,Grep',
       ...(model && model !== 'default' ? ['--model', model] : []),
@@ -280,15 +301,15 @@ export const CLI_TOOLS: Record<string, CliTool> = {
     command: 'agy',
     profileEnv: 'HOME',
     // -p would make agy ignore standard input, so the task goes in as one event of its documented JSON input
-    args: ({ model, edit, settingsFile }) => [
+    args: ({ model, edit, outFile }) => [
       '--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands',
-      ...(settingsFile ? ['--settings', settingsFile] : []),
+      '--settings', settingsFile(outFile),
       ...(edit ? ['--mode', 'accept-edits'] : []),
       ...(model && model !== 'default' ? ['--model', model] : []),
     ],
     // A headless run without a mode takes "auto", which edits files, runs commands and reads outside the folder, so
     // the mode is always set. The refusals hold in every mode. AI credits, which cost money, stay unused.
-    settings: (edit) => ({
+    settings: ({ edit }) => ({
       agentMode: edit ? 'accept-edits' : '',
       toolPermission: 'request-review',
       allowNonWorkspaceAccess: false,
@@ -1005,12 +1026,12 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
     if (tempCwd) fs.rmSync(tempCwd, { recursive: true, force: true });
     throw new DriverError('cancelled', 'cancelled');
   }
+  const settings = tool.settings && settingsFile(outFile);
+  if (settings) fs.writeFileSync(settings, JSON.stringify(tool.settings!({ edit, cwd })), { mode: 0o600, flag: 'wx' });
   // on Windows through the helper that stops what the tool leaves running (see contain.ts)
-  const settingsFile = tool.settings && `${outFile}.settings.json`;
-  if (settingsFile) fs.writeFileSync(settingsFile, JSON.stringify(tool.settings!(edit)), { flag: 'wx', mode: 0o600 });
-  const start = contained(launch(resolved, tool.args({ model: req.model, edit, cwd, outFile, settingsFile, effort: req.effort, off, advisor: req.advisor, web: req.web, existing: via ? undefined : account.existingSignIn, shell: resolved.shell })));
+  const start = contained(launch(resolved, tool.args({ model: req.model, edit, cwd, outFile, effort: req.effort, off, advisor: req.advisor, web: req.web, existing: via ? undefined : account.existingSignIn, shell: resolved.shell })));
   if (start.error) {
-    if (settingsFile) fs.rmSync(settingsFile, { force: true });
+    if (settings) fs.rmSync(settings, { force: true });
     if (tempCwd) fs.rmSync(tempCwd, { recursive: true, force: true });
     throw new DriverError(`cannot start ${tool.command} safely: ${start.error}`, 'bad_request');
   }
@@ -1044,7 +1065,7 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
       clearTimeout(silentStart);
       req.signal?.removeEventListener('abort', onAbort);
       fs.rm(outFile, { force: true }, () => {});
-      if (settingsFile) fs.rmSync(settingsFile, { force: true });
+      if (settings) fs.rmSync(settings, { force: true });
       if (tempCwd) fs.rm(tempCwd, { recursive: true, force: true }, () => {});
       fn();
     };

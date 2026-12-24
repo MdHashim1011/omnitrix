@@ -45,8 +45,8 @@ describe('a task that needs web pages', () => {
     // Claude Code opens any address, so it does not also get the tools that read local files
     // --allowedTools only approves tools beforehand: the real program (2.1.353) then still has Read, Glob, Grep and
     // the user's MCP servers. With these two flags it reports WebFetch and WebSearch and no server
-    expect(args('claude', true)).toContain('--strict-mcp-config --tools WebSearch,WebFetch --allowedTools WebSearch,WebFetch');
-    expect(args('claude')).not.toMatch(/--tools|--strict-mcp-config/);
+    expect(args('claude', true)).toContain('--tools WebSearch,WebFetch --allowedTools WebSearch,WebFetch');
+    expect(args('claude')).not.toMatch(/--tools/);
     expect(args('claude')).toContain('--allowedTools Read,Glob,Grep --');
   });
 

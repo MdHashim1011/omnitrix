@@ -22,7 +22,7 @@ API accounts in the Anthropic format cannot take code tasks. `omnitrix settings 
 omnitrix runs OpenCode as the agent, with a configuration that names only the endpoint of that account and the chosen model. So no other provider receives the task, and titles and summaries go to the same model.
 
 - The key reaches OpenCode in an environment variable of its own and is not written into the configuration.
-- OpenCode runs with a home folder of its own inside the data folder of omnitrix, so your own OpenCode settings, keys and MCP servers are not loaded.
+- OpenCode runs with a home folder of its own inside the data folder of omnitrix, so it does not find your own OpenCode settings and keys in their usual place. See [what a worker can see of your home folder](privacy-and-security.md#what-a-worker-can-see-of-your-home-folder).
 - Each job gets a new home folder, which is removed when the job ends, because OpenCode keeps every session in it, prompt included. A folder left behind by a crash is removed by a code task that runs more than 24 hours later. Only the packages that OpenCode downloads for a provider are kept between jobs.
 - A Gemini key goes through Google's own adapter, because Gemini 3 needs it for tool calls.
 - The model has to make tool calls. omnitrix skips a local model whose server reports that it cannot. Small local models often fail at it even when their server says they can.
