@@ -79,6 +79,15 @@ describe.runIf(process.platform === 'win32')('a network path', () => {
     expect(seen.opened).toEqual([]);
   });
 
+  it('is assumed behind a link that cannot be read, but not behind one that is gone', () => {
+    links({ [String.raw`C:\a\locked`]: 'x' });
+    const fails = (code: string) => vi.spyOn(fs, 'readlinkSync').mockImplementation((() => { throw Object.assign(new Error(code), { code }); }) as never);
+    fails('EPERM');
+    expect(networkPath(String.raw`C:\a\locked\x`)).toBe(true);
+    fails('ENOENT');
+    expect(networkPath(String.raw`C:\a\locked\x`)).toBe(false);
+  });
+
   it('is assumed for a chain of links that never ends', () => {
     links({ [String.raw`C:\a\loop`]: String.raw`C:\a\loop` });
     expect(networkPath(String.raw`C:\a\loop\x`)).toBe(true);

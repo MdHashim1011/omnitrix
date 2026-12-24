@@ -30,7 +30,7 @@ export function networkPath(p: string): boolean {
 
 /**
  * The path with its first link replaced by that link's target, REMOTE when that target may be on another
- * computer, or undefined when no folder on the way is a link.
+ * computer or cannot be read, or undefined when no folder on the way is a link.
  */
 function firstLink(full: string): string | typeof REMOTE | undefined {
   const root = path.parse(full).root;
@@ -41,10 +41,15 @@ function firstLink(full: string): string | typeof REMOTE | undefined {
     let target: string;
     try {
       if (!fs.lstatSync(at).isSymbolicLink()) continue;
-      target = fs.readlinkSync(at);
     } catch {
       // missing from here on, so nothing further down can be a link
       return undefined;
+    }
+    try {
+      target = fs.readlinkSync(at);
+    } catch (err) {
+      // a link that is there but does not say where it leads can lead to a share
+      return (err as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : REMOTE;
     }
     // Only a drive path or a relative one is followed. A target that starts with a slash is a network path or an
     // NT path such as \??\GLOBALROOT\Device\Mup\host\share, which can name a share as well.
