@@ -87,6 +87,8 @@ omnitrix looks again before every task. If you add such a file later, the accoun
 
 It also cannot use a Codex that is signed in with an API key, that keeps its sign-in in the keychain of the operating system, or that is too old to know the two flags. In each case, `omnitrix login codex` works as before.
 
+A worker can read the sign-in file. The sandbox of Codex stops a command from writing outside its folder, but not from reading: with Codex 0.167.1 on Windows 11, a command in the read-only sandbox printed a planted `auth.json`. omnitrix hides tokens in the answers that it shows, but the text has reached the model by then. A sign-in of its own does not change what a worker can read, because it can open `~/.codex` by its full path as well. It changes this: the tasks renew a file of their own, so a renewal that goes wrong does not sign your own Codex out. See [What a worker can see of your home folder](privacy-and-security.md#what-a-worker-can-see-of-your-home-folder).
+
 `omnitrix handover` is different: it opens Codex for you to work in, so with this sign-in it is your own Codex with your own settings.
 
 A second ChatGPT plan of yours needs a sign-in of its own: `omnitrix add codex --label "My second plan" --login`. Only one account can use the sign-in of your own Codex.
