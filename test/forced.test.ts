@@ -203,6 +203,26 @@ describe('a task that forces an account that cannot serve', () => {
     expect(sent).toContain('from gemini');
   });
 
+  it('moves a follow-up whose earlier model has left, unless it is strict', async () => {
+    const { g, q } = await pool();
+    const engine = new Engine();
+    const [first] = engine.dispatch([{ ...task, use: 'gemini' }]);
+    await engine.wait([first!.id], 10);
+    const gemini = account({ id: 'gemini', baseUrl: g.url, local: true, models: [makeModel('gemini-flash')] });
+    const groq = account({ id: 'groq', baseUrl: q.url, local: true, models: [makeModel('llama-70b')] });
+    for (const accounts of [[{ ...gemini, id: 'gemini-2' }], [{ ...gemini, models: [makeModel('newer')] }], [{ ...gemini, enabled: false }, groq], [groq]]) {
+      writeConfig(accounts);
+      const next = { ...task, prompt: 'Now score them.', followUpOf: first!.id };
+      const place = engine.previewTask(next).candidates[0]!;
+      const [moved, strict, own] = engine.dispatch([next, { ...next, strict: true }, { ...next, use: 'gemini/no-such-model' }]);
+      const [a, b, c] = await engine.wait([moved!.id, strict!.id, own!.id], 10);
+      expect(a).toMatchObject({ status: 'done', accountId: place.accountId, model: place.model, movedFrom: { use: 'gemini/gemini-flash' } });
+      expect(a!.task.prompt).toContain('## The earlier answer');
+      expect(b).toMatchObject({ status: 'failed' });
+      expect(c).toMatchObject({ status: 'failed' });
+    }
+  }, 30_000);
+
   it('reports the move within the output schema of get_results', async () => {
     await pool();
     saveHealth(outUntil(3600_000));

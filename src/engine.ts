@@ -800,7 +800,7 @@ export class Engine {
     // dispatch moves a task whose forced target cannot serve now to the best other account (moveForced), so
     // the preview shows that account rather than "nobody can take it"
     const ctx = this.routeContext(this.config());
-    if (!route(t, { ...ctx, ...ANY_TIME }).candidates.length) return asked;
+    if (!this.earlierGone(t) && !route(t, { ...ctx, ...ANY_TIME }).candidates.length) return asked;
     const { use, ...rest } = t;
     const moved = route({ ...rest, avoid: [...(rest.avoid ?? []), use] }, ctx);
     const why = `${use} cannot take it now, so dispatch moves it here`;
@@ -2296,6 +2296,17 @@ export class Engine {
   }
 
   /**
+   * Whether a follow-up's earlier model has left: its account is gone or turned off, or no longer has the model. The
+   * task named only the earlier job, so another model may answer it, as when the earlier one rests.
+   */
+  private earlierGone(t: TaskSpec): boolean {
+    const prev = t.followUpOf ? this.getJob(t.followUpOf) : undefined;
+    if (!prev || t.use !== `${prev.accountId}/${prev.model}`) return false;
+    const account = findAccount(this.config(), prev.accountId!);
+    return !account?.enabled || !account.models.some((m) => m.id === prev.model);
+  }
+
+  /**
    * Frees a job from its forced account or model when that one cannot serve now: it rests, is out of quota,
    * signed out or over a team budget, the prompt is too long for it, or it already failed in this job. The
    * test is whether the target could take the task at all once rests, limits, budgets and sign-in are set
@@ -2312,7 +2323,7 @@ export class Engine {
     const mine = (a: string) => a === forced || a.startsWith(`${forced}/`);
     const asked = failed ? { ...job.task, avoid: job.task.avoid?.filter((a) => !mine(a)) } : job.task;
     // a target that already ran in this job was a real one, even when its model has been dropped since as retired
-    if (!failed && !route(asked, { ...ctx, ...ANY_TIME }).candidates.length) return false;
+    if (!failed && !this.earlierGone(job.task) && !route(asked, { ...ctx, ...ANY_TIME }).candidates.length) return false;
     const reason = rejected.find((r) => r.accountId === forced)?.reason ?? (failed ? `${failed.errorKind ?? 'failed'}: ${(failed.error ?? '').slice(0, 120)}` : 'not available');
     job.movedFrom = { use, reason: reason.slice(0, 200), attempts: job.attempts.length };
     const { use: _left, ...task } = job.task;
