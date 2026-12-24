@@ -413,14 +413,17 @@ function lastBytes(file: string, bytes: number): string {
 
 const int = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0;
 
-/** A record from the shared folder that is well formed and belongs to the file it was found in. */
+/**
+ * A record from the shared folder that is well formed and belongs to the file it was found in. Windows and macOS keep
+ * one file for "Ann" and "ann", under the name that came first, so upper and lower case count as the same there.
+ */
 function trusted(r: unknown, owner: string, now: number): r is UsageRecord {
   if (typeof r !== 'object' || r === null) return false;
   const x = r as Record<string, unknown>;
   return typeof x.ts === 'number' && Number.isFinite(x.ts) && x.ts <= now + 5 * 60_000
     && typeof x.accountId === 'string' && ID.test(x.accountId)
     && typeof x.model === 'string' && MODEL.test(x.model)
-    && typeof x.user === 'string' && USER.test(x.user) && personName(x.user) === owner
+    && typeof x.user === 'string' && USER.test(x.user) && personName(x.user).toLowerCase() === owner.toLowerCase()
     && typeof x.team === 'string' && TEXT.test(x.team)
     && int(x.inputTokens) && int(x.outputTokens) && typeof x.ok === 'boolean'
     && (x.costUsd === undefined || (typeof x.costUsd === 'number' && Number.isFinite(x.costUsd) && x.costUsd >= 0));

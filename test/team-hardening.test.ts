@@ -103,6 +103,17 @@ describe('shared folder hardening', () => {
     expect(budgetBlocks(team, 'me@acme.com', [], records)['acme-api']).toMatch(/daily limit/);
   });
 
+  it('counts the spending of names that differ only in case, which share one file on Windows and macOS', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-audit-'));
+    fs.writeFileSync(path.join(dir, 'Ann@acme.com.jsonl'), [good('Ann@acme.com'), good('ann@acme.com'), good('bob@acme.com')].join('\n') + '\n');
+    const records = readShared(dir);
+    expect(records.map((r) => r.user)).toEqual(['Ann@acme.com', 'ann@acme.com']);
+    const team = parseTeam(JSON.stringify({ ...base, accounts: [{ ...base.accounts[0], usdPerDay: 2 }], budgets: { usdPerDay: 2 } }));
+    expect(budgetBlocks(team, 'me@acme.com', [], records)['acme-api']).toMatch(/daily limit/);
+    // each still has a budget of their own
+    expect(budgetBlocks(team, 'ann@acme.com', records, [])['acme-api']).toBeUndefined();
+  });
+
   it('skips folders and oversized files that only look like logs', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-audit-'));
     fs.mkdirSync(path.join(dir, 'x.jsonl'));
