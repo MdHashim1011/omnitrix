@@ -15,6 +15,7 @@ const dir = path.join(root, 'skills', 'delegation');
 const skill = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8');
 const templates = fs.readFileSync(path.join(dir, 'templates.md'), 'utf8');
 const special = fs.readFileSync(path.join(dir, 'special-cases.md'), 'utf8');
+const options = fs.readFileSync(path.join(dir, 'options.md'), 'utf8');
 
 /** The frontmatter fields, read the simple way Claude Code's documented format allows: one "key: value" per line. */
 function frontmatter(text: string): Record<string, string> {
@@ -38,10 +39,12 @@ describe('the delegation skill as Claude Code loads it', () => {
   });
 
   it('keeps out of the first read what only some tasks need, and says when to read it', () => {
-    // the skill is read again with every later request; before the split it had 13,493 characters
-    expect(skill.length).toBeLessThan(10_500);
+    // the skill is read again with every later request; it had 13,493 characters, and 10,497 before the options moved out
+    expect(skill.length).toBeLessThan(5_600);
     const when = skill.split('\n').find((l) => l.includes('](special-cases.md)'))!;
-    for (const reason of ['type `code`', 'in the same message as the dispatch', 'a job fails', 'cut or wrong twice', 'asks a question', 'asks about the pool']) expect(when).toContain(reason);
+    for (const reason of ['type `code`', 'a job fails', 'cut or wrong twice', 'asks a question', 'asks about the pool']) expect(when).toContain(reason);
+    expect(skill).toMatch(/Read them only when needed, in the same message as the dispatch/);
+    expect(skill).toContain('](options.md)');
     // when the limit is nearly used is the wrong moment for one more request
     expect(when).not.toContain('70%');
     expect(skill).toMatch(/above about 70% used, delegate more and read less/);
@@ -67,13 +70,22 @@ describe('the delegation skill as Claude Code loads it', () => {
     expect(INSTRUCTIONS).toMatch(/Do it yourself when [^.]*when it is small \(a draft under about 150 lines\) with no other pool work in sight/);
   });
 
+  it('explains in the options every task field that a short description of dispatch leaves out', () => {
+    for (const field of Object.keys(taskSchema.shape).filter((f) => !['title', 'type', 'prompt', 'acceptance', 'privacy', 'repo'].includes(f))) expect(options, field).toContain(`\`${field}\``);
+    for (const route of ['deep', 'cheap', 'fast', 'local']) expect(options).toContain(`\`route\` "${route}"`);
+  });
+
+  it('is not needed for a plain hand-over, and says so before it is loaded', () => {
+    expect(frontmatter(skill).when_to_use).toMatch(/Not needed for a plain hand-over/);
+  });
+
   it('gives the measured figures for both sides, so that they do not talk Claude out of work that pays', () => {
     expect(skill).toMatch(/33% less.*29% less.*about the same/);
     expect(skill).not.toMatch(/13% more/);
   });
 
   it('asks reviewers for places in the form whose lines omnitrix can show', () => {
-    for (const text of [skill, templates, fs.readFileSync(path.join(root, 'commands', 'review.md'), 'utf8')]) expect(text).toContain('path:line');
+    for (const text of [taskSchema.shape.prompt.description, templates, fs.readFileSync(path.join(root, 'commands', 'review.md'), 'utf8')]) expect(text).toContain('path:line');
     expect(JSON.parse(/```json\r?\n([\s\S]*?)```/.exec(templates.slice(templates.indexOf('## Independent review')))![1]!).prompt).toContain('path:line');
   });
 
@@ -100,15 +112,15 @@ describe('the delegation skill as Claude Code loads it', () => {
       'claude_limit', 'lead', 'stale', 'next', 'dashboard_open', 'jobs', 'job_ids', 'pending', 'unknown',
       'status', 'error', 'attempts', 'branch', 'escalated_to', 'escalated_from', 'errors', 'value',
       'waiting', 'moved', 'verify', 'outside', 'also_changed', 'lockfiles', 'supported', 'unreadable', 'more',
-      'behind', 'changed_since_check', 'branch_moved', 'uncommitted', 'structured', 'file', 'cut', 'source', 'not_shown', 'omnitrix',
+      'behind', 'changed_since_check', 'branch_moved', 'uncommitted', 'structured', 'file', 'cut', 'source', 'not_shown', 'agreement', 'omnitrix',
     ]);
-    for (const text of [skill, templates, special]) {
+    for (const text of [skill, templates, special, options]) {
       const named = [...text.matchAll(/`([a-z][a-z_]*)`/g)].map((m) => m[1]!);
       for (const word of named) expect(known.has(word), `unknown name \`${word}\``).toBe(true);
       for (const m of text.matchAll(/`route` "(\w+)"/g)) expect(Object.keys(BUILTIN_ROUTES), m[1]).toContain(m[1]);
     }
     // every tool the skill tells Claude to call is checked above; these are the ones the workflow depends on
-    for (const tool of ['pool_status', 'dispatch', 'get_results', 'rate_result', 'read_output', 'route_preview']) expect(skill + special).toContain(`\`${tool}\``);
+    for (const tool of ['pool_status', 'dispatch', 'get_results', 'rate_result', 'read_output', 'route_preview']) expect(skill + special + options).toContain(`\`${tool}\``);
   });
 });
 
@@ -171,6 +183,7 @@ describe('installing the skill for an npm install of omnitrix', () => {
       expect(copied.replace('name: omnitrix-delegation', 'name: delegation')).toBe(skill);
       expect(fs.readFileSync(path.join(target, 'templates.md'), 'utf8')).toBe(templates);
       expect(fs.readFileSync(path.join(target, 'special-cases.md'), 'utf8')).toBe(special);
+      expect(fs.readFileSync(path.join(target, 'options.md'), 'utf8')).toBe(options);
       expect(() => installSkill(config, path.join(config, 'nowhere'), false)).toThrow(/skill files are missing/);
     } finally {
       fs.rmSync(config, { recursive: true, force: true });

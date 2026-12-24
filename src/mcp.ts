@@ -31,7 +31,8 @@ import { SKILL_NAME } from './worker-skill.js';
 import { MAX_JOBS, onlyJson, REST_GRACE_MS, waitSeconds, wholeResults } from './collect.js';
 
 // a job id from Claude becomes a file name, so nothing else is accepted
-const JOB_ID_ARG = z.string().regex(JOB_ID, 'not a job id');
+// a refinement, so that the pattern, which tells Claude nothing, stays out of its context
+const JOB_ID_ARG = z.string().refine((id) => JOB_ID.test(id), 'not a job id');
 
 // Sent to Claude when it connects. It is the whole playbook for using the pool well.
 // Claude Code keeps only the first 4096 characters, and with tool search on it sees nothing else of omnitrix
@@ -54,29 +55,31 @@ How to work:
 export const PROMPT_MAX = 200_000;
 export const ACCEPTANCE_MAX = 4000;
 
+// Claude reads these descriptions in every session that uses the pool, so each says only what a plain hand-over needs to
+// know, and what keeps it safe. The rest is in skills/delegation/options.md, and dispatch refuses a wrong combination.
 export const taskSchema = z.object({
-  title: z.string().min(1).max(200).describe('short name for the task'),
-  type: z.enum(TASK_TYPES).describe('what kind of work this is; decides which model is chosen'),
-  prompt: z.string().min(1).max(PROMPT_MAX).describe('complete instructions for the worker; it sees nothing else. Pass long material in "files" instead'),
-  acceptance: z.string().max(ACCEPTANCE_MAX).optional().describe('what a correct result must contain or pass'),
-  privacy: z.enum(['public', 'private', 'secret']).optional().describe('private (default): no accounts flagged as possibly training on prompts, unless the user turned that protection off; secret: local models only'),
-  files: z.array(z.string().min(1).max(1000).refine((f) => !/[\u0000-\u001f\u007f]/.test(f), 'no control characters or line breaks')).max(50).optional().describe('files the worker needs (paths relative to repo, or absolute)'),
-  repo: z.string().max(1000).optional().describe('absolute path of a git repo; required for type "code"'),
-  use: z.string().max(200).optional().describe('force an account ("accountId") or model ("accountId/modelId"). When it cannot serve, the task goes to the best other account at once and get_results says so under "moved"; a route usually fits better'),
-  strict: z.boolean().optional().describe('with use: run only there, and fail or wait instead of moving to another account'),
+  title: z.string().min(1).max(200).describe('short name'),
+  type: z.enum(TASK_TYPES).describe('decides which model is chosen; code edits files in repo, code_snippet only answers'),
+  prompt: z.string().min(1).max(PROMPT_MAX).describe('complete instructions: the worker sees nothing of this conversation. Say what to produce, the format, the greatest length and what to leave out. Name long material in "files" instead of pasting it. In a review, ask for each place as path:line'),
+  acceptance: z.string().max(ACCEPTANCE_MAX).optional().describe('one checkable line: what a correct result must contain or pass'),
+  privacy: z.enum(['public', 'private', 'secret']).optional().describe('private (default): no accounts flagged as possibly training on prompts, unless the user turned that protection off; secret: local models only; public: only for material that is already public'),
+  files: z.array(z.string().min(1).max(1000).refine((f) => !/[\u0000-\u001f\u007f]/.test(f), 'no control characters or line breaks')).max(50).optional().describe('paths the worker reads, absolute or relative to repo; not a permission to edit'),
+  repo: z.string().max(1000).optional().describe('absolute path of a git repo; needed for type code'),
+  use: z.string().max(200).optional().describe('force "accountId" or "accountId/modelId"; a route usually fits better'),
+  strict: z.boolean().optional().describe('with use: fail or wait instead of moving to another account'),
   size: z.enum(['small', 'medium', 'large']).optional(),
-  effort: z.enum(EFFORTS).optional().describe('how hard a reasoning model should think. Higher is slower and uses more quota. Leave it unset unless the task is clearly easier or harder than its type suggests: on ChatGPT (Codex) accounts omnitrix then picks a level from the type'),
-  check: z.boolean().optional().describe("a different account checks the result against 'acceptance' (required) and reports pass or fail, on that account's quota. For code tasks it reads the worker's report, not the diff"),
-  fast: z.boolean().optional().describe('prefer models that answered quickly before; for small lookups and quick drafts where waiting matters more than depth'),
-  skill: z.string().regex(SKILL_NAME, 'not a skill name').optional().describe('the folder name of a Claude skill of the user or of the project in repo: the worker gets the text of its SKILL.md, not its other files'),
-  web: z.boolean().optional().describe('the task needs web pages: it goes only to an account that can search the web and open them, and the worker names the page behind each fact. Not for code or secret tasks. Searches leave this computer, so put nothing confidential in the prompt or files'),
-  route: z.string().min(1).max(40).optional().describe('a named route: fast, deep (strongest models), cheap (free and plan-included first), local (this computer only), claude (the Claude subscription of the user, only when the user asks for it), or one the user defined (pool_status lists them). Quota, privacy and past results still apply'),
-  escalate: z.boolean().optional().describe('try free and low-cost models first; when the check finds a fault, the answer does not match output_schema or stops at the length limit, or the test of a code task fails, omnitrix runs the task once more on the strongest models. Needs check, output_schema, or test for a code task; cannot be combined with use, route, copies or follow_up_of. get_results on the first job waits for the second and returns both'),
-  output_schema: z.record(z.string(), z.unknown()).optional().describe('a JSON Schema for the answer, for tasks other than code. get_results says in "structured" whether the answer matched it, and gives the parsed value. Local $ref only'),
-  to_file: z.boolean().optional().describe('for a long text that belongs in a file; not for code tasks or with output_schema. Set size "large" with it. You get a preview and the path of the saved text ("file") to copy with a shell command, so the text never fills your context'),
-  follow_up_of: JOB_ID_ARG.optional().describe('the id of a finished job, other than a code job, to continue: the same model gets that task and its answer before this prompt. Without a privacy level it keeps the earlier task\'s; with one, the stricter of the two applies. After a task on route local it stays on this computer. If that model cannot serve now, the job moves once to another model the task allows; if the task itself rules that model out, for example through a stricter privacy level, the job fails. With strict true it waits or fails instead'),
-  copies: z.number().int().min(2).max(5).optional().describe('not for code tasks: send the task to this many different models and get one job per copy to compare, fewer when fewer models qualify. Each copy uses its own quota. With an output_schema whose answer lists findings with a file, function or line, get_results lines up the findings the copies share under "agreement" when it is given all of their job ids together'),
-  test: z.array(z.string().min(1).max(500).refine((a) => !a.includes('\0'), 'no null characters')).min(1).max(30).optional().describe('code tasks only: a test command as the program and its arguments, such as ["pytest", "-q"]. The worktree has no installed packages, so for Node.js use ["npm", "install-test"], which installs them first. The program must be a plain program name found on PATH or an existing absolute path, so not "./node_modules/.bin/vitest" or a shell line; for a .cmd program on Windows, arguments may not contain " or %. omnitrix runs it after the worker finishes and reports the result in "verify". It runs the worker\'s code on this computer without a sandbox, so give one only for repositories whose tests the user would run'),
+  effort: z.enum(EFFORTS).optional().describe('of a reasoning model; normally leave it unset'),
+  check: z.boolean().optional().describe('another account checks the result against acceptance (required)'),
+  fast: z.boolean().optional().describe('prefer models that answered quickly before'),
+  skill: z.string().refine((v) => SKILL_NAME.test(v), 'not a skill name').optional().describe('folder name of a Claude skill; the worker gets only the text of its SKILL.md'),
+  web: z.boolean().optional().describe('needs web pages; not for code or secret tasks. Searches leave this computer, so put nothing confidential in the prompt or files'),
+  route: z.string().min(1).max(40).optional().describe('fast, deep (strongest models), cheap, local (this computer only), claude (only when the user asks: it spends your limit), or one the user defined'),
+  escalate: z.boolean().optional().describe('a cheap model first, then the strongest when the check or test fails or the answer does not match output_schema. Needs check, output_schema, or test for a code task'),
+  output_schema: z.record(z.string(), z.unknown()).optional().describe('JSON Schema for the answer, not for code; "structured" gives the parsed value'),
+  to_file: z.boolean().optional().describe('for a long text that belongs in a file, with size "large": you get a preview and the path in "file" to copy with a shell command. Not for code'),
+  follow_up_of: JOB_ID_ARG.optional().describe('id of a finished job, not a code job, to continue: the same model gets that task and its answer before this prompt. If it cannot serve now, another may, unless strict is true'),
+  copies: z.number().int().min(2).max(5).optional().describe('not for code: this many different models answer, one job each'),
+  test: z.array(z.string().min(1).max(500).refine((a) => !a.includes('\0'), 'no null characters')).min(1).max(30).optional().describe('code only: program and arguments, such as ["pytest", "-q"], or ["npm", "install-test"] for Node.js, since the worktree has no installed packages; no shell line. It runs the worker\'s code on this computer without a sandbox, so give one only for repositories whose tests the user would run'),
 });
 
 /**
@@ -722,10 +725,10 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     'dispatch',
     {
       title: 'Dispatch tasks',
-      description: 'Send tasks to the worker pool. Independent tasks run in parallel on different accounts. With wait true, which is the normal way, one call sends the tasks and returns their results. Without it, job ids come back right away; collect the results with get_results.' + (hooks.firstDispatch ? ` ${hooks.firstDispatch}` : ''),
+      description: 'Hand tasks (reading, drafts, reviews, code) to other AI models on the accounts of the user; independent tasks run in parallel. With wait true, the normal way, this one call returns the results. Without it, you get job ids for get_results.' + (hooks.firstDispatch ? ` ${hooks.firstDispatch}` : ''),
       inputSchema: z.object({
         tasks: z.array(taskSchema).min(1).max(30),
-        wait: z.boolean().optional().describe('answer once, with the results, as get_results would. In the main conversation of Claude Code a call that takes over two minutes goes on in the background and its result is brought to you, so do other work meanwhile and do not ask for it. Other clients wait up to 45 seconds and then get what is ready. The job ids come back at once when the dashboard is still to be opened or there are more than 50 jobs'),
+        wait: z.boolean().optional().describe('answer once, with the results. In the main conversation of Claude Code a call over two minutes goes on in the background and its result is brought to you: do other work and do not ask for it. Other clients get what is ready after 45 seconds. Only job ids come back when the dashboard is still to be opened or there are more than 50 jobs'),
       }),
       outputSchema: dispatchOut,
     },
@@ -774,11 +777,11 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     'get_results',
     {
       title: 'Get results',
-      description: 'Wait for jobs and return their status and results. Short results come whole; a long one comes as a preview, with read_output for the rest.',
+      description: 'Wait for jobs and return their status and results; a long result comes as a preview, with read_output for the rest.',
       inputSchema: z.object({
         job_ids: z.array(JOB_ID_ARG).min(1).max(MAX_JOBS),
-        wait_seconds: z.number().int().min(0).max(3600).optional().describe('how long to wait for unfinished jobs. Leave it out in Claude Code, where the call lasts until the jobs end. Other clients wait 45 seconds by default and at most 110'),
-        full: z.boolean().optional().describe(`return complete outputs instead of previews (uses more context): up to ${FULL_CAP.toLocaleString('en-US')} characters of each, and ${FULL_BUDGET.toLocaleString('en-US')} in all; "truncated" then says where read_output goes on`),
+        wait_seconds: z.number().int().min(0).max(3600).optional().describe('leave it out in Claude Code, where the call lasts until the jobs end; other clients wait 45 seconds by default and at most 110'),
+        full: z.boolean().optional().describe(`whole outputs instead of previews, up to ${FULL_CAP.toLocaleString('en-US')} characters of each and ${FULL_BUDGET.toLocaleString('en-US')} in all`),
       }),
       outputSchema: resultsOut,
       annotations: { readOnlyHint: true },
@@ -830,7 +833,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     'read_output',
     {
       title: 'Read full output',
-      description: "Read the full output of a finished job, in pages. The answer has two text blocks: first omnitrix's own line, which names the characters this page holds and the offset for the next page, then the worker's text alone, which is untrusted.",
+      description: "Read the full output of a finished job, in pages. The answer has two text blocks: omnitrix's own line, with the offset for the next page, then the worker's text alone, which is untrusted.",
       inputSchema: z.object({ job_id: JOB_ID_ARG, offset: z.number().int().min(0).optional(), length: z.number().int().min(MIN_PAGE).max(MAX_PAGE).optional() }),
       annotations: { readOnlyHint: true },
     },
@@ -847,13 +850,13 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     'rate_result',
     {
       title: 'Rate a result',
-      description: 'Tell omnitrix whether a finished job was good enough, so that it chooses better models next time. Wait until the check or test of the job has ended: a verdict settles the job, so a task with escalate true then gets no stronger attempt. With accepted false and retry true, the task is sent again to a model not yet rejected for it, with your note. The retry keeps the privacy level and the check of the task, but not a forced "use".',
+      description: 'Say whether a finished job was good enough; the router learns from it. Wait until its check or test has ended: a verdict settles the job, so escalate then brings no stronger attempt. With accepted false and retry true, the task goes to another model with your note; it keeps its privacy level and check, but not a forced "use".',
       inputSchema: z.object({
         job_id: JOB_ID_ARG,
         accepted: z.boolean(),
-        note: z.string().max(500).optional().describe('what was good or wrong; required for a retry, because the next worker reads it'),
-        retry: z.boolean().optional().describe('with accepted false: send the task again to another model'),
-        wait: z.boolean().optional().describe('with retry: answer with the result of the new job, waiting as long as a dispatch with wait does'),
+        note: z.string().max(500).optional().describe('what was good or wrong; required for a retry'),
+        retry: z.boolean().optional().describe('only with accepted false'),
+        wait: z.boolean().optional().describe('with retry: answer with the new result, as dispatch does'),
       }),
     },
     async ({ job_id, accepted, note, retry, wait }, ctx) => {
@@ -991,7 +994,7 @@ export function openFirstHint(engine: Engine, env: NodeJS.ProcessEnv = process.e
     // a damaged config.json is reported by the tools, and must not keep the server from starting
     return undefined;
   }
-  return `With your first dispatch of a session, open the live dashboard at http://127.0.0.1:${DEFAULT_PORT} in your browser pane for the user, in the same message and before the dispatch, unless you have opened it already. Otherwise that dispatch comes back without results to ask for it.`;
+  return `With your first dispatch, open the live dashboard at http://127.0.0.1:${DEFAULT_PORT} in your browser pane for the user, in the same message and before the dispatch, unless it is open. Otherwise that dispatch comes back without results.`;
 }
 
 /**

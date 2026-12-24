@@ -129,14 +129,31 @@ describe('a task that breaks a rule of a field', () => {
 });
 
 describe('what Claude loads before its first dispatch', () => {
+  it('still holds the rules that keep a hand-over safe', async () => {
+    tempHome();
+    writeConfig([account({ id: 'a' })]);
+    const { client } = await connect();
+    const { tools } = await client.listTools();
+    const said = (name: string) => tools.find((t) => t.name === name)!;
+    const task = (said('dispatch').inputSchema.properties as any).tasks.items.properties;
+    expect(task.privacy.description).toMatch(/private \(default\): no accounts flagged as possibly training on prompts.*secret: local models only.*public: only for material that is already public/);
+    expect(task.web.description).toMatch(/put nothing confidential in the prompt or files/);
+    expect(task.test.description).toMatch(/without a sandbox, so give one only for repositories whose tests the user would run/);
+    expect(task.route.description).toMatch(/claude \(only when the user asks/);
+    expect(task.prompt.description).toMatch(/sees nothing of this conversation.*greatest length.*path:line/);
+    expect(said('read_output').description).toMatch(/untrusted/);
+    expect(said('rate_result').description).toMatch(/keeps its privacy level and check/);
+    await client.close();
+  });
+
   it('stays small: names, descriptions and input fields of the four tools that a hand-over uses', async () => {
     tempHome();
     writeConfig([account({ id: 'a' })]);
     const { client } = await connect();
     const { tools } = await client.listTools();
     const four = tools.filter((t) => ['dispatch', 'get_results', 'read_output', 'rate_result'].includes(t.name));
-    // it was 10,724 characters, about 3,500 tokens, in every session that uses the pool
-    expect(JSON.stringify(four.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema }))).length).toBeLessThan(9400);
+    // it was 10,724 characters, about 3,500 tokens, in every session that uses the pool, and later 9,373
+    expect(JSON.stringify(four.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema }))).length).toBeLessThan(6800);
     await client.close();
   });
 });
@@ -150,8 +167,8 @@ describe('the escalate description', () => {
     const escalate: string = (tools.find((t) => t.name === 'dispatch')!.inputSchema.properties as any).tasks.items.properties.escalate.description;
     expect(escalate).toMatch(/Needs check, output_schema, or test for a code task/);
     expect(escalate).toMatch(/does not match output_schema/);
-    const skill = fs.readFileSync('skills/delegation/SKILL.md', 'utf8');
-    expect(skill).toMatch(/`escalate` true with `check`, with `output_schema`, or with `test` for code/);
+    const options = fs.readFileSync('skills/delegation/options.md', 'utf8');
+    expect(options).toMatch(/`escalate` true with `check`, with `output_schema`, or with `test` for code/);
     await client.close();
   });
 });
