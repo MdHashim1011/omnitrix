@@ -16,6 +16,7 @@ Most subscriptions neither publish exact limits nor offer a way to ask what is l
 
 - The Codex query ignores any API key exported in your environment, so the figures always belong to the plan of that account.
 - Codex reports whole percents, so a window can read 100% left after a few small jobs. The dashboard then shows "under 1% used".
+- When `agy` lists a limit without a figure, `omnitrix list` and `pool_status` say so. omnitrix then gives work to these models until Google refuses it.
 - When only one of the two allowances of a Google plan is used up, its models rest and the others go on working. The status line shows the allowance with more left.
 - Google asks other programs not to poll its figures. So omnitrix reads them at most every five minutes, and only when tasks are sent out or you ask for the status. An open dashboard shows the last reading and asks for no new one.
 - Answers whose provider reported no token use are counted separately rather than as zero tokens.

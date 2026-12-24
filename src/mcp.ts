@@ -375,6 +375,7 @@ export function describeAccount(a: PoolAccountView): string {
   } else {
     bits.push('no limits set');
   }
+  if (u.unreported) bits.push(`the provider does not say what is left of: ${u.unreported.join('; ')}`);
   if (u.measured?.remainingRequests !== undefined) bits.push(`provider says ${u.measured.remainingRequests} requests left`);
   // a rolling day, and failures shown, so the line matches `omnitrix usage`
   bits.push(`last 24 h: ${u.answeredToday} answered${u.failedToday ? `, ${u.failedToday} failed` : ''}, ${formatTokens(u.tokensToday)} tokens${u.untokenedToday ? ` (${u.untokenedToday} answers reported none)` : ''}${u.costToday ? `, ${u.costEstimated ? 'about ' : ''}$${u.costToday.toFixed(3)}` : ''}`);

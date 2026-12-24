@@ -8,7 +8,8 @@ import { makeModel } from '../src/models.js';
 import { loadQuotas, refreshQuotas } from '../src/quota.js';
 import { route } from '../src/router.js';
 import { forFamily, headroom, opensAt, summarize } from '../src/usage.js';
-import { loadHealth } from '../src/store.js';
+import { describeAccount } from '../src/mcp.js';
+import { files, loadHealth, writeJson } from '../src/store.js';
 import { DriverError, type Account } from '../src/types.js';
 import { fakeAgy, type FakeAgy } from './fake-agy.js';
 import { account, tempHome, writeConfig } from './helpers.js';
@@ -60,6 +61,26 @@ describe('the windows of a Google plan', () => {
     expect(parseAgyUsage(usage({ gw: 0.5 }).replace('"window":"weekly"', '"window":"weekly","disabled":true'), NOW)).toBeUndefined();
     // a reset further away than the window is long
     expect(parseAgyUsage(usage({ gw: 0.5 }), NOW - 90 * 3600_000)!.windows[0]!.resetsAt).toBeUndefined();
+  });
+
+  it('without a figure are named, because nothing may be left there', async () => {
+    const at = Date.now();
+    const reading = parseAgyUsage(usage({ o5: 0.5, ow: 1.5 }, at), at)!;
+    expect(reading.unreported).toEqual(['Gemini, 7 days', 'Gemini, 5 hours', 'Claude and GPT, 7 days']);
+    expect(parseAgyUsage(usage({ g5: 1, gw: 1, o5: 1, ow: 1 }), NOW)).not.toHaveProperty('unreported');
+    writeConfig([acc('ag')]);
+    const engine = new Engine();
+    const text = () => describeAccount(engine.pool()[0]!);
+    try {
+      writeJson(files.quota(), { ag: reading });
+      expect(text()).toContain('does not say what is left of: Gemini, 7 days; Gemini, 5 hours; Claude and GPT, 7 days');
+      writeJson(files.quota(), { ag: { ...reading, at: at - 11 * 60_000 } });
+      expect(text()).not.toContain('does not say');
+      writeJson(files.quota(), { ag: { ...reading, unreported: [5] } });
+      expect(text()).not.toContain('does not say');
+    } finally {
+      await engine.close();
+    }
   });
 
   it('are asked for by a task or a question, not by an open dashboard, and at most every five minutes', async () => {

@@ -19,17 +19,22 @@ export function parseAgyUsage(stdout: string, now = Date.now()): AccountQuota | 
     return undefined;
   }
   const windows: QuotaWindow[] = [];
+  const unreported: string[] = [];
   for (const group of Array.isArray(groups) ? groups : []) {
     for (const bucket of Array.isArray(group?.buckets) ? group.buckets : []) {
       const length = Object.hasOwn(LENGTHS, bucket?.window) ? LENGTHS[bucket.window] : undefined;
       const left = bucket?.remaining_fraction;
-      // agy leaves the figure out when it does not know it
-      if (!length || bucket.disabled || typeof left !== 'number' || !(left >= 0 && left <= 1)) continue;
       const family = /^gemini-/.test(bucket.id) ? 'gemini' : /^3p-/.test(bucket.id) ? '3p' : undefined;
-      if (!family) continue;
+      if (!length || bucket.disabled || !family) continue;
+      const name = `${family === 'gemini' ? 'Gemini' : 'Claude and GPT'}, ${length.name}`;
+      if (typeof left !== 'number' || !(left >= 0 && left <= 1)) {
+        // no figure can mean that agy does not know it, or that nothing is left
+        unreported.push(name);
+        continue;
+      }
       const resetsAt = Date.parse(bucket.reset_time);
       windows.push({
-        name: `${family === 'gemini' ? 'Gemini' : 'Claude and GPT'}, ${length.name}`,
+        name,
         minutes: length.minutes,
         family,
         usedPercent: Math.round((1 - left) * 10_000) / 100,
@@ -38,7 +43,7 @@ export function parseAgyUsage(stdout: string, now = Date.now()): AccountQuota | 
       });
     }
   }
-  return windows.length ? { at: now, windows } : undefined;
+  return windows.length ? { at: now, windows, ...(unreported.length ? { unreported } : {}) } : undefined;
 }
 
 /**

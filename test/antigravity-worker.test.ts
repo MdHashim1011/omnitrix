@@ -106,7 +106,13 @@ describe('a run of the Antigravity CLI that did not finish', () => {
     expect(kind('UNAVAILABLE (code 503): The service is currently unavailable.')).toBe('server');
     expect(kind('invalid model selection (--model "x"): model x is not recognized as a known model')).toBe('model_gone');
     expect(kind('Gemini 4 Neon is not available on your plan')).toBe('paid_model');
-    expect(kind('something else')).toBeUndefined();
+    expect(kind('Upgrade to Google AI Pro for more')).toBe('paid_model');
+    expect(kind('Please accept the Terms of Service first')).toBe('auth');
+    expect(kind('Your account was suspended')).toBe('auth');
+    // words that say nothing about the account
+    for (const t of ['A new version of agy is available. Upgrade to 1.7.0\nconnection reset', 'The prompt may violate our terms of service', 'error in user_account.ts: the account is disabled', 'something else']) expect(kind(t), t).toBeUndefined();
+    // a time no allowance can have
+    expect(classifyAgyError('Individual quota reached. Resets in 99999d')!.retryAfterMs).toBe(8 * 24 * 3600_000);
     expect(classifyAgyError('Individual quota reached. Resets in 2d3h.')).toEqual({ kind: 'model_quota', retryAfterMs: 51 * 3600_000 });
     expect(classifyAgyError('Individual quota reached.')).toEqual({ kind: 'model_quota', retryAfterMs: undefined });
   });

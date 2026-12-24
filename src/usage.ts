@@ -266,6 +266,8 @@ export interface UsageSummary {
   /** part of costToday is estimated from the prices set in omnitrix, not reported by the provider */
   costEstimated?: boolean;
   windows: WindowUse[];
+  /** windows that the provider lists without saying what is left; its models get work until it refuses one */
+  unreported?: string[];
   /**
    * highest percent used across all limits, 0-100; undefined when no limits are known. With allowances apart for
    * families of models, that of the family with the most left, since the account can work while one has room.
@@ -482,6 +484,7 @@ export function summarize(account: Account, records: UsageRecord[], health: Acco
     source,
     measured: fresh ? m : undefined,
     plan: quota?.plan,
+    ...(quota?.unreported && now - quota.at < 10 * MIN ? { unreported: quota.unreported } : {}),
     updatedAt: quota?.at || undefined,
     stale: quota ? (quota.failedAt ?? 0) > quota.at || (quota.at > 0 && now - quota.at > 10 * MIN) : undefined,
   };

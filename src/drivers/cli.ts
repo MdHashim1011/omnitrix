@@ -524,7 +524,8 @@ function resetsIn(text: string): number | undefined {
   const unit: Record<string, number> = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000 };
   let ms = 0;
   for (const [, n, u] of m[1]!.matchAll(/(\d+(?:\.\d+)?)\s*([dhms])/gi)) ms += Number(n) * unit[u!.toLowerCase()]!;
-  return Math.round(ms);
+  // no allowance is longer than a week, so a longer time is a mistake that would keep the models out for years
+  return Math.min(Math.round(ms), 8 * 86_400_000);
 }
 
 /**
@@ -533,9 +534,10 @@ function resetsIn(text: string): number | undefined {
  */
 export function classifyAgyError(text: string): { kind: ErrorKind; retryAfterMs?: number } | undefined {
   if (/invalid model selection|not recognized as a known model/i.test(text)) return { kind: 'model_gone' };
-  if (/authentication required|not (logged|signed) in|terms of service|account.{0,30}(suspended|disabled)|(suspended|disabled).{0,30}account/i.test(text)) return { kind: 'auth' };
+  if (/authentication required|not (logged|signed) in|(accept|agree to).{0,40}terms of service|\b(your|this|google) account.{0,30}(suspended|disabled)|(suspended|disabled).{0,30}\b(your|this|google) account/i.test(text)) return { kind: 'auth' };
   if (/quota (limit )?reached|quota is (used up|exhausted)|out of ai credits|(insufficient|not enough) ai credits/i.test(text)) return { kind: 'model_quota', retryAfterMs: resetsIn(text) };
-  if (/upgrade (to|your)|not (available|included) (on|in|for|with) your|requires? .{0,30}(plan|subscription)/i.test(text)) return { kind: 'paid_model' };
+  // a notice of a new version says "upgrade" too
+  if (/upgrade (to|your)\b.{0,40}\b(plan|subscription|tier|pro|ultra)\b|not (available|included) (on|in|for|with) your|requires? .{0,30}(plan|subscription)/i.test(text)) return { kind: 'paid_model' };
   if (/RESOURCE_EXHAUSTED/.test(text)) return { kind: 'rate_limit', retryAfterMs: resetsIn(text) };
   if (/[Rr]equested entity was not found|\bUNAVAILABLE\b|\bINTERNAL\b|\(code 5\d\d\)/.test(text) ) return { kind: 'server' };
   return undefined;

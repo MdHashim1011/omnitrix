@@ -24,6 +24,8 @@ export interface AccountQuota {
   at: number;
   plan?: string;
   windows: QuotaWindow[];
+  /** the names of windows that the program listed without a figure */
+  unreported?: string[];
   /** when the latest attempt to read it failed, if that came after the reading */
   failedAt?: number;
 }
@@ -82,6 +84,7 @@ export function loadQuotas(): Record<string, AccountQuota> {
   for (const [id, q] of Object.entries(raw)) {
     if (!isRecord(q) || typeof q.at !== 'number' || !Array.isArray(q.windows) || !q.windows.every(validWindow)) continue;
     if (q.plan !== undefined && typeof q.plan !== 'string') continue;
+    if (q.unreported !== undefined && !(Array.isArray(q.unreported) && q.unreported.every((n) => typeof n === 'string' && n.length <= 80))) continue;
     if (q.failedAt !== undefined && typeof q.failedAt !== 'number') continue;
     if (q.at > ahead) continue;
     const quota = q as unknown as AccountQuota;
