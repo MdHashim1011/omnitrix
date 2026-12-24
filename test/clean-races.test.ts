@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { tempHome } from './helpers.js';
 
 // What another process does while clean is between two of its steps.
-const during = vi.hoisted(() => ({ prune: undefined as (() => void) | undefined, merged: undefined as (() => void) | undefined }));
+const during = vi.hoisted(() => ({ prune: undefined as (() => void) | undefined, merged: undefined as (() => void) | undefined, delete: undefined as (() => void) | undefined }));
 vi.mock('../src/worktree.js', async (original) => {
   const real = await original<typeof import('../src/worktree.js')>();
   return {
@@ -19,6 +19,10 @@ vi.mock('../src/worktree.js', async (original) => {
       const r = real.branchMerged(...args);
       during.merged?.();
       return r;
+    },
+    deleteBranch: (...args: Parameters<typeof real.deleteBranch>) => {
+      during.delete?.();
+      return real.deleteBranch(...args);
     },
   };
 });
@@ -50,7 +54,7 @@ beforeEach(async () => {
   });
 });
 afterEach(() => {
-  during.prune = during.merged = undefined;
+  during.prune = during.merged = during.delete = undefined;
 });
 
 const branch = `omnitrix/${id}`;
@@ -64,6 +68,20 @@ it('keeps the branch of work that is accepted while its checkout is removed', ()
   expect(cleanOld({ days: 14, branches: true })).toMatchObject({ jobs: 0, deleted: [] });
   expect(branchTip(repo, branch)).toBeTruthy();
   expect(fs.existsSync(record())).toBe(true);
+});
+
+it('keeps the branch of work that is accepted while clean looks at the branch', () => {
+  during.merged = () => writeJson(record(), { ...readJson(record(), {}), verdict: 'accepted', updatedAt: Date.now() });
+  expect(cleanOld({ days: 14, branches: true })).toMatchObject({ jobs: 0, deleted: [], kept: [] });
+  expect(branchTip(repo, branch)).toBeTruthy();
+  expect(readJson(record(), {})).toMatchObject({ verdict: 'accepted' });
+});
+
+it('holds the lock of the job record while it deletes the branch, so that no verdict is saved in between', () => {
+  let locked = false;
+  during.delete = () => (locked = fs.existsSync(`${record()}.lock`));
+  expect(cleanOld({ days: 14, branches: true })).toMatchObject({ jobs: 1, deleted: [{ name: branch }] });
+  expect(locked).toBe(true);
 });
 
 it('keeps a branch that gets a commit while clean looks at it', () => {

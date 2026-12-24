@@ -210,10 +210,12 @@ function removeJob(job: Job, file: string, o: { branches?: boolean; dryRun?: boo
   // only the branch omnitrix made for this job, in a repository given by absolute path, is ever touched
   const branch = job.worktree?.branch === `omnitrix/${job.id}` ? job.worktree.branch : undefined;
   let keepRecord = false;
+  let tip: string | undefined;
+  let drop = false;
   if (o.branches && repo && branch && fs.existsSync(repo) && branchExists(repo, branch)) {
     // Removing the checkout takes a while, in which the job can be accepted: its branch is then wanted after all.
     if (loadJob(job.id)?.updatedAt !== job.updatedAt) return;
-    const tip = branchTip(repo, branch);
+    tip = branchTip(repo, branch);
     // rejected or broken work is not wanted; anything else goes only once it is in the repo's history
     const unwanted = job.verdict === 'rejected' || job.status === 'failed' || job.status === 'cancelled';
     const merged = branchMerged(repo, branch);
@@ -221,17 +223,8 @@ function removeJob(job: Job, file: string, o: { branches?: boolean; dryRun?: boo
     if (!merged && (!unwanted || added)) {
       out.kept.push({ repo, name: branch, ...(added ? { added } : {}) });
       keepRecord = true;
-    } else if (branchTip(repo, branch) !== tip) {
-      // what was found above is about another commit than the branch now holds
-      out.kept.push({ repo, name: branch });
-      keepRecord = true;
-    } else if (o.dryRun || deleteBranch(repo, branch)) {
-      out.deleted.push({ repo, name: branch });
-    } else {
-      // for example, the branch is checked out somewhere
-      out.stuck++;
-      keepRecord = true;
-    }
+    } else if (o.dryRun) out.deleted.push({ repo, name: branch });
+    else drop = true;
   }
   // a kept branch keeps its record, so a later clean can still decide about it once it is merged or rejected
   if (keepRecord) return;
@@ -239,9 +232,16 @@ function removeJob(job: Job, file: string, o: { branches?: boolean; dryRun?: boo
     out.jobs++;
     return;
   }
-  // under the job's own lock, and only as read: a verdict or a note saved since is kept with its record
+  // under the job's own lock, and only as read: a verdict or a note saved since is kept with its record and branch
   withLock(file, () => {
     if (loadJob(job.id)?.updatedAt !== job.updatedAt) return;
+    if (drop && repo && branch) {
+      // what was found above is about another commit than the branch now holds
+      if (branchTip(repo, branch) !== tip) return void out.kept.push({ repo, name: branch });
+      // for example, the branch is checked out somewhere
+      if (!deleteBranch(repo, branch)) return void out.stuck++;
+      out.deleted.push({ repo, name: branch });
+    }
     fs.rmSync(path.join(files.outputs(), `${job.id}.md`), { force: true });
     removeSteps(job.id);
     fs.rmSync(file, { force: true });
