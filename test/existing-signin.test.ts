@@ -8,9 +8,9 @@ import { Engine } from '../src/engine.js';
 import { saysYes, settingsInTheWay } from '../src/existing-signin.js';
 import { describeAccount } from '../src/mcp.js';
 import { makeModel } from '../src/models.js';
-import { refreshQuotas } from '../src/quota.js';
+import { loadQuotas, refreshQuotas } from '../src/quota.js';
 import { freeSeat, seatsTaken, takeSeat } from '../src/seats.js';
-import { loadConfig, loadHealth, saveHealth } from '../src/store.js';
+import { files, loadConfig, loadHealth, saveHealth, writeJson } from '../src/store.js';
 import type { Account } from '../src/types.js';
 import { recordUsage } from '../src/usage.js';
 import { account, tempHome, writeConfig } from './helpers.js';
@@ -287,11 +287,18 @@ describe('the commands', () => {
 
   it('login switches both ways, and never changes the sign-in of the user', () => {
     run('add', 'codex');
-    saveHealth({ codex: { state: 'auth_error', reason: 'not logged in' } });
+    const usedUp = () => {
+      const until = Date.now() + 3600_000;
+      saveHealth({ codex: { state: 'exhausted', until, reason: 'plan used up' }, 'codex/gpt-x': { state: 'cooling', until, reason: 'x' } });
+      writeJson(files.quota(), { codex: { at: Date.now(), windows: [{ name: '5 hours', usedPercent: 100, resetsAt: until }] } });
+    };
+    usedUp();
     const there = run('login', 'codex', '--existing-signin');
     expect(there.status, there.out).toBe(0);
     expect(saved().existingSignIn).toBe(user);
-    expect(loadHealth().codex).toMatchObject({ state: 'ready', unchecked: true });
+    expect(loadHealth()).toEqual({ codex: expect.objectContaining({ state: 'ready', unchecked: true }) });
+    expect(loadQuotas()).toEqual({});
+    usedUp();
 
     fs.writeFileSync(path.join(bin, 'refuse'), '');
     expect(run('login', 'codex').status).toBe(3);
@@ -300,6 +307,8 @@ describe('the commands', () => {
 
     const back = run('login', 'codex');
     expect(back.status, back.out).toBe(0);
+    expect(loadHealth()).toEqual({ codex: expect.objectContaining({ state: 'ready' }) });
+    expect(loadQuotas()).toEqual({});
     expect(calls().at(-1)).toMatchObject({ args: ['login'], dir: saved().profileDir });
     expect(saved().existingSignIn).toBeUndefined();
     expect(fs.readFileSync(path.join(user, 'auth.json'), 'utf8')).toBe('the sign-in of the user');

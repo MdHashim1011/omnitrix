@@ -103,6 +103,14 @@ const reading = new Map<string, Promise<void>>();
 // Failed reads count too, or a logged-out account would start Codex on every dashboard poll.
 const lastTried = new Map<string, number>();
 
+/** Forgets what was read for an account, such as when it changes to another plan. */
+export function dropQuota(accountId: string): void {
+  withLock(files.quota(), () => {
+    const { [accountId]: _, ...rest } = loadQuotas();
+    writeJson(files.quota(), rest);
+  });
+}
+
 /**
  * Note a failed read. The last good reading stays, with its own time, so the dashboard can still show it
  * and say how old it is; the failure time throttles the other omnitrix processes too.

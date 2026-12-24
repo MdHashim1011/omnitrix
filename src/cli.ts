@@ -32,7 +32,7 @@ import { loadJob } from './job-file.js';
 import { readSteps, stepsHidden } from './live.js';
 import { progressLine } from './progress.js';
 import { EFFORTS, DriverError, TASK_TYPES, type Account, type Config, type Job, type Limits, type RouteDef, type TaskType, type UsageRecord } from './types.js';
-import { readsQuota, refreshQuotas } from './quota.js';
+import { readsQuota, dropQuota, refreshQuotas } from './quota.js';
 import { amount, formatTokens, MAX_RESERVE, readLedger, recordUsage, typicalLatency, wasChecked } from './usage.js';
 import { describeDelegated } from './value.js';
 import { checkLockfiles, describeLock } from './lockfile.js';
@@ -303,6 +303,13 @@ function signIn(account: Account): number {
   return code;
 }
 
+/** Forgets rests, paused models and limits that belong to the plan of the sign-in the account had before. */
+function otherPlan(id: string, unchecked?: true): void {
+  dropHealth(id);
+  dropQuota(id);
+  saveHealth({ [id]: { state: 'ready', unchecked } });
+}
+
 /** What the user is told when an account takes the Codex sign-in that was already there: whose it is, and the way back. */
 function existingSignInNotes(id: string, folder: string): string[] {
   return [
@@ -546,8 +553,7 @@ program
         a.existingSignIn = folder;
         a.concurrency = 1;
       });
-      // the refusal was for the other sign-in; nothing has been answered with this one yet
-      updateHealth(id, (h) => (h?.state === 'auth_error' ? { state: 'ready', unchecked: true } : undefined));
+      otherPlan(id, true);
       for (const line of existingSignInNotes(id, folder)) console.log(line);
       console.log(`not checked yet; check it with: omnitrix test ${id}`);
       return;
@@ -557,6 +563,7 @@ program
       const code = signIn(acc);
       if (code === 0 && acc.existingSignIn) {
         updateConfig((latest) => void delete ownAccount(latest, id).existingSignIn);
+        otherPlan(id);
         console.log(`${id} now uses its own sign-in, and no longer the one of your own Codex, which was not changed`);
       }
       process.exit(code);
