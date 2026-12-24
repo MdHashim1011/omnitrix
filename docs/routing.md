@@ -103,7 +103,7 @@ A task with `escalate` set to `true` tries the cheap route first. omnitrix runs 
 - its check by a second model returns FAIL
 - its answer does not match its `output_schema`
 - the answer stops at the length limit of the model
-- the test of a code task fails
+- the test of a code task fails, unless it [failed in the same way before the job](code-jobs.md#did-the-test-fail-before-the-job)
 
 The second attempt avoids the model that failed, on every account that offers it, unless no other model can take the task. The new worker is told why the first attempt failed, but does not see the failed answer. A check that is unclear or could not run, and a test that could not start, do not count as a failure.
 

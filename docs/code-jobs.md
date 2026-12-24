@@ -41,6 +41,27 @@ The worktree is a fresh copy without installed packages. For a Node.js project u
 
 The test runs the code of the worker on your computer, without a sandbox. omnitrix leaves out the environment variables that it recognizes as keys or passwords, gives the test an empty home folder of its own, and sets a time limit equal to the job limit but at most one hour. `cancel_job` stops it, also when it runs in another omnitrix process on this computer. Name a test only for repositories whose tests you would run yourself.
 
+### Did the test fail before the job?
+
+When the test fails, omnitrix runs the same command once more on the commit that the job started from. It uses a clean checkout of its own, with the same time limit, environment and empty home folder, and removes that checkout afterwards. The answer is in the summary and under `test.before`:
+
+| `status` | Meaning |
+|---|---|
+| `passed` | The command passed there, so the change of the worker most likely broke it. A test that fails only now and then can give the same picture. |
+| `failed` | It failed there too. `same_failure` says whether omnitrix found a difference. |
+| `unknown` | It could not be checked, and `reason` says why. The job is then treated as before: a failed test is a failed test. |
+
+How much `same_failure` tells you depends on `compared`:
+
+- `tests`: omnitrix could read the names of the failing tests from both outputs. Tests that fail only now are listed under `new_failures`, and then `same_failure` is false. This works for Vitest and pytest, and only when the names in the output match the total that the program prints.
+- `exit_code`: only the exit codes were compared. Many programs give the same code for one broken test and for a hundred, so the worker can still have broken something. The end of the earlier output is shown next to the new one, so compare the two.
+
+A failure that was there before does not make `apply` refuse the job, and it does not send a task with `escalate` to a stronger model. This matters when the task is to repair that very test: if the worker does not manage it, the failure is the same as before and no stronger model tries. Use `check` with an acceptance line for such a task.
+
+Packages are not installed for you there either. If the worker installed packages in its own checkout and the test command does not install them, the command fails in the clean checkout for want of them. omnitrix notices files that the worker left and that the clean checkout lacks, and answers `unknown`. With `["npm", "install-test"]` both runs install their own.
+
+The second run takes about as long as the first, and `get_results` waits for it. Its result is used again for ten minutes for jobs with the same starting commit, command and time limit, and `reused` marks that. `cancel_job` stops it and keeps the failed result. If omnitrix itself stops meanwhile, the failed result is kept as well, `omnitrix clean` removes the leftover checkout, and `omnitrix rebase` runs the test again when the branch already starts from the current `HEAD`.
+
 ### Two jobs that changed the same file
 
 When two finished jobs in the same repository changed the same file, and neither started from the result of the other, `get_results` lists the other job under `also_changed` for each of them. Copying the files of one job over the other's would lose work without a warning, so the two changes have to be combined, for example with a merge.
@@ -81,7 +102,7 @@ It does not run your tests. Each job was tested alone on its own branch, which s
 
 It refuses a job:
 
-- that was rejected, whose test did not pass, or whose branch or checkout changed after omnitrix checked it
+- that was rejected, whose test did not pass, or whose branch or checkout changed after omnitrix checked it. A test that failed in the same way before the job is no reason to refuse
 - that would replace an edit that you have not staged or a file that git does not track
 - that would write through a link that leads out of the folder, or bring back a file that you deleted without telling git
 - that has names that differ only in letter case, where git is set to ignore case, as on Windows and macOS
@@ -91,7 +112,7 @@ The last group is: `.gitattributes` or `.mcp.json`, anything in a `.claude`, `.c
 
 Files that ordinary work changes, although agents take them as instructions or programs run what they say, are only named in the result. Examples are `CLAUDE.md`, `package.json` and `.github/workflows`. Neither list is complete, so this does not replace a review.
 
-A job without a test is accepted, and the result mentions it. A job that Claude has not rated is accepted as well.
+A job without a test is accepted, and the result mentions it. So is a job whose test [failed before the job too](#did-the-test-fail-before-the-job), because such a test says as little about the work as no test. There is no option for this: the note in the result names the job and tells you to read the change. A job that Claude has not rated is accepted as well.
 
 `omnitrix clean --branches` does not recognize work brought in with `apply` as merged, so it keeps those branches until you delete them.
 
@@ -105,7 +126,7 @@ omnitrix rebase <job>
 
 This replays the commit of the job onto the current `HEAD` in a separate checkout and moves the branch only when that succeeds. It then lists the changed files and runs the test of the job again. A check by another model is dropped, because it looked at the code before the rebase.
 
-On a conflict it changes nothing, lists the conflicting files and exits with code 1. Merge the job by hand then, or try it again from the current `HEAD`. When the branch already starts from the current `HEAD`, the command moves nothing. If the last test of the job was interrupted or cancelled, it runs that test again.
+On a conflict it changes nothing, lists the conflicting files and exits with code 1. Merge the job by hand then, or try it again from the current `HEAD`. When the branch already starts from the current `HEAD`, the command moves nothing. If the last test of the job was interrupted or cancelled, or the look at the starting commit was, it runs that test again.
 
 The dashboard shows the same warning on the job, with the command to run, and looks again at most every 30 seconds. Rejected jobs are left out, since nobody will merge them.
 
