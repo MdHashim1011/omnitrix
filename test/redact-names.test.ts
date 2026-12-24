@@ -46,6 +46,12 @@ describe('secrets that only their name gives away', () => {
     expect(redact('npm_config_registry npm_package_dependencies_typescript')).toBe('npm_config_registry npm_package_dependencies_typescript');
   });
 
+  // put together here, so that no scanner takes them for real ones
+  it.each([['GitLab', 'glpat', '-'], ['SendGrid', 'SG', '.']])('masks a token of %s by its form alone', (_who, start, dot) => {
+    const token = [start, 'aB3'.repeat(7)].join(dot) + (dot === '.' ? `.${'cD4'.repeat(14)}` : '');
+    expect(redact(`use ${token} here`)).toBe(`use ${start}${dot}*** here`);
+  });
+
   it('leaves a sentence about such a key alone', () => {
     const text = 'Set aws_secret_access_key in the profile, then read the secret key from there.';
     expect(redact(text)).toBe(text);

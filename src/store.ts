@@ -643,6 +643,7 @@ function hideShapes(text: string): string {
     .replace(/\b(xox[abprs])-[A-Za-z0-9-]{10,}/g, '$1-***');
   return hideTokens(out)
     .replace(/\bAIza[0-9A-Za-z_-]{30,}/g, 'AIza***')
+    .replace(/\bSG\.[\w-]{16,}\.[\w-]{16,}/g, 'SG.***')
     .replace(/\bfw_[A-Za-z0-9]{16,}/g, 'fw_***')
     .replace(/\bglpat-[A-Za-z0-9_-]{16,}/g, 'glpat-***')
     .replace(/\bnpm_[A-Za-z0-9]{30,}/g, 'npm_***')
