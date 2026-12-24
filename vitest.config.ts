@@ -18,6 +18,7 @@ export default defineConfig({
   test: {
     // most tests start git or omnitrix several times, which takes long on a busy computer
     testTimeout: 60_000,
+    hookTimeout: 60_000, // the same for the repositories that are made before a test; the default is 10 seconds
     // closes the engines each test made, so none of them acts on a later test's data folder
     setupFiles: ['test/setup.ts'],
     projects: [
