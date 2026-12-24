@@ -122,9 +122,47 @@ describe('an npm lockfile that lists its packages twice', () => {
     expect(diffLock('package-lock.json', both(), both({ g: { version: git.replace('0123', '4567') } })).added).toHaveLength(1);
   });
 
+  it('shows another hash in the older list for a package that comes from an address', () => {
+    const lock = (sum: string) => npm({ 'node_modules/a': { version: '1.0.0', resolved: 'https://example.com/a.tgz', integrity: 'sha512-A' } }, { lockfileVersion: 2, dependencies: { a: { version: 'https://example.com/a.tgz', integrity: sum } } });
+    expect(diffLock('package-lock.json', lock('sha512-A'), lock('sha512-B')).changed).toEqual([{ name: 'a', from: '1.0.0 with integrity sha512-A', to: '1.0.0 with integrity sha512-B, sha512-A' }]);
+  });
+
   it('lists each package once and sees no change when the older list is dropped', () => {
     expect(diffLock('package-lock.json', undefined, both()).added).toHaveLength(5);
     for (const [x, y] of [[both(), npm(packages)], [npm(packages), both()]]) expect(diffLock('package-lock.json', x, y)).toMatchObject({ added: [], changed: [], removed: [] });
+  });
+});
+
+describe('an npm package that is installed in two folders', () => {
+  const copy = (version: string) => ({ version, resolved: `https://registry.npmjs.org/a-${version}.tgz`, integrity: `sha512-${version}` });
+  const lock = (top: object, nested: object) => npm({ 'node_modules/a': top, 'node_modules/b/node_modules/a': nested });
+  const old = (top: string, nested: string) => JSON.stringify({ lockfileVersion: 1, dependencies: { a: copy(top), b: { ...copy('1.0.0'), dependencies: { a: copy(nested) } } } });
+  const swapped = [
+    { name: 'node_modules/a', from: '2.0.0', to: '1.0.0' },
+    { name: 'node_modules/b/node_modules/a', from: '1.0.0', to: '2.0.0' },
+  ];
+
+  it('is reported when the two versions change places', () => {
+    expect(diffLock('package-lock.json', lock(copy('2.0.0'), copy('1.0.0')), lock(copy('1.0.0'), copy('2.0.0')))).toMatchObject({ added: [], changed: swapped, additiveOnly: false });
+    expect(diffLock('package-lock.json', old('2.0.0', '1.0.0'), old('1.0.0', '2.0.0')).changed).toEqual(swapped);
+  });
+
+  it('is reported when one copy is said to come inside its parent, and not the other way round', () => {
+    const [both, inside] = [lock(copy('1.0.0'), copy('1.0.0')), lock(copy('1.0.0'), { version: '1.0.0', inBundle: true })];
+    expect(diffLock('package-lock.json', both, inside).changed).toEqual([{ name: 'node_modules/b/node_modules/a', from: '1.0.0', to: '1.0.0 inside its parent' }]);
+    expect(diffLock('package-lock.json', inside, both).changed).toEqual([]);
+  });
+
+  it('makes the older format unreadable when a folder has a name that no system allows', () => {
+    const lock = (name: string) => JSON.stringify({ lockfileVersion: 1, dependencies: { [name]: { ...copy('1.0.0'), dependencies: { a: copy('1.0.0') } } } });
+    expect(diffLock('package-lock.json', undefined, lock('n'.repeat(214))).added).toHaveLength(2);
+    expect(diffLock('package-lock.json', undefined, lock('n'.repeat(40_000))).unreadable).toBe(true);
+  });
+
+  it('is only listed as added when a new version takes the place of one that moves', () => {
+    expect(diffLock('package-lock.json', npm({ 'node_modules/a': copy('1.0.0') }), lock(copy('2.0.0'), copy('1.0.0')))).toMatchObject({ added: ['a@2.0.0'], changed: [], additiveOnly: true });
+    // a copy more or less of a version that stays, and the same packages in the older format
+    expect(diffLock('package-lock.json', lock(copy('1.0.0'), copy('1.0.0')), npm({ 'node_modules/a': copy('1.0.0') }))).toMatchObject({ added: [], changed: [], removed: [] });
   });
 });
 
@@ -187,6 +225,20 @@ checksum = "bb22"
     const old = cargo.replace(/checksum = .*\n/g, '') + `\n[metadata]\n"checksum lib 1.0.0 (git+https://example.com/lib?rev=main#0123abc)" = "<none>"\n"checksum serde 1.0.1 ${source}" = "aa11"\n"checksum serde 2.0.0 ${source}" = "bb22"\n`;
     expect(changed('Cargo.lock', old, old.replace('bb22', 'cc33'))).toEqual([{ name: 'serde', from: '2.0.0 with hash bb22', to: '2.0.0 with hash cc33' }]);
     expect(changed('Cargo.lock', old, cargo)).toEqual([]);
+  });
+
+  it('is reported for Cargo when a second checksum in the older place joins the first', () => {
+    const second = (sum: string) => `${cargo}\n[metadata]\n"checksum serde 1.0.1 (registry+https://github.com/rust-lang/crates.io-index)" = "${sum}"\n`;
+    expect(changed('Cargo.lock', cargo, second('cc33'))).toEqual([{ name: 'serde', from: '1.0.1 with hash aa11', to: '1.0.1 with hash cc33, aa11' }]);
+    expect(changed('Cargo.lock', cargo, second('aa11'))).toEqual([]);
+  });
+
+  it('is reported for the first Poetry format, and rewriting that in the next one is no change', () => {
+    const [a, b] = ['a'.repeat(64), 'b'.repeat(64)];
+    const lock = (hashes: string) => `[[package]]\nname = "demo"\nversion = "1.0.0"\n\n[metadata]\ncontent-hash = "x"\n\n${hashes}`;
+    const first = lock(`[metadata.hashes]\ndemo = ["${a}"]\n`);
+    expect(changed('poetry.lock', first, first.replace(a, b))).toEqual([{ name: 'demo', from: `1.0.0 with hash sha256:${a}`, to: `1.0.0 with hash sha256:${b}` }]);
+    expect(changed('poetry.lock', first, lock(`[metadata.files]\ndemo = [\n    {file = "demo.whl", hash = "sha256:${a}"},\n]\n`))).toEqual([]);
   });
 
   const poetry = `[[package]]
@@ -303,7 +355,9 @@ describe('a Go module that keeps its version', () => {
 
   it('is left alone when its lines move or a hash is added where none was', () => {
     expect(changed(sum.split('\n').reverse().join('\r\n'))).toEqual([]);
-    expect(changed(`${sum}example.com/b v1.0.0 h1:dd=\n`)).toEqual([]);
+    // the code of the module is used from now on, which is ordinary, but the first time its hash is seen
+    expect(diffLock('go.sum', sum, `${sum}example.com/b v1.0.0 h1:dd=\n`)).toMatchObject({ added: ['example.com/b@v1.0.0'], changed: [], additiveOnly: true });
+    expect(diffLock('go.sum', sum, sum)).toMatchObject({ added: [] });
   });
 
   it('is not guessed from a line that Go would refuse', () => {
@@ -364,6 +418,15 @@ describe('a Pipfile package that keeps its version', () => {
     expect(changed(lock(), lock({ path: './x' }))).toHaveLength(1);
     const git = { version: undefined, hashes: undefined, ref: '0123' };
     expect(changed(lock({ ...git, git: 'https://example.com/a' }), lock({ ...git, git: 'https://example.invalid/a' }))).toHaveLength(1);
+  });
+
+  it('is reported for another commit beside the version, another folder of the repository, or an index without a certificate check', () => {
+    const git = { git: 'https://example.com/a', ref: '0123' };
+    expect(changed(lock(git), lock({ ...git, ref: '4567' }))).toHaveLength(1);
+    expect(changed(lock({ ...git, version: undefined }), lock({ ...git, version: undefined, subdirectory: 'x' }))).toHaveLength(1);
+    const ssl = (verify_ssl?: boolean) => JSON.stringify({ _meta: { sources: [{ name: 'pypi', url: 'https://pypi.org/simple', verify_ssl }] }, default: { demo: { version: '==1.0.0', hashes: ['sha256:aa'], index: 'pypi' } } });
+    expect(changed(ssl(true), ssl(false))).toEqual([{ name: 'demo', from: '1.0.0 from https://pypi.org/simple', to: '1.0.0 from https://pypi.org/simple without a certificate check' }]);
+    expect(changed(ssl(true), ssl())).toEqual([]);
   });
 
   it('is seen in a group with a name of its own', () => {

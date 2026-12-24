@@ -59,6 +59,10 @@ function pin(e: Entries, name: string, version: string, kind: string, value: unk
   set.add(typeof value === 'string' ? value : '');
 }
 
+/** Of npm, the version in each folder a package is installed in: two copies can change places. */
+const PLACES = new WeakMap<Entries, Map<string, { name: string; version: string }>>();
+const INSIDE = ' inside its parent';
+
 const known = (s: Set<string>) => new Set([...s].filter(Boolean));
 const same = (x: Set<string>, y: Set<string>) => x.size === y.size && [...x].every((v) => y.has(v));
 
@@ -91,8 +95,10 @@ const INSTALLED = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)$/;
 function npm(text: string): Entries {
   const data = object(text) as { packages?: Record<string, { version?: string; name?: string; link?: boolean; inBundle?: boolean; resolved?: string; integrity?: string }>; dependencies?: Record<string, unknown> };
   const e: Entries = new Map();
-  /** by name, the addresses that "packages" gives */
-  const from = new Map<string, Set<string>>();
+  /** by name, the addresses that "packages" gives, with the version of each */
+  const from = new Map<string, Map<string, string>>();
+  const places = new Map<string, { name: string; version: string }>();
+  PLACES.set(e, places);
   if (data.packages !== undefined) {
     if (!data.packages || typeof data.packages !== 'object' || Array.isArray(data.packages)) throw new Error('"packages" is not an object');
     for (const [key, pkg] of Object.entries(data.packages)) {
@@ -104,8 +110,9 @@ function npm(text: string): Entries {
       const version = typeof pkg.name === 'string' && pkg.name !== name ? `npm:${pkg.name}@${versionOf(pkg.version)}` : versionOf(pkg.version);
       // a linked package has no version; where it points is what changes
       put(e, name, pkg.link ? `link:${pkg.resolved}` : version);
-      from.set(name, (from.get(name) ?? new Set()).add(`${pkg.resolved}`));
+      from.set(name, (from.get(name) ?? new Map<string, string>()).set(`${pkg.resolved}`, pkg.link ? '' : version));
       if (pkg.link) continue;
+      places.set(key, { name, version: pkg.inBundle && !pkg.integrity ? version + INSIDE : version });
       // a bundled package comes inside its parent's download, whose own hash covers it
       if (pkg.resolved || !pkg.inBundle) pin(e, name, version, ADDRESS, pkg.resolved);
       if (pkg.integrity || !pkg.inBundle) pin(e, name, version, 'integrity', pkg.integrity);
@@ -113,16 +120,23 @@ function npm(text: string): Entries {
   }
   // npm 6 installs from "dependencies", which newer versions write beside "packages" in version 2 of the format.
   // There it gives an address where "packages" gives a version, so what says the same is not listed again.
-  const walk = (deps: Record<string, unknown> | undefined) => {
+  const walk = (deps: Record<string, unknown> | undefined, parent = '') => {
     for (const [name, raw] of Object.entries(deps ?? {})) {
       const pkg = raw as { version?: string; resolved?: string; integrity?: string; bundled?: boolean; dependencies?: Record<string, unknown> };
       const version = versionOf(pkg.version);
-      if (!from.get(name)?.has(version) && !from.get(name)?.has(version.replace(/^file:/, ''))) {
+      const folder = `${parent}node_modules/${name}`;
+      // no system has such a path, and thousands of packages below one long name would take all memory
+      if (folder.length > 32_768) throw new Error('the lockfile names a folder that cannot exist');
+      if (!data.packages) places.set(folder, { name, version: pkg.bundled && !pkg.integrity ? version + INSIDE : version });
+      const listed = from.get(name)?.get(version) ?? from.get(name)?.get(version.replace(/^file:/, ''));
+      if (listed) {
+        if (pkg.integrity) pin(e, name, listed, 'integrity', pkg.integrity);
+      } else if (listed === undefined) {
         put(e, name, version);
         if (pkg.resolved || !pkg.bundled) pin(e, name, version, ADDRESS, pkg.resolved);
         if (pkg.integrity || !pkg.bundled) pin(e, name, version, 'integrity', pkg.integrity);
       }
-      walk(pkg.dependencies);
+      walk(pkg.dependencies, `${folder}/`);
     }
   };
   walk(data.dependencies);
@@ -149,6 +163,7 @@ function tomlPackages(text: string): Entries {
   // until 2020 Cargo and until 2022 Poetry kept the hashes in a table of their own
   const old = (data.metadata ?? {}) as Table;
   const files = (old.files ?? {}) as Table;
+  const older = (old.hashes ?? {}) as Table;
   let looked = 0;
   for (const p of listOf(data.package) as Table[]) {
     const version = versionOf(p.version);
@@ -157,13 +172,14 @@ function tomlPackages(text: string): Entries {
     pin(e, name, version, ADDRESS, [said(p.source), said(p.replace)].filter(Boolean).join(' replaced by '));
     const sum = old[`checksum ${name} ${version} (${said(p.source)})`];
     // each file that can be installed: Cargo has one, the Python tools a source package and a wheel per system
-    const hashes = [...listOf(p.checksum ?? (sum === '<none>' ? undefined : sum)), ...listOf(p.files ?? files[name]), ...listOf(p.sdist), ...listOf(p.wheels)];
+    const hashes = [...listOf(p.checksum), ...listOf(sum === '<none>' ? undefined : sum), ...listOf(p.files ?? files[name]), ...listOf(older[name]).map((h) => `sha256:${said(h)}`), ...listOf(p.sdist), ...listOf(p.wheels)];
     if ((looked += hashes.length) > MAX_HASHES) throw new Error('the lockfile lists too many hashes');
     for (const h of hashes.length ? hashes : ['']) pin(e, name, version, 'hash', (h as Table | undefined)?.hash ?? said(h));
   }
   return e;
 }
 
+const GO_MOD = 'go.mod hash';
 function goSum(text: string): Entries {
   const e: Entries = new Map();
   for (const line of noConflict(text).split(/\r?\n/)) {
@@ -173,7 +189,7 @@ function goSum(text: string): Entries {
     const version = ver.replace(/\/go\.mod$/, '');
     put(e, mod, version);
     // the module and its go.mod file have a hash each, and often only the second is there
-    pin(e, mod!, version, version === ver ? 'hash' : 'go.mod hash', hash);
+    pin(e, mod!, version, version === ver ? 'hash' : GO_MOD, hash);
   }
   return e;
 }
@@ -198,10 +214,10 @@ function composer(text: string): Entries {
 }
 
 function pipfile(text: string): Entries {
-  type Package = { version?: string; ref?: string; path?: string; file?: string; git?: string; index?: string; hashes?: unknown };
+  type Package = { version?: string; ref?: string; subdirectory?: string; path?: string; file?: string; git?: string; index?: string; hashes?: unknown };
   const { _meta: meta, ...groups } = object(text);
   const e: Entries = new Map();
-  const sources = ((meta as { sources?: { name?: string; url?: string }[] } | undefined)?.sources ?? []);
+  const sources = ((meta as { sources?: { name?: string; url?: string; verify_ssl?: boolean }[] } | undefined)?.sources ?? []);
   // "default", "develop" and any group the project named itself
   for (const group of Object.values(groups) as Record<string, Package>[]) {
     // a package taken from git has a commit instead of a version, and one from a folder or file only its place
@@ -211,7 +227,10 @@ function pipfile(text: string): Entries {
       const version = versionOf(text(p.version).replace(/^==/, '') || (text(p.ref) && `git:${p.ref}`) || (text(p.path) && `path:${p.path}`) || (text(p.file) && `file:${p.file}`));
       put(e, name, version);
       const index = p.index === undefined ? sources[0] : sources.find((s) => s.name === p.index);
-      pin(e, name, version, ADDRESS, text(p.git) || text(p.path) || text(p.file) || text(index?.url) || text(p.index));
+      pin(e, name, version, ADDRESS, [
+        text(p.git) || text(p.path) || text(p.file) || text(index?.url) || text(p.index),
+        text(p.ref), text(p.subdirectory), index?.verify_ssl === false ? 'without a certificate check' : '',
+      ].filter(Boolean).join(' '));
       const hashes = Array.isArray(p.hashes) && p.hashes.length ? p.hashes : [''];
       for (const h of hashes) pin(e, name, version, 'hash', h);
     }
@@ -302,12 +321,21 @@ export function diffLock(file: string, before: string | undefined | null, after:
     if (!known(s).size) return `${v} without ${kind === ADDRESS ? 'an address' : kind}`;
     return `${v} ${kind === ADDRESS ? 'from' : `with ${kind}`} ${shown(s, other)}`;
   };
+  const placesA = PLACES.get(a);
+  for (const [folder, was] of PLACES.get(b) ?? []) {
+    const now = placesA?.get(folder);
+    // where a version comes or goes as well, the list below names the package
+    if (!now || was.version === now.version || was.version === now.version + INSIDE || !same(b.get(was.name)!, a.get(was.name)!)) continue;
+    base.changed.push({ name: folder, from: was.version, to: now.version });
+  }
   for (const name of [...new Set([...b.keys(), ...a.keys()])].sort()) {
     const was = b.get(name);
     const now = a.get(name);
     for (const v of was && now ? sorted(was).filter((v) => now.has(v)) : []) {
       const d = pinChange(pinsB?.get(`${name}@${v}`), pinsA?.get(`${name}@${v}`));
       if (d) base.changed.push({ name, from: say(v, d.kind, d.from, d.to), to: say(v, d.kind, d.to, d.from) });
+      // go.sum lists many modules by their go.mod only; a hash of the module itself means that its code is used now
+      else if (pinsB?.get(`${name}@${v}`)?.has(GO_MOD) && !pinsB.get(`${name}@${v}`)!.has('hash') && pinsA?.get(`${name}@${v}`)?.has('hash')) base.added.push(`${name}@${v}`);
     }
     if (!was) for (const v of sorted(now!)) base.added.push(`${name}@${v}`);
     else if (!now) for (const v of sorted(was)) base.removed.push(`${name}@${v}`);
