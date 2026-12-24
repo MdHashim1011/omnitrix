@@ -90,4 +90,4 @@ It is also skipped when `OMNITRIX_NO_BROWSER=1` or `CI` is set. `pool_status` gi
 omnitrix 5/6 ready · codex-main 38% · deepseek 788 left · kimi wait · groq-free 36% +2 │ Claude 5h 34% 7d 12%
 ```
 
-Each account shows one of these: the share left, the number of requests left, its state (such as `wait` while it rests) or, when no limit is known, its requests in the last 24 hours. The Claude figures at the end show the share used, and appear when Claude Code provides them, which it does on Pro and Max plans.
+Each account shows one of these: the share left, the number of requests left, its state (such as `wait` while it rests) or, when no limit is known, its requests in the last 24 hours. An account with a [reserve](quotas.md#keep-part-of-a-limit-for-yourself) also shows it, such as `codex-main 72% (40% reserved)`, or `codex-main held, 35% left (40% reserved)` while no new job starts there. The Claude figures at the end show the share used, and appear when Claude Code provides them, which it does on Pro and Max plans.

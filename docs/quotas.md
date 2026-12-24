@@ -45,6 +45,31 @@ These allow 120 requests in 5 hours, 30 requests per minute and 1,000 per day, a
 - An attempt by an agent CLI counts as one request, although the tool may send many to its provider.
 - `omnitrix test` does not wait for the limit.
 
+## Keep part of a limit for yourself
+
+ChatGPT and Codex [share one allowance](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-shared-usage-limits), so jobs on Codex use up what you would have in ChatGPT. A reserve keeps a part of it for you:
+
+```bash
+omnitrix set codex-main --reserve 40     # start no new job with less than 40% left
+omnitrix set codex-main --no-reserve     # use the whole limit again; --reserve 0 does the same
+```
+
+The reserve is a whole number from 0 to 90. It works on every kind of account and is off until you set it.
+
+- As soon as less than the reserve is left of any window, omnitrix starts no new job on the account. The windows are those that the provider reports and the limits per 5 hours, day, week and month that you set. A limit per minute does not count, because it is a speed and not an allowance.
+- A task then goes to another account. When no other account can take it, it waits if the reserve is there again within two minutes, and otherwise fails with the reason, just as with a used-up window. A task with `strict` stays on its account and fails in the same way.
+- The reason gives the numbers and the time, for example "only 35% of its quota for 7 days is left and 40% is reserved, so omnitrix starts no new job here until the window resets on Tue, Dec 29, 2:05 PM".
+- A job that is already running is never stopped, so the last jobs can take some of the reserve.
+- `omnitrix list`, `pool_status`, the dashboard and the status line show the reserve. While the account is held back, they do not count it as ready.
+
+How omnitrix keeps to the reserve when it cannot know what a job will cost:
+
+- Before each job on a Codex account with a reserve, omnitrix asks Codex for the figures again, unless it has some that are less than a minute old and newer than the last finished job. The job waits up to 30 seconds for them. If Codex cannot be read, omnitrix goes by the last figures.
+- Each job that is still running counts as 5% of a window measured in percent or tokens. This is an assumption, not a measurement. When it would reach the reserve, the next job waits until a running one has finished. Running requests count one by one against a limit of requests.
+- When the size of a window is unknown, there is nothing to take a share of, so nothing is held back. `omnitrix set`, `omnitrix list`, `pool_status` and the dashboard say so. This is the case for a provider that only sends how many requests remain, and for a Codex account that could never be read. Set a limit of your own to give the reserve something to count from.
+
+Only your own configuration sets a reserve. Team accounts have none, and one in a team file is ignored. `omnitrix test` and `omnitrix handover` do not look at it, because you start them yourself.
+
 ## Forecasts
 
 omnitrix estimates when a window will run out if use continues at its current pace.

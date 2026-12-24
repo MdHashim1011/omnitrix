@@ -15,7 +15,7 @@ omnitrix list                   show accounts, usage and remaining quota (also "
 omnitrix test <id>              send a small request to check an account (--model picks one); a model that gives an empty answer, or that the provider has retired, counts as failed and the next model is tried, unless --model names one
 omnitrix test --all             check every enabled account in turn; exits with 1 when any fails, so it suits a weekly scheduled check
 omnitrix rename <id> <name>     give an account the name shown everywhere, such as "🚀 Fast Gemini"
-omnitrix set <id>               change limits, label, owner, key, base URL, priority, concurrency, --effort, --trains-on-data, --free-only or --advisor
+omnitrix set <id>               change limits, --reserve, label, owner, key, base URL, priority, concurrency, --effort, --trains-on-data, --free-only or --advisor
 omnitrix enable|disable <id>    enable or disable an account
 omnitrix remove <id>            remove an account (--purge also deletes its login)
 omnitrix models <id>            show model scores and rated jobs (--refresh queries the provider again)
@@ -43,6 +43,8 @@ omnitrix doctor                 check the setup, including whether an account is
 omnitrix mcp                    run the MCP server (Claude Code starts this itself)
 omnitrix statusline             print the status line (Claude Code runs this itself)
 ```
+
+`omnitrix set <id> --reserve 40` keeps 40% of each limit of the account for your own use: with less than that left, omnitrix starts no new job there. `--no-reserve` removes it. See [Keep part of a limit for yourself](quotas.md#keep-part-of-a-limit-for-yourself).
 
 `omnitrix run` takes no `check`, `test`, `files` or `size`. Claude sets those through `dispatch`.
 
