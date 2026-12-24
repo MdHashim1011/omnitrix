@@ -57,6 +57,11 @@ describe('a result whose check or test still runs', () => {
     expect(no.content[0].text).toMatch(/no stronger attempt follows.*call rate_result with retry true and a note$/);
   });
 
+  it('does not say that no stronger attempt follows when one was already sent', async () => {
+    seed('jwaiting009', { ...pendingCheck, escalatedTo: 'jstronger01' });
+    expect((await call('rate_result', { job_id: 'jwaiting009', accepted: true })).content[0].text).toBe('recorded: m accepted for writing');
+  });
+
   it('adds nothing when no stronger attempt was asked for, or when the check has ended', async () => {
     seed('jwaiting004', { ...pendingCheck, task: { title: 't', type: 'writing', prompt: 'p', acceptance: 'x', check: true } });
     seed('jcomplete02', { check: { status: 'pass' } });
