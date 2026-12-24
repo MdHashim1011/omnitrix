@@ -241,7 +241,8 @@ export function startDashboard(port: number): { url: string; server: http.Server
     if (Date.now() - slowAt < SLOW_MS) return;
     slowAt = Date.now();
     try {
-      void refreshQuotas(engine.config().accounts);
+      // an open page asks for nothing by itself, see refreshQuotas
+      void refreshQuotas(engine.config().accounts, 60_000, Infinity, false);
     } catch {
       return; // a damaged config.json; the next round reads it again
     }
@@ -778,11 +779,11 @@ function cardHtml(a,open,movable){
   var opens=function(w){return w.opensAt||w.resetsAt||Infinity};
   var empty=u.windows.filter(function(w){return leftOf(w)<=0}).sort(function(a,b){return opens(a)===opens(b)?0:opens(b)>opens(a)?1:-1});
   var mixed=u.windows.some(function(w){return w.source!==u.windows[0].source});
-  var quota=u.windows.length?u.windows.map(function(w){return windowHtml(w,empty.filter(function(o){return o!==w})[0]||(a.state==='exhausted'?{}:null),mixed?sourceOf(w,u.stale):'')}).join('')
+  var quota=u.windows.length?u.windows.map(function(w){return windowHtml(w,empty.filter(function(o){return o!==w&&(!o.family||!w.family||o.family===w.family)})[0]||(a.state==='exhausted'?{}:null),mixed?sourceOf(w,u.stale):'')}).join('')
     :a.local?'<div class="note">No usage limit. It runs on '+(a.onThisPc?'this PC':'a local server')+'.</div>'
     :a.state==='auth_error'||a.state==='disabled'?''
     // a reading drops out once its window resets; until the next one, say so rather than that there is none
-    :a.driver==='cli'&&u.updatedAt?'<div class="note">The last reading of this plan&#39;s limits, from '+esc(clock(u.updatedAt))+', has passed its reset time. omnitrix keeps trying to read them while this page is open.</div>'
+    :a.driver==='cli'&&u.updatedAt?'<div class="note">The last reading of this plan&#39;s limits, from '+esc(clock(u.updatedAt))+', has passed its reset time. '+(a.provider==='antigravity'?'omnitrix reads them again with the next task.':'omnitrix keeps trying to read them while this page is open.')+'</div>'
     :a.driver==='cli'?'<div class="note">omnitrix has no reading of the limits of this plan, so it shows what it has sent below.</div>'
     :said?''
     :'<div class="note">No limit is known for this account, so omnitrix cannot show what is left. To track one, run <code>omnitrix set '+esc(a.id)+' --rpd 1000</code> with your real daily limit.</div>';

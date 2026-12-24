@@ -23,6 +23,10 @@ const RULES: Rule[] = [
   { kind: 'tier', match: /\b(flash|turbo)-lite\b/, set: { coding: 6, reasoning: 5, writing: 6 } },
   { kind: 'size', match: /\b(32b|70b|72b|large|medium)\b/, set: LARGE },
   { kind: 'tier', match: /\b(pro|max|plus|ultra|opus|sonnet|sol|terra|astra|k2|k3|v4|glm-5|grok-4|m2|m3|qwen3)\b/, set: { coding: 8, reasoning: 8, writing: 8, longContext: 8, speed: 6 } },
+  // the names of Gemini 4: Google calls Neon and Carbon its strongest models and Helium and Hydrogen its fast ones; the
+  // level of thinking at the end of agy's names ("-medium") says nothing about size
+  { kind: 'tier', match: /\b(helium|hydrogen)\b/, set: { coding: 7, reasoning: 7, writing: 7, longContext: 8, speed: 9 } },
+  { kind: 'tier', match: /\b(neon|carbon|argon|orchestrator)\b/, set: { coding: 9, reasoning: 9, writing: 9, longContext: 9, speed: 5 } },
   { kind: 'tier', match: /(opus|fable|astra|v4-pro|grok-4\.6|glm-5\.3|kimi-k3|qwen3\.8-max)/, set: { coding: 9, reasoning: 9, writing: 9, longContext: 9, speed: 5 } },
   // a parameter count in the name says more than the family word: qwen3-0.6b is no flagship
   { kind: 'size', match: /\b(0\.\d+b|1b|1\.\d+b|2b|3b|4b)\b/, set: SMALL },

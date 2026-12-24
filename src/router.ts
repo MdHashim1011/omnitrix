@@ -3,7 +3,7 @@
 import { keyArrived, MIN_ANSWER } from './drivers/http.js';
 import { basisOf, statsKey } from './models.js';
 import { acceptanceFactor } from './stats.js';
-import { describeHold, headroom, opensAt, reserveHold, roughSpan, type UsageSummary } from './usage.js';
+import { describeHold, forFamily, headroom, modelFamily, opensAt, reserveHold, roughSpan, type UsageSummary } from './usage.js';
 import type { Account, AccountHealth, Config, ModelInfo, Privacy, RouteDef, Settings, Skills, TaskSpec, TaskType } from './types.js';
 
 /** Why a private task passes over an account; the job's error adds what the user can do about it. */
@@ -245,16 +245,19 @@ export function route(task: TaskSpec, ctx: RouteContext, fastest?: number): { ca
     if (privacy === 'secret' && !(account.local && loopback(account.baseUrl))) { reject('secret task: local models only'); continue; }
     if (privacy === 'private' && settings.protectPrivate && account.trainsOnData) { reject(MAY_TRAIN); continue; }
 
-    const usage = ctx.usage[account.id];
+    const whole = ctx.usage[account.id];
     // A full window names the time it has room again, so a job waits for it rather than fail when no other account
     // can take it. Asked about a later time (see lastingReasons), the window has opened by then.
-    const opens = usage ? opensAt(usage) : undefined;
-    const room = opens !== undefined && opens <= now ? 0.01 : usage ? headroom(usage) : 0.8;
-    if (room <= 0) { reject('no quota left in the current window', undefined, opens); continue; }
+    const roomIn = (usage: UsageSummary | undefined) => {
+      const opens = usage ? opensAt(usage) : undefined;
+      return { opens, room: opens !== undefined && opens <= now ? 0.01 : usage ? headroom(usage) : 0.8 };
+    };
+    const all = roomIn(whole);
+    if (all.room <= 0) { reject('no quota left in the current window', undefined, all.opens); continue; }
     // what the user keeps for themselves counts as used up, for as long as the window lasts
-    const hold = usage && reserveHold(usage, now);
+    const hold = whole && reserveHold(whole, now);
     if (hold) {
-      rejected.push({ accountId: account.id, reason: describeHold(hold, usage.reserve!), reserved: true, ...(hold.freeAt ? { until: hold.freeAt } : {}) });
+      rejected.push({ accountId: account.id, reason: describeHold(hold, whole.reserve!), reserved: true, ...(hold.freeAt ? { until: hold.freeAt } : {}) });
       continue;
     }
 
@@ -270,6 +273,10 @@ export function route(task: TaskSpec, ctx: RouteContext, fastest?: number): { ca
       if (via?.use && !via.use.includes(account.id) && !via.use.includes(`${account.id}/${model.id}`)) { reject(`not in route "${routeName}"`, model.id); continue; }
       // an agent edits files through tool calls, which this model cannot make
       if (task.type === 'code' && account.driver === 'openai' && model.tools === false) { reject('this model cannot call tools, so it cannot edit files', model.id); continue; }
+      // a plan can have allowances apart for some of its models
+      const usage = whole && forFamily(whole, modelFamily(account, model.id));
+      const { opens, room } = usage === whole ? all : roomIn(usage);
+      if (room <= 0) { reject('no quota left for this model in the current window', model.id, opens); continue; }
       const paused = ctx.health[modelHealthKey(account.id, model.id)];
       if (paused && paused.state === 'cooling' && (paused.until ?? 0) > now) {
         reject(`paused until ${new Date(paused.until!).toLocaleTimeString()} (${paused.reason ?? 'not answering'})`, model.id, paused.until);

@@ -9,12 +9,15 @@ Most subscriptions neither publish exact limits nor offer a way to ask what is l
 | Account | What is shown |
 |---|---|
 | ChatGPT plan through Codex | Measured. omnitrix asks Codex, which reports the percentage left in each window, usually 5 hours and 7 days, and when it resets |
+| Google plan through the Antigravity CLI (experimental) | Measured. omnitrix asks `agy usage --json`, which reports the share left for Gemini models and, apart from them, for Claude and GPT models, each for 5 hours and 7 days where the plan has both |
 | A provider that sends rate-limit headers | Measured. The remaining requests, in the status line and in `pool_status` |
 | Every other account with a limit | An estimate: the requests and tokens that omnitrix sent from this computer, counted against the limits you set. A Groq account starts with 30 requests a minute and 1,000 a day |
 | An account without a limit | No figure for what is left |
 
 - The Codex query ignores any API key exported in your environment, so the figures always belong to the plan of that account.
 - Codex reports whole percents, so a window can read 100% left after a few small jobs. The dashboard then shows "under 1% used".
+- When only one of the two allowances of a Google plan is used up, its models rest and the others go on working. The status line shows the allowance with more left.
+- Google asks other programs not to poll its figures. So omnitrix reads them at most every five minutes, and only when tasks are sent out or you ask for the status. An open dashboard shows the last reading and asks for no new one.
 - Answers whose provider reported no token use are counted separately rather than as zero tokens.
 - A cost that omnitrix estimated from the prices you set is shown with "about".
 

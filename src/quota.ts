@@ -1,7 +1,8 @@
-// Read live account quota from the Codex app server.
+// Read live account quota: Codex from its app server, a Google plan from the Antigravity program.
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import { createInterface } from 'node:readline';
+import { readAgyQuota } from './antigravity.js';
 import { childEnv, EXISTING_SIGN_IN_SERVER_ARGS, launch, resolveCommand, stopTree } from './drivers/cli.js';
 import { files, readJson, withLock, writeJson } from './store.js';
 import { codexFolder } from './existing-signin.js';
@@ -14,6 +15,8 @@ export interface QuotaWindow {
   minutes?: number;
   usedPercent: number;
   resetsAt?: number;
+  /** the models it counts, when a plan has allowances apart (see modelFamily); without it, every model */
+  family?: string;
 }
 
 export interface AccountQuota {
@@ -63,6 +66,7 @@ export function parseCodexRateLimits(result: unknown, now = Date.now()): Account
 
 function validWindow(w: unknown): w is QuotaWindow {
   return isRecord(w) && typeof w.name === 'string' && w.name.length <= 80 && typeof w.usedPercent === 'number' && Number.isFinite(w.usedPercent)
+    && (w.family === undefined || typeof w.family === 'string')
     && (w.minutes === undefined || (typeof w.minutes === 'number' && Number.isFinite(w.minutes)))
     && (w.resetsAt === undefined || (typeof w.resetsAt === 'number' && Number.isFinite(w.resetsAt)));
 }
@@ -86,9 +90,9 @@ export function loadQuotas(): Record<string, AccountQuota> {
   return out;
 }
 
-/** Whether omnitrix can ask for this account's quota: Codex reports it, for the plan signed in to its profile. */
+/** Whether omnitrix can ask for this account's quota: Codex and Antigravity report it, for the plan signed in to its folder. */
 export function readsQuota(account: Account): boolean {
-  return account.enabled && account.provider === 'codex' && !!codexFolder(account);
+  return account.enabled && (account.provider === 'codex' || account.provider === 'antigravity') && !!codexFolder(account);
 }
 
 const reading = new Map<string, Promise<void>>();
@@ -109,7 +113,7 @@ export function saveQuotaFailure(accountId: string, now = Date.now()): void {
 
 async function refreshOne(account: Account, profileDir: string): Promise<void> {
   try {
-    const quota = await readCodexQuota(profileDir, !!account.existingSignIn);
+    const quota = await (account.provider === 'antigravity' ? readAgyQuota(profileDir) : readCodexQuota(profileDir, !!account.existingSignIn));
     // Another process may have saved a newer reading while this one ran; the lock alone keeps writes whole, not in order.
     if (quota) withLock(files.quota(), () => {
       const all = loadQuotas();
@@ -123,19 +127,24 @@ async function refreshOne(account: Account, profileDir: string): Promise<void> {
   }
 }
 
+// Every reading of a Google plan is a request to Google, which asks other programs not to poll it.
+const AGY_MIN_AGE_MS = 5 * 60_000;
+
 /**
- * Never rejects, so callers can start it without waiting. After `waitMs` it returns even if a read
+ * `asked` is false for a reading that nobody asked for, such as those of an open dashboard; a Google plan is then
+ * left alone. Never rejects, so callers can start it without waiting. After `waitMs` it returns even if a read
  * is still running; that read finishes in the background and saves its result for the next caller.
  */
-export async function refreshQuotas(accounts: Account[], maxAgeMs = 60_000, waitMs = Infinity): Promise<void> {
+export async function refreshQuotas(accounts: Account[], maxAgeMs = 60_000, waitMs = Infinity, asked = true): Promise<void> {
   const now = Date.now();
   const saved = loadQuotas();
   const pending: Promise<void>[] = [];
   for (const account of accounts) {
-    if (!readsQuota(account)) continue;
+    const google = account.provider === 'antigravity';
+    if (!readsQuota(account) || (google && !asked)) continue;
     let read = reading.get(account.id);
     if (!read) {
-      if (now - Math.max(saved[account.id]?.at ?? 0, saved[account.id]?.failedAt ?? 0, lastTried.get(account.id) ?? 0) < maxAgeMs) continue;
+      if (now - Math.max(saved[account.id]?.at ?? 0, saved[account.id]?.failedAt ?? 0, lastTried.get(account.id) ?? 0) < (google ? Math.max(maxAgeMs, AGY_MIN_AGE_MS) : maxAgeMs)) continue;
       lastTried.set(account.id, now);
       read = refreshOne(account, codexFolder(account)!);
       reading.set(account.id, read);

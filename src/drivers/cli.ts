@@ -499,6 +499,7 @@ export function classifyAgyError(text: string): { kind: ErrorKind; retryAfterMs?
   if (/invalid model selection|not recognized as a known model/i.test(text)) return { kind: 'model_gone' };
   if (/authentication required|not (logged|signed) in|terms of service|account.{0,30}(suspended|disabled)|(suspended|disabled).{0,30}account/i.test(text)) return { kind: 'auth' };
   if (/quota (limit )?reached|quota is (used up|exhausted)|out of ai credits|(insufficient|not enough) ai credits/i.test(text)) return { kind: 'model_quota', retryAfterMs: resetsIn(text) };
+  if (/upgrade (to|your)|not (available|included) (on|in|for|with) your|requires? .{0,30}(plan|subscription)/i.test(text)) return { kind: 'paid_model' };
   if (/RESOURCE_EXHAUSTED/.test(text)) return { kind: 'rate_limit', retryAfterMs: resetsIn(text) };
   if (/[Rr]equested entity was not found|\bUNAVAILABLE\b|\bINTERNAL\b|\(code 5\d\d\)/.test(text) ) return { kind: 'server' };
   return undefined;

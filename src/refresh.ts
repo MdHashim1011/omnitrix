@@ -89,9 +89,9 @@ interface Deps {
   now?: () => number;
 }
 
-/** Whether omnitrix can read this account's list: API accounts, local servers and Codex, never team accounts. */
+/** Whether omnitrix can read this account's list: API accounts, local servers, Codex and the Antigravity CLI, never team accounts. */
 function refreshable(a: Account): boolean {
-  return !a.team && a.enabled && (a.driver === 'openai' || a.driver === 'anthropic' || (a.driver === 'cli' && a.provider === 'codex'));
+  return !a.team && a.enabled && (a.driver === 'openai' || a.driver === 'anthropic' || (a.driver === 'cli' && (a.provider === 'codex' || a.provider === 'antigravity')));
 }
 
 /**

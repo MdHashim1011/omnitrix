@@ -26,7 +26,7 @@ import { recordAccepted } from './setup-time.js';
 import { dropModel, ensureHome, files, findAccount, homeDir, follower, inside, JOB_ID, loadConfig, networkPath, loadHealth, processAlive, redact, saveHealth, sayNames, updateHealth, withLock, writeJson } from './store.js';
 import { DriverError, type Account, type AccountHealth, type Config, type Effort, type Job, type JobCheck, type JobVerify, type TaskSpec, type TaskType, type UsageRecord } from './types.js';
 import { statsKey } from './models.js';
-import { amount, compactLedger, describeHold, headroom, LedgerTail, recordUsage, reserveHold, reserveOf, summarize, typicalLatency, wasChecked, type UsageSummary } from './usage.js';
+import { amount, compactLedger, describeHold, forFamily, headroom, LedgerTail, modelFamily, recordUsage, reserveHold, reserveOf, summarize, typicalLatency, wasChecked, type UsageSummary } from './usage.js';
 import { isLockfile } from './lockfile.js';
 import { compareLocks } from './lockrun.js';
 import { findProgram, outsideFiles, runTest } from './verify.js';
@@ -661,13 +661,13 @@ export class Engine {
    * For an account with a request limit or a reserve: whether one more request fits with the seats held now, asked when the
    * seat is taken. Routing counted the seats earlier, and another process may have taken one since.
    */
-  private requestRoom(a: Account): ((held: number) => boolean) | undefined {
+  private requestRoom(a: Account, modelId: string): ((held: number) => boolean) | undefined {
     if (!limitsRequests(a) && !reserveOf(a)) return undefined;
     return (held) => {
       // A request that another process finished after the cached read has left its seat, so only a fresh read of
       // the ledger counts it. The ledger is read incrementally, so this costs only the lines added since.
       this.usageCache = undefined;
-      const usage = summarize(a, this.records().get(a.id) ?? [], this.health[a.id], Date.now(), loadQuotas()[a.id], held);
+      const usage = forFamily(summarize(a, this.records().get(a.id) ?? [], this.health[a.id], Date.now(), loadQuotas()[a.id], held), modelFamily(a, modelId));
       return usage.windows.every((w) => w.remaining > 0) && !reserveHold(usage, Date.now(), held);
     };
   }
@@ -683,7 +683,7 @@ export class Engine {
       void refreshQuotas([acc], 2000);
       return undefined;
     }
-    const room = this.requestRoom(acc);
+    const room = this.requestRoom(acc, modelId);
     if (!acc.team) return takeSeat(acc.id, acc.concurrency, job.id, room, this.judgesHeartbeats());
     // what this request may cost at most, from its prompt with the attached files and its output limit, until its
     // record exists
@@ -2800,7 +2800,10 @@ export class Engine {
     }
     // the provider rarely says when a model's own allowance comes back; look again in an hour unless told
     if (e.kind === 'model_quota' && account.models.length > 1) {
-      this.setHealth(modelHealthKey(account.id, model), { state: 'cooling', until: now + (e.retryAfterMs ?? 3600_000), reason: 'its own allowance is used up' });
+      const family = modelFamily(account, model);
+      // the models that share the allowance rest with it
+      const rest = family ? account.models.map((m) => m.id).filter((id) => modelFamily(account, id) === family) : [model];
+      for (const id of rest) this.setHealth(modelHealthKey(account.id, id), { state: 'cooling', until: now + (e.retryAfterMs ?? 3600_000), reason: 'its own allowance is used up' });
       return;
     }
     if (e.kind === 'server' || e.kind === 'timeout') {

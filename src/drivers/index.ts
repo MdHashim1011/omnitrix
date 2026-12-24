@@ -1,5 +1,6 @@
 import type { Account, DriverRequest, DriverResult, ModelInfo } from '../types.js';
 import { listAnthropicModels, runAnthropic } from './anthropic.js';
+import { agyModels } from '../antigravity.js';
 import { codexModels, runApiAgent, runCli } from './cli.js';
 import { listOpenAIModels, runOpenAI } from './openai.js';
 import { makeModel } from '../models.js';
@@ -80,10 +81,11 @@ export function upgradeCodexModels(): string[] {
   });
 }
 
-/** Ask the provider which models it has. Of the CLI tools, only Codex keeps such a list. */
+/** Ask the provider which models it has. Of the CLI tools, only Codex keeps such a list and only agy prints one. */
 export async function discoverModels(account: Account): Promise<string[]> {
   if (account.driver === 'openai') return listOpenAIModels(account);
   if (account.driver === 'anthropic') return listAnthropicModels(account);
   if (account.driver === 'cli' && account.provider === 'codex') return codexModels(account);
+  if (account.provider === 'antigravity' && account.profileDir) return agyModels(account.profileDir, account.models.map((m) => m.id));
   return [];
 }

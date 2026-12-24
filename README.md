@@ -121,7 +121,7 @@ If you only want Claude to hand work to Codex, the official Codex plugin is the 
 
 ## Limits
 
-- Quota is measured for ChatGPT plans, where it includes what you use in ChatGPT itself, and for providers that send rate-limit headers. For other accounts it is an estimate against the limits that you set.
+- Quota is measured for ChatGPT plans, where it includes what you use in ChatGPT itself, for providers that send rate-limit headers and, still experimental, for Google plans through the Antigravity CLI. For other accounts it is an estimate against the limits that you set.
 - Only Codex, Gemini, Ollama and OpenCode have been used with real accounts. Other providers and agent CLIs are covered by automated tests only.
 
 Planned next: friend nodes, where a friend lends capacity from their own computer, with a local model or an API key that is billed to them, and with a daily cap that they can pause at any time. ChatGPT, Claude and Google plans cannot be lent, because the terms of their providers do not allow it.

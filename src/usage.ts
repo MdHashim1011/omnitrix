@@ -247,6 +247,8 @@ export interface WindowUse {
   held?: boolean;
   /** for a held window, when the reserve is there again; unset when nobody can tell */
   freeAt?: number;
+  /** the models it counts, when the plan has allowances apart (see modelFamily) */
+  family?: string;
 }
 
 export interface UsageSummary {
@@ -264,7 +266,10 @@ export interface UsageSummary {
   /** part of costToday is estimated from the prices set in omnitrix, not reported by the provider */
   costEstimated?: boolean;
   windows: WindowUse[];
-  /** highest percent used across all limits, 0-100; undefined when no limits are known */
+  /**
+   * highest percent used across all limits, 0-100; undefined when no limits are known. With allowances apart for
+   * families of models, that of the family with the most left, since the account can work while one has room.
+   */
   percentUsed?: number;
   /** the share of each window in percent that the user keeps, when they set one (see reserveOf) */
   reserve?: number;
@@ -280,6 +285,31 @@ export interface UsageSummary {
   updatedAt?: number;
   /** true when those numbers could not be read again lately, so they may be out of date */
   stale?: boolean;
+}
+
+/**
+ * Which allowance of its plan a model draws on. A Google plan counts its Gemini models and those of other companies
+ * apart; without a chosen model, the Antigravity CLI takes one of Google's.
+ */
+export function modelFamily(account: Pick<Account, 'provider'>, modelId: string): string | undefined {
+  if (account.provider !== 'antigravity') return undefined;
+  return modelId === 'default' || modelId.startsWith('gemini') ? 'gemini' : '3p';
+}
+
+function tightest(windows: WindowUse[]): number | undefined {
+  let percent: number | undefined;
+  for (const w of windows) {
+    // Rounding up would mark an account with 0.5% left (199 of 200 requests) as exhausted and stop routing to it.
+    const p = Math.min(100, Math.floor(w.unit === 'percent' ? w.used : (w.used / w.limit) * 100));
+    percent = Math.max(percent ?? 0, p);
+  }
+  return percent;
+}
+
+/** The usage as it stands for the models of one family: without the windows that count other models. */
+export function forFamily(summary: UsageSummary, family: string | undefined): UsageSummary {
+  const windows = (summary.windows ?? []).filter((w) => !w.family || w.family === family);
+  return windows.length === (summary.windows ?? []).length ? summary : { ...summary, windows, percentUsed: tightest(windows) };
 }
 
 /** Start of the current calendar month in local time. */
@@ -408,7 +438,8 @@ export function summarize(account: Account, records: UsageRecord[], health: Acco
 
   // Use only climbs inside a window, so an old reading stays a safe lower bound until the window resets.
   // Without a reset time there is no telling when it stopped being true.
-  const live = quota?.windows.filter((w) => (w.resetsAt ? w.resetsAt > now : now - quota.at < 10 * MIN)) ?? [];
+  const families = new Set(account.models.map((m) => modelFamily(account, m.id)));
+  const live = quota?.windows.filter((w) => (!w.family || families.has(w.family)) && (w.resetsAt ? w.resetsAt > now : now - quota.at < 10 * MIN)) ?? [];
   for (const w of live) {
     // A provider window's pace is its use divided by how long it had been open when it was read. Counting
     // from the reading, not from now, keeps an older reading from making the forecast late.
@@ -418,15 +449,13 @@ export function summarize(account: Account, records: UsageRecord[], health: Acco
     const enough = w.minutes! * MIN > DAY ? DAY : MIN_PACE_MS;
     const end = elapsed >= enough ? runOut(100 - w.usedPercent, w.usedPercent / elapsed, at, w.resetsAt! - at) : undefined;
     const runsOutAt = end && end > now ? end : undefined;
-    windows.push({ name: w.name, used: w.usedPercent, limit: 100, remaining: 100 - w.usedPercent, unit: 'percent', source: 'provider', readAt: quota!.at, resetsAt: w.resetsAt, runsOutAt, ...(100 - w.usedPercent < reserve ? { held: true, freeAt: w.resetsAt } : {}) });
+    windows.push({ name: w.name, used: w.usedPercent, limit: 100, remaining: 100 - w.usedPercent, unit: 'percent', source: 'provider', readAt: quota!.at, resetsAt: w.resetsAt, runsOutAt, ...(100 - w.usedPercent < reserve ? { held: true, freeAt: w.resetsAt } : {}), ...(w.family ? { family: w.family } : {}) });
   }
 
-  let percentUsed: number | undefined;
-  for (const w of windows) {
-    // Rounding up would mark an account with 0.5% left (199 of 200 requests) as exhausted and stop routing to it.
-    const p = Math.min(100, Math.floor(w.unit === 'percent' ? w.used : (w.used / w.limit) * 100));
-    percentUsed = Math.max(percentUsed ?? 0, p);
-  }
+  // a family without a reading counts as unused
+  const percentUsed = windows.some((w) => w.family)
+    ? Math.min(...[...families].map((f) => tightest(windows.filter((w) => !w.family || w.family === f)) ?? 0))
+    : tightest(windows);
 
   // A fresh number straight from the provider beats our own count.
   const m = health?.measured;
@@ -461,6 +490,13 @@ export function summarize(account: Account, records: UsageRecord[], health: Acco
  * opening of its full windows, since it needs room in all of them. It may have passed since the summary was made.
  */
 export function opensAt(summary: UsageSummary): number | undefined {
+  // with allowances apart, the account has room as soon as one of them has
+  const families = [...new Set((summary.windows ?? []).flatMap((w) => w.family ?? []))];
+  if (families.length > 1) {
+    if (headroom(summary) > 0) return undefined;
+    const opens = families.flatMap((f) => opensAt(forFamily(summary, f)) ?? []);
+    return opens.length ? Math.min(...opens) : undefined;
+  }
   let at = 0;
   for (const w of summary.windows ?? []) {
     if (w.remaining > 0) continue;
