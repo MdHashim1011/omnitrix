@@ -98,3 +98,32 @@ describe('an entry that does not say what it is', () => {
     expect(diffLock('Cargo.lock', undefined, '[[package]]\nversion = "1.0.0"\n').unreadable).toBe(true);
   });
 });
+
+// npm 6 reads only "dependencies", newer versions only "packages"
+describe('an npm lockfile that lists its packages twice', () => {
+  const git = 'git+ssh://git@example.com/x/g.git#0123';
+  const packages = {
+    'node_modules/a': { version: '1.0.0', resolved: 'https://registry.npmjs.org/a.tgz', integrity: 'sha512-A' },
+    'node_modules/alias': { name: 'real', version: '3.0.0' },
+    'node_modules/g': { version: '1.2.3', resolved: git },
+    'node_modules/tar': { version: '1.0.0', resolved: 'file:tar.tgz', integrity: 'sha512-T' },
+    'node_modules/local': { resolved: 'packages/local', link: true },
+  };
+  const dependencies = {
+    a: { version: '1.0.0', resolved: 'https://registry.npmjs.org/a.tgz', integrity: 'sha512-A' },
+    alias: { version: 'npm:real@3.0.0' }, g: { version: git, from: 'g@x' }, tar: { version: 'file:tar.tgz', integrity: 'sha512-T' }, local: { version: 'file:packages/local' },
+  };
+  const both = (over: Record<string, unknown> = {}) => npm(packages, { lockfileVersion: 2, dependencies: { ...dependencies, ...over } });
+
+  it('shows a change that is only in the older list', () => {
+    expect(diffLock('package-lock.json', both(), both({ a: { version: '6.6.6' } })).added).toEqual(['a@6.6.6']);
+    expect(diffLock('package-lock.json', both(), both({ a: { ...dependencies.a, resolved: 'https://example.invalid/a.tgz' } })).changed).toHaveLength(1);
+    expect(diffLock('package-lock.json', both(), both({ a: { ...dependencies.a, integrity: undefined } })).changed).toHaveLength(1);
+    expect(diffLock('package-lock.json', both(), both({ g: { version: git.replace('0123', '4567') } })).added).toHaveLength(1);
+  });
+
+  it('lists each package once and sees no change when the older list is dropped', () => {
+    expect(diffLock('package-lock.json', undefined, both()).added).toHaveLength(5);
+    for (const [x, y] of [[both(), npm(packages)], [npm(packages), both()]]) expect(diffLock('package-lock.json', x, y)).toMatchObject({ added: [], changed: [], removed: [] });
+  });
+});

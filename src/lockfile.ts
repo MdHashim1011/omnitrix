@@ -90,6 +90,8 @@ const INSTALLED = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)$/;
 function npm(text: string): Entries {
   const data = object(text) as { packages?: Record<string, { version?: string; name?: string; link?: boolean; inBundle?: boolean; resolved?: string; integrity?: string }>; dependencies?: Record<string, unknown> };
   const e: Entries = new Map();
+  /** by name, the addresses that "packages" gives */
+  const from = new Map<string, Set<string>>();
   if (data.packages !== undefined) {
     if (!data.packages || typeof data.packages !== 'object' || Array.isArray(data.packages)) throw new Error('"packages" is not an object');
     for (const [key, pkg] of Object.entries(data.packages)) {
@@ -101,20 +103,24 @@ function npm(text: string): Entries {
       const version = typeof pkg.name === 'string' && pkg.name !== name ? `npm:${pkg.name}@${versionOf(pkg.version)}` : versionOf(pkg.version);
       // a linked package has no version; where it points is what changes
       put(e, name, pkg.link ? `link:${pkg.resolved}` : version);
+      from.set(name, (from.get(name) ?? new Set()).add(`${pkg.resolved}`));
       if (pkg.link) continue;
       // a bundled package comes inside its parent's download, whose own hash covers it
       if (pkg.resolved || !pkg.inBundle) pin(e, name, version, ADDRESS, pkg.resolved);
       if (pkg.integrity || !pkg.inBundle) pin(e, name, version, 'integrity', pkg.integrity);
     }
-    return e;
   }
+  // npm 6 installs from "dependencies", which newer versions write beside "packages" in version 2 of the format.
+  // There it gives an address where "packages" gives a version, so what says the same is not listed again.
   const walk = (deps: Record<string, unknown> | undefined) => {
     for (const [name, raw] of Object.entries(deps ?? {})) {
       const pkg = raw as { version?: string; resolved?: string; integrity?: string; bundled?: boolean; dependencies?: Record<string, unknown> };
       const version = versionOf(pkg.version);
-      put(e, name, version);
-      if (pkg.resolved || !pkg.bundled) pin(e, name, version, ADDRESS, pkg.resolved);
-      if (pkg.integrity || !pkg.bundled) pin(e, name, version, 'integrity', pkg.integrity);
+      if (!from.get(name)?.has(version) && !from.get(name)?.has(version.replace(/^file:/, ''))) {
+        put(e, name, version);
+        if (pkg.resolved || !pkg.bundled) pin(e, name, version, ADDRESS, pkg.resolved);
+        if (pkg.integrity || !pkg.bundled) pin(e, name, version, 'integrity', pkg.integrity);
+      }
       walk(pkg.dependencies);
     }
   };
