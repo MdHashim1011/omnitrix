@@ -38,8 +38,8 @@ function skillFiles(root: string): string[] | undefined {
 }
 
 /**
- * The Codex setting that turns the user's skills in ~/.agents/skills off, one by one, so that those of the repository
- * stay. When they are too many for a command line, or a name cannot be written there, the list of all skills is left
+ * The Codex setting that turns the user's skills in ~/.agents/skills off, one by one, so that Codex's own
+ * stay; those of the repository are not in the worker's copy (see AGENT_CONFIG). When they are too many for a command line, or a name cannot be written there, the list of all skills is left
  * out instead; a prompt that holds the name of a skill after a dollar sign then still loads it. The same when Codex
  * starts through cmd.exe: a batch file given 24 such paths took more than 100 seconds to start on Windows 11.
  */
