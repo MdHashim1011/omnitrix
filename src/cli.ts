@@ -66,7 +66,7 @@ import { detect } from './init.js';
 import { describeSetup, readSetup, recordSetup } from './setup-time.js';
 import { benchFile, benchSpec, benchTable, benchTasks, laneProblem, runBench } from './bench.js';
 import type { BenchTask } from './bench-tasks.js';
-import { budgetFor, estimateCost, fingerprint, loadTeam, officialHost, parseTeam, periodStart, personSpend, readShared, reviewCode, shareRecord, teamAccounts, unpricedModels, validUser, type TeamFile } from './team.js';
+import { keyInAddress, budgetFor, estimateCost, fingerprint, loadTeam, officialHost, parseTeam, periodStart, personSpend, readShared, reviewCode, shareRecord, teamAccounts, unpricedModels, validUser, type TeamFile } from './team.js';
 import { buildReport, dayCount, formatReport } from './report.js';
 import { driftHint } from './drift.js';
 import { rate, unratable } from './rate.js';
@@ -146,12 +146,14 @@ function baseUrl(v: string): string {
   try {
     u = new URL(v);
   } catch {
-    throw new Error(`"${v}" is not a web address; give the whole address, such as https://api.example.com/v1`);
+    // never repeated: it may hold a password or a key
+    throw new Error('that is not a web address; give the whole address, such as https://api.example.com/v1');
   }
+  if (keyInAddress(u) || redact(v) !== v) throw new Error('the address holds a password or a key, which would be saved with it in plain sight, so nothing was saved; leave it out of the address and give the key with --key-env NAME or --key');
   if (u.protocol === 'https:' && u.hostname) return v;
   if (u.protocol === 'http:' && nearHost(u.hostname)) return v;
   if (u.protocol === 'http:') throw new Error('use an https:// address; a key sent over http can be read on the way');
-  throw new Error(`"${v}" is not an http or https address; give one such as https://api.example.com/v1`);
+  throw new Error('that is not an http or https address; give one such as https://api.example.com/v1');
 }
 
 /** A host on this computer or a private network: loopback, *.localhost, *.local, a name without dots, or a private IPv4 or IPv6 address. */

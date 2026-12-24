@@ -85,6 +85,11 @@ function budget(where: string, v: unknown): Budget {
   return { usdPerDay: money(where, 'usdPerDay', b.usdPerDay), usdPerMonth: money(where, 'usdPerMonth', b.usdPerMonth) };
 }
 
+/** Whether an address carries a password or a key, which would stay in the settings and be shown with it. */
+export function keyInAddress(u: URL): boolean {
+  return !!(u.username || u.password) || [...u.searchParams.keys()].some((k) => /key|token|secret|passw|pwd|auth|credential|^sig/i.test(k));
+}
+
 function httpsUrl(where: string, v: unknown): string {
   let u: URL;
   try {
@@ -93,6 +98,7 @@ function httpsUrl(where: string, v: unknown): string {
     fail(where, 'baseUrl must be a valid https:// address');
   }
   if (typeof v !== 'string' || u.protocol !== 'https:' || !u.hostname) fail(where, 'baseUrl must be a valid https:// address');
+  if (keyInAddress(u)) fail(where, 'baseUrl holds a password or a key, which must never be in the team file; name the environment variable in "keyEnv" instead');
   return v;
 }
 

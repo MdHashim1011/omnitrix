@@ -50,6 +50,13 @@ describe('team file hardening', () => {
     for (const message of said) expect(message).toMatch(/^team file: [^\p{Cc}\p{Cf}]*\?\]52;c;AAAA\?\?[^\p{Cc}\p{Cf}]*$/u);
   });
 
+  it('refuses a password or a key in an address, and does not repeat it', () => {
+    for (const baseUrl of ['https://me:Zq7xPlk29@h.example.com/v1', 'https://h.example.com/v1?key=Zq7xPlk29']) {
+      expect(() => parse({}, { baseUrl }), baseUrl).toThrow(/^(?!.*Zq7xPlk29).*password or a key/);
+    }
+    expect(parse({}, { baseUrl: 'https://h.example.com/v1?api-version=1' }).accounts[0]!.baseUrl).toContain('api-version');
+  });
+
   it('refuses key variables that hold other credentials', () => {
     for (const keyEnv of ['AWS_SECRET_ACCESS_KEY', 'GITHUB_TOKEN', 'GH_TOKEN', 'NPM_TOKEN', 'PATH', 'HOME', 'USERPROFILE', 'DB_PASSWORD']) {
       expect(() => parse({}, { keyEnv }), keyEnv).toThrow(/not an AI provider key/);
