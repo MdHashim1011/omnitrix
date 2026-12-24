@@ -283,7 +283,7 @@ export function rawAndStat(out: string): { changed: Map<string, string>; diffSta
 function madeOn(root: string, branch: string, base: string): Made | undefined {
   // a signature check would start the program that the settings name
   const args = ['show', '--no-color', '--no-show-signature', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', '--raw', '--no-abbrev', '--stat', '-z', '--format=%H %P'];
-  const r = gitSync([...workerGit(root, undefined), ...args, `refs/heads/${branch}`, '--'], { cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT });
+  const r = gitSync([...workerGit(root, undefined), ...args, `refs/heads/${branch}`, '--'], { cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT, timeout: GIT_TIMEOUT_MS });
   const m = r.status === 0 && !r.error ? /^([0-9a-f]{40,64}) ([0-9a-f]{40,64})\0\n(?=:)/.exec(r.stdout) : null;
   if (!m || m[2] !== base) return undefined;
   const { changed, diffStat } = rawAndStat(r.stdout.slice(m[0].length));
@@ -855,7 +855,7 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
     return { status: 'conflict', files: conflicts };
   }
   // the git folder keeps its name and place when the checkout is moved below
-  const [newTip, gitDir, more] = git(tmp, ['rev-parse', 'HEAD', '--absolute-git-dir']).split(/\r?\n/);
+  const [newTip, gitDir, more] = tryGit(tmp, ['rev-parse', 'HEAD', '--absolute-git-dir']).out.split(/\r?\n/);
   if (!newTip || !gitDir || more !== undefined) {
     dropCheckout(root, tmp);
     throw new Error(`git rev-parse gave an unexpected answer in ${tmp}`);
