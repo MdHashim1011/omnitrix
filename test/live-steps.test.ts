@@ -279,7 +279,7 @@ describe('the dashboard', () => {
     save(job({ lastOutputAt: START, accountId: 'a', task: { title: 't', type: 'code', prompt: 'p', privacy: 'private' } }));
     expect(shown()).toContain(reason);
     on({});
-    save(job({ lastOutputAt: START }));
+    save(job({ lastOutputAt: START, accountId: 'a' }));
     expect(shown()).not.toContain('steps are');
   });
 });
