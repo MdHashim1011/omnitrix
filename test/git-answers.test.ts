@@ -183,6 +183,15 @@ describe('the state of a checkout', () => {
     expect(kept()).toEqual([true, true]);
   }, 60_000);
 
+  it('sees a commit on no branch that was made after the state was read', () => {
+    const { repo, wt, commit } = finished('jstate5');
+    const facts = new GitFacts(repo);
+    sinceCheck(repo, wt.branch, commit, wt.path, wt.gitDir, facts);
+    gitIn(wt.path, 'switch', '-q', '--detach');
+    gitIn(wt.path, 'commit', '-q', '--allow-empty', '-m', 'only here');
+    expect(headKept(repo, wt.branch, wt.path, wt.gitDir, facts)).toBe(false);
+  }, 60_000);
+
   it('knows how far the repository moved, and nothing once the branch is merged', () => {
     const { repo, wt } = finished('jstate3');
     expect(behind(repo, wt.branch)).toEqual({ commits: 0, files: [] });

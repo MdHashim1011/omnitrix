@@ -641,8 +641,9 @@ export function behind(repo: string, branch: string, facts = new GitFacts(repo))
  * is known only to the checkout's own git folder, which goes with it. An answer git cannot give counts as no.
  */
 export function headKept(repo: string, branch: string, dir: string, gitDir: string, facts?: GitFacts): boolean {
-  // sinceCheck in the same look has read both already
-  const seen = facts?.heads.get(dir);
+  // sinceCheck in the same look has read both already. That holds only while HEAD names the branch: a commit made on a
+  // detached HEAD since then is on no branch
+  const seen = headNames(gitDir, branch) ? facts?.heads.get(dir) : undefined;
   const head = seen ?? tryGit(dir, [...workerGit(dir, gitDir), 'rev-parse', '--verify', '--quiet', 'HEAD']).out;
   if (!/^[0-9a-f]{40,64}$/.test(head)) return false;
   const ref = `refs/heads/${branch}`;
