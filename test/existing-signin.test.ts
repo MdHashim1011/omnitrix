@@ -9,6 +9,7 @@ import { saysYes, settingsInTheWay } from '../src/existing-signin.js';
 import { describeAccount } from '../src/mcp.js';
 import { makeModel } from '../src/models.js';
 import { refreshQuotas } from '../src/quota.js';
+import { freeSeat, seatsTaken, takeSeat } from '../src/seats.js';
 import { loadConfig, loadHealth, saveHealth } from '../src/store.js';
 import type { Account } from '../src/types.js';
 import { recordUsage } from '../src/usage.js';
@@ -156,6 +157,37 @@ describe('a task on the sign-in that the user already had', () => {
       await engine.close();
     }
   }, 30_000);
+});
+
+describe('one start of Codex at a time on that sign-in', () => {
+  it('no limits are read and no test is sent while a task runs, and no task starts while limits are read', async () => {
+    writeConfig([codex()]);
+    const seat = takeSeat('cx', 1, 'job')!;
+    await refreshQuotas([codex()], 0);
+    const busy = run('test', 'cx');
+    expect(busy.status).toBe(1);
+    expect(busy.out).toContain('cx is busy and was not tested');
+    expect(calls()).toEqual([]);
+    freeSeat(seat);
+
+    const read = refreshQuotas([codex()], 0);
+    expect(takeSeat('cx', 1, 'job')).toBeUndefined();
+    await read;
+    expect(calls().at(-1)!.args[0]).toBe('app-server');
+    expect(run('test', 'cx').status).toBe(0);
+    // each gave its seat back
+    expect(seatsTaken('cx')).toBe(0);
+  }, 90_000);
+
+  it('an account with a sign-in of its own is read and tested beside its tasks, as before', async () => {
+    const own = codex({ id: 'own', existingSignIn: undefined });
+    fs.mkdirSync(own.profileDir!, { recursive: true });
+    writeConfig([own]);
+    takeSeat('own', 1, 'job');
+    await refreshQuotas([own], 0);
+    expect(calls().at(-1)!.args[0]).toBe('app-server');
+    expect(run('test', 'own').status).toBe(0);
+  }, 90_000);
 });
 
 describe('finding the sign-in', () => {

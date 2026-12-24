@@ -4,6 +4,7 @@ import os from 'node:os';
 import { createInterface } from 'node:readline';
 import { readAgyQuota } from './antigravity.js';
 import { childEnv, EXISTING_SIGN_IN_SERVER_ARGS, launch, resolveCommand, stopTree } from './drivers/cli.js';
+import { freeSeat, takeSeat } from './seats.js';
 import { files, readJson, withLock, writeJson } from './store.js';
 import { codexFolder } from './existing-signin.js';
 import type { Account } from './types.js';
@@ -114,7 +115,7 @@ export function saveQuotaFailure(accountId: string, now = Date.now()): void {
   });
 }
 
-async function refreshOne(account: Account, profileDir: string): Promise<void> {
+async function refreshOne(account: Account, profileDir: string, seat?: string): Promise<void> {
   try {
     const quota = await (account.provider === 'antigravity' ? readAgyQuota(profileDir) : readCodexQuota(profileDir, !!account.existingSignIn));
     // Another process may have saved a newer reading while this one ran; the lock alone keeps writes whole, not in order.
@@ -126,6 +127,7 @@ async function refreshOne(account: Account, profileDir: string): Promise<void> {
   } catch {
     // Quota is a nice-to-have; a failed read must never fail the caller.
   } finally {
+    freeSeat(seat);
     reading.delete(account.id);
   }
 }
@@ -148,8 +150,12 @@ export async function refreshQuotas(accounts: Account[], maxAgeMs = 60_000, wait
     let read = reading.get(account.id);
     if (!read) {
       if (now - Math.max(saved[account.id]?.at ?? 0, saved[account.id]?.failedAt ?? 0, lastTried.get(account.id) ?? 0) < (google ? Math.max(maxAgeMs, AGY_MIN_AGE_MS) : maxAgeMs)) continue;
+      // Reading starts Codex too, and may renew the sign-in like a task does. On the user's own sign-in only one of
+      // them runs at a time, so a reading takes the account's seat, and waits for the next call while there is none.
+      const seat = account.existingSignIn ? takeSeat(account.id, 1, 'quota', undefined, false) : undefined;
+      if (account.existingSignIn && !seat) continue;
       lastTried.set(account.id, now);
-      read = refreshOne(account, codexFolder(account)!);
+      read = refreshOne(account, codexFolder(account)!, seat);
       reading.set(account.id, read);
     }
     pending.push(read);

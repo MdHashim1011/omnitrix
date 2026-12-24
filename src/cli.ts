@@ -16,6 +16,7 @@ import { discoverModels, runDriver, upgradeCodexModels } from './drivers/index.j
 import { ADVISOR_NAME, CLI_TOOLS, findExistingSignIn, launch, loginCli, missingProgram, neverSignedIn, providerTool, resolveCommand } from './drivers/cli.js';
 import { Engine } from './engine.js';
 import { saysYes } from './existing-signin.js';
+import { freeSeat, takeSeat } from './seats.js';
 import { verifySummary } from './verify.js';
 import { checkLabel, cleanName } from './label.js';
 import { FREE_ENDING, capped, freeIds, mergeModels, modelsFor, skipped, wanted } from './refresh.js';
@@ -794,8 +795,23 @@ program
     console.log(`${id}/${modelId}: ${JSON.stringify(m.skills)}`);
   });
 
-/** Sends a tiny request to one account, trying its models in order; true when one answered. */
+/** Sends a tiny request to one account, unless its sign-in may run only one job and has one; true when it answered. */
 async function testAccount(id: string, o: { model?: string }): Promise<boolean> {
+  if (!findAccount(loadConfig(), id)?.existingSignIn) return askAccount(id, o);
+  const seat = takeSeat(id, 1, 'test', undefined, false);
+  if (!seat) {
+    fail(`${id} is busy and was not tested: it uses the sign-in of your own Codex, which runs one job at a time. Try again when the job is done`);
+    return false;
+  }
+  try {
+    return await askAccount(id, o);
+  } finally {
+    freeSeat(seat);
+  }
+}
+
+/** Tries the account's models in order until one answers. */
+async function askAccount(id: string, o: { model?: string }): Promise<boolean> {
   const cfg = loadConfig();
   const acc = findAccount(cfg, id);
   if (!acc) {
