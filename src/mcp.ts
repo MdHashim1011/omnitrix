@@ -155,7 +155,8 @@ function describeTeam(t: z.infer<typeof teamOut>): string {
 }
 const dispatched = z.object({
   job_ids: z.array(z.string()),
-  jobs: z.array(z.object({ job_id: z.string(), title: z.string(), status: z.string(), account: z.string().optional(), model: z.string().optional(), error: z.string().optional() })),
+  jobs: z.array(z.object({ job_id: z.string(), title: z.string(), status: z.string(), account: z.string().optional(), model: z.string().optional(), error: z.string().optional() })).optional()
+    .describe('left out when "results" is there, which says all of this about each job'),
   next: z.string().optional().describe('something to do for the user now, such as opening the live dashboard in your browser pane'),
 });
 const jobOut = z.object({
@@ -750,24 +751,22 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       if (wait && !openFirst && jobs.length <= MAX_JOBS) {
         try {
           const found = await collect({ job_ids: jobs.map((j) => j.id), early: REST_GRACE_MS, spent: Math.floor((Date.now() - began) / 1000) }, ctx);
-          const now = jobs.map((j) => engine.getJob(j.id) ?? j);
-          // checked here, because an answer outside its schema reaches the client as an error without the job ids;
-          // the short list then keeps the jobs as they were sent, since the damaged field can be one of its own
+          // checked here, because an answer outside its schema reaches the client as an error without the job ids
           resultsOut.parse(found.structuredContent);
-          jobs = now;
           results = found;
         } catch (err) {
           process.stderr.write(`omnitrix: could not collect the jobs of a dispatch: ${err instanceof Error ? err.message : err}\n`);
         }
       }
-      const lines = jobs.map((j) => `${j.id}  ${j.task.title}  -> ${j.status === 'failed' ? `FAILED: ${j.error}` : j.accountId ? `${j.accountId}/${j.model}` : 'queued'}`);
-      const brief = jobs.map((j) => ({ job_id: j.id, title: j.task.title, status: j.status, account: j.accountId, model: j.model, error: j.status === 'failed' ? j.error : undefined }));
       const ids = jobs.map((j) => j.id);
       // Claude Code shows Claude only the structured part of an answer, so a request must be there as well
       if (results) {
+        // the results name each job with its title, status and account, so a second list of them would only fill the context
         const { next, ...found } = results.structuredContent as { next?: string };
-        return text(`${lines.join('\n')}\n\n${results.content[0]!.text}`, { job_ids: ids, jobs: brief, results: found, ...(next ? { next } : {}) });
+        return text(results.content[0]!.text, { job_ids: ids, results: found, ...(next ? { next } : {}) });
       }
+      const lines = jobs.map((j) => `${j.id}  ${j.task.title}  -> ${j.status === 'failed' ? `FAILED: ${j.error}` : j.accountId ? `${j.accountId}/${j.model}` : 'queued'}`);
+      const brief = jobs.map((j) => ({ job_id: j.id, title: j.task.title, status: j.status, account: j.accountId, model: j.model, error: j.status === 'failed' ? j.error : undefined }));
       const then = 'Call get_results with these job ids.';
       const next = [note, wait ? then : ''].filter(Boolean).join(' ');
       return text(lines.join('\n') + `\n\n${then}` + (note ? `\n\n${note}` : ''), { job_ids: ids, jobs: brief, ...(next ? { next } : {}) });

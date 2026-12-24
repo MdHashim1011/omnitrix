@@ -236,7 +236,10 @@ describe('a dispatch that waits', () => {
     const sent = await call('dispatch', { wait: true, tasks: [task('a'), task('b')] });
     expect(sent.isError).toBeFalsy();
     expect(sent.structuredContent.job_ids).toHaveLength(2);
-    expect(sent.structuredContent.jobs.map((j: any) => j.status)).toEqual(['done', 'done']);
+    // each job stands there once, in the results
+    expect(sent.structuredContent.jobs).toBeUndefined();
+    expect(sent.structuredContent.results.jobs).toMatchObject([{ job_id: sent.structuredContent.job_ids[0], title: 'a', status: 'done', account: expect.any(String), model: expect.any(String) }, { title: 'b', status: 'done' }]);
+    expect(sent.content[0].text.split(sent.structuredContent.job_ids[0])).toHaveLength(2);
     expect(sent.structuredContent.results.pending).toBe(0);
     expect(sent.structuredContent.results.jobs.map((j: any) => j.result)).toEqual(['ready', 'ready']);
     // Claude Code shows Claude only the structured part, so what to do next stands there
