@@ -12,7 +12,7 @@ import { serveDashboard } from './dashboard.js';
 import { DEFAULT_PORT, dashboardOpening, ensureDashboard, paneHint, stopDashboard } from './dashboard-launch.js';
 import { accessHelp, keyArrived, notPulled } from './drivers/http.js';
 import { discoverModels, runDriver, upgradeCodexModels } from './drivers/index.js';
-import { ADVISOR_NAME, CLI_TOOLS, launch, loginCli, neverSignedIn, providerTool, resolveCommand } from './drivers/cli.js';
+import { ADVISOR_NAME, CLI_TOOLS, launch, loginCli, missingProgram, neverSignedIn, providerTool, resolveCommand } from './drivers/cli.js';
 import { Engine } from './engine.js';
 import { verifySummary } from './verify.js';
 import { checkLabel, cleanName } from './label.js';
@@ -285,7 +285,7 @@ function signIn(account: Account): number {
 /** Agent CLIs that sign in with a plan and, as far as omnitrix knows, have not done so: each has its own empty profile. */
 function needSignIn(): Account[] {
   const health = loadHealth();
-  return loadConfig().accounts.filter((a) => a.enabled && a.driver === 'cli' && !a.apiKey && (neverSignedIn(a, health[a.id]) || health[a.id]?.state === 'auth_error'));
+  return loadConfig().accounts.filter((a) => a.enabled && a.driver === 'cli' && !a.apiKey && !missingProgram(a) && (neverSignedIn(a, health[a.id]) || health[a.id]?.state === 'auth_error'));
 }
 
 /** Shared by `add` and `init --apply`, so both connect an account in exactly the same way. */
@@ -347,7 +347,6 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
     account.profileDir = path.join(files.profiles(), id);
     fs.mkdirSync(account.profileDir, { recursive: true });
     tool?.initProfile?.(account.profileDir);
-    if (tool && !resolveCommand(tool.command)) console.log(`note: "${tool.command}" is not installed yet. Install it, then run: omnitrix login ${id}`);
   }
 
   if (o.model) {
@@ -401,6 +400,12 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
   if (subscriptionClaude(account)) for (const line of claudeWorkerWarning(id)) console.log(line);
   if (account.owner !== 'me' && (spec.id === 'claude-code' || spec.id === 'antigravity')) {
     console.log('warning: Anthropic and Google do not allow letting other people use an account. Use accounts you own.');
+  }
+  const absent = missingProgram(account);
+  if (absent) {
+    console.log(`${id} cannot work yet: ${absent}. Then run: omnitrix ${account.apiKey ? 'test' : 'login'} ${id}`);
+    if (o.login) process.exitCode = 1;
+    return;
   }
   if (driver === 'cli') {
     if (o.login) {
@@ -1577,7 +1582,8 @@ program
       }
       if (a.driver === 'cli') {
         const tool = CLI_TOOLS[providerTool(a.provider)];
-        ok(!!tool && !!resolveCommand(tool.command), `${a.id}: ${tool?.command ?? a.provider} installed`);
+        const absent = missingProgram(a);
+        ok(!!tool && !absent, `${a.id}: ${absent ?? `${tool?.command ?? a.provider} installed`}`);
         // add records a key variable that happened to be set, but most agent CLIs can sign in instead, so a missing one is a note
         if (a.apiKey?.startsWith('env:') && !keyAsName(a) && !resolveKey(a)) console.log(`note  ${a.id}: ${a.apiKey.slice(4)} is not set; this is fine if ${a.id} signs in instead`);
         else if (a.apiKey) keyCheck(a);

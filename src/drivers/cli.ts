@@ -29,6 +29,8 @@ export interface CliTool {
    */
   parse(stdout: string, outFile: string): { text: string; inputTokens: number; outputTokens: number; costUsd?: number; error?: string; failure?: string; cut?: boolean };
   loginArgs: string[];
+  /** how to get the program, as the end of "to install it, ..." */
+  install: string;
   /** the file in the profile folder that a sign-in leaves; only its name is ever looked for, the file is not opened */
   loginFile?: string;
   /** extra env for a run */
@@ -119,6 +121,7 @@ export function codexModels(account: Account): string[] {
 export const CLI_TOOLS: Record<string, CliTool> = {
   codex: {
     id: 'codex',
+    install: 'run "npm install -g @openai/codex"',
     reportsStart: true,
     command: 'codex',
     profileEnv: 'CODEX_HOME',
@@ -173,6 +176,7 @@ export const CLI_TOOLS: Record<string, CliTool> = {
 
   claude: {
     id: 'claude',
+    install: 'run "npm install -g @anthropic-ai/claude-code"',
     command: 'claude',
     profileEnv: 'CLAUDE_CONFIG_DIR',
     args: ({ model, edit, advisor, web }) => [
@@ -218,6 +222,7 @@ export const CLI_TOOLS: Record<string, CliTool> = {
 
   gemini: {
     id: 'gemini',
+    install: 'run "npm install -g @google/gemini-cli"',
     command: 'gemini',
     profileEnv: 'GEMINI_CLI_HOME',
     args: ({ model, edit }) => [
@@ -233,6 +238,7 @@ export const CLI_TOOLS: Record<string, CliTool> = {
 
   qwen: {
     id: 'qwen',
+    install: 'run "npm install -g @qwen-code/qwen-code"',
     command: 'qwen',
     profileEnv: 'HOME',
     args: ({ model, edit }) => [
@@ -249,6 +255,7 @@ export const CLI_TOOLS: Record<string, CliTool> = {
 
   agy: {
     id: 'agy',
+    install: 'see https://antigravity.google',
     command: 'agy',
     profileEnv: 'HOME',
     // Antigravity has no --approval-mode; its documented --mode accept-edits lets a code task change files
@@ -264,6 +271,7 @@ export const CLI_TOOLS: Record<string, CliTool> = {
 
   opencode: {
     id: 'opencode',
+    install: 'run "npm install -g opencode-ai"',
     command: 'opencode',
     profileEnv: 'HOME',
     // JSON events carry the token counts and any error; the prompt arrives on stdin
@@ -421,6 +429,7 @@ export interface Resolved {
 }
 
 const resolved = new Map<string, Resolved>();
+const lookupKey = (command: string) => [command, process.env.PATH ?? '', process.env.PATHEXT ?? '', process.cwd()].join('\0');
 
 /**
  * Find how to start a command. On Windows, npm installs ".cmd" shims; we run the script inside with node directly.
@@ -429,7 +438,7 @@ const resolved = new Map<string, Resolved>();
  * installed while omnitrix runs is found at the next call.
  */
 export function resolveCommand(command: string): Resolved | undefined {
-  const key = [command, process.env.PATH ?? '', process.env.PATHEXT ?? '', process.cwd()].join('\0');
+  const key = lookupKey(command);
   const kept = resolved.get(key);
   if (kept && fs.existsSync(kept.prefix[0] ?? kept.file)) return kept;
   resolved.delete(key);
@@ -880,8 +889,9 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
   if (req.advisor && !ADVISOR_NAME.test(req.advisor)) throw new DriverError(`unsafe advisor model name: ${req.advisor}`, 'bad_request');
 
   const resolved = resolveCommand(tool.command);
-  // a rest, not a sign-in error: the program may be installed or put on PATH later, and the account then works
-  if (!resolved) throw new DriverError(`"${tool.command}" is not installed or not on PATH`, 'network');
+  // Routing leaves out an account without its program (missingProgram), so this is one that went away a moment ago,
+  // or "omnitrix test". No sign-in error: once the program is back, the account works.
+  if (!resolved) throw new DriverError(notInstalled(tool), 'network');
 
   const tempCwd = req.cwd ? undefined : fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-'));
   const cwd = req.cwd ?? tempCwd!;
@@ -1031,6 +1041,28 @@ export function providerTool(provider: string): string {
   return getProvider(provider)?.cli ?? provider;
 }
 
+const notInstalled = (tool: CliTool) => `"${tool.command}" is not installed or not on PATH; to install it, ${tool.install}`;
+
+// when a program was last looked for in vain, by the same key as resolveCommand's
+const missedAt = new Map<string, number>();
+const MISS_MS = 5_000;
+
+/**
+ * Why an account cannot work on this computer at all: the agent program it runs is not here. The account is not marked
+ * for it, so it works again as soon as the program is installed. Routing asks on every pass, and a search for a program
+ * that is missing reads every PATH folder, so a miss is kept for a few seconds.
+ */
+export function missingProgram(account: Account): string | undefined {
+  const tool = account.driver === 'cli' ? CLI_TOOLS[providerTool(account.provider)] : undefined;
+  if (!tool) return undefined;
+  const key = lookupKey(tool.command);
+  if (Date.now() - (missedAt.get(key) ?? 0) >= MISS_MS) {
+    if (resolveCommand(tool.command)) return undefined;
+    missedAt.set(key, Date.now());
+  }
+  return notInstalled(tool);
+}
+
 /**
  * Whether an account that signs in with a plan has not done so yet, as far as omnitrix knows: no sign-in, answer
  * or refusal is on record for it, and its profile folder holds no sign-in made without omnitrix. It can be wrong
@@ -1052,7 +1084,7 @@ export function loginCli(account: Account): number {
   const tool = CLI_TOOLS[providerTool(account.provider)];
   if (!tool) throw new Error(`unknown CLI tool for provider ${account.provider}`);
   const resolved = resolveCommand(tool.command);
-  if (!resolved) throw new Error(`"${tool.command}" is not installed or not on PATH`);
+  if (!resolved) throw new Error(notInstalled(tool));
   const start = launch(resolved, tool.loginArgs);
   if (start.error) throw new Error(`cannot start ${tool.command} safely: ${start.error}`);
   const env = childEnv(process.env, { ...(account.profileDir ? profileEnv(tool, account.profileDir) : {}), ...start.env });

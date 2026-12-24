@@ -55,6 +55,8 @@ export interface RouteContext {
   now?: number;
   /** accounts that must not be used right now, with the reason (team budgets) */
   blocked?: Record<string, string>;
+  /** accounts whose agent program is not on this computer, with what to do about it (missingProgram) */
+  notInstalled?: Record<string, string>;
   /** typical answer time in ms per "account/model", from usage (see typicalLatency) */
   latency?: Record<string, number>;
   /** memory of this computer's graphics card in bytes, when known (NVIDIA only) */
@@ -219,6 +221,10 @@ export function route(task: TaskSpec, ctx: RouteContext, fastest?: number): { ca
     if (via?.local && !(account.local && loopback(account.baseUrl))) { reject(`route "${routeName}": models on this computer only`); continue; }
     if (via?.claude && !subscriptionClaude(account)) { reject(`route "${routeName}": the Claude subscription account only`); continue; }
     if (settings.bannedProviders.includes(account.provider)) { reject('provider is banned in settings'); continue; }
+
+    // before a rest or a missing sign-in, which nobody can end without the program
+    const absent = ctx.notInstalled?.[account.id];
+    if (absent) { reject(absent); continue; }
 
     const known = ctx.health[account.id];
     const h = keyArrived(account, known) ? undefined : known;

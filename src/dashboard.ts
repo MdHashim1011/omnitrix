@@ -735,6 +735,7 @@ var GRIP='<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" ar
 var DOTS='<svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="9" r="1.6"/><circle cx="9" cy="9" r="1.6"/><circle cx="14.5" cy="9" r="1.6"/></svg>';
 function cardHtml(a,open,movable){
   var u=a.usage, st=STATES[a.state]||['Unknown','s-idle'];
+  if(a.state==='offline'&&/ is not installed or not on PATH/.test(a.reason||''))st=['Not installed','s-bad'];
   if(a.state==='auth_error'&&a.keyed)st=['Access refused','s-bad'];
   var ico=a.local?'chip':a.driver==='cli'?'terminal':'cloud';
   var facts=[a.owner?'<span class="who">Owned by '+esc(a.owner)+'</span>':'','<code>'+esc(a.id)+'</code>',u.plan?esc(u.plan)+' plan':'',a.local?(a.onThisPc?'Runs on this PC':'Runs on a local server'):'',a.trainsOnData?'May train on prompts':'',a.claudeLimit?'Uses your Claude limit, so last in line':'',a.advisor?'Advisor '+esc(a.advisor):'',a.running?a.running+' job'+(a.running>1?'s':'')+' running':''];

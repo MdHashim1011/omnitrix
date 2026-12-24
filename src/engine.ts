@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { apiAgentInstalled, clipQuoted, neverSignedIn, runsAsAgent } from './drivers/cli.js';
+import { apiAgentInstalled, clipQuoted, missingProgram, neverSignedIn, runsAsAgent } from './drivers/cli.js';
 import { accessHelp, keyArrived, missingKey, notPulled } from './drivers/http.js';
 import { runDriver, upgradeCodexModels } from './drivers/index.js';
 import { gpuMemoryBytes, modelSizes } from './drivers/ollama.js';
@@ -46,6 +46,8 @@ const NOT_PULLED_PAUSE_MS = 60 * 60_000;
 const MODEL_PAUSE_MS = 5 * 60_000;
 /** The longest a provider error's Retry-After pauses a model: an outage named longer is looked at again after this. */
 const SERVER_WAIT_MAX_MS = 3600_000;
+/** Sets aside what stops an account only for now: rests, sign-ins, limits, budgets and a program not installed yet. */
+const ANY_TIME: Partial<RouteContext> = { health: {}, usage: {}, blocked: {}, notInstalled: {} };
 const MODEL_FAULTS = new Set(['model_gone', 'paid_model', 'model_quota', 'server', 'timeout', 'too_long']);
 /** Faults of one model that another model of the same account may not have; they do not use up a job's attempts. */
 const ONE_MODEL = new Set(['model_gone', 'paid_model', 'model_quota', 'too_long']);
@@ -666,9 +668,15 @@ export class Engine {
     }
     const quotas = loadQuotas();
     const usage: Record<string, UsageSummary> = {};
-    for (const a of cfg.accounts) usage[a.id] = this.usageOf(a, records, quotas);
+    const notInstalled: Record<string, string> = Object.create(null);
+    for (const a of cfg.accounts) {
+      usage[a.id] = this.usageOf(a, records, quotas);
+      const missing = a.enabled ? missingProgram(a) : undefined;
+      // the first account with an id is the one that runs (see route)
+      if (missing && a === findAccount(cfg, a.id)) notInstalled[a.id] = missing;
+    }
     return {
-      config: cfg, health: this.health, usage, running: this.running, stats: loadStats(), blocked: this.teamBlocks(cfg, records),
+      config: cfg, health: this.health, usage, notInstalled, running: this.running, stats: loadStats(), blocked: this.teamBlocks(cfg, records),
       latency: typicalLatency([...records.values()].flat()),
       apiAgent: this.apiAgent(cfg),
       // an agent opens the files itself; any other model gets them copied into its prompt
@@ -716,6 +724,12 @@ export class Engine {
       }
       // the same tests the router makes, so the pool never shows as ready an account the router skips
       let note: string | undefined;
+      // before any other reason: without the program there is nothing to sign in to or to wait for
+      const absent = a.enabled ? ctx.notInstalled?.[a.id] : undefined;
+      if (absent) {
+        state = 'offline';
+        note = absent;
+      }
       if (state === 'ready' && !a.models.length) {
         state = 'offline';
         note = 'no models are set up for this account';
@@ -752,7 +766,7 @@ export class Engine {
         driver: a.driver,
         enabled: a.enabled,
         state,
-        until: pausedUntil ?? (h?.until && h.until > now ? h.until : undefined),
+        until: absent ? undefined : pausedUntil ?? (h?.until && h.until > now ? h.until : undefined),
         reason: note ?? (pausedUntil ? 'every model is paused after errors' : state === 'ready' || state === 'busy' ? undefined : h?.reason),
         running: this.running[a.id] ?? 0,
         models: a.models.map((m) => m.id),
@@ -776,7 +790,7 @@ export class Engine {
     // dispatch moves a task whose forced target cannot serve now to the best other account (moveForced), so
     // the preview shows that account rather than "nobody can take it"
     const ctx = this.routeContext(this.config());
-    if (!route(t, { ...ctx, health: {}, usage: {}, blocked: {} }).candidates.length) return asked;
+    if (!route(t, { ...ctx, ...ANY_TIME }).candidates.length) return asked;
     const { use, ...rest } = t;
     const moved = route({ ...rest, avoid: [...(rest.avoid ?? []), use] }, ctx);
     const why = `${use} cannot take it now, so dispatch moves it here`;
@@ -926,7 +940,7 @@ export class Engine {
     const checkable = (t: TaskSpec) => {
       if (!check) {
         const cfg = this.config();
-        check = { cfg, ctx: { ...this.routeContext(cfg), health: {}, usage: {}, blocked: {} } };
+        check = { cfg, ctx: { ...this.routeContext(cfg), ...ANY_TIME } };
       }
       return this.checkable(t.followUpOf ? this.followUp(t) : t, check.cfg, check.ctx);
     };
@@ -2251,7 +2265,7 @@ export class Engine {
     const mine = (a: string) => a === forced || a.startsWith(`${forced}/`);
     const asked = failed ? { ...job.task, avoid: job.task.avoid?.filter((a) => !mine(a)) } : job.task;
     // a target that already ran in this job was a real one, even when its model has been dropped since as retired
-    if (!failed && !route(asked, { ...ctx, health: {}, usage: {}, blocked: {} }).candidates.length) return false;
+    if (!failed && !route(asked, { ...ctx, ...ANY_TIME }).candidates.length) return false;
     const reason = rejected.find((r) => r.accountId === forced)?.reason ?? (failed ? `${failed.errorKind ?? 'failed'}: ${(failed.error ?? '').slice(0, 120)}` : 'not available');
     job.movedFrom = { use, reason: reason.slice(0, 200), attempts: job.attempts.length };
     const { use: _left, ...task } = job.task;

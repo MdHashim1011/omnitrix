@@ -1,25 +1,9 @@
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { classifyStatus } from '../src/drivers/http.js';
-import { Engine } from '../src/engine.js';
-import { makeModel } from '../src/models.js';
-import { files, readJson } from '../src/store.js';
-import { account, tempHome, writeConfig } from './helpers.js';
 
 // A sign-in error takes an account out until the owner fixes it by hand. Only a refusal that is about the key
-// or the account's rights may do that; a block page, a moderation refusal or a program that is missing for a
-// moment must not.
-
-const cleanups: (() => unknown)[] = [];
-let home = '';
-beforeEach(() => {
-  home = tempHome();
-});
-afterEach(async () => {
-  while (cleanups.length) await cleanups.pop()!();
-});
+// or the account's rights may do that; a block page or a moderation refusal must not. A program that is missing
+// is covered in program-missing.test.ts.
 
 describe('an HTTP 403', () => {
   it('is a sign-in error when it names the key, the credentials or a missing permission', () => {
@@ -39,30 +23,4 @@ describe('an HTTP 403', () => {
   it("is the prompt's fault when moderation flagged it", () => {
     expect(classifyStatus(403, '{"error":{"code":403,"message":"Your input was flagged by moderation","metadata":{"reasons":["harassment"]}}}')).toBe('bad_request');
   });
-});
-
-describe('an agent program that is not installed', () => {
-  it('rests the account for a while instead of taking it out until a manual fix', async () => {
-    const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-no-path-'));
-    const oldPath = process.env.PATH;
-    process.env.PATH = empty;
-    cleanups.push(() => {
-      process.env.PATH = oldPath;
-      fs.rmSync(empty, { recursive: true, force: true });
-    });
-    writeConfig([account({ id: 'cx', provider: 'codex', driver: 'cli', models: [makeModel('default')], profileDir: path.join(home, 'profiles', 'cx') })]);
-    const engine = new Engine();
-    const [job] = engine.dispatch([{ title: 't', type: 'writing', prompt: 'q' }]);
-    const until = Date.now() + 10_000;
-    while (!engine.getJob(job!.id)!.attempts[0]?.error && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
-    const mine = engine.getJob(job!.id)!;
-    expect(mine.attempts[0]!.error).toMatch(/not installed or not on PATH/);
-    // the account is back soon, so the job waits for it rather than fail
-    expect(mine.status).toBe('queued');
-    engine.cancel(job!.id);
-    const health = readJson<Record<string, { state: string; until?: number }>>(files.health(), {})['cx']!;
-    expect(health.state).not.toBe('auth_error');
-    expect(health.until).toBeGreaterThan(Date.now());
-    expect(health.until! - Date.now()).toBeLessThanOrEqual(10 * 60_000);
-  }, 20_000);
 });

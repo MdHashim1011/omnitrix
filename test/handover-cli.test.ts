@@ -177,6 +177,9 @@ describe('omnitrix handover', () => {
     realSession();
     fakeTool('opencode', 'HOME');
     writeConfig([account({ id: 'oc', provider: 'opencode', driver: 'cli', baseUrl: undefined, profileDir: path.join(home, 'profiles', 'oc'), models: [makeModel('gpt-5.5')] }), weakGemini()]);
+    const oldPath = process.env.PATH;
+    process.env.PATH = [bin, oldPath].join(path.delimiter);
+    cleanups.push(() => { process.env.PATH = oldPath; });
     // the router would rank OpenCode first for this work
     expect(new Engine().preview({ title: 'Hand-over', type: 'code', prompt: 'p', privacy: 'private' }).candidates[0]!.accountId).toBe('oc');
     const r = handover([]);

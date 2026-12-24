@@ -284,6 +284,7 @@ process.stdin.on('data',d=>stdin+=d);process.stdin.on('end',()=>{
   }, 30_000);
 
   it('makes a copy only when the other accounts have no model left to offer', () => {
+    fakeClaude();
     writeConfig([claude({ models: [makeModel('opus')] }), weak({ models: [makeModel('llama3.2:3b'), makeModel('qwen2.5:3b')] })]);
     const engine = new Engine();
     engine.close();

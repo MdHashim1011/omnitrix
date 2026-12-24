@@ -8,13 +8,20 @@ import { renderStatusLine } from '../src/statusline.js';
 import { saveHealth } from '../src/store.js';
 import type { Account } from '../src/types.js';
 import { account, tempHome, writeConfig } from './helpers.js';
+import { installPrograms } from './programs.js';
 
 let profile = '';
+let uninstall = () => {};
 beforeEach(() => {
   profile = path.join(tempHome(), 'profiles', 'cx');
   fs.mkdirSync(profile, { recursive: true });
+  // the programs themselves are installed (see program-missing.test.ts for one that is not)
+  uninstall = installPrograms('codex', 'claude');
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  uninstall();
+  vi.restoreAllMocks();
+});
 const codex = (over: Partial<Account> = {}) => account({ id: 'cx', provider: 'codex', driver: 'cli', baseUrl: undefined, models: [makeModel('default')], profileDir: profile, ...over });
 const shown = (acc = codex()) => {
   writeConfig([acc]);

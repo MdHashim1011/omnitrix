@@ -130,7 +130,7 @@ describe('omnitrix init: CLIs that need a key or a login', () => {
     const gem = spawnSync(process.execPath, [cli, 'add', 'gemini-cli'], { env, encoding: 'utf8', timeout: 20_000 });
     expect(gem.status).toBe(0);
     const qwen = spawnSync(process.execPath, [cli, 'add', 'qwen-code'], { env, encoding: 'utf8', timeout: 20_000 });
-    expect(qwen.stdout).toMatch(/next: omnitrix login qwen-code/);
+    expect(qwen.stdout).toMatch(/(next|Then run): omnitrix login qwen-code/);
     const saved = JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8'));
     expect(saved.accounts.find((a: { provider: string }) => a.provider === 'gemini-cli').apiKey).toBe('env:GEMINI_API_KEY');
     expect(fs.readFileSync(path.join(home, 'config.json'), 'utf8')).not.toContain('initsecret');

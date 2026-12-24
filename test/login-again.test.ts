@@ -8,6 +8,7 @@ import { makeModel } from '../src/models.js';
 import { loadHealth, saveHealth } from '../src/store.js';
 import type { AccountHealth } from '../src/types.js';
 import { account, tempHome, writeConfig } from './helpers.js';
+import { installPrograms } from './programs.js';
 
 const cli = path.resolve(__dirname, '..', 'dist', 'cli.js');
 let home = '';
@@ -29,6 +30,7 @@ const before = (h: AccountHealth) => saveHealth({ cx: { ...h, at: Date.now() - 5
 
 it('a refused account takes tasks again after a sign-in that worked, also in a server that runs already', async () => {
   before({ state: 'auth_error', reason: 'not logged in' });
+  const uninstall = installPrograms('codex');
   const server = new Engine();
   try {
     expect(server.pool()[0]!.state).toBe('auth_error');
@@ -38,6 +40,7 @@ it('a refused account takes tasks again after a sign-in that worked, also in a s
     expect(server.pool()[0]!.state).toBe('ready');
   } finally {
     await server.close();
+    uninstall();
   }
 }, 40_000);
 

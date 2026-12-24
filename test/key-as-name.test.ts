@@ -8,6 +8,7 @@ import { loadJob } from '../src/job-file.js';
 import { describeAccount } from '../src/mcp.js';
 import { files, loadHealth, looksLikeKey, redact } from '../src/store.js';
 import { account, tempHome, writeConfig } from './helpers.js';
+import { installPrograms } from './programs.js';
 
 // A key pasted after --key-env, where the name of a variable belongs, was saved in config.json and then shown by
 // every command that names the variable. The keys here are made up.
@@ -71,7 +72,11 @@ describe.each(Object.entries(KEYS))('a key that an older version saved as a name
   }, 90_000);
 
   it('is not in what pool_status, the dashboard and a job read', () => {
+    const uninstall = installPrograms('gemini');
     const pool = new Engine().pool();
+    uninstall();
+    // also for an account that nothing has been sent to yet
+    expect(pool[1]).toMatchObject({ id: 'agent', state: 'auth_error', reason: expect.stringContaining('omnitrix set agent --key-env NAME') });
     expect(JSON.stringify(pool)).not.toContain(key);
     expect(pool.map(describeAccount).join('\n')).not.toContain(key);
     expect(JSON.stringify(new Engine().preview({ title: 't', type: 'writing', prompt: 'p' }))).not.toContain(key);

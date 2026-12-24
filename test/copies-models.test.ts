@@ -1,11 +1,15 @@
-import { beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it } from 'vitest';
 import { Engine } from '../src/engine.js';
 import { makeModel } from '../src/models.js';
 import { account, tempHome, writeConfig } from './helpers.js';
+import { installPrograms } from './programs.js';
 
+let uninstall = () => {};
 beforeEach(() => {
   tempHome();
+  uninstall = installPrograms('codex', 'gemini');
 });
+afterEach(() => uninstall());
 const copies = (n: number) => new Engine().dispatch([{ title: 'r', type: 'review', prompt: 'p', copies: n }]);
 const api = (id: string, ...models: string[]) => account({ id, models: models.map((m) => makeModel(m, { skills: { coding: 8, reasoning: 8, writing: 8, longContext: 8, vision: 8, speed: 8 } })) });
 

@@ -7,6 +7,7 @@ import { loadQuotas, refreshQuotas } from '../src/quota.js';
 import { files, writeJson } from '../src/store.js';
 import { headroom, summarize } from '../src/usage.js';
 import { account, tempHome, writeConfig } from './helpers.js';
+import { installPrograms } from './programs.js';
 
 beforeEach(() => tempHome());
 
@@ -76,6 +77,7 @@ describe('quota summaries', () => {
 });
 
 it('marks a persisted full Codex quota exhausted and rejects it in previews', () => {
+  const uninstall = installPrograms('codex');
   const acc = account({ id: 'engine-quota', provider: 'codex', driver: 'cli' });
   writeConfig([acc]);
   writeJson(files.quota(), { [acc.id]: { at: Date.now(), windows: [{ name: '5 hours', usedPercent: 100, resetsAt: Date.now() + 3600_000 }] } });
@@ -84,6 +86,7 @@ it('marks a persisted full Codex quota exhausted and rejects it in previews', ()
   const preview = engine.preview({ title: 'write', type: 'writing', prompt: 'hello' });
   expect(preview.candidates).toEqual([]);
   expect(preview.rejected).toContainEqual(expect.objectContaining({ accountId: acc.id, reason: 'no quota left in the current window' }));
+  uninstall();
 });
 
 describe('quota window descriptions', () => {
