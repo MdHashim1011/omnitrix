@@ -25,9 +25,14 @@ export function lacksKey(account: Account): boolean {
   return keyAsName(account) || (account.driver !== 'cli' && !account.local && !!account.apiKey && !resolveKey(account));
 }
 
-/** The command that saves a key in a variable, for this computer. */
+/**
+ * The command that saves a key in a variable, for this computer. An export alone ends with its terminal, and the advice
+ * goes on with a new one. The file stands before the text, so that the end of a sentence is not taken for a part of its name.
+ */
 export function setKeyCommand(name: string): string {
-  return process.platform === 'win32' ? `setx ${name} "your-key"` : `export ${name}="your-key"`;
+  if (process.platform === 'win32') return `setx ${name} "your-key"`;
+  const zsh = process.env.SHELL ? /zsh$/.test(process.env.SHELL) : process.platform === 'darwin';
+  return `echo >> ~/.${zsh ? 'zshrc' : 'bashrc'} 'export ${name}="your-key"'`;
 }
 
 /** Whether the variable that holds an account's key is not set for this process. */

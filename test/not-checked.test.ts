@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { lacksKey, missingKey } from '../src/drivers/http.js';
+import { lacksKey, missingKey, setKeyCommand } from '../src/drivers/http.js';
 import { Engine } from '../src/engine.js';
 import { availableLine, describeAccount } from '../src/mcp.js';
 import { makeModel } from '../src/models.js';
@@ -102,12 +102,27 @@ describe('an account whose key is not there', () => {
     writeConfig([account({ id: 'api', apiKey: `env:${NAME}` })]);
     expect(view().state).toBe('auth_error');
     expect(view()).not.toHaveProperty('unchecked');
-    expect(view().reason).toMatch(new RegExp(`^no API key for api: ${NAME} is not set where omnitrix runs\\. If you have not set it yet, run: (setx ${NAME} "your-key"|export ${NAME}="your-key")\\. Then open a new terminal and restart Claude Code`));
+    expect(view().reason).toMatch(new RegExp(`^no API key for api: ${NAME} is not set where omnitrix runs\\. If you have not set it yet, run: (setx ${NAME} "your-key"|echo >> ~/\\.\\w+ 'export ${NAME}="your-key"')\\. Then open a new terminal and restart Claude Code`));
     expect(renderStatusLine('')).toBe('omnitrix 0/1 ready · api no key');
     writeConfig([account({ id: 'api', apiKey: 'secret' })]);
     expect(view().state).toBe('auth_error');
     setSecret('api', 'demo-key-0123456789');
     expect(view().state).toBe('ready');
+  });
+
+  // an export alone was gone in the new terminal that the advice asks for
+  it.each([
+    ['win32', undefined, 'setx MY_KEY "your-key"'],
+    ['darwin', undefined, `echo >> ~/.zshrc 'export MY_KEY="your-key"'`],
+    ['darwin', '/bin/bash', `echo >> ~/.bashrc 'export MY_KEY="your-key"'`],
+    ['linux', '/usr/bin/zsh', `echo >> ~/.zshrc 'export MY_KEY="your-key"'`],
+    ['linux', undefined, `echo >> ~/.bashrc 'export MY_KEY="your-key"'`],
+  ])('is told a command that lasts, on %s with the shell %s', (platform, shell, command) => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform as NodeJS.Platform);
+    cleanups.push(() => vi.restoreAllMocks());
+    vi.stubEnv('SHELL', shell);
+    cleanups.push(() => vi.unstubAllEnvs());
+    expect(setKeyCommand('MY_KEY')).toBe(command);
   });
 
   it('keeps the whole advice after a refused task', async () => {
@@ -133,7 +148,7 @@ describe('omnitrix add', () => {
     for (const args of [['add', 'deepseek', '--key-env', 'NOT_SET_HERE'], ['add', 'mistral', '--key-env', 'NOT_SET_HERE']]) {
       const r = run(args);
       expect(r.status).toBe(1);
-      expect(r.stderr).toMatch(/NOT_SET_HERE is not set in this terminal, so nothing was added\. Run: \w+ NOT_SET_HERE.*open a new terminal/);
+      expect(r.stderr).toMatch(/NOT_SET_HERE is not set in this terminal, so nothing was added\. Run: (setx|echo .*export) NOT_SET_HERE.*open a new terminal/);
     }
     expect(accounts()).toEqual([]);
     expect(run(['add', 'deepseek'], { DEEPSEEK_API_KEY: '' }).stderr).toMatch(/an API key is needed: .*(setx|export) DEEPSEEK_API_KEY/);
