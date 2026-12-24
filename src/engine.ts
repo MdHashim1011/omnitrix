@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { apiAgentInstalled, clipQuoted, missingProgram, neverSignedIn, runsAsAgent } from './drivers/cli.js';
-import { accessHelp, keyArrived, missingKey, notPulled } from './drivers/http.js';
+import { accessHelp, keyArrived, lacksKey, missingKey, notPulled } from './drivers/http.js';
 import { runDriver, upgradeCodexModels } from './drivers/index.js';
 import { gpuMemoryBytes, modelSizes } from './drivers/ollama.js';
 import { beat, isMine, OWNER, ownerAlive, ownerMaybeAlive, STALE_MS, sweepOwners } from './owner.js';
@@ -21,10 +21,10 @@ import { freeSeat, seatCosts, seatsTaken, takeSeat, withTeamSeats } from './seat
 import { forFile, loadJob, loadUsableJob, replaced, unusable } from './job-file.js';
 import { loadStats, recordVerdict } from './stats.js';
 import { recordAccepted } from './setup-time.js';
-import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, keyAsName, loadConfig, networkPath, loadHealth, processAlive, redact, saveHealth, sayNames, updateHealth, withLock, writeJson } from './store.js';
+import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, networkPath, loadHealth, processAlive, redact, saveHealth, sayNames, updateHealth, withLock, writeJson } from './store.js';
 import { DriverError, type Account, type AccountHealth, type Config, type Effort, type Job, type JobCheck, type JobVerify, type TaskSpec, type TaskType, type UsageRecord } from './types.js';
 import { statsKey } from './models.js';
-import { amount, compactLedger, headroom, LedgerTail, recordUsage, summarize, typicalLatency, type UsageSummary } from './usage.js';
+import { amount, compactLedger, headroom, LedgerTail, recordUsage, summarize, typicalLatency, wasChecked, type UsageSummary } from './usage.js';
 import { diffLock, forRecord, isLockfile, MAX_LOCKFILE } from './lockfile.js';
 import { findProgram, outsideFiles, runTest } from './verify.js';
 import { answerFormat, readStructured, schemaProblem } from './schema.js';
@@ -212,6 +212,8 @@ export interface PoolAccountView {
   driver: string;
   enabled: boolean;
   state: AccountHealth['state'];
+  /** ready as far as omnitrix can tell, but no request has shown that it works (see wasChecked) */
+  unchecked?: boolean;
   until?: number;
   reason?: string;
   running: number;
@@ -750,7 +752,7 @@ export class Engine {
           pausedUntil = Math.min(...ends);
         }
       }
-      if (state === 'ready' && keyAsName(a)) {
+      if (state === 'ready' && lacksKey(a)) {
         state = 'auth_error';
         note = missingKey(a);
       }
@@ -766,6 +768,7 @@ export class Engine {
         driver: a.driver,
         enabled: a.enabled,
         state,
+        ...(state === 'ready' && !wasChecked(h, this.records().get(a.id) ?? []) ? { unchecked: true } : {}),
         until: absent ? undefined : pausedUntil ?? (h?.until && h.until > now ? h.until : undefined),
         reason: note ?? (pausedUntil ? 'every model is paused after errors' : state === 'ready' || state === 'busy' ? undefined : h?.reason),
         running: this.running[a.id] ?? 0,
@@ -2637,7 +2640,7 @@ export class Engine {
       case 'auth': {
         // the command comes first, so a long message of the provider never cuts it off
         const help = accessHelp(account, e.message);
-        this.restAccount(account.id, { state: 'auth_error', reason: help ? `${help}: ${clipQuoted(e.message, Math.max(40, 158 - help.length))}` : clipQuoted(e.message, 160) });
+        this.restAccount(account.id, { state: 'auth_error', reason: help ? `${help}: ${clipQuoted(e.message, Math.max(40, 158 - help.length))}` : clipQuoted(e.message, 400) });
         break;
       }
       case 'network':

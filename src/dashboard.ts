@@ -736,7 +736,8 @@ var DOTS='<svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" ar
 function cardHtml(a,open,movable){
   var u=a.usage, st=STATES[a.state]||['Unknown','s-idle'];
   if(a.state==='offline'&&/ is not installed or not on PATH/.test(a.reason||''))st=['Not installed','s-bad'];
-  if(a.state==='auth_error'&&a.keyed)st=['Access refused','s-bad'];
+  if(a.state==='auth_error'&&a.keyed)st=/^no API key for /.test(a.reason||'')?['No API key','s-bad']:['Access refused','s-bad'];
+  if(a.unchecked)st=['Not checked yet','s-idle'];
   var ico=a.local?'chip':a.driver==='cli'?'terminal':'cloud';
   var facts=[a.owner?'<span class="who">Owned by '+esc(a.owner)+'</span>':'','<code>'+esc(a.id)+'</code>',u.plan?esc(u.plan)+' plan':'',a.local?(a.onThisPc?'Runs on this PC':'Runs on a local server'):'',a.trainsOnData?'May train on prompts':'',a.claudeLimit?'Uses your Claude limit, so last in line':'',a.advisor?'Advisor '+esc(a.advisor):'',a.running?a.running+' job'+(a.running>1?'s':'')+' running':''];
   var sub=facts.filter(Boolean).join(' · ');
@@ -762,6 +763,7 @@ function cardHtml(a,open,movable){
     if((a.state==='exhausted'||a.state==='cooling')&&u.source==='estimated'&&u.windows.length&&u.windows.every(function(w){return w.remaining>0}))
       notes+='<div class="note">The bars count only the limits set in omnitrix. They do not show why this account is resting; the reason is given above.</div>';
   }
+  if(a.unchecked)notes+='<div class="note">It takes tasks, but nothing has been answered yet. <code>omnitrix test '+esc(a.id)+'</code> sends one small request.</div>';
   var paused=a.pausedModels||[];
   if(paused.length)notes+='<div class="note warn">Resting after errors: '+esc(paused.join(', '))+'.'+(paused.length<(a.models||[]).length?' omnitrix uses the other models meanwhile.':'')+'</div>';
   // a window is of no use while another one of the account is empty, or while the provider has stopped it
@@ -882,10 +884,10 @@ function draw(d){
   var focusKey=focused?focused.getAttribute('data-key'):null;
   var open={};document.querySelectorAll('details[data-key]').forEach(function(x){if(x.open)open[x.getAttribute('data-key')]=true});
   document.getElementById('ver').textContent='v'+d.version+(d.installed&&d.installed!==d.version?' · '+d.installed+' is installed: to switch, run omnitrix dashboard --stop and then omnitrix dashboard':'');
-  var acc=d.accounts, ready=acc.filter(function(a){return a.state==='ready'||a.state==='busy'}).length;
+  var acc=d.accounts, ready=acc.filter(function(a){return (a.state==='ready'||a.state==='busy')&&!a.unchecked}).length, unchecked=acc.filter(function(a){return a.unchecked}).length;
   var sum=function(k){return acc.reduce(function(s,a){return s+(a.usage[k]||0)},0)};
   var attention=acc.filter(function(a){return a.enabled&&a.state!=='ready'&&a.state!=='busy'}).length;
-  var kpisHtml='<div class="kpi"><span>Accounts ready</span><b>'+ready+' of '+acc.length+'</b>'+(attention?'<em>'+attention+' need'+(attention>1?'':'s')+' attention</em>':'')+'</div>'
+  var kpisHtml='<div class="kpi"><span>Accounts ready</span><b>'+ready+' of '+acc.length+'</b>'+(attention?'<em>'+attention+' need'+(attention>1?'':'s')+' attention</em>':'')+(unchecked?'<small>'+unchecked+' not checked yet</small>':'')+'</div>'
     +[['Requests, last 24 h',String(sum('answeredToday')+sum('failedToday'))]]
     .map(function(k){return '<div class="kpi"><span>'+k[0]+'</span><b>'+esc(k[1])+'</b></div>'}).join('')
     // the work other accounts did instead of Claude, counted from the usage log

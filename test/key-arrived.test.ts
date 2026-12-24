@@ -43,8 +43,10 @@ it('an account refused for a missing key variable takes tasks again once omnitri
   const after = new Engine();
   cleanups.push(() => after.close());
   expect(after.pool()[0]).toMatchObject({ state: 'ready', reason: undefined });
-  expect(renderStatusLine('')).toContain('1/1 ready');
+  // there is a key now, but only an answer shows that it works
+  expect(renderStatusLine('')).toContain('0/1 ready · late not checked');
   expect((await ask(after)).status).toBe('done');
+  expect(renderStatusLine('')).toContain('1/1 ready');
   expect(loadHealth().late!.state).toBe('ready');
   expect(fs.readFileSync(path.join(home, 'health.json'), 'utf8')).not.toContain(KEY);
 }, 60_000);

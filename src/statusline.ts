@@ -1,9 +1,9 @@
 import { missingProgram, neverSignedIn } from './drivers/cli.js';
-import { keyArrived } from './drivers/http.js';
+import { keyArrived, lacksKey } from './drivers/http.js';
 import { readLeadInput, saveLeadQuota } from './lead.js';
 import { loadQuotas } from './quota.js';
 import { loadConfig, loadHealth } from './store.js';
-import { headroom, readLedger, summarize } from './usage.js';
+import { headroom, readLedger, summarize, wasChecked } from './usage.js';
 import type { UsageRecord } from './types.js';
 
 /**
@@ -32,13 +32,16 @@ export function renderStatusLine(stdinJson: string, now = Date.now()): string {
         const h = keyArrived(a, health[a.id]) ? undefined : health[a.id];
         const unsigned = h?.state === 'auth_error' || neverSignedIn(a, h);
         const absent = !!missingProgram(a);
-        const blocked = absent || unsigned || (h && ((h.state === 'cooling' || h.state === 'exhausted' || h.state === 'offline') && (h.until ?? 0) > now));
+        const keyless = lacksKey(a);
+        const blocked = absent || keyless || unsigned || (h && ((h.state === 'cooling' || h.state === 'exhausted' || h.state === 'offline') && (h.until ?? 0) > now));
         const s = summarize(a, byAccount.get(a.id) ?? [], h, now, quotas[a.id]);
         // the router's own test, so the line never calls ready an account the router skips
         const full = headroom(s) <= 0;
-        if (!blocked && !full) ready++;
+        const checked = wasChecked(h, byAccount.get(a.id) ?? []);
+        if (!blocked && !full && checked) ready++;
         let tag: string;
-        if (blocked) tag = absent ? 'not installed' : unsigned ? 'login?' : h!.state === 'offline' ? 'off' : 'wait';
+        if (blocked) tag = absent ? 'not installed' : keyless ? 'no key' : unsigned ? 'login?' : h!.state === 'offline' ? 'off' : 'wait';
+        else if (!checked && !full) tag = 'not checked';
         else if (s.measured?.remainingRequests !== undefined) tag = `${s.measured.remainingRequests} left`;
         else if (s.percentUsed !== undefined) tag = `${100 - s.percentUsed}%`;
         else tag = `${s.requestsToday}req`;

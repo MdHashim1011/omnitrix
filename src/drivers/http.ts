@@ -20,6 +20,16 @@ export function accessHelp(account: Account, message: string): string | undefine
   return `check its API key, then run "omnitrix test ${account.id}"`;
 }
 
+/** Whether an API account cannot send anything because its key is not there. An agent program may sign in instead. */
+export function lacksKey(account: Account): boolean {
+  return keyAsName(account) || (account.driver !== 'cli' && !account.local && !!account.apiKey && !resolveKey(account));
+}
+
+/** The command that saves a key in a variable, for this computer. */
+export function setKeyCommand(name: string): string {
+  return process.platform === 'win32' ? `setx ${name} "your-key"` : `export ${name}="your-key"`;
+}
+
 /** Whether the variable that holds an account's key is not set for this process. */
 function keyMissing(account: Account): boolean {
   return !!account.apiKey?.startsWith('env:') && !resolveKey(account);
@@ -43,7 +53,7 @@ export function missingKey(account: Account): string {
   if (keyAsName(account)) return `${NO_KEY}${account.id}: what was saved as the name of its key variable may be the key itself. Run "omnitrix set ${account.id} --key-env NAME" with the name of the variable`;
   if (account.apiKey?.startsWith('env:')) {
     const name = account.apiKey.slice(4);
-    return `${NO_KEY}${account.id}: ${name} is not set where omnitrix runs. If it is set in your terminal, restart Claude Code, which passes on only the variables that existed when it started`;
+    return `${NO_KEY}${account.id}: ${name} is not set where omnitrix runs. If you have not set it yet, run: ${setKeyCommand(name)}. Then open a new terminal and restart Claude Code, because a program sees only the variables that existed when it started`;
   }
   if (account.apiKey === 'secret') return `${NO_KEY}${account.id}: no key is saved for it; save one with "omnitrix set ${account.id} --key-env NAME"`;
   return `${NO_KEY}${account.id}: none is set; use "omnitrix set ${account.id} --key-env NAME"`;
@@ -476,19 +486,30 @@ export async function postJson(url: string, headers: Record<string, string>, bod
     if (signal?.aborted) throw new DriverError('cancelled', 'cancelled');
     if (ctrl.signal.aborted) throw new DriverError(`no answer after ${Math.round(timeoutMs / 1000)}s`, 'timeout');
     if (err instanceof DriverError) throw err;
-    const msg = err instanceof Error ? (err.cause instanceof Error ? `${err.message}: ${err.cause.message}` : err.message) : String(err);
-    // a malformed address fails here too, so it must not be parsed again to name the host
-    const host = URL.canParse(url) ? new URL(url).host : 'the provider (the address is not a valid URL)';
-    throw new DriverError(`cannot reach ${host}: ${redact(msg)}`, 'network');
+    throw unreachable(url, err);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
   }
 }
 
+/** The error for a request that got no answer, with the host and the cause: "fetch failed" alone says neither. */
+function unreachable(url: string, err: unknown): DriverError {
+  const msg = err instanceof Error ? (err.cause instanceof Error ? `${err.message}: ${err.cause.message}` : err.message) : String(err);
+  // a malformed address fails here too, so it must not be parsed again to name the host
+  const host = URL.canParse(url) ? new URL(url).host : 'the provider (the address is not a valid URL)';
+  return new DriverError(`cannot reach ${host}: ${redact(msg)}`, 'network');
+}
+
 export async function getJson(url: string, headers: Record<string, string>, timeoutMs = 15_000) {
-  const res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
-  const text = await readCapped(res, MAX_LIST);
+  let res: Response;
+  let text: string;
+  try {
+    res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
+    text = await readCapped(res, MAX_LIST);
+  } catch (err) {
+    throw err instanceof DriverError ? err : unreachable(url, err);
+  }
   if (!res.ok) throw new DriverError(`HTTP ${res.status}: ${clip(errorMessage(text), 300)}`, classifyStatus(res.status, text), res.status);
   return JSON.parse(text);
 }

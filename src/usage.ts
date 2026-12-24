@@ -450,6 +450,15 @@ export function opensAt(summary: UsageSummary): number | undefined {
   return at || undefined;
 }
 
+/**
+ * Whether a request or a sign-in has shown that an account works, since its key was last changed. A list of models
+ * proves nothing, because some providers give it to anyone.
+ */
+export function wasChecked(health: AccountHealth | undefined, records: UsageRecord[]): boolean {
+  if (health?.unchecked) return records.some((r) => r.ok && r.ts > (health.at ?? 0));
+  return health?.state === 'ready' || records.some((r) => r.ok);
+}
+
 /** 0 = nothing left, 1 = all left. Used by the router to spread load. */
 export function headroom(summary: UsageSummary): number {
   const m = summary.measured;

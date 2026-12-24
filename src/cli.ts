@@ -10,7 +10,7 @@ import { gitSync } from './programs.js';
 import { fileURLToPath } from 'node:url';
 import { serveDashboard } from './dashboard.js';
 import { DEFAULT_PORT, dashboardOpening, ensureDashboard, paneHint, stopDashboard } from './dashboard-launch.js';
-import { accessHelp, keyArrived, notPulled } from './drivers/http.js';
+import { accessHelp, keyArrived, lacksKey, missingKey, notPulled, setKeyCommand } from './drivers/http.js';
 import { discoverModels, runDriver, upgradeCodexModels } from './drivers/index.js';
 import { ADVISOR_NAME, CLI_TOOLS, launch, loginCli, missingProgram, neverSignedIn, providerTool, resolveCommand } from './drivers/cli.js';
 import { Engine } from './engine.js';
@@ -30,7 +30,7 @@ import { readSteps, stepsHidden } from './live.js';
 import { progressLine } from './progress.js';
 import { EFFORTS, DriverError, TASK_TYPES, type Account, type Config, type Job, type Limits, type RouteDef, type TaskType, type UsageRecord } from './types.js';
 import { refreshQuotas } from './quota.js';
-import { amount, formatTokens, readLedger, recordUsage, typicalLatency } from './usage.js';
+import { amount, formatTokens, readLedger, recordUsage, typicalLatency, wasChecked } from './usage.js';
 import { describeDelegated } from './value.js';
 import { checkLockfiles, describeLock } from './lockfile.js';
 import { addNudgeHook, installSkill } from './skill.js';
@@ -277,7 +277,7 @@ function signIn(account: Account): number {
   const code = loginCli(account);
   if (code !== 0 || account.apiKey) return code;
   // a tool without a sign-in command only opens here, and it ends the same way when nobody signed in
-  if (CLI_TOOLS[providerTool(account.provider)]!.loginArgs.length) updateHealth(account.id, (h) => (!h || h.state === 'auth_error' ? { state: 'ready' } : undefined));
+  if (CLI_TOOLS[providerTool(account.provider)]!.loginArgs.length) updateHealth(account.id, (h) => (!h || h.unchecked || h.state === 'auth_error' ? { state: 'ready' } : undefined));
   else console.log(`now run: omnitrix test ${account.id}   (it checks the sign-in and lets the account take tasks)`);
   return code;
 }
@@ -314,7 +314,10 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
   else if (o.key) apiKey = 'secret';
   // a key already sitting in the usual environment variable is used without asking (also by CLIs that need one)
   else if (spec.keyEnv && process.env[spec.keyEnv]) apiKey = `env:${spec.keyEnv}`;
-  if (!apiKey && driver !== 'cli' && !spec.local) die(`an API key is needed: --key-env ${spec.keyEnv ?? 'NAME'} or --key <value>`);
+  if (!apiKey && driver !== 'cli' && !spec.local) die(`an API key is needed: --key-env ${spec.keyEnv ?? 'NAME'} or --key <value>${spec.keyEnv ? `. To save it in a variable, run: ${setKeyCommand(spec.keyEnv)}. Then open a new terminal and run this command again` : ''}`);
+  const unset = apiKey?.startsWith('env:') && driver !== 'cli' && !spec.local && !process.env[apiKey.slice(4)] ? apiKey.slice(4) : undefined;
+  // nothing to ask the provider with; with --model the user knows the models, and may set the key later
+  if (unset && !o.model) die(`${unset} is not set in this terminal, so nothing was added. Run: ${setKeyCommand(unset)}. Then open a new terminal and run this command again.`);
   if (o.freeOnly) checkFreeOnly(spec.id);
   // Running the same add twice made a second account on the same key, which shares the first one's limits
   // and only splits its history. A second account on purpose gets its own --id.
@@ -359,6 +362,7 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
     account.models = [makeModel('default')];
   } else {
     let advice = 'no models found; pass them with --model id1,id2';
+    let reached = true;
     try {
       const found = wanted(account, await discoverModels(account));
       account.models = await modelsFor(account, capped(account, found));
@@ -366,6 +370,10 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
       if (spec.id === 'ollama' && !found.length) advice = 'Ollama has no chat model yet. Get one with "ollama pull <model>", using a name from https://ollama.com/library, then run this command again.';
     } catch (err) {
       console.log(`could not list models (${err instanceof Error ? redact(err.message) : err})`);
+      if (err instanceof DriverError && err.kind === 'network' && err.status === undefined && !spec.local) {
+        reached = false;
+        advice = 'nothing was added. Check your internet connection, then run this command again.';
+      }
       if (err instanceof DriverError && err.kind === 'auth' && err.status !== undefined) {
         const where = apiKey?.startsWith('env:') ? ` in ${apiKey.slice(4)}` : '';
         advice = resolveKey(account) ? `the provider refused this key, so nothing was added. Check the key${where} and run this command again.` : 'this server asks for an API key, so nothing was added. Name the variable that holds it with --key-env NAME.';
@@ -378,7 +386,7 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
         }
       }
     }
-    if (!account.models.length && spec.models?.length) account.models = spec.models.map((m) => makeModel(m));
+    if (!account.models.length && spec.models?.length && reached) account.models = spec.models.map((m) => makeModel(m));
     if (!account.models.length) {
       if (o.key) deleteSecret(id);
       fail(advice);
@@ -416,7 +424,8 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
       console.log(`next: omnitrix login ${id}`);
     }
   }
-  console.log(`check it with: omnitrix test ${id}`);
+  if (unset) console.log(`${id} cannot work yet: ${unset} is not set in this terminal. Run: ${setKeyCommand(unset)}. Then open a new terminal and restart Claude Code.`);
+  console.log(`not checked yet; check it with: omnitrix test ${id}`);
 }
 
 program
@@ -442,10 +451,9 @@ program
     const pool = new Engine().pool();
     if (o.json) return console.log(JSON.stringify(pool, null, 2));
     if (!pool.length) return console.log(NO_ACCOUNTS);
-    const ready = pool.filter((a) => a.state === 'ready' || a.state === 'busy').length;
-    console.log(`${ready}/${pool.length} accounts available   (data: ${homeDir()})\n`);
     // the MCP server's module loads its SDK; only this listing needs it
-    const { describeAccount } = await import('./mcp.js');
+    const { availableLine, describeAccount } = await import('./mcp.js');
+    console.log(`${availableLine(pool)}   (data: ${homeDir()})\n`);
     for (const a of pool) console.log(describeAccount(a));
   });
 
@@ -519,7 +527,7 @@ limitOptions(
     }
     acc.limits = limitsFrom(o, acc.limits);
   });
-  if (o.key || o.keyEnv) saveHealth({ [id]: { state: 'ready' } });
+  if (o.key || o.keyEnv) saveHealth({ [id]: { state: 'ready', unchecked: true } });
   console.log(`updated ${id}`);
 });
 
@@ -532,7 +540,7 @@ for (const [name, value] of [['enable', true], ['disable', false]] as const) {
         ownAccount(cfg, id).enabled = value;
       });
       // no record means that a CLI account has not signed in yet, as far as omnitrix knows (needSignIn)
-      if (value) updateHealth(id, (h) => (h ? { state: 'ready' } : undefined));
+      if (value) updateHealth(id, (h) => (h ? { state: 'ready', ...(h.state === 'ready' && !h.unchecked ? {} : { unchecked: true }) } : undefined));
       console.log(`${id} ${value ? 'enabled' : 'disabled'}`);
     });
 }
@@ -1051,6 +1059,9 @@ program
       console.log(`\nStill to do before the first task, unless you did it before: sign in to ${unsigned.length === 1 ? 'this account' : 'these accounts'} for omnitrix, which keeps its own sign-in even if you already use the tool:`);
       for (const a of unsigned) console.log(`  omnitrix login ${a.id}`);
     }
+    const health = loadHealth();
+    const unchecked = o.apply ? loadConfig().accounts.filter((a) => a.enabled && !unsigned.some((x) => x.id === a.id) && !missingProgram(a) && !lacksKey(a) && !health[a.id]) : [];
+    if (unchecked.length) console.log(`\nNot checked yet: ${unchecked.map((a) => a.id).join(', ')}. "omnitrix test --all" sends each account one small request.`);
     // Timed to the end of the whole command, dashboard included, because the user waits for all of it.
     // Without --apply nothing was connected, so nothing is recorded and no file is created.
     try {
@@ -1552,7 +1563,7 @@ program
       const found = !!resolveKey(a);
       // the key itself, saved by an earlier version, is never shown here
       if (keyAsName(a)) ok(false, `${a.id}: what was saved as the name of its key variable may be the key itself, so it is not shown here. Save the key in a variable, then run "omnitrix set ${a.id} --key-env NAME" with the name of that variable; this also takes the old text out of config.json. If it was the key, make a new one at the provider, because this one was saved and shown as plain text`);
-      else if (a.apiKey?.startsWith('env:')) ok(found, `${a.id}: API key from ${a.apiKey.slice(4)}`);
+      else if (a.apiKey?.startsWith('env:')) ok(found, `${a.id}: API key from ${a.apiKey.slice(4)}${found ? '' : `, which is not set in this terminal. Run: ${setKeyCommand(a.apiKey.slice(4))}. Then open a new terminal and restart Claude Code`}`);
       else if (a.apiKey === 'secret') ok(found, found ? `${a.id}: API key saved` : `${a.id}: no key saved for ${a.id} in secrets.json`);
       else ok(a.local, `${a.id}: API key ${a.local ? 'not needed' : 'missing'}`);
     };
@@ -1588,7 +1599,7 @@ program
         if (a.apiKey?.startsWith('env:') && !keyAsName(a) && !resolveKey(a)) console.log(`note  ${a.id}: ${a.apiKey.slice(4)} is not set; this is fine if ${a.id} signs in instead`);
         else if (a.apiKey) keyCheck(a);
       } else keyCheck(a);
-      ok(a.models.length > 0, `${a.id}: ${a.models.length} models`);
+      ok(a.models.length > 0, `${a.id}: ${a.models.length} model${a.models.length === 1 ? '' : 's'}`);
       // A key and a model list do not prove that requests work, so the last real request counts too.
       // doctor itself sends nothing, so it never spends anyone's quota.
       const h = keyArrived(a, health[a.id]) ? undefined : health[a.id];
@@ -1599,9 +1610,14 @@ program
       const why = h ? redact(h.reason ?? h.state).slice(0, 160) : '';
       if (resting) console.log(`note  ${a.id}: resting until ${new Date(h.until!).toLocaleString()}: ${why}`);
       else if (broken) ok(false, `${a.id}: last request failed: ${why}`);
+      // the same test as in the list of accounts; a sign-in that omnitrix knows nothing of is recorded by the test
+      if (!missingProgram(a) && neverSignedIn(a, health[a.id])) {
+        ok(false, `${a.id}: not signed in yet; run "omnitrix login ${a.id}", or "omnitrix test ${a.id}" if it is signed in already`);
+        continue;
+      }
       const drift = driftHint(a.id, ledger.filter((r) => r.accountId === a.id));
       if (drift) console.log(`note  ${drift}`);
-      else if (!answered.has(a.id)) console.log(`note  ${a.id}: no answered request is recorded in the last 32 days; "omnitrix test ${a.id}" sends one`);
+      else if (!answered.has(a.id) && !missingProgram(a)) console.log(`note  ${a.id}: no answered request is recorded in the last 32 days; "omnitrix test ${a.id}" sends one`);
     }
     const setup = describeSetup(readSetup());
     if (setup) console.log(`note  ${setup}`);

@@ -88,6 +88,7 @@ const accountOut = z.object({
   id: z.string(),
   label: z.string(),
   state: z.string(),
+  unchecked: z.boolean().optional().describe('true while nothing has shown yet that the account works; it takes tasks all the same'),
   provider: z.string(),
   owner: z.string(),
   plan: z.string().nullable(),
@@ -328,9 +329,16 @@ export function describeWindow(w: WindowUse, now = Date.now()): string {
   return `${w.name}: ${n(w.remaining)}/${n(w.limit)} ${w.unit} left${pace}`;
 }
 
+/** How many accounts can take tasks, and how many of them nothing has shown to work yet. */
+export function availableLine(pool: PoolAccountView[]): string {
+  const ready = pool.filter((a) => a.state === 'ready' || a.state === 'busy').length;
+  const unchecked = pool.filter((a) => a.unchecked).length;
+  return `${ready}/${pool.length} accounts available${unchecked ? ` (${unchecked} not checked yet)` : ''}`;
+}
+
 export function describeAccount(a: PoolAccountView): string {
   const u = a.usage;
-  const bits = [`${a.id} [${a.state}]`, `${a.provider}`, `owner ${a.owner}`];
+  const bits = [`${a.id} [${a.unchecked ? 'not checked yet' : a.state}]`, `${a.provider}`, `owner ${a.owner}`];
   if (u.plan) bits.push(`${u.plan} plan`);
   if (u.windows.length) {
     // each window says where its numbers come from: an account can have both kinds
@@ -345,6 +353,7 @@ export function describeAccount(a: PoolAccountView): string {
   bits.push(`last 24 h: ${u.answeredToday} answered${u.failedToday ? `, ${u.failedToday} failed` : ''}, ${formatTokens(u.tokensToday)} tokens${u.untokenedToday ? ` (${u.untokenedToday} answers reported none)` : ''}${u.costToday ? `, ${u.costEstimated ? 'about ' : ''}$${u.costToday.toFixed(3)}` : ''}`);
   if (a.until) bits.push(`back at ${new Date(a.until).toLocaleTimeString()}`);
   if (a.reason) bits.push(a.reason);
+  if (a.unchecked) bits.push(`takes tasks, but nothing has been answered yet; "omnitrix test ${a.id}" sends one small request`);
   bits.push(`runs ${a.seats} job${a.seats === 1 ? '' : 's'} at once${a.running ? `, ${a.running} running` : ''}`);
   bits.push(`models: ${a.models.slice(0, 6).join(', ')}${a.models.length > 6 ? ` +${a.models.length - 6}` : ''}`);
   if (a.claudeLimit) bits.push(`uses the same Claude plan limit as you, so it gets a task only when no other account can take it or the task names it (use, or route claude); the user turns it off with "omnitrix disable ${a.id}"${a.advisor ? `; advisor ${a.advisor} on reviews and reasoning` : ''}`);
@@ -605,11 +614,12 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       const lead = leadOut(leadQuota);
       if (!pool.length) return text(`No accounts yet. The user can add some with: omnitrix init --apply, or omnitrix add <provider> (run "omnitrix providers" for the list).\n${describeLead(leadQuota)}${unsavedLine ? `\n${unsavedLine}` : ''}`, { ready: 0, total: 0, accounts: [], dashboard, lead, ...(unsaved ? { lead_unsaved: true } : {}) });
       const ready = pool.filter((a) => a.state === 'ready' || a.state === 'busy').length;
-      const lines = [`${ready}/${pool.length} accounts available`, describeLead(leadQuota), ...(unsavedLine ? [unsavedLine] : []), ...(team ? [describeTeam(team)] : []), ...pool.map(describeAccount)];
+      const lines = [availableLine(pool), describeLead(leadQuota), ...(unsavedLine ? [unsavedLine] : []), ...(team ? [describeTeam(team)] : []), ...pool.map(describeAccount)];
       const accounts = pool.map((a) => ({
         id: a.id,
         label: a.label,
         state: a.state,
+        ...(a.unchecked ? { unchecked: true } : {}),
         provider: a.provider,
         owner: a.owner,
         // quota.json can be edited by hand; a bad value here must not fail the whole reply

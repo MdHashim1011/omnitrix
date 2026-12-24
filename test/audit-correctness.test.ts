@@ -77,7 +77,7 @@ describe('the status line', () => {
   it('does not count an account with no requests left as ready', async () => {
     const { renderStatusLine } = await import('../src/statusline.js');
     writeConfig([account({ id: 'spent' }), account({ id: 'fine' })]);
-    saveHealth({ spent: { state: 'ready', measured: { remainingRequests: 0, at: Date.now(), source: 'response headers' } } });
+    saveHealth({ spent: { state: 'ready', measured: { remainingRequests: 0, at: Date.now(), source: 'response headers' } }, fine: { state: 'ready' } });
     expect(renderStatusLine('')).toMatch(/omnitrix 1\/2 ready/);
   });
 });

@@ -162,6 +162,8 @@ export type HealthState = 'ready' | 'busy' | 'cooling' | 'exhausted' | 'auth_err
 
 export interface AccountHealth {
   state: HealthState;
+  /** set by hand, as after a new key: the account may take tasks, but nothing has been answered since */
+  unchecked?: boolean;
   until?: number;
   reason?: string;
   /** latest rate-limit numbers the provider told us */

@@ -22,6 +22,24 @@ const page = new Function(`${vars.join('\n')}\n${consts.join('\n')}\n${['icon', 
 const usage = { windows: [], source: 'untracked', requestsToday: 0, failedToday: 0, tokensToday: 0, costToday: 0 };
 const acc = (extra: Record<string, unknown> = {}) => ({ id: 'my-gemini', label: 'My <Gemini>', state: 'ready', driver: 'openai', models: ['m'], usage, ...extra });
 
+describe('an account that nothing has shown to work', () => {
+  it('is not called ready, and the card says how to check it', () => {
+    const card = page.cardHtml(acc({ unchecked: true }), {}, true);
+    expect(card).toContain('Not checked yet');
+    expect(card).toContain('<code>omnitrix test my-gemini</code> sends one small request');
+    expect(card).not.toContain('Ready');
+    expect(page.cardHtml(acc(), {}, true)).toContain('Ready');
+  });
+
+  it('is named by what is missing: its program or its key', () => {
+    expect(page.cardHtml(acc({ driver: 'cli', state: 'offline', reason: '"codex" is not installed or not on PATH; to install it, run "npm install -g @openai/codex"' }), {}, true)).toContain('Not installed');
+    expect(page.cardHtml(acc({ state: 'offline', reason: 'cannot reach the provider' }), {}, true)).toContain('Offline');
+    const keyless = page.cardHtml(acc({ keyed: true, state: 'auth_error', reason: 'no API key for my-gemini: K is not set' }), {}, true);
+    expect(keyless).toContain('No API key');
+    expect(keyless).not.toContain('Access refused');
+  });
+});
+
 describe('an account that the provider refuses', () => {
   it('is told to sign in again when it signs in, and to check its key when it has one', () => {
     const cli = page.cardHtml(acc({ driver: 'cli', state: 'auth_error' }), {}, true);
