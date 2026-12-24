@@ -312,15 +312,28 @@ function existingSignInNotes(id: string, folder: string): string[] {
   ];
 }
 
-/** Asks in this terminal; a closed input is a no. */
+/** How long what waited in the input takes to arrive: lines pasted with the command, or typed before the question. */
+const WAITING_INPUT_MS = 300;
+
+/** Asks in this terminal. Input that was there before the question does not answer it, and a closed input is a no. */
 function askYes(question: string): Promise<boolean> {
   return new Promise((done) => {
     const rl = createInterface({ input: process.stdin, output: process.stdout });
-    rl.on('close', () => done(false));
-    rl.question(question, (answer) => {
-      done(saysYes(answer));
-      rl.close();
+    let closed = false;
+    rl.on('close', () => {
+      closed = true;
+      done(false);
     });
+    setTimeout(() => {
+      if (closed) return;
+      // a line begun and not ended yet goes too
+      if (rl.line) rl.write(null, { ctrl: true, name: 'e' });
+      if (rl.line) rl.write(null, { ctrl: true, name: 'u' });
+      rl.question(question, (answer) => {
+        done(saysYes(answer));
+        rl.close();
+      });
+    }, WAITING_INPUT_MS);
   });
 }
 
@@ -336,7 +349,7 @@ async function chooseExistingSignIn(cfg: Config, o: Record<string, any>): Promis
     if (o.existingSignin) return found.folder;
     if (!process.stdin.isTTY || !process.stdout.isTTY) return undefined;
     console.log(`Your own Codex is signed in with a ChatGPT plan on this computer (${found.folder}).`);
-    return (await askYes('Use that sign-in for omnitrix, without your Codex settings? [Y/n] ')) ? found.folder : undefined;
+    return (await askYes('Use that sign-in for omnitrix, without your Codex settings? [y/N] ')) ? found.folder : undefined;
   }
   if (!o.existingSignin) return undefined;
   const why = `the Codex sign-in on this computer cannot be used: ${found?.why ?? 'nobody is signed in to Codex here, or Codex keeps the sign-in in the keychain of the system'}`;

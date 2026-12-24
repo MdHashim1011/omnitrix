@@ -108,11 +108,11 @@ CLI accounts that do not use an API key, such as Codex, OpenCode and Qwen Code, 
 Codex is the exception. When your own Codex is already signed in with a ChatGPT plan, `init --apply` asks one question:
 
 ```
-Use that sign-in for omnitrix, without your Codex settings? [Y/n]
+Use that sign-in for omnitrix, without your Codex settings? [y/N]
 ```
 
-- Enter or `y` connects Codex at once, and `omnitrix login` is not needed.
-- `n` gives omnitrix a sign-in of its own, with `omnitrix login codex`.
+- `y` connects Codex at once, and `omnitrix login` is not needed.
+- `n` or Enter gives omnitrix a sign-in of its own, with `omnitrix login codex`.
 - `omnitrix init --apply --existing-signin` answers yes and `--no-existing-signin` answers no, without the question.
 - Where nobody can answer, such as in a script or when Claude runs the command, omnitrix does not take the sign-in. It prints the command that does: `omnitrix login codex --existing-signin`.
 

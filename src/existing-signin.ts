@@ -44,5 +44,5 @@ export function existingSignInBlocked(account: Account, shell = false): string |
 
 export const inTheWay = (name: string) => `${name === 'skills' ? 'skills of your own' : name}, which omnitrix cannot keep out of a task`;
 
-/** The answer to a question where Enter means yes. */
-export const saysYes = (answer: string) => /^(y|yes)?$/i.test(answer.trim());
+/** The answer to a question where only a written yes is one. */
+export const saysYes = (answer: string) => /^(y|yes)$/i.test(answer.trim());

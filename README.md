@@ -42,7 +42,7 @@ You need [Node.js](https://nodejs.org) 20 or later, Claude Code with its `claude
    omnitrix init --apply
    ```
 
-   It asks at most two questions, and Enter means yes: whether to use the ChatGPT sign-in that your own Codex already has ([what this means](https://github.com/MdHashim1011/omnitrix/blob/main/docs/accounts.md#use-the-codex-sign-in-you-already-have)), and whether to [connect itself to Claude Code](https://github.com/MdHashim1011/omnitrix/blob/main/docs/installation.md#what-setup-claude-does). If it names a sign-in command at the end, such as `omnitrix login codex`, run that too.
+   It asks at most two questions, and only `y` means yes: whether to use the ChatGPT sign-in that your own Codex already has ([what this means](https://github.com/MdHashim1011/omnitrix/blob/main/docs/accounts.md#use-the-codex-sign-in-you-already-have)), and whether to [connect itself to Claude Code](https://github.com/MdHashim1011/omnitrix/blob/main/docs/installation.md#what-setup-claude-does). If it names a sign-in command at the end, such as `omnitrix login codex`, run that too.
 
 3. Open Claude Code, or restart it if it was open, and ask for your first task, with a file of your own project:
 

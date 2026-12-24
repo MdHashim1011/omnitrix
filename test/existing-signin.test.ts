@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -65,8 +65,9 @@ afterEach(() => {
 const calls = (): { args: string[]; dir: string }[] => (fs.existsSync(path.join(bin, 'calls.jsonl')) ? fs.readFileSync(path.join(bin, 'calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
 /** Only the fake codex and no key, so init on this computer finds nothing else but a local model server. */
 const run = (...args: string[]) => start(args);
+const environment = (extra: Record<string, string> = {}) => ({ SystemRoot: process.env.SystemRoot, PATH: bin + path.delimiter + path.dirname(process.execPath), PATHEXT: process.env.PATHEXT, TEMP: os.tmpdir(), TMPDIR: os.tmpdir(), OMNITRIX_HOME: home, CODEX_HOME: user, OMNITRIX_NO_BROWSER: '1', ...extra });
 function start(args: string[], extra: Record<string, string> = {}, input = '') {
-  const env = { SystemRoot: process.env.SystemRoot, PATH: bin + path.delimiter + path.dirname(process.execPath), PATHEXT: process.env.PATHEXT, TEMP: os.tmpdir(), TMPDIR: os.tmpdir(), OMNITRIX_HOME: home, CODEX_HOME: user, OMNITRIX_NO_BROWSER: '1', ...extra };
+  const env = environment(extra);
   const r = spawnSync(process.execPath, [cli, ...args], { env: env as NodeJS.ProcessEnv, encoding: 'utf8', timeout: 60_000, input });
   return { status: r.status, out: r.stdout + r.stderr };
 }
@@ -224,9 +225,9 @@ describe('finding the sign-in', () => {
     expect(findExistingSignIn()).toBeUndefined();
   }, 60_000);
 
-  it('reads Enter and yes as a yes, and nothing else', () => {
-    expect(['', 'y', 'YES ', 'Y'].every(saysYes)).toBe(true);
-    expect(['n', 'no', 'yesterday', '?'].some(saysYes)).toBe(false);
+  it('reads only a written yes as one', () => {
+    expect(['y', 'YES ', 'Y'].every(saysYes)).toBe(true);
+    expect(['', ' ', 'n', 'no', 'yesterday', '?'].some(saysYes)).toBe(false);
   });
 });
 
@@ -251,12 +252,28 @@ describe('the commands', () => {
     expect(run('init', '--apply', '--no-open', '--no-existing-signin').out).not.toContain('--existing-signin');
   }, 90_000);
 
-  it.each([['\n', true], ['y\n', true], ['n\n', false], ['', false]])('asks once in a terminal: the answer %j', (answer, takes) => {
+  // answers the question once it is shown; `before` waits in the input from the start
+  const inTerminal = (answer: string, before = '') => new Promise<{ status: number | null; out: string }>((done) => {
     const tty = path.join(bin, 'tty.cjs');
     fs.writeFileSync(tty, 'process.stdin.isTTY = true; process.stdout.isTTY = true;');
-    const r = start(['init', '--apply', '--no-open'], { NODE_OPTIONS: `--require "${tty.replace(/\\/g, '/')}"` }, answer);
+    const env = { ...environment(), NODE_OPTIONS: `--require "${tty.replace(/\\/g, '/')}"` };
+    const child = spawn(process.execPath, [cli, 'init', '--apply', '--no-open'], { env: env as NodeJS.ProcessEnv });
+    let out = '';
+    child.stdout.on('data', (d) => {
+      const asked = out.includes(QUESTION);
+      out += d;
+      if (!asked && out.includes(QUESTION)) child.stdin.end(answer);
+    });
+    child.stderr.on('data', (d) => void (out += d));
+    child.on('close', (status) => done({ status, out }));
+    child.stdin.write(before);
+  });
+  const QUESTION = 'Use that sign-in for omnitrix, without your Codex settings? [y/N]';
+
+  it.each([['y\n', '', true], ['\n', '', false], ['n\n', '', false], ['', '', false], ['\n', 'y\nyes\n', false], ['\n', 'y', false], ['y\n', 'n\nn', true]])('asks once in a terminal: the answer %j, with %j in the input before', async (answer, before, takes) => {
+    const r = await inTerminal(answer, before);
     expect(r.status, r.out).toBe(0);
-    expect(r.out.split('Use that sign-in for omnitrix, without your Codex settings? [Y/n]')).toHaveLength(2);
+    expect(r.out.split(QUESTION)).toHaveLength(2);
     expect(saved().existingSignIn).toBe(takes ? user : undefined);
   }, 90_000);
 
