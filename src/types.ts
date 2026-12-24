@@ -295,7 +295,34 @@ export interface JobVerify {
     left?: string[];
     /** when that list was taken; a file git does not track that is newer than this was put there afterwards */
     leftAt?: number;
+    /** while the status is running: the job's own test has failed with this result, and the same command now runs on the commit the job started from */
+    found?: NonNullable<JobVerify['test']>;
+    /** for a failed test: how the same command did on the commit the job started from; unset on older jobs */
+    before?: TestBefore;
   };
+}
+
+/** How a job's failed test did before the worker changed anything. */
+export interface TestBefore {
+  /** the commit the job started from */
+  commit?: string;
+  status: 'passed' | 'failed' | 'unknown';
+  /** for unknown: why */
+  reason?: string;
+  /** for failed: nothing shows that the failure is another one now */
+  same?: boolean;
+  /** what that rests on: the names of the failing tests, or only the exit code */
+  by?: 'tests' | 'exit_code';
+  /** the first tests that fail now and did not fail before, and how many there are */
+  newFailures?: string[];
+  newCount?: number;
+  exitCode?: number;
+  output?: string;
+  /** when the command ended there, and how long it took */
+  at?: number;
+  durationMs?: number;
+  /** the run was made for another job with the same starting commit and command */
+  reused?: boolean;
 }
 
 export type JobStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
