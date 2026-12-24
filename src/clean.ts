@@ -201,12 +201,19 @@ function removeJob(job: Job, file: string, o: { branches?: boolean; dryRun?: boo
   const branch = job.worktree?.branch === `omnitrix/${job.id}` ? job.worktree.branch : undefined;
   let keepRecord = false;
   if (o.branches && repo && branch && fs.existsSync(repo) && branchExists(repo, branch)) {
+    // Removing the checkout takes a while, in which the job can be accepted: its branch is then wanted after all.
+    if (loadJob(job.id)?.updatedAt !== job.updatedAt) return;
+    const tip = branchTip(repo, branch);
     // rejected or broken work is not wanted; anything else goes only once it is in the repo's history
     const unwanted = job.verdict === 'rejected' || job.status === 'failed' || job.status === 'cancelled';
     const merged = branchMerged(repo, branch);
     const added = unwanted && !merged && usersCommit(job, repo, branch);
     if (!merged && (!unwanted || added)) {
       out.kept.push({ repo, name: branch, ...(added ? { added } : {}) });
+      keepRecord = true;
+    } else if (branchTip(repo, branch) !== tip) {
+      // what was found above is about another commit than the branch now holds
+      out.kept.push({ repo, name: branch });
       keepRecord = true;
     } else if (o.dryRun || deleteBranch(repo, branch)) {
       out.deleted.push({ repo, name: branch });
