@@ -30,7 +30,7 @@ It does not fit if:
 
 You need [Node.js](https://nodejs.org) 20 or later, Claude Code with its `claude` command, and one other AI account. Tasks that edit code also need Git and a coding tool such as Codex (`npm install -g @openai/codex`).
 
-1. Install omnitrix in a terminal:
+1. Install omnitrix in a terminal. On Windows, use Command Prompt, because PowerShell blocks `npm` with its default settings:
 
    ```bash
    npm install -g omnitrix

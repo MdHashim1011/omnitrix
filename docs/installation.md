@@ -27,7 +27,7 @@ Run the sign-in commands too, even if you already use Codex. omnitrix keeps a se
 
 Then restart Claude Code, because it reads the omnitrix tools when it starts.
 
-Problems with PowerShell or `EACCES`: see [Troubleshooting](troubleshooting.md).
+On Windows, use Command Prompt, because PowerShell blocks `npm` and `omnitrix` with its default settings. For more on this, or for `EACCES`, see [Troubleshooting](troubleshooting.md).
 
 ### What `setup-claude` does
 

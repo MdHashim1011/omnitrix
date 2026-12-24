@@ -1009,7 +1009,8 @@ export async function showDashboard(
     void launch().catch(failed);
     return undefined;
   }
-  const live = await probe(DEFAULT_PORT);
+  // a second look, because a busy computer can miss the time limit of the first
+  const live = (await probe(DEFAULT_PORT)) ?? (await probe(DEFAULT_PORT));
   void launch({ open: false }).catch(failed);
   if (live && live.viewers > 0) return undefined;
   return `Open the live dashboard at http://127.0.0.1:${DEFAULT_PORT} in your browser pane for the user now, in the same message as your next tool call, so they can watch these jobs. You run inside the Claude app, so omnitrix cannot open a browser itself, and it repeats this request until a page shows the dashboard. If the page does not load at once, try again a second later.`;

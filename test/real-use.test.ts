@@ -111,6 +111,10 @@ describe('opening the dashboard at the first task', () => {
     // a page that already shows it needs no second one
     expect(await showDashboard(engine, app, launch, page(1))).toBeUndefined();
     expect(calls).toEqual([{ open: false }, { open: false }]);
+    // a computer that is busy can miss the time limit of one look, which is no reason to ask for a second page
+    const looks = [undefined, { version: '1', pid: 1, viewers: 1 }];
+    expect(await showDashboard(engine, app, launch, async () => looks.shift())).toBeUndefined();
+    calls.length = 0;
     // with nothing running yet it still asks, and omnitrix starts the dashboard
     expect(await showDashboard(engine, app, launch, async () => undefined)).toMatch(/browser pane/);
 
