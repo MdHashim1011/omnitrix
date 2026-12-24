@@ -31,6 +31,25 @@ describe('team file hardening', () => {
     expect(() => parse({}, { label: 'x‮y' })).toThrow(/label/);
   });
 
+  it('refuses them in the shared folder, which the review screen shows', () => {
+    const folder = path.resolve('shared');
+    expect(parse({ auditDir: folder }).auditDir).toBe(folder);
+    for (const bad of ['\u001b[2J', '\n  budgets: none', '\u202e']) expect(() => parse({ auditDir: folder + bad }), bad).toThrow(/auditDir/);
+  });
+
+  it('never repeats them in the message that refuses the file', () => {
+    const code = '\u001b]52;c;AAAA\u0007\u202e';
+    const said = [() => parse({}, { provider: `x${code}` }), () => parse({ prices: { [`m${code}`]: 1 } }), () => parse({ budgets: { people: { [`p${code}`]: 1 } } })].map((read) => {
+      try {
+        read();
+      } catch (err) {
+        return (err as Error).message;
+      }
+      return '';
+    });
+    for (const message of said) expect(message).toMatch(/^team file: [^\p{Cc}\p{Cf}]*\?\]52;c;AAAA\?\?[^\p{Cc}\p{Cf}]*$/u);
+  });
+
   it('refuses key variables that hold other credentials', () => {
     for (const keyEnv of ['AWS_SECRET_ACCESS_KEY', 'GITHUB_TOKEN', 'GH_TOKEN', 'NPM_TOKEN', 'PATH', 'HOME', 'USERPROFILE', 'DB_PASSWORD']) {
       expect(() => parse({}, { keyEnv }), keyEnv).toThrow(/not an AI provider key/);

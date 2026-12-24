@@ -64,10 +64,12 @@ const NOT_AI_KEY = /^(AWS_|AZURE_|GOOGLE_APPLICATION_CREDENTIALS$|GH_TOKEN$|GITH
 const PERSONAL_KEYS = new Set(PROVIDERS.map((p) => p.keyEnv).filter((k): k is string => !!k));
 // letters, digits, spaces and common punctuation; no control or direction characters
 const TEXT = /^[^\p{Cc}\p{Cf}\u2028\u2029]{1,80}$/u;
+const HIDDEN = /[\p{Cc}\p{Cf}\u2028\u2029]/gu;
 const MAX_SHARED_BYTES = 10 * 1024 * 1024;
 
 function fail(where: string, message: string): never {
-  throw new Error(`team file: ${where}: ${message}`);
+  // the message repeats names from the file, which could hold codes that a terminal obeys
+  throw new Error(`team file: ${where}: ${message}`.replace(HIDDEN, '?'));
 }
 
 function money(where: string, name: string, v: unknown): number | undefined {
@@ -172,7 +174,7 @@ export function parseTeam(text: string): TeamFile {
     budgets = { ...b, people };
   }
 
-  if (t.auditDir !== undefined && (typeof t.auditDir !== 'string' || !path.isAbsolute(t.auditDir))) fail('auditDir', 'must be an absolute path to a shared folder');
+  if (t.auditDir !== undefined && (typeof t.auditDir !== 'string' || !path.isAbsolute(t.auditDir) || t.auditDir.search(HIDDEN) >= 0)) fail('auditDir', 'must be an absolute path to a shared folder, without control characters');
   return { version: 1, name: t.name.trim(), accounts, prices, budgets, auditDir: t.auditDir as string | undefined };
 }
 
