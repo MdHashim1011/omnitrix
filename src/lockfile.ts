@@ -170,9 +170,18 @@ function goSum(text: string): Entries {
 }
 
 function composer(text: string): Entries {
-  const data = object(text) as { packages?: { name?: string; version?: string }[]; 'packages-dev'?: { name?: string; version?: string }[] };
+  type Place = { type?: string; url?: string; reference?: string; shasum?: string };
+  type Package = { name?: string; version?: string; source?: Place; dist?: Place };
+  const data = object(text) as { packages?: Package[]; 'packages-dev'?: Package[] };
   const e: Entries = new Map();
-  for (const p of [...(data.packages ?? []), ...(data['packages-dev'] ?? [])]) put(e, p.name, versionOf(p.version));
+  for (const p of [...(data.packages ?? []), ...(data['packages-dev'] ?? [])]) {
+    const version = versionOf(p.version);
+    put(e, p.name, version);
+    // Composer installs from either place, and a tag can name another commit later
+    const places = [p.source, p.dist].map((at) => (at ? [at.type, at.url, at.reference].filter((x) => typeof x === 'string' && x).join(' ') : '')).filter(Boolean);
+    for (const at of places.length ? places : ['']) pin(e, p.name!, version, ADDRESS, at);
+    pin(e, p.name!, version, 'hash', p.dist?.shasum);
+  }
   return e;
 }
 

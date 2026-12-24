@@ -290,3 +290,27 @@ describe('a Go module that keeps its version', () => {
     for (const line of ['example.com/a v1.0.0', 'example.com/a', 'example.com/a v1.0.0 h1:aa= more']) expect(diffLock('go.sum', sum, `${line}\n`).unreadable, line).toBe(true);
   });
 });
+
+describe('a Composer package that keeps its version', () => {
+  const lock = (over: { source?: object; dist?: object } = {}, group = 'packages') =>
+    JSON.stringify({
+      [group]: [{
+        name: 'a/b', version: '1.0.0',
+        source: { type: 'git', url: 'https://example.com/b.git', reference: '0123', ...over.source },
+        dist: { type: 'zip', url: 'https://example.com/b.zip', reference: '0123', shasum: '', ...over.dist },
+      }],
+    });
+
+  it('is reported for another commit, address or hash of either place it installs from', () => {
+    const changed = (over: { source?: object; dist?: object }) => diffLock('composer.lock', lock(), lock(over)).changed;
+    expect(changed({ source: { reference: '4567' } })).toEqual([
+      { name: 'a/b', from: '1.0.0 from git https://example.com/b.git 0123, zip https://example.com/b.zip 0123', to: '1.0.0 from git https://example.com/b.git 4567, zip https://example.com/b.zip 0123' },
+    ]);
+    expect(changed({ dist: { url: 'https://example.invalid/b.zip' } })).toHaveLength(1);
+    expect(changed({ dist: { reference: '4567' } })).toHaveLength(1);
+    expect(changed({})).toEqual([]);
+    expect(changed({ dist: { shasum: 'aa' } })).toEqual([]);
+    expect(diffLock('composer.lock', lock({ dist: { shasum: 'aa' } }), lock({ dist: { shasum: 'bb' } })).changed).toEqual([{ name: 'a/b', from: '1.0.0 with hash aa', to: '1.0.0 with hash bb' }]);
+    expect(diffLock('composer.lock', lock({}, 'packages-dev'), lock({ source: { reference: '4567' } }, 'packages-dev')).changed).toHaveLength(1);
+  });
+});
