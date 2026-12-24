@@ -221,4 +221,14 @@ describe('the state of a checkout', () => {
     fs.rmSync(path.join(repo, '.git', 'MERGE_HEAD'));
     expect(run()).toMatchObject({ status: 'applied', files: ['mine.txt'] });
   }, 60_000);
+
+  // Windows allows no line break in a name
+  it.skipIf(process.platform === 'win32')('is applied to a repository whose folder has a line break in its name', () => {
+    const { repo, wt, commit } = finished('jstate7');
+    const odd = `${repo}\nodd`;
+    fs.renameSync(repo, odd);
+    cleanups.push(() => fs.rmSync(odd, { recursive: true, force: true, maxRetries: 3 }));
+    const job = { id: 'jstate7', status: 'done', createdAt: 1, updatedAt: 1, attempts: [], task: { title: 't', type: 'code', prompt: 'x', repo: odd }, worktree: { path: wt.path, branch: wt.branch }, verify: { files: ['mine.txt'], commit } } as unknown as Job;
+    expect(applyJobs([job], () => ({ branchMoved: false, uncommitted: [] }))).toMatchObject({ status: 'applied', files: ['mine.txt'] });
+  }, 60_000);
 });

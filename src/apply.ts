@@ -100,11 +100,14 @@ function combine(jobs: Job[], since: Since, dryRun: boolean): ApplyOutcome {
   // names, what is under way there. A commit made during one of those would become part of it.
   const states = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply'];
   const look = (repo: string) => {
-    const lines = git('find the repository', ['rev-parse', '--path-format=absolute', '--show-toplevel', ...[...states, 'index'].flatMap((s) => ['--git-path', s])], repo).split(/\r?\n/);
-    const paths = lines.splice(-states.length - 1).map((p) => path.resolve(p));
-    // what is left is one name, which can hold a line break
-    const top = path.resolve(lines.join('\n'));
-    return { top, hooks: hooksFolder(top), index: paths.pop()!, busy: paths };
+    // the git folder of this very checkout, which holds all of them, then the top folder
+    const out = git('find the repository', ['rev-parse', '--absolute-git-dir', '--show-toplevel'], repo);
+    // either name can hold a line break, so the first one ends where it names a git folder
+    let end = out.indexOf('\n');
+    while (end >= 0 && !fs.existsSync(path.join(out.slice(0, end), 'HEAD'))) end = out.indexOf('\n', end + 1);
+    if (end < 0) throw new Error('git gave an unexpected answer for the folder of the repository');
+    const [gitDir, top] = [path.resolve(out.slice(0, end)), path.resolve(out.slice(end + 1))];
+    return { top, hooks: hooksFolder(top), index: path.join(gitDir, 'index'), busy: states.map((s) => path.join(gitDir, s)) };
   };
   const repos = new Map<string, ReturnType<typeof look>>();
   let found: ReturnType<typeof look> | undefined;
