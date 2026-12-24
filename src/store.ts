@@ -408,6 +408,29 @@ export function deleteSecret(accountId: string): void {
   });
 }
 
+/**
+ * Whether the name of a key variable is more likely the key itself, pasted in its place: it could not be the name of
+ * a variable, it has the form of a known kind of key, or it is a long run of letters and digits. A variable that is
+ * set under that name settles it: then it is a name.
+ */
+export function looksLikeKey(name: string): boolean {
+  if (process.env[name] !== undefined) return false;
+  return !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || hideShapes(name) !== name || (name.length >= 20 && /\d/.test(name) && !name.includes('_'));
+}
+
+/** Whether an account's settings seem to hold its key where the name of a variable belongs. Versions up to 0.9.0 saved it. */
+export function keyAsName(account: Account): boolean {
+  return !!account.apiKey?.startsWith('env:') && looksLikeKey(account.apiKey.slice(4));
+}
+
+/** The start of the refusal that omnitrix writes itself when it has no key to send. */
+export const NO_KEY = 'no API key for ';
+
+/** A saved refusal without the key that an older version named in it, taking it for the name of a variable. */
+export function cleanRefusal<T>(text: T): T | string {
+  return typeof text === 'string' && text.includes(NO_KEY) ? redact(text) : text;
+}
+
 /** Resolve the API key of an account. Never log the return value. */
 export function resolveKey(account: Account): string | undefined {
   const ref = account.apiKey;
@@ -441,7 +464,7 @@ function known(key: string | undefined): string | undefined {
 export function loadHealth(): Record<string, AccountHealth> {
   const raw = readJson<unknown>(files.health(), {});
   const health = Object.create(null) as Record<string, AccountHealth>;
-  for (const [id, h] of Object.entries(raw ?? {})) if (h && typeof h === 'object' && !Array.isArray(h)) health[id] = h as AccountHealth;
+  for (const [id, h] of Object.entries(raw ?? {})) if (h && typeof h === 'object' && !Array.isArray(h)) health[id] = { ...h, ...('reason' in h ? { reason: cleanRefusal(h.reason) } : {}) } as AccountHealth;
   return health;
 }
 
@@ -547,7 +570,10 @@ function learnKeys(): void {
     try {
       const accounts = loadConfig().accounts;
       keyEnvNames = accounts.flatMap((a) => (a.apiKey?.startsWith('env:') ? [a.apiKey.slice(4)] : []));
-      for (const a of accounts) if (a.apiKey === 'secret') resolveKey(a);
+      for (const a of accounts) {
+        if (a.apiKey === 'secret') resolveKey(a);
+        else if (keyAsName(a)) known(a.apiKey!.slice(4));
+      }
       // only once read: a file held by another program for a moment is read again at the next call
       learnedFrom = stamp;
     } catch {
@@ -596,7 +622,12 @@ export function redact(text: string): string {
   learnKeys();
   let out = text;
   for (const key of knownKeys) out = out.split(key).join('***');
-  out = hidePrivateKeys(out)
+  return hideShapes(out);
+}
+
+/** Hides what has the form of a secret, whoever it belongs to. */
+function hideShapes(text: string): string {
+  const out = hidePrivateKeys(text)
     .replace(/\b(ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}/g, '$1_***')
     .replace(/\bAKIA[0-9A-Z]{16}\b/g, 'AKIA***')
     .replace(/\b(xox[abprs])-[A-Za-z0-9-]{10,}/g, '$1-***');

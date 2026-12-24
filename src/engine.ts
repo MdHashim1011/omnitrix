@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { apiAgentInstalled, clipQuoted, neverSignedIn, runsAsAgent } from './drivers/cli.js';
-import { accessHelp, keyArrived, notPulled } from './drivers/http.js';
+import { accessHelp, keyArrived, missingKey, notPulled } from './drivers/http.js';
 import { runDriver, upgradeCodexModels } from './drivers/index.js';
 import { gpuMemoryBytes, modelSizes } from './drivers/ollama.js';
 import { beat, isMine, OWNER, ownerAlive, ownerMaybeAlive, STALE_MS, sweepOwners } from './owner.js';
@@ -21,7 +21,7 @@ import { freeSeat, seatCosts, seatsTaken, takeSeat, withTeamSeats } from './seat
 import { forFile, loadJob, loadUsableJob, replaced, unusable } from './job-file.js';
 import { loadStats, recordVerdict } from './stats.js';
 import { recordAccepted } from './setup-time.js';
-import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, loadConfig, networkPath, loadHealth, processAlive, redact, saveHealth, sayNames, updateHealth, withLock, writeJson } from './store.js';
+import { dropModel, ensureHome, files, findAccount, homeDir, inside, JOB_ID, keyAsName, loadConfig, networkPath, loadHealth, processAlive, redact, saveHealth, sayNames, updateHealth, withLock, writeJson } from './store.js';
 import { DriverError, type Account, type AccountHealth, type Config, type Effort, type Job, type JobCheck, type JobVerify, type TaskSpec, type TaskType, type UsageRecord } from './types.js';
 import { statsKey } from './models.js';
 import { amount, compactLedger, headroom, LedgerTail, recordUsage, summarize, typicalLatency, type UsageSummary } from './usage.js';
@@ -735,6 +735,10 @@ export class Engine {
           state = 'cooling';
           pausedUntil = Math.min(...ends);
         }
+      }
+      if (state === 'ready' && keyAsName(a)) {
+        state = 'auth_error';
+        note = missingKey(a);
       }
       if (state === 'ready' && neverSignedIn(a, h)) {
         state = 'auth_error';

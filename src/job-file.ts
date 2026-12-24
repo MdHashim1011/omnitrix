@@ -3,7 +3,7 @@
 // A damaged part is left out and named, so that the job says so itself and the other jobs are not affected.
 import fs from 'node:fs';
 import path from 'node:path';
-import { files, JOB_ID } from './store.js';
+import { cleanRefusal, files, JOB_ID } from './store.js';
 import type { Job } from './types.js';
 
 type Fields = Record<string, unknown>;
@@ -127,6 +127,7 @@ function repaired(id: string, raw: unknown, changedAt: () => number): Job {
   const out = job as unknown as Job;
   if (damaged.size) out.damaged = [...damaged];
   if (Object.keys(lost).length) out.lost = lost;
+  for (const part of [out, ...out.attempts]) if (part.error) part.error = cleanRefusal(part.error);
   if (unusable(out)) {
     out.status = 'failed';
     out.error = damageNote(out)! + (out.outputFile ? '; read_output can still show its answer' : '');

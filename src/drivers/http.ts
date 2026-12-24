@@ -3,10 +3,8 @@
 import http from 'node:http';
 import https from 'node:https';
 import zlib from 'node:zlib';
-import { redact, resolveKey } from '../store.js';
+import { keyAsName, NO_KEY, redact, resolveKey } from '../store.js';
 import { DriverError, type Account, type AccountHealth, type ErrorKind } from '../types.js';
-
-const NO_KEY = 'no API key for ';
 
 /**
  * What gives an account work again after this refusal, written so that it can start a stored reason. Undefined
@@ -41,6 +39,8 @@ export function keyArrived(account: Account, h: AccountHealth | undefined): bool
  * terminal cannot show.
  */
 export function missingKey(account: Account): string {
+  // never the value: it is most likely the key
+  if (keyAsName(account)) return `${NO_KEY}${account.id}: what was saved as the name of its key variable may be the key itself. Run "omnitrix set ${account.id} --key-env NAME" with the name of the variable`;
   if (account.apiKey?.startsWith('env:')) {
     const name = account.apiKey.slice(4);
     return `${NO_KEY}${account.id}: ${name} is not set where omnitrix runs. If it is set in your terminal, restart Claude Code, which passes on only the variables that existed when it started`;

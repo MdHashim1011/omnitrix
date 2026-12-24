@@ -22,7 +22,7 @@ import { loadStats } from './stats.js';
 import { PROVIDERS, getProvider } from './providers.js';
 import { renderStatusLine } from './statusline.js';
 import { routeDef, routeList, subscriptionClaude } from './router.js';
-import { deleteSecret, dropHealth, dropModel, ensureHome, files, findAccount, homeDir, homeMayBeShared, inside, JOB_ID, loadConfig, loadHealth, updateConfig, redact, readSecrets, resolveKey, sayNames, shortName, saveConfig, saveHealth, setSecret, uniqueAccountId, updateHealth } from './store.js';
+import { deleteSecret, dropHealth, dropModel, ensureHome, files, findAccount, homeDir, homeMayBeShared, inside, JOB_ID, loadConfig, loadHealth, updateConfig, redact, readSecrets, resolveKey, sayNames, shortName, saveConfig, saveHealth, setSecret, uniqueAccountId, updateHealth, keyAsName, looksLikeKey } from './store.js';
 import { applyJobs, describeApply } from './apply.js';
 import { cleanOld } from './clean.js';
 import { loadJob } from './job-file.js';
@@ -103,6 +103,12 @@ function die(msg: string): never {
 function nameOrDie(text: string): string {
   const r = checkLabel(text);
   return 'error' in r ? die(r.error) : r.label;
+}
+
+/** The text after --key-env is saved and shown, so a key pasted there is refused, and not repeated in the message. */
+function keyNameOrDie(name: string, example = 'DEEPSEEK_API_KEY'): string {
+  if (!looksLikeKey(name)) return name;
+  return die(`--key-env takes the name of a variable, such as ${example}, and what you gave looks like the key itself, so nothing was changed. Save the key in a variable and give the name of that variable, or use --key to let omnitrix save the key. If it is the name of a variable after all, set the variable first and run this again.`);
 }
 
 /** Team accounts come from the team file; a local change would be lost on the next load, so refuse it. */
@@ -304,7 +310,7 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
   else if (driver === 'cli') baseUrl = undefined;
 
   let apiKey: string | undefined;
-  if (o.keyEnv) apiKey = `env:${o.keyEnv}`;
+  if (o.keyEnv) apiKey = `env:${keyNameOrDie(o.keyEnv, spec.keyEnv)}`;
   else if (o.key) apiKey = 'secret';
   // a key already sitting in the usual environment variable is used without asking (also by CLIs that need one)
   else if (spec.keyEnv && process.env[spec.keyEnv]) apiKey = `env:${spec.keyEnv}`;
@@ -472,6 +478,7 @@ limitOptions(
     .option('--advisor <model>', 'Claude subscription accounts: the model Claude Code consults as its advisor on review and reasoning tasks, such as opus; "off" turns it off'),
 ).action((id: string, o: Record<string, any>) => {
   if (o.key && o.keyEnv) die('use either --key or --key-env, not both');
+  if (o.keyEnv) keyNameOrDie(o.keyEnv);
   updateConfig((cfg) => {
     const acc = ownAccount(cfg, id);
     if (o.label !== undefined) acc.label = nameOrDie(o.label);
@@ -1538,7 +1545,9 @@ program
     // computer, or a damaged one, still leaves apiKey "secret". The key is never printed.
     const keyCheck = (a: Account) => {
       const found = !!resolveKey(a);
-      if (a.apiKey?.startsWith('env:')) ok(found, `${a.id}: API key from ${a.apiKey.slice(4)}`);
+      // the key itself, saved by an earlier version, is never shown here
+      if (keyAsName(a)) ok(false, `${a.id}: what was saved as the name of its key variable may be the key itself, so it is not shown here. Save the key in a variable, then run "omnitrix set ${a.id} --key-env NAME" with the name of that variable; this also takes the old text out of config.json. If it was the key, make a new one at the provider, because this one was saved and shown as plain text`);
+      else if (a.apiKey?.startsWith('env:')) ok(found, `${a.id}: API key from ${a.apiKey.slice(4)}`);
       else if (a.apiKey === 'secret') ok(found, found ? `${a.id}: API key saved` : `${a.id}: no key saved for ${a.id} in secrets.json`);
       else ok(a.local, `${a.id}: API key ${a.local ? 'not needed' : 'missing'}`);
     };
@@ -1570,7 +1579,7 @@ program
         const tool = CLI_TOOLS[providerTool(a.provider)];
         ok(!!tool && !!resolveCommand(tool.command), `${a.id}: ${tool?.command ?? a.provider} installed`);
         // add records a key variable that happened to be set, but most agent CLIs can sign in instead, so a missing one is a note
-        if (a.apiKey?.startsWith('env:') && !resolveKey(a)) console.log(`note  ${a.id}: ${a.apiKey.slice(4)} is not set; this is fine if ${a.id} signs in instead`);
+        if (a.apiKey?.startsWith('env:') && !keyAsName(a) && !resolveKey(a)) console.log(`note  ${a.id}: ${a.apiKey.slice(4)} is not set; this is fine if ${a.id} signs in instead`);
         else if (a.apiKey) keyCheck(a);
       } else keyCheck(a);
       ok(a.models.length > 0, `${a.id}: ${a.models.length} models`);
