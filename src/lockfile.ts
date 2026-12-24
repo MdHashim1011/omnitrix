@@ -201,7 +201,8 @@ const READERS: Record<string, (text: string) => Entries> = {
 /** The reader for a lockfile's name; only the table's own entries, so a file named "constructor" has none. */
 function readerOf(file: string): ((text: string) => Entries) | undefined {
   const name = path.posix.basename(file.replace(/\\/g, '/'));
-  return Object.hasOwn(READERS, name) ? READERS[name] : undefined;
+  // some Windows editors put a byte order mark in front, which the package managers skip as well
+  return Object.hasOwn(READERS, name) ? (text) => READERS[name]!(text.replace(/^\uFEFF/, '')) : undefined;
 }
 
 /** The packages in a lockfile, or undefined for a format omnitrix cannot read. Throws when the text is not valid. */

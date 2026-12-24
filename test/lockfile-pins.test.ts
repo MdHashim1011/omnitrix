@@ -127,3 +127,10 @@ describe('an npm lockfile that lists its packages twice', () => {
     for (const [x, y] of [[both(), npm(packages)], [npm(packages), both()]]) expect(diffLock('package-lock.json', x, y)).toMatchObject({ added: [], changed: [], removed: [] });
   });
 });
+
+it('reads a lockfile that starts with a byte order mark', () => {
+  const mark = String.fromCharCode(0xfeff);
+  const text = npm({ 'node_modules/a': { version: '1.0.0' } });
+  expect(diffLock('package-lock.json', text, mark + text)).toMatchObject({ additiveOnly: true, added: [] });
+  expect(diffLock('go.sum', 'm v1.0.0 h1:a=\n', `${mark}m v1.0.0 h1:a=\n`)).toMatchObject({ additiveOnly: true, added: [] });
+});
