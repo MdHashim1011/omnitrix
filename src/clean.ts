@@ -7,7 +7,7 @@ import { loadJob } from './job-file.js';
 import { removeSteps } from './live.js';
 import { files, homeDir, inside, JOB_ID, networkPath, sayNames, withLock } from './store.js';
 import type { Job } from './types.js';
-import { branchExists, branchMerged, branchTip, checkedOutElsewhere, deleteBranch, filledSubmodules, headKept, heldByRef, listedHead, newerInside, newerThan, oneCommit, pruneWorktree, sinceCheck, untrackedFiles } from './worktree.js';
+import { branchMerged, branchTip, checkedOutElsewhere, deleteBranch, filledSubmodules, GitFacts, headKept, heldByRef, listedHead, newerInside, newerThan, oneCommit, pruneWorktree, sinceCheck, untrackedFiles } from './worktree.js';
 
 /** `added` marks the branch of unwanted work that is kept because it holds a commit omnitrix did not make. */
 export type Branch = { repo: string; name: string; added?: boolean };
@@ -139,7 +139,8 @@ function userWork(job: Job, tree: string, repo: string | undefined): string | un
   try {
     // only through the git folder omnitrix made for the checkout, as for a rebase
     if (repo && fs.existsSync(repo) && gitDir && !networkPath(gitDir) && path.basename(path.dirname(path.resolve(gitDir))) === 'worktrees' && fs.existsSync(gitDir)) {
-      const since = sinceCheck(repo, job.worktree!.branch, job.verify?.commit ?? '', tree, gitDir);
+      const facts = new GitFacts(repo);
+      const since = sinceCheck(repo, job.worktree!.branch, job.verify?.commit ?? '', tree, gitDir, facts);
       if (since) {
         if (since.uncommitted.length) return `changes that are not committed (${sayNames(since.uncommitted)})`;
         const left = new Set(test?.left ?? []);
@@ -147,7 +148,7 @@ function userWork(job: Job, tree: string, repo: string | undefined): string | un
         if (strays.length) return `files git does not track (${sayNames(strays)})`;
         const filled = filledSubmodules(tree, gitDir);
         if (filled.length) return `files in the folder of a submodule (${sayNames(filled)})`;
-        return headKept(repo, job.worktree!.branch, tree, gitDir) ? undefined : 'a commit that is on no branch';
+        return headKept(repo, job.worktree!.branch, tree, gitDir, facts) ? undefined : 'a commit that is on no branch';
       }
     }
     // The git folder is not on record, as for a job that failed or was cancelled, or the repository is gone. Then the
@@ -162,14 +163,13 @@ function userWork(job: Job, tree: string, repo: string | undefined): string | un
 }
 
 /** Whether deleting the branch of unwanted work would lose a commit that omnitrix did not make. */
-function usersCommit(job: Job, repo: string, branch: string): boolean {
-  const tip = branchTip(repo, branch);
-  if (tip && tip === job.verify?.commit) return false;
+function usersCommit(job: Job, repo: string, branch: string, tip: string): boolean {
+  if (tip === job.verify?.commit) return false;
   // a finished job without a commit on record is from before omnitrix noted it, and its work is always one commit
   if (!job.verify?.commit && job.status === 'done' && oneCommit(repo, branch)) return false;
   // omnitrix commits nothing for a job that failed or was cancelled, so a commit there is somebody's own work
   try {
-    return !tip || !heldByRef(repo, tip, branch);
+    return !heldByRef(repo, tip, branch);
   } catch {
     return true;
   }
@@ -213,16 +213,15 @@ function removeJob(job: Job, file: string, o: { branches?: boolean; dryRun?: boo
   // only the branch omnitrix made for this job, in a repository given by absolute path, is ever touched
   const branch = job.worktree?.branch === `omnitrix/${job.id}` ? job.worktree.branch : undefined;
   let keepRecord = false;
-  let tip: string | undefined;
   let drop = false;
-  if (o.branches && repo && branch && fs.existsSync(repo) && branchExists(repo, branch)) {
+  const tip = o.branches && repo && branch && fs.existsSync(repo) ? branchTip(repo, branch) : undefined;
+  if (repo && branch && tip) {
     // Removing the checkout takes a while, in which the job can be accepted: its branch is then wanted after all.
     if (loadJob(job.id)?.updatedAt !== job.updatedAt) return;
-    tip = branchTip(repo, branch);
     // rejected or broken work is not wanted; anything else goes only once it is in the repo's history
     const unwanted = job.verdict === 'rejected' || job.status === 'failed' || job.status === 'cancelled';
     const merged = branchMerged(repo, branch);
-    const added = unwanted && !merged && usersCommit(job, repo, branch);
+    const added = unwanted && !merged && usersCommit(job, repo, branch, tip);
     if (!merged && (!unwanted || added)) {
       out.kept.push({ repo, name: branch, ...(added ? { added } : {}) });
       keepRecord = true;
