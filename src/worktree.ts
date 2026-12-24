@@ -290,8 +290,22 @@ function madeOn(root: string, branch: string, base: string): Made | undefined {
   return { commit: m[1]!, files: [...changed.keys()], diffStat };
 }
 
-/** Whether a branch is an ordinary one at `commit`, and the one that HEAD of the checkout stands for. */
-function onBranchAt(dir: string, safe: string[], branch: string, commit: string): boolean {
+/**
+ * Whether HEAD of a checkout names this branch itself. Git also follows a branch that stands for another one, and that
+ * one can be pointed elsewhere later. Git's own file is read, which starts no process; "no" when it cannot tell.
+ */
+function headNames(gitDir: string, branch: string): boolean {
+  const file = path.join(gitDir, 'HEAD');
+  try {
+    return fs.lstatSync(file).isFile() && fs.readFileSync(file, 'utf8').trimEnd() === `ref: refs/heads/${branch}`;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a branch is an ordinary one at `commit`, and the one that HEAD of the checkout names. */
+function onBranchAt(dir: string, gitDir: string, safe: string[], branch: string, commit: string): boolean {
+  if (!headNames(gitDir, branch)) return false;
   const ref = `refs/heads/${branch}`;
   const r = gitSync([...safe, 'for-each-ref', '--format=%(refname) %(objectname) %(HEAD)%(symref)', ref], { cwd: dir, encoding: 'utf8', windowsHide: true });
   return r.status === 0 && r.stdout.trimEnd() === `${ref} ${commit} *`;
@@ -312,7 +326,7 @@ export function finishWorktree(dir: string, message: string, gitDir?: string, st
       fs.rmSync(path.join(gitDir, name), { recursive: true, force: true });
     }
     // most workers touch none of this, and one question is less than two commands
-    if (!onBranchAt(dir, safe, start.branch, start.base)) {
+    if (!onBranchAt(dir, gitDir, safe, start.branch, start.base)) {
       // --no-deref: a job branch the worker made symbolic would otherwise move the branch it points to
       git(dir, [...safe, 'update-ref', '--no-deref', `refs/heads/${start.branch}`, start.base]);
       git(dir, [...safe, 'symbolic-ref', 'HEAD', `refs/heads/${start.branch}`]);

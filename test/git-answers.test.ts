@@ -138,6 +138,15 @@ describe('the branch a job is committed on', () => {
     branchIs(symbolic);
     expect(gitIn(repo, 'rev-parse', 'victim')).toBe(symbolic.base);
   }, 120_000);
+
+  it('is named by HEAD itself afterwards, not through another branch that can be pointed elsewhere', () => {
+    const repo = makeRepo();
+    const wt = createWorktree(repo, 'jhead5');
+    gitIn(repo, 'symbolic-ref', 'refs/heads/between', `refs/heads/${wt.branch}`);
+    gitIn(wt.path, 'symbolic-ref', 'HEAD', 'refs/heads/between');
+    branchIs(wt);
+    expect(fs.readFileSync(path.join(wt.gitDir, 'HEAD'), 'utf8')).toBe(`ref: refs/heads/${wt.branch}\n`);
+  }, 60_000);
 });
 
 describe('the state of a checkout', () => {
