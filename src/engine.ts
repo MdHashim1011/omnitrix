@@ -636,6 +636,8 @@ export class Engine {
   private readingDue(a: Account): boolean {
     if (!reserveOf(a) || !readsQuota(a)) return false;
     const now = Date.now();
+    // a job that another process finished a moment ago counts too
+    this.usageCache = undefined;
     const q = loadQuotas()[a.id];
     const lastUse = Math.max(0, ...(this.records().get(a.id) ?? []).slice(-50).map((r) => r.ts).filter((t) => t <= now));
     if (Math.max(q?.at ?? 0, q?.failedAt ?? 0) > Math.max(lastUse, now - READING_AGE_MS)) {
@@ -657,7 +659,6 @@ export class Engine {
       // A request that another process finished after the cached read has left its seat, so only a fresh read of
       // the ledger counts it. The ledger is read incrementally, so this costs only the lines added since.
       this.usageCache = undefined;
-      if (this.readingDue(a)) return false;
       const usage = summarize(a, this.records().get(a.id) ?? [], this.health[a.id], Date.now(), loadQuotas()[a.id], held);
       return usage.windows.every((w) => w.remaining > 0) && !reserveHold(usage, Date.now(), held);
     };

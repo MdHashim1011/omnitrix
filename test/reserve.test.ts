@@ -67,6 +67,8 @@ describe('when an account is held back', () => {
     const s = summarize(a({ limits: { requestsPerDay: 10 } }), [1, 2, 3, 4, 5, 6, 7].map((h) => rec(now - h * H)), undefined, now);
     // 3 of 10 left; the oldest request leaves after 17 hours, and then 4 of 10 are left
     expect(reserveHold(s, now)).toMatchObject({ name: '24 hours', freeAt: now - 7 * H + 24 * H });
+    // one request more, and two have to leave
+    expect(reserveHold(summarize(a({ limits: { requestsPerDay: 10 } }), [1, 2, 3, 4, 5, 6, 7, 8].map((h) => rec(now - h * H)), undefined, now), now)!.freeAt).toBe(now - 7 * H + 24 * H);
     expect(reserveHold(summarize(a({ limits: { requestsPerDay: 10 } }), [1, 2, 3, 4, 5, 6].map((h) => rec(now - h * H)), undefined, now), now)).toBeUndefined();
     const tokens = summarize(a({ limits: { tokensPerDay: 100 } }), [rec(now - 3 * H, { inputTokens: 50 }), rec(now - H, { inputTokens: 5 })], undefined, now);
     expect(reserveHold(tokens, now)).toMatchObject({ freeAt: now + 21 * H });
@@ -78,8 +80,16 @@ describe('when an account is held back', () => {
     expect(reserveHold(summarize(a({ reserve: 29, limits: { requestsPerDay: 100 } }), records, undefined, now), now)).toBeUndefined();
   });
 
+  it('adds a share for running jobs only where they are not counted already', () => {
+    const requests = summarize(a({ limits: { requestsPerDay: 10 } }), [], undefined, now, undefined, 6);
+    expect(reserveHold(requests, now, 6)).toBeUndefined();
+    const percent = summarize(a(), [], undefined, now, week(53));
+    expect(reserveHold(percent, now, 1)).toBeUndefined();
+    expect(reserveHold(percent, now, 2)).toMatchObject({ name: '7 days' });
+  });
+
   it('leaves the limit for a minute alone, which is a speed and not an allowance', () => {
-    const s = summarize(a({ limits: { requestsPerMinute: 2 } }), [rec(now - 1000)], undefined, now);
+    const s = summarize(a({ limits: { requestsPerMinute: 3 } }), [rec(now - 1000), rec(now - 2000)], undefined, now);
     expect(reserveHold(s, now)).toBeUndefined();
     expect(s.reserveUnknown).toBe(true);
   });
@@ -265,6 +275,8 @@ describe('a Codex account with a reserve', () => {
     const [done] = await engine.wait([job!.id], 45);
     expect(done!.status).toBe('done');
     expect(fake.reads()).toBeGreaterThan(0);
+    // the failed read ends the wait, not its limit of 30 seconds
+    expect(done!.attempts[0]!.startedAt - done!.createdAt).toBeLessThan(25_000);
   }, 60_000);
 
   it('is not read for each job when it has no reserve', async () => {
