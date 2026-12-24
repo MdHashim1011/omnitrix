@@ -4,6 +4,8 @@
 
 Several projects connect Claude Code to other models or agents. They solve different problems, so the right choice depends on what you need.
 
+Some smaller projects come closer to omnitrix than those in the table. [smart-subagents](https://github.com/m-esm/smart-subagents) also chooses by the quota left and checks the result. [claude-architect](https://github.com/PyModel/claude-architect) also tests the work in a clean worktree. [cc-multi-cli-plugin](https://github.com/greenpolo/cc-multi-cli-plugin) shows the models of other companies as subagents of Claude Code.
+
 The columns on the other projects were checked on 24 December 2026 against each project's own README and documentation at its latest stable release. "Not described" means that the pages read do not mention the feature, not that it cannot exist. The omnitrix column describes the version that these pages ship with. No project here was measured against another.
 
 | | omnitrix | [Codex plugin](https://github.com/openai/codex-plugin-cc) (OpenAI) | [oh-my-claudecode](https://github.com/Yeachan-Heo/oh-my-claudecode) | [OmniRoute](https://github.com/cheaper-inference/OmniRoute) | [T3 Code](https://github.com/pingdotgg/t3code) |
@@ -22,7 +24,7 @@ The columns on the other projects were checked on 24 December 2026 against each 
 
 ## Google Antigravity
 
-[Google Antigravity](https://antigravity.google/docs/overview/) is not in the table because it is Google's own agent app, with its own lead agent, and not an addition to Claude Code. It has things that omnitrix does not have, such as a built-in browser, agents that run in Google's cloud, and subagents that need no second account. Its paid individual plans include some models of other companies, but individual plans [take no key from a model provider other than Google](https://antigravity.google/docs/plans), while omnitrix pools the accounts you have with several companies.
+[Google Antigravity](https://antigravity.google/docs/overview/) is not in the table because it is Google's own agent app, with its own lead agent, and not an addition to Claude Code. Its command line tool can also work for another agent, and omnitrix has an experimental driver for it. The app has things that omnitrix does not have, such as a built-in browser, agents that run in Google's cloud, and subagents that need no second account. Its paid individual plans include some models of other companies, but individual plans [take no key from a model provider other than Google](https://antigravity.google/docs/plans), while omnitrix pools the accounts you have with several companies.
 
 ## Which one to choose
 
@@ -33,7 +35,7 @@ The columns on the other projects were checked on 24 December 2026 against each 
 
 ## Claude Code's own subagents
 
-Claude Code can already split work across subagents, including cheaper ones such as Haiku. Every subagent is still Claude, so all of that work comes out of the same Claude usage limit. omnitrix sends the work to accounts outside that limit: a ChatGPT plan through Codex, API keys from other providers and models on your own computer.
+Claude Code can already split work across subagents, including cheaper ones such as Haiku. Without an extra plugin, every subagent is still Claude, so all of that work comes out of the same Claude usage limit. omnitrix sends the work to accounts outside that limit: a ChatGPT plan through Codex, API keys from other providers and models on your own computer.
 
 It also does the bookkeeping that subagents leave to you:
 

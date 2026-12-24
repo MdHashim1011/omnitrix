@@ -111,7 +111,7 @@ Checked on 24 December 2026 against the documentation of each project. "Not desc
 |---|---|---|---|---|---|
 | What it is | Claude hands tasks to your other accounts | Claude hands tasks to Codex | Teams of agents in Claude Code | A gateway in front of many providers | An app for running agents side by side |
 | Claude leads | Yes | Yes | Yes | No | Optional |
-| Chooses by the quota left | Yes | Not described | Partly, optional | Yes | No, by design |
+| Chooses by the quota left | Yes | Not described | Partly, optional | Yes | No, but it shows the limits |
 | Own git worktree for code | Always | No | Optional | No | Optional |
 | Learns from what Claude accepts | Yes | Not described | Not described | Not described | Not described |
 
@@ -119,10 +119,10 @@ If you only want Claude to hand work to Codex, the official Codex plugin is the 
 
 ## Limits
 
-- Quota is measured for ChatGPT plans and for providers that send rate-limit headers. For other accounts it is an estimate against the limits that you set.
+- Quota is measured for ChatGPT plans, where it includes what you use in ChatGPT itself, and for providers that send rate-limit headers. For other accounts it is an estimate against the limits that you set.
 - Only Codex, Gemini, Ollama and OpenCode have been used with real accounts. Other providers and agent CLIs are covered by automated tests only.
 
-Planned next: friend nodes, where a friend runs a small agent on their own computer, with their own login and a daily cap that they can pause at any time. Their account never leaves their machine. Drivers for Aider and Goose come later.
+Planned next: friend nodes, where a friend lends capacity from their own computer, with a local model or an API key that is billed to them, and with a daily cap that they can pause at any time. ChatGPT, Claude and Google plans cannot be lent, because the terms of their providers do not allow it.
 
 ## Documentation
 
