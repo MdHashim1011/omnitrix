@@ -170,7 +170,7 @@ export function agreement(answers: { jobId: string; value: unknown }[]): Agreeme
 
 /**
  * The agreement of each set of copies among these jobs, once none of that set is still queued or running.
- * Only answers that matched their output schema count, and each model once, because two answers from one
+ * Only answers that matched their output schema and were not cut off count, and each model once, because two answers from one
  * model are not independent; that also counts a job asked for twice once.
  */
 export function copyAgreements(jobs: Job[], read: (id: string) => string | undefined): (Agreement & { title: string })[] {
@@ -185,7 +185,7 @@ export function copyAgreements(jobs: Job[], read: (id: string) => string | undef
     const models = new Set<string>();
     const answers = set.flatMap((j) => {
       // a rejected copy was judged wrong, and a retried one was replaced by its retry, which keeps the group
-      if (j.status !== 'done' || j.structured?.status !== 'valid' || j.verdict === 'rejected' || j.retriedAs) return [];
+      if (j.status !== 'done' || j.structured?.status !== 'valid' || j.cut || j.verdict === 'rejected' || j.retriedAs) return [];
       if (!j.model || models.has(j.model)) return [];
       const found = extractJson(read(j.id) ?? '');
       if (!found) return [];

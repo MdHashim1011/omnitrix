@@ -220,6 +220,21 @@ describe('agreement in get_results', () => {
     expect(res.structuredContent.agreement[0].copies).toBe(2);
   });
 
+  it('leaves out a copy that was cut off after a draft', async () => {
+    const draft = '```json\n{"findings":[]}\n```\nBut on second thought, the';
+    const servers = await Promise.all([0, 1, 2].map((i) => mockProvider(() => {
+      const reply = chatReply(i ? '{"findings":[{"line":1}]}' : draft);
+      if (!i) reply.choices[0]!.finish_reason = 'length';
+      return { json: reply };
+    })));
+    closers.push(...servers.map((s) => s.close));
+    writeConfig(servers.map((s, i) => account({ id: `acc${i}`, baseUrl: s.url, local: true, priority: i, models: [makeModel(`model${i}`)] })));
+    const engine = new Engine();
+    const jobs = engine.dispatch([{ title: 'Review', type: 'review', prompt: 'Review it.', copies: 3, outputSchema: schema }]);
+    const res = await results(engine, jobs.map((j) => j.id));
+    expect(res.structuredContent.agreement[0]).toMatchObject({ copies: 2, shared: 1 });
+  });
+
   it('waits until every copy asked for has finished', async () => {
     await threeReviewers([{ findings: [{ line: 1 }] }, { findings: [{ line: 1 }] }, { findings: [{ line: 1 }] }]);
     const engine = new Engine();

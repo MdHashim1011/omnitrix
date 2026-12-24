@@ -416,8 +416,11 @@ function nestedDeeper(value: unknown, max: number): boolean {
 function structuredView(j: Job, full: boolean, engine: Engine, room?: FullRoom): Record<string, unknown> {
   const s = j.structured!;
   if (s.status !== 'valid') return { status: s.status, errors: s.errors };
-  const found = extractJson(engine.readOutput(j.id) ?? '');
-  if (!found) return { status: s.status };
+  const answer = engine.readOutput(j.id);
+  if (answer === undefined) return { status: s.status };
+  const found = extractJson(answer);
+  // a record of an earlier version, which took the first of several values
+  if (!found) return { status: 'not_json', errors: ['the answer holds more than one JSON value, and it is not clear which is the final one'] };
   // JSON.parse takes nesting that JSON.stringify cannot, and the reply wraps the value a few levels deeper
   // still: a worker's answer of a few thousand nested arrays stopped every get_results that named the job
   if (nestedDeeper(found.value, MAX_NESTING)) return { status: s.status, note: 'the value is nested too deeply to send here; call read_output for the answer' };

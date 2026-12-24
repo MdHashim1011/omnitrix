@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildPrompt, Engine } from '../src/engine.js';
 import { jobView } from '../src/mcp.js';
 import { makeModel } from '../src/models.js';
-import { extractJson, readStructured, schemaProblem } from '../src/schema.js';
+import { completeJson, extractJson, readStructured, schemaProblem } from '../src/schema.js';
 import { setSecret } from '../src/store.js';
 import type { TaskSpec } from '../src/types.js';
 import { account, chatReply, mockProvider, tempHome, writeConfig } from './helpers.js';
@@ -27,6 +27,50 @@ describe('finding the JSON in an answer', () => {
     expect(extractJson('Not {"a":0} but:\n```json\n{"a":3}\n```')).toEqual({ value: { a: 3 } });
     expect(extractJson('no json here')).toBeUndefined();
     expect(extractJson('{"a": 1,,}')).toBeUndefined();
+  });
+
+  const fence = (body: string, lang = 'json') => `\`\`\`${lang}\n${body}\n\`\`\``;
+  const draft = fence('{"found":[]}');
+
+  it('never takes a draft for the final value', () => {
+    for (const s of [
+      `First thoughts:\n${draft}\nThe final answer:\n${fence('{"found":[1]}')}`,
+      // the final part is cut off, broken, in no fence, or in one without a language
+      `${draft}\nFinal:\n\`\`\`json\n{"found":[{"file":"a.ts"},{"fi`,
+      `${draft}\nFinal:\n\`\`\`json\n`,
+      `${draft}\nFinal:\n${fence('{"found":[1,]}')}`,
+      `${draft}\nFinal:\n${fence('{"found":[1,]}', '')}`,
+      `${draft}\nFinal: {"found":[1]}`,
+      `${draft}\nFinal: {"found":[{"fi`,
+      `${fence('[]')}\nFinal: [3, 4]`,
+      `Draft: {"found":[]}\nFinal: {"found":[{"fi`,
+      `Draft: {"found":[]}\nFinal: {"found":[1]}`,
+      `Draft: {"found":[]}\nFinal:\n\`\`\`json\n`,
+    ]) {
+      expect(extractJson(s), s).toBeUndefined();
+      expect(readStructured(s, { type: 'object' }), s).toEqual({ status: 'not_json', errors: [expect.stringMatching(/no single complete JSON value/)] });
+    }
+  });
+
+  it('still reads one value among other text and other code', () => {
+    const value = { value: { found: [1] } };
+    const good = fence('{"found":[1]}');
+    for (const s of [
+      `Looking at arr[0] and {"found":[]}.\n${good}\nSee [1] and list[2] for more.`,
+      `${good}\nThe same again:\n${fence('{\n  "found": [1]\n}')}`,
+      `${good}\nA fix:\n${fence('const a = {"b": [1, 2]};', 'ts')}\nand run\n${fence('npm test', '')}`,
+      `${fence('const a = {};', 'ts')}\nResult:\n${good}`,
+      `${fence('{"found":[1,]}')}\nWithout the comma:\n${good}`,
+      good.replaceAll('\n', '\r\n') + '\r\nDone.',
+      good.replace('json', 'JSON'),
+      'Here: ' + good.slice(0, -4),
+    ]) expect(extractJson(s), s).toEqual(value);
+    expect(extractJson('A: ' + fence('{"a":"```ts"}') + ' ok')).toEqual({ value: { a: '```ts' } });
+  });
+
+  it('knows a complete value from one that may lack its end', () => {
+    for (const s of ['{"a":1}', fence('[1]'), '```json\n{"a":1}', '"x"']) expect(completeJson(s), s).toBe(true);
+    for (const s of ['12', '{"a":1', `Draft:\n${draft}`, `${draft}\nOn second thought`, '']) expect(completeJson(s), s).toBe(false);
   });
 });
 
@@ -117,6 +161,17 @@ describe('a job with an answer format', () => {
     const [d2] = await e2.wait([j2!.id], 10);
     expect(jobView(d2!, false, e2).structured).toEqual({ status: 'valid', note: expect.stringMatching(/full/) });
     expect(jobView(d2!, true, e2).structured).toEqual({ status: 'valid', value: big });
+  });
+
+  it('shows no draft as the value of a record that an earlier version called valid', async () => {
+    await workers('```json\n{"name":"Draft","age":1}\n```\nFinal:\n```json\n{"name":"Ada","age":36}\n```');
+    const engine = new Engine();
+    const [job] = engine.dispatch([task({ use: 'cheap' })]);
+    const [done] = await engine.wait([job!.id], 10);
+    expect(done!.structured!.status).toBe('not_json');
+    const view = jobView({ ...done!, structured: { status: 'valid' } }, false, engine);
+    expect(view.structured).toEqual({ status: 'not_json', errors: [expect.stringMatching(/more than one JSON value/)] });
+    expect(view.result).toContain('Ada');
   });
 
   it('leaves no cut text beside a value that says all of it', async () => {

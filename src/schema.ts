@@ -33,27 +33,79 @@ export function answerFormat(schema: Record<string, unknown>): string[] {
   ];
 }
 
+function parse(text: string): { value: unknown } | undefined {
+  try {
+    return { value: JSON.parse(text) };
+  } catch {
+    return undefined;
+  }
+}
+
+/** The answer without the one code fence that some models put around all of it. */
+export function unfenced(text: string): string {
+  const body = text.trim();
+  const open = /^```(?:json)?[^\S\n]*\n/i.exec(body);
+  if (!open) return body;
+  return (body.endsWith('```') ? body.slice(open[0].length, -3) : body.slice(open[0].length)).trim();
+}
+
+/**
+ * Whether the whole answer is one complete JSON value, so that a model that stopped at its length limit left nothing
+ * out. A number can lack its last digits and still be one, so an answer that ends in a digit never counts.
+ */
+export function completeJson(text: string): boolean {
+  const body = unfenced(text);
+  return !!parse(body) && !/\d$/.test(body);
+}
+
+/** Text after a fenced value that begins another value: a bracket with what JSON may have behind it. */
+const ANOTHER_VALUE = /[[{]\s*(?:["{[\]}]|-?\d[\d.]*\s*,)/;
+
+/** The JSON value in the code fences of an answer, or undefined when there is none or it may not be the final one. */
+function fencedJson(text: string): { value: unknown } | undefined {
+  const open = /```([\w.+-]*)[^\S\n]*\n/g;
+  // a fence closes at the start or the end of a line; inside a line it belongs to a string of the value
+  const close = /\n[^\S\n]*```|```[^\S\n]*(?=\n|$)/g;
+  let found: { value: unknown; body: string } | undefined;
+  let after = '';
+  let at = 0;
+  for (let m = open.exec(text); m; m = open.exec(text)) {
+    after += text.slice(at, m.index);
+    const json = !m[1] || /^json/i.test(m[1]);
+    // from the line break on, so that an empty block closes too
+    close.lastIndex = open.lastIndex - 1;
+    const end = close.exec(text);
+    if (!end) {
+      if (json) return undefined;
+      at = text.length;
+      break;
+    }
+    const body = text.slice(open.lastIndex, end.index).replace(/\s+/g, '');
+    const value = json ? parse(text.slice(open.lastIndex, end.index)) : undefined;
+    if (value) {
+      // one value was asked for: with two different ones, nobody can say which is the draft
+      if (found && found.body !== body) return undefined;
+      found = { ...value, body };
+      after = '';
+    } else if (found && json && (m[1] || /^[[{]/.test(body))) return undefined;
+    at = open.lastIndex = end.index + end[0].length;
+  }
+  return found && !ANOTHER_VALUE.test(after + text.slice(at)) ? { value: found.value } : undefined;
+}
+
 /**
  * The JSON value in an answer. Models often wrap it in a code fence or a sentence despite the instruction,
- * so after the whole text this tries the first fenced block, then the span from the first bracket to the last.
+ * so after the whole text this tries the fenced blocks, then the span from the first bracket to the last. A model may
+ * also write a draft before its final value, and the final one can be cut off. A draft taken for the answer looks
+ * like a correct result, so when the answer holds different values, or begins another one, there is none.
  */
 export function extractJson(text: string): { value: unknown } | undefined {
-  const tries = [text.trim()];
-  const fenced = /```(?:json)?[^\S\n]*\n([\s\S]*?)\n?```/.exec(text);
-  if (fenced) tries.push(fenced[1]!.trim());
+  const found = parse(unfenced(text)) ?? fencedJson(text);
+  if (found) return found;
   const start = text.search(/[[{]/);
-  if (start >= 0) {
-    const end = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
-    if (end > start) tries.push(text.slice(start, end + 1));
-  }
-  for (const t of tries) {
-    try {
-      return { value: JSON.parse(t) };
-    } catch {
-      // try the next way of reading it
-    }
-  }
-  return undefined;
+  const end = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
+  if (start < 0 || end < start || /[[{]|```json/i.test(text.slice(end + 1))) return undefined;
+  return parse(text.slice(start, end + 1));
 }
 
 /**
@@ -81,7 +133,7 @@ function infinitePath(value: unknown): string | undefined {
 /** Whether the answer holds a JSON value that matches the schema, and if not, what is wrong. */
 export function readStructured(text: string, schema: Record<string, unknown>): JobStructured {
   const found = extractJson(text);
-  if (!found) return { status: 'not_json', errors: ['the answer contains no JSON value'] };
+  if (!found) return { status: 'not_json', errors: [/[[{]|```/.test(text) ? 'the answer holds no single complete JSON value: it has several, or one that is broken or cut off' : 'the answer contains no JSON value'] };
   const infinite = infinitePath(found.value);
   const errors = infinite === undefined ? [] : [`${infinite}: the number is too large to represent`.slice(0, 300)];
   // the schema's own complaints are listed too, so a retry hears about everything that is wrong

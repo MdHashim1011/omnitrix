@@ -27,7 +27,7 @@ import { statsKey } from './models.js';
 import { amount, compactLedger, headroom, LedgerTail, recordUsage, summarize, typicalLatency, wasChecked, type UsageSummary } from './usage.js';
 import { diffLock, forRecord, isLockfile, MAX_LOCKFILE } from './lockfile.js';
 import { findProgram, outsideFiles, runTest } from './verify.js';
-import { answerFormat, readStructured, schemaProblem } from './schema.js';
+import { answerFormat, completeJson, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
 import { behind, branchExists, branchTip, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, fileText, filledSubmodules, finishWorktree, factsFor, headKept, oneCommit, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, type GitCache, type RebaseOutcome } from './worktree.js';
 
@@ -2453,8 +2453,8 @@ export class Engine {
       job.status = 'done';
       job.error = undefined;
       if (job.task.outputSchema) job.structured = readStructured(text, job.task.outputSchema);
-      // nothing is missing from a value that matches its schema
-      job.cut = (result.cut && job.structured?.status !== 'valid') || undefined;
+      // nothing is missing from an answer that is one whole value; with words around it, the model was not done
+      job.cut = (result.cut && !(job.structured?.status === 'valid' && completeJson(text))) || undefined;
       // an answer that goes to a stronger model for its missing end needs no opinion of a second one first
       if (job.task.check && !cutEscalates(job)) job.check = { status: 'pending' };
       attempt.ok = true;

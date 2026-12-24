@@ -157,6 +157,23 @@ describe('a job whose answer was cut', () => {
     expect(jobs[0]).not.toHaveProperty('cut');
   });
 
+  it('keeps its note and goes to the stronger model when the value it holds may be a draft', async () => {
+    const draft = 'First thoughts:\n```json\n{"found":[]}\n```\n';
+    // the rest is cut off in the final value, and in the words before it
+    for (const rest of ['Final:\n```json\n{"found":[{"line":3},{"li', 'But on second thought, the check of the']) {
+      const { engine, results, strong } = await pool(draft + rest);
+      const schema = { type: 'object', required: ['found'] };
+      const [alone] = engine.dispatch([task({ use: 'cheap', outputSchema: schema })]);
+      const [a] = await results([alone!.id]);
+      expect(a.cut).toMatch(/length limit/);
+      expect(a.result).toContain('First thoughts');
+      const [job] = engine.dispatch([task({ escalate: true, outputSchema: schema })]);
+      const jobs = await results([job!.id]);
+      expect(jobs[0].escalated_to).toBe(jobs[1].job_id);
+      expect(strong.calls).toHaveLength(1);
+    }
+  });
+
   it('gets its check after all when the stronger attempt fails', async () => {
     const { engine, results, strong } = await pool('half a wor', true);
     const [job] = engine.dispatch([task({ escalate: true, check: true, acceptance: 'complete' })]);

@@ -1,7 +1,7 @@
 // How long a tool call may wait for jobs, and which results come back whole. Every request Claude makes reads its
 // whole conversation again, so asking twice for one job, or once more for the rest of a short result, costs far
 // more than the result itself.
-import { extractJson } from './schema.js';
+import { extractJson, unfenced } from './schema.js';
 import type { Job } from './types.js';
 
 /** For clients that end a tool call after a minute or two, which is most of them. */
@@ -56,14 +56,11 @@ export const MAX_JOBS = 50;
  * it. False when anything would be lost: words around the JSON, a number too long for JavaScript, a repeated key.
  */
 export function onlyJson(text: string): boolean {
-  let body = text.trim();
-  const open = /^```(?:json)?[^\S\n]*\n/.exec(body);
-  if (open && body.endsWith('```')) body = body.slice(open[0].length, -3);
   const bare = (s: string) => s.replace(/\s/g, '');
   // the same reading of the answer that gives the parsed value, so the two cannot disagree
   const found = extractJson(text);
   try {
-    return !!found && bare(body) === bare(JSON.stringify(found.value));
+    return !!found && bare(unfenced(text)) === bare(JSON.stringify(found.value));
   } catch {
     // nested too deeply to write again
     return false;

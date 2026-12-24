@@ -1,6 +1,7 @@
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { extractJson } from '../src/schema.js';
 import { INLINE_CHARS, isClaudeCode, longestWait, LONG_WAIT_S, onlyJson, REST_GRACE_MS, SHORT_WAIT_S, waitSeconds, wholeResults } from '../src/collect.js';
 import { Engine } from '../src/engine.js';
 import { buildServer, type ServerHooks } from '../src/mcp.js';
@@ -91,8 +92,10 @@ describe('results that come back whole', () => {
     for (const s of ['{"a":1}', ' [1, 2]\n', '```json\n{\n  "a": "x y"\n}\n```', '```\n[]\n```', '{"a":"```"}']) expect(onlyJson(s), s).toBe(true);
     // words around it, a number that JavaScript would change, a repeated key, two values, no JSON at all
     for (const s of ['Here: {"a":1}', '```json\n{"a":1}\n```\nI left out b.', '{"id":12345678901234567890}', '{"a":1,"a":2}', '{"a":1} {"a":2}', 'a', '']) expect(onlyJson(s), s).toBe(false);
-    // from a review: the value is read from inside this text, so the text must stay
-    expect(onlyJson('```json\n"a ```\\n[1]\\n``` b"\n```')).toBe(false);
+    // from a review: fences inside the value are part of it, not the edges of another one
+    const inside = '```json\n"a ```\\n[1]\\n``` b"\n```';
+    expect(onlyJson(inside)).toBe(true);
+    expect(extractJson(inside)).toEqual({ value: 'a ```\n[1]\n``` b' });
   });
 
   // Measured on the recorded hand-overs: 55% of the characters of all answers were JSON that went along twice.
