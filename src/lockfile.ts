@@ -158,8 +158,13 @@ function tomlPackages(text: string): Entries {
 function goSum(text: string): Entries {
   const e: Entries = new Map();
   for (const line of noConflict(text).split(/\r?\n/)) {
-    const [mod, ver] = line.trim().split(/\s+/);
-    if (mod && ver) put(e, mod, ver.replace(/\/go\.mod$/, ''));
+    if (!line.trim()) continue;
+    const [mod, ver, hash, more] = line.trim().split(/\s+/);
+    if (!ver || !hash || more) throw new Error('a line of go.sum does not hold a module, a version and a hash');
+    const version = ver.replace(/\/go\.mod$/, '');
+    put(e, mod, version);
+    // the module and its go.mod file have a hash each, and often only the second is there
+    pin(e, mod!, version, version === ver ? 'hash' : 'go.mod hash', hash);
   }
   return e;
 }

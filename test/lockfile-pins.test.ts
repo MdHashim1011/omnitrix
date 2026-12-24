@@ -268,3 +268,25 @@ wheels = [
     expect(Date.now() - start).toBeLessThan(20_000);
   }, 60_000);
 });
+
+describe('a Go module that keeps its version', () => {
+  const sum = 'example.com/a v1.0.0 h1:aa=\nexample.com/a v1.0.0/go.mod h1:bb=\nexample.com/b v1.0.0/go.mod h1:cc=\n';
+  const changed = (after: string) => diffLock('go.sum', sum, after).changed;
+
+  it('is reported when the hash of the module or of its go.mod changed, is gone or has a second one beside it', () => {
+    expect(changed(sum.replace('h1:aa=', 'h1:xx='))).toEqual([{ name: 'example.com/a', from: 'v1.0.0 with hash h1:aa=', to: 'v1.0.0 with hash h1:xx=' }]);
+    expect(changed(sum.replace('h1:bb=', 'h1:xx='))).toEqual([{ name: 'example.com/a', from: 'v1.0.0 with go.mod hash h1:bb=', to: 'v1.0.0 with go.mod hash h1:xx=' }]);
+    expect(changed(sum.replace('example.com/a v1.0.0 h1:aa=\n', ''))).toEqual([{ name: 'example.com/a', from: 'v1.0.0 with hash h1:aa=', to: 'v1.0.0 without hash' }]);
+    // Go accepts a module that matches any of the hashes listed for it
+    expect(changed(`${sum}example.com/a v1.0.0 h1:evil=\n`)).toHaveLength(1);
+  });
+
+  it('is left alone when its lines move or a hash is added where none was', () => {
+    expect(changed(sum.split('\n').reverse().join('\r\n'))).toEqual([]);
+    expect(changed(`${sum}example.com/b v1.0.0 h1:dd=\n`)).toEqual([]);
+  });
+
+  it('is not guessed from a line that Go would refuse', () => {
+    for (const line of ['example.com/a v1.0.0', 'example.com/a', 'example.com/a v1.0.0 h1:aa= more']) expect(diffLock('go.sum', sum, `${line}\n`).unreadable, line).toBe(true);
+  });
+});
