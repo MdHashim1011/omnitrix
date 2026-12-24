@@ -414,6 +414,7 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
     concurrency: o.concurrency ?? (driver === 'cli' ? 1 : spec.local ? 1 : 2),
     enabled: true,
     trainsOnData: o.trainsOnData ?? !!spec.trainsOnData,
+    ...(o.trainsOnData === false ? { saidNoTraining: true } : {}),
     ...(o.freeOnly ? { freeOnly: true } : {}),
     local: !!spec.local,
     priority: cfg.accounts.length,
@@ -621,7 +622,11 @@ limitOptions(
       else if (ADVISOR_NAME.test(o.advisor)) acc.advisor = o.advisor;
       else die(`"${o.advisor}" is not a model name; use an alias such as opus, or a full model id`);
     }
-    if (o.trainsOnData !== undefined) acc.trainsOnData = o.trainsOnData;
+    if (o.trainsOnData !== undefined) {
+      acc.trainsOnData = o.trainsOnData;
+      acc.saidNoTraining = o.trainsOnData ? undefined : true;
+      delete acc.askTraining;
+    }
     if (o.freeOnly === true) {
       checkFreeOnly(acc.provider);
       const kept = acc.models.filter((m) => m.id.endsWith(FREE_ENDING));

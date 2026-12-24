@@ -246,6 +246,8 @@ export interface PoolAccountView {
   trainsOnData: boolean;
   /** private protection is on, so tasks that are not marked public pass this account by */
   publicOnly?: boolean;
+  /** an older omnitrix saved it as not training on prompts without asking, and the user has not said since */
+  askTraining?: boolean;
   /** comes from the team file, which also sets its name */
   team?: boolean;
   /** how many jobs it runs at once */
@@ -876,7 +878,7 @@ export class Engine {
         ...(a.local && loopback(a.baseUrl) ? { onThisPc: true } : {}),
         pausedModels,
         trainsOnData: a.trainsOnData,
-        ...(a.trainsOnData && cfg.settings.protectPrivate ? { publicOnly: true } : {}),
+        ...(a.trainsOnData && cfg.settings.protectPrivate ? { publicOnly: true, ...(a.askTraining ? { askTraining: true } : {}) } : {}),
         team: a.team || undefined,
         seats: a.concurrency,
         ...(a.existingSignIn ? { existingSignIn: true } : {}),

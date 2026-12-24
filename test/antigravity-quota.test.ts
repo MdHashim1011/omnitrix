@@ -39,7 +39,7 @@ afterEach(() => {
   agy = undefined;
 });
 const acc = (id: string, models = ['gemini-4-neon-high', 'claude-opus-5-5']): Account =>
-  account({ id, provider: 'antigravity', driver: 'cli', models: models.map((m) => makeModel(m)), profileDir: path.join(process.env.OMNITRIX_HOME!, 'profiles', id) });
+  account({ id, provider: 'antigravity', saidNoTraining: true, driver: 'cli', models: models.map((m) => makeModel(m)), profileDir: path.join(process.env.OMNITRIX_HOME!, 'profiles', id) });
 
 describe('the windows of a Google plan', () => {
   it('are read for Gemini and for the models of other companies apart', () => {

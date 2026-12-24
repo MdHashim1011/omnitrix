@@ -27,7 +27,7 @@ For the Antigravity CLI, the setting "Enable Telemetry" of your Google account d
 
 The flags are fixed defaults that are not checked against the current terms of each provider. OpenRouter, NVIDIA and custom providers are not flagged, so flag them yourself when their terms allow training.
 
-A Gemini CLI account added before version 0.1.18, or an Antigravity account added before version 0.8.39, keeps its old setting until you flag it yourself.
+A Gemini CLI account added before version 0.1.18, or an Antigravity account added before version 0.8.39, was saved as open to private tasks without asking you. Such an account now takes only public tasks until you answer once with one of the two commands above. If you opened an account of these two kinds yourself with an older version, give the command again: older versions did not note who decided. `omnitrix list` names the accounts that wait for your answer.
 
 If one of these accounts is your only one, ordinary tasks have nowhere to go. See [Troubleshooting](troubleshooting.md#only-tasks-marked-public).
 

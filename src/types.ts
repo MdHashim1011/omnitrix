@@ -91,6 +91,10 @@ export interface Account {
   enabled: boolean;
   /** this provider may train on prompts (common on free tiers) */
   trainsOnData: boolean;
+  /** the user said themselves that the provider does not train on this account's prompts */
+  saidNoTraining?: boolean;
+  /** an older omnitrix saved the account as one that does not train, without asking; it counts as one that may until the user says */
+  askTraining?: boolean;
   /** keep only the provider's free models; OpenRouter marks them with a ":free" ending */
   freeOnly?: boolean;
   /**

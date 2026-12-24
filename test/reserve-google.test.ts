@@ -30,7 +30,7 @@ afterEach(() => {
 });
 
 const google = (over: Partial<Account> = {}) =>
-  account({ id: 'ag', provider: 'antigravity', driver: 'cli', models: [GEMINI, OPUS].map((m) => makeModel(m)), profileDir: path.join(home, 'profiles', 'ag'), concurrency: 1, reserve: 40, ...over });
+  account({ id: 'ag', provider: 'antigravity', saidNoTraining: true, driver: 'cli', models: [GEMINI, OPUS].map((m) => makeModel(m)), profileDir: path.join(home, 'profiles', 'ag'), concurrency: 1, reserve: 40, ...over });
 const reading = (gemini: number, others: number, at = Date.now(), now = Date.now()) => writeJson(files.quota(), { ag: { at, windows: [
   { name: 'Gemini, 7 days', minutes: 10080, family: 'gemini', usedPercent: gemini, resetsAt: now + 48 * H },
   { name: 'Claude and GPT, 7 days', minutes: 10080, family: '3p', usedPercent: others, resetsAt: now + 24 * H },

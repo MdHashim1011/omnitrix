@@ -353,7 +353,10 @@ export function loadConfig(): Config {
     // a key setting is text such as "env:NAME" or "secret"; a number here stopped every worker from starting
     if (a.apiKey !== undefined && typeof a.apiKey !== 'string') delete a.apiKey;
     // without this, private work would go to a provider that may train on prompts; what the provider is known for decides
-    if (typeof a.trainsOnData !== 'boolean') a.trainsOnData = !!getProvider(a.provider)?.trainsOnData;
+    const spec = getProvider(a.provider);
+    if (typeof a.trainsOnData !== 'boolean') a.trainsOnData = !!spec?.trainsOnData;
+    // nobody was asked about the Gemini CLI before 0.1.18 or about Antigravity before 0.8.39, so a "no" saved then says nothing
+    else if (!a.trainsOnData && !a.saidNoTraining && !a.team && spec?.trainingMarkedLate) Object.assign(a, { trainsOnData: true, askTraining: true });
     a.models = Array.isArray(a.models) ? a.models.flatMap(savedModel) : [];
     if (!a.limits || typeof a.limits !== 'object') a.limits = {};
   }
