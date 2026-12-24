@@ -307,8 +307,8 @@ function headNames(gitDir: string, branch: string): boolean {
 function onBranchAt(dir: string, gitDir: string, safe: string[], branch: string, commit: string): boolean {
   if (!headNames(gitDir, branch)) return false;
   const ref = `refs/heads/${branch}`;
-  const r = gitSync([...safe, 'for-each-ref', '--format=%(refname) %(objectname) %(HEAD)%(symref)', ref], { cwd: dir, encoding: 'utf8', windowsHide: true });
-  return r.status === 0 && r.stdout.trimEnd() === `${ref} ${commit} *`;
+  const r = gitSync([...safe, 'for-each-ref', '--format=%(refname) %(objectname) %(symref)', ref], { cwd: dir, encoding: 'utf8', windowsHide: true });
+  return r.status === 0 && r.stdout.trimEnd() === `${ref} ${commit}`;
 }
 
 const agentSetting = (file: string) => AGENT_CONFIG.some((name) => file === name || file.startsWith(`${name}/`));
