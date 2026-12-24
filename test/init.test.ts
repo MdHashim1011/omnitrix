@@ -40,7 +40,8 @@ describe('omnitrix init: detect', () => {
     const found = await detect(config(), { ...nothing, has: (cmd) => cmd === 'claude' || cmd === 'agy' });
     expect(found.map((f) => [f.provider, f.action])).toEqual([['claude-code', 'skip'], ['antigravity', 'skip']]);
     expect(found.find((f) => f.provider === 'claude-code')!.reason).toMatch(/lead/);
-    expect(found.find((f) => f.provider === 'antigravity')!.reason).toMatch(/suspend/);
+    const why = found.find((f) => f.provider === 'antigravity')!.reason!;
+    for (const said of [/allows other tools to start/, /suspended accounts whose sign-in/, /may train/, /omnitrix add antigravity --login/]) expect(why).toMatch(said);
   });
 
   it('needs the Gemini CLI to be installed, not only a Gemini key', async () => {

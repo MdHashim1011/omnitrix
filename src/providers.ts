@@ -38,7 +38,7 @@ export const PROVIDERS: ProviderSpec[] = [
   { id: 'qwen-code', name: 'Qwen Code CLI', driver: 'cli', cli: 'qwen', signup: 'https://github.com/QwenLM/qwen-code' },
   { id: 'gemini-cli', free: true, name: 'Gemini CLI (API key)', driver: 'cli', cli: 'gemini', keyEnv: 'GEMINI_API_KEY', trainsOnData: true, signup: 'https://aistudio.google.com/apikey', note: 'Since June 18, 2026, Google offers Gemini CLI mainly with Code Assist licences and needs an API key here; free and Google One users moved to the Antigravity CLI.' },
   // the free and Google One sign-ins that left Gemini CLI, so the same consumer terms as gemini-cli
-  { id: 'antigravity', name: 'Google Antigravity CLI (experimental)', driver: 'cli', cli: 'agy', trainsOnData: true, signup: 'https://antigravity.google', note: 'Experimental. Google has suspended accounts used through outside tools; use at your own risk.' },
+  { id: 'antigravity', free: true, name: 'Google Antigravity CLI (experimental)', driver: 'cli', cli: 'agy', trainsOnData: true, signup: 'https://antigravity.google/docs/install', note: 'Experimental: not yet tried with a real account. Uses your Google plan through Google\'s own agy program, which is a separate install from the Antigravity app and IDE. Google allows other tools to start it, but has suspended accounts whose sign-in was used inside other software; omnitrix never reads the sign-in. Use only your own account.' },
   { id: 'opencode', name: 'OpenCode CLI', driver: 'cli', cli: 'opencode', signup: 'https://opencode.ai' },
 
   // Hosted APIs (OpenAI-compatible).

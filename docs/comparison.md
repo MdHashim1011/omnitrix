@@ -24,7 +24,7 @@ The columns on the other projects were checked on 24 December 2026 against each 
 
 ## Google Antigravity
 
-[Google Antigravity](https://antigravity.google/docs/overview/) is not in the table because it is Google's own agent app, with its own lead agent, and not an addition to Claude Code. Its command line tool can also work for another agent, and omnitrix has an experimental driver for it. The app has things that omnitrix does not have, such as a built-in browser, agents that run in Google's cloud, and subagents that need no second account. Its paid individual plans include some models of other companies, but individual plans [take no key from a model provider other than Google](https://antigravity.google/docs/plans), while omnitrix pools the accounts you have with several companies.
+[Google Antigravity](https://antigravity.google/docs/overview/) is not in the table because it is Google's own agent app, with its own lead agent, and not an addition to Claude Code. Its command line tool can also work for another agent, and omnitrix can use it as [one of its workers](accounts.md#your-google-plan-through-the-antigravity-cli), which is experimental. The app has things that omnitrix does not have, such as a built-in browser, agents that run in Google's cloud, and subagents that need no second account. Its paid individual plans include some models of other companies, but individual plans [take no key from a model provider other than Google](https://antigravity.google/docs/plans), while omnitrix pools the accounts you have with several companies.
 
 ## Which one to choose
 

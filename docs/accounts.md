@@ -37,7 +37,8 @@ Did `omnitrix init --apply` already add Codex? Then only sign in, with `omnitrix
 | ChatGPT plan through Codex | `omnitrix add codex --login` |
 | Your own Claude subscription, as a last resort (see below) | `omnitrix add claude-code --model sonnet,haiku --login` |
 | An API key | `omnitrix add kimi --key-env MOONSHOT_API_KEY` |
-| Gemini | `omnitrix add gemini --key-env GEMINI_API_KEY` with a key from Google AI Studio. A Google AI Pro sign-in works only through `antigravity`, which is experimental. |
+| Gemini | `omnitrix add gemini --key-env GEMINI_API_KEY` with a key from Google AI Studio |
+| A Google plan, free or paid, through the Antigravity CLI (see below) | `omnitrix add antigravity --login` |
 | A coding plan (GLM, Kimi, MiniMax) | `omnitrix add claude-code --base-url https://api.z.ai/api/anthropic --key-env ZAI_API_KEY` |
 | A free tier | `omnitrix add groq`, `sambanova`, `cerebras`, `huggingface`, `cohere` and others, each with the key in its usual environment variable |
 | GitHub Models | `omnitrix add github-models` with a GitHub token that has the `models:read` permission in `GITHUB_TOKEN`; name models as `publisher/model`, such as `openai/gpt-4.1` |
@@ -164,13 +165,28 @@ A Claude Code account with a base URL drives the coding plan of another provider
 
 Anthropic's help center says that `claude -p`, signed in with a Claude plan, draws from the plan's limits ([Use the Claude Agent SDK with your Claude plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan)). Anthropic's Consumer Terms do not allow automated access to its services except where Anthropic permits it. Read both and decide whether this use fits your plan.
 
+## Your Google plan through the Antigravity CLI
+
+`omnitrix add antigravity --login` gives public tasks to `agy`, the command line program of Google Antigravity, on your own Google plan. This is experimental: it was built from Google's documentation and tested with a stand-in, not yet with the real program and a real account.
+
+1. Install `agy`. It is a separate program: the Antigravity app and the Antigravity IDE do not contain it. Google's [installation page](https://antigravity.google/docs/install) gives the command, on Windows `irm https://antigravity.google/cli/install.ps1 | iex` in PowerShell, on macOS and Linux `curl -fsSL https://antigravity.google/cli/install.sh | bash`.
+2. Open a new terminal and run `omnitrix add antigravity --login`. This starts Google's own `agy login`, which opens your browser.
+3. Run `omnitrix test antigravity`, which sends one small request.
+
+What to know before you decide:
+
+- **Terms.** Google's [terms for Antigravity](https://antigravity.google/terms), read on 24 December 2026, allow another tool to start the unchanged program, also without a person at the terminal. They forbid the use of its sign-in inside other software, sharing or pooling plans between people, and use as a bare model connection. omnitrix only starts the program and never looks for its sign-in. Google has suspended accounts for breaking these rules, and users have reported suspensions that they consider mistaken.
+- **Training.** On personal accounts Google uses prompts to improve its products and models, and people may read them, unless you turn this off with "Enable Telemetry" in the `/config` of `agy`. omnitrix cannot see that setting, so the account takes only public tasks. If you turned it off, `omnitrix set antigravity --no-trains-on-data` opens it to private tasks.
+- **One account.** `agy` keeps its sign-in in the system's store for secrets, once for each user of the computer and shared with the Antigravity app. A second Antigravity account in omnitrix on the same computer would use the same plan.
+- **What a worker may do.** Reviews and text tasks may only read. Code tasks may also change files in their own worktree. Commands, web pages and MCP servers are refused in both, and paid AI credits stay unused.
+
 ## Provider terms
 
 omnitrix uses the providers' own CLIs and the API addresses that you choose, with credentials that you enter yourself or that are already set in your environment variables. It has no way to import the login of another person.
 
 - OpenAI, Google and Anthropic all prohibit sharing a consumer account, so connect only accounts that you own. A friend who wants to contribute should use an API key billed to them.
 - Anthropic permits Claude subscriptions for ordinary individual use only.
-- Google has suspended accounts that used Antigravity sign-in through third-party tools, so omnitrix marks Antigravity as experimental. A Gemini API key is the safer choice.
+- Google allows other tools to start its unchanged Antigravity CLI, and has suspended accounts whose Antigravity sign-in was used inside other software. omnitrix does only the first. A Gemini API key does not depend on these terms.
 
 ## Agent CLIs: what was checked
 
@@ -183,7 +199,7 @@ omnitrix starts each agent CLI with flags taken from the documentation of that t
 | Gemini CLI | Flags confirmed in the official documentation | Google now offers it mainly with Code Assist licences |
 | Qwen Code | Flags and its list-of-messages answer confirmed in the official documentation | |
 | OpenCode | `opencode run --format json --model` with the task on standard input, checked with OpenCode 1.19.6 on Windows in real code jobs | |
-| Antigravity CLI | Experimental, and not added by `omnitrix init`; `--mode accept-edits` for code tasks and `--model` follow the official documentation | reading the task from standard input |
+| Antigravity CLI | Flags, JSON input and output, settings, `agy login`, `agy models` and `agy usage --json` taken from the official documentation and release notes up to 1.6.4 in December 2026, and tested with a stand-in | everything with the real program and a real account |
 
 The tests check the flags of every driver and how it reads the documented answer format. They also run the Codex, OpenCode and Claude Code drivers against fake CLIs. Only Codex and OpenCode have been run in real jobs, so treat the others as less tested. When a CLI fails, report it with the output of `omnitrix test <id>`.
 

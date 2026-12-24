@@ -86,7 +86,7 @@ With `--apply`, it connects each new one in the same way as `omnitrix add <provi
 | Found | Why it is not added |
 |---|---|
 | Claude Code | Claude Code leads the work, and as a worker it would spend the same Claude quota |
-| Google Antigravity | Google has suspended accounts used through outside tools |
+| Google Antigravity CLI (`agy`) | You should decide after reading [its terms and what happens to prompts](accounts.md#your-google-plan-through-the-antigravity-cli). The Antigravity app or IDE alone is not listed, because neither contains `agy` |
 | GitHub Models | `GITHUB_TOKEN` is often set for other tools |
 | Cloudflare | Its address needs your account id |
 | Gemini CLI while `GEMINI_API_KEY` is not set | It cannot run without a key |

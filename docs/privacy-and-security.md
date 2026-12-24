@@ -20,6 +20,8 @@ omnitrix sends prompts from your computer straight to the providers that you con
 
 omnitrix flags Mistral, the Gemini API, the Gemini CLI and the Antigravity CLI by default. These accounts take only tasks marked public.
 
+For the Antigravity CLI, the setting "Enable Telemetry" of your Google account decides whether prompts are used. omnitrix cannot see it and assumes that it is on. See [Accounts](accounts.md#your-google-plan-through-the-antigravity-cli).
+
 - `omnitrix set <id> --trains-on-data` flags any other account.
 - `omnitrix set <id> --no-trains-on-data` opens an account to private tasks. Use it when your terms with that provider rule out training on your prompts.
 

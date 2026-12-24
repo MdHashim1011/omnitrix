@@ -487,6 +487,10 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
   if (account.owner !== 'me' && (spec.id === 'claude-code' || spec.id === 'antigravity')) {
     console.log('warning: Anthropic and Google do not allow letting other people use an account. Use accounts you own.');
   }
+  // agy keeps its sign-in in the system's store for secrets, once for each user of the computer, not in the profile folder
+  if (spec.id === 'antigravity' && cfg.accounts.some((a) => a.provider === spec.id)) {
+    console.log('warning: agy keeps one sign-in for each user of this computer, so your Antigravity accounts here would all use the same Google plan. Keep only one.');
+  }
   const absent = missingProgram(account);
   if (absent) {
     console.log(`${id} cannot work yet: ${absent}. Then run: omnitrix ${account.apiKey ? 'test' : 'login'} ${id}`);

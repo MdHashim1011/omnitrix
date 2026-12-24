@@ -20,10 +20,11 @@ export interface DetectDeps {
   providers: ProviderSpec[];
 }
 
-// Found but never added by init: the lead itself, and a tool whose provider suspends accounts used this way.
+// Found but never added by init: the lead itself, and what the user should decide on after reading why.
 const NOT_AUTOMATIC: Record<string, string> = {
   'claude-code': 'Claude Code is the lead; as a worker it spends the same Claude plan limit, so it is added only by hand: omnitrix add claude-code --model sonnet,haiku',
-  antigravity: 'Google has suspended accounts used through outside tools; add it yourself if you accept that risk',
+  // Google's terms: https://antigravity.google/terms, read on 24 December 2026
+  antigravity: 'your choice: Google allows other tools to start its unchanged agy program, but has suspended accounts whose sign-in was used inside other software. omnitrix only starts agy and never reads its sign-in. Google may train on your prompts, so it gets public tasks only. To use it: omnitrix add antigravity --login',
   // these variables are often set for other tools, with tokens that may lack the permission needed here
   'github-models': 'GITHUB_TOKEN is often set for other tools; if yours has the models:read permission, run "omnitrix add github-models"',
   cloudflare: 'its address needs your account id: run "omnitrix add cloudflare --base-url https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1"',

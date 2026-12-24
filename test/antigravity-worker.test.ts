@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -104,6 +105,7 @@ describe('a run of the Antigravity CLI that did not finish', () => {
     expect(kind('NOT_FOUND (code 404): Requested entity was not found.')).toBe('server');
     expect(kind('UNAVAILABLE (code 503): The service is currently unavailable.')).toBe('server');
     expect(kind('invalid model selection (--model "x"): model x is not recognized as a known model')).toBe('model_gone');
+    expect(kind('Gemini 4 Neon is not available on your plan')).toBe('paid_model');
     expect(kind('something else')).toBeUndefined();
     expect(classifyAgyError('Individual quota reached. Resets in 2d3h.')).toEqual({ kind: 'model_quota', retryAfterMs: 51 * 3600_000 });
     expect(classifyAgyError('Individual quota reached.')).toEqual({ kind: 'model_quota', retryAfterMs: undefined });
@@ -111,6 +113,12 @@ describe('a run of the Antigravity CLI that did not finish', () => {
 });
 
 describe('the sign-in of the Antigravity CLI', () => {
+  it('is one for the whole computer, so a second account is warned about', () => {
+    const add = (id: string) => spawnSync(process.execPath, [path.resolve(__dirname, '..', 'dist', 'cli.js'), 'add', 'antigravity', '--id', id], { encoding: 'utf8' });
+    expect(add('one').stdout).not.toContain('Keep only one');
+    expect(add('two').stdout).toContain('would all use the same Google plan. Keep only one.');
+  }, 60_000);
+
   it('is left to its own login command', () => {
     expect(CLI_TOOLS.agy!.loginArgs).toEqual(['login']);
     expect(CLI_TOOLS.agy!.loginFile).toBeUndefined();
