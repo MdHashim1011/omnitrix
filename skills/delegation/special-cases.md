@@ -1,4 +1,4 @@
-# Code jobs, trouble, low limits and the pool
+# Code jobs, trouble and the pool
 
 Read only the section you need.
 
@@ -21,10 +21,6 @@ Bring all accepted jobs in with one command and test the result in the same step
 - A result has `cut`: the model stopped at its length limit and the end is missing. Do not use the text as a whole one. Send the task again with `size` "large", or split it. A rejection counts against the model, although the limit came with the size of the task. When you do reject it with `retry`, or `escalate` sends it on, omnitrix asks for size "large", whatever the task said.
 - A result is wrong twice: do the task yourself if it is small, or split it into smaller tasks with sharper acceptance lines.
 - A worker asks a question instead of answering: decide whether it needs a fact, a file or a decision only the user can make. Ask the user in the last case. Otherwise answer briefly with `follow_up_of` for a finished non-code job, use a retry note for a short correction, or send a revised task when the inputs or the acceptance line change.
-
-## When Claude's limit runs low
-
-When either window of your own usage is above about 70% used, delegate more and read less: ask for short answers with a stated length ("at most 15 lines"), put related questions into one task, prefer `route` "cheap" for bulk work, and use `escalate` for drafts that must meet an acceptance line.
 
 ## The pool and your own usage
 

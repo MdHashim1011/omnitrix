@@ -1311,7 +1311,7 @@ program
 
 program
   .command('rate <job> <yes|no> [note]')
-  .description("say whether a finished job was good enough, as Claude's rate_result does; the router learns from it")
+  .description("say whether a finished job was good enough, as Claude's rate_result does; the router learns from it. Put -- before a note that starts with a dash")
   .action(async (id: string, verdict: string, note?: string) => {
     if (verdict !== 'yes' && verdict !== 'no') die(`say yes or no, not "${verdict}"`);
     if ((note?.length ?? 0) > 500) die('a note has at most 500 characters');

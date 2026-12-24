@@ -41,8 +41,11 @@ describe('the delegation skill as Claude Code loads it', () => {
     // the skill is read again with every later request; before the split it had 13,493 characters
     expect(skill.length).toBeLessThan(10_500);
     const when = skill.split('\n').find((l) => l.includes('](special-cases.md)'))!;
-    for (const reason of ['type `code`', 'a job fails', 'cut or wrong twice', '70% used', 'asks about the pool']) expect(when).toContain(reason);
-    for (const part of ['## Code jobs', '## When something goes wrong', "## When Claude's limit runs low", '## The pool and your own usage']) {
+    for (const reason of ['type `code`', 'in the same message as the dispatch', 'a job fails', 'cut or wrong twice', 'asks a question', 'asks about the pool']) expect(when).toContain(reason);
+    // when the limit is nearly used is the wrong moment for one more request
+    expect(when).not.toContain('70%');
+    expect(skill).toMatch(/above about 70% used, delegate more and read less/);
+    for (const part of ['## Code jobs', '## When something goes wrong', '## The pool and your own usage']) {
       expect(special).toContain(`\n${part}\n`);
       expect(skill).not.toContain(part);
     }
@@ -59,9 +62,19 @@ describe('the delegation skill as Claude Code loads it', () => {
   });
 
   it('says when handing over does not pay, in the skill and before it is loaded', () => {
-    expect(skill).toMatch(/the only work for the pool in this session and small/);
-    expect(frontmatter(skill).when_to_use).toMatch(/Not for one small task in a session that has not used omnitrix yet/);
-    expect(INSTRUCTIONS).toMatch(/Do it yourself when [^.]*when it is the only small task for the pool in this session/);
+    expect(skill).toMatch(/it is small \(a draft under about 150 lines\), and no other work for the pool is in sight/);
+    expect(frontmatter(skill).when_to_use).toMatch(/Not for one small task, with no other in sight, in a session that has not used omnitrix yet/);
+    expect(INSTRUCTIONS).toMatch(/Do it yourself when [^.]*when it is small \(a draft under about 150 lines\) with no other pool work in sight/);
+  });
+
+  it('gives the measured figures for both sides, so that they do not talk Claude out of work that pays', () => {
+    expect(skill).toMatch(/33% less.*29% less.*about the same/);
+    expect(skill).not.toMatch(/13% more/);
+  });
+
+  it('asks reviewers for places in the form whose lines omnitrix can show', () => {
+    for (const text of [skill, templates, fs.readFileSync(path.join(root, 'commands', 'review.md'), 'utf8')]) expect(text).toContain('path:line');
+    expect(JSON.parse(/```json\r?\n([\s\S]*?)```/.exec(templates.slice(templates.indexOf('## Independent review')))![1]!).prompt).toContain('path:line');
   });
 
   it('names the command that rates in the same step as the test', () => {
@@ -87,7 +100,7 @@ describe('the delegation skill as Claude Code loads it', () => {
       'claude_limit', 'lead', 'stale', 'next', 'dashboard_open', 'jobs', 'job_ids', 'pending', 'unknown',
       'status', 'error', 'attempts', 'branch', 'escalated_to', 'escalated_from', 'errors', 'value',
       'waiting', 'moved', 'verify', 'outside', 'also_changed', 'lockfiles', 'supported', 'unreadable', 'more',
-      'behind', 'changed_since_check', 'branch_moved', 'uncommitted', 'structured', 'file', 'cut', 'source', 'omnitrix',
+      'behind', 'changed_since_check', 'branch_moved', 'uncommitted', 'structured', 'file', 'cut', 'source', 'not_shown', 'omnitrix',
     ]);
     for (const text of [skill, templates, special]) {
       const named = [...text.matchAll(/`([a-z][a-z_]*)`/g)].map((m) => m[1]!);
