@@ -198,6 +198,27 @@ describe('a job with an answer format', () => {
     expect(second).toMatchObject({ accountId: 'strong', structured: { status: 'valid' } });
     expect(second.task.prompt).toMatch(/did not pass[\s\S]*JSON/);
   }, 30_000);
+
+  it('with escalate, pays for no check of an answer in the wrong format, unless the stronger attempt fails', async () => {
+    const isCheck = (c: { body: any }) => JSON.stringify(c.body.messages).includes("Check whether a worker's result");
+    for (const fails of [false, true]) {
+      const { cheap, strong } = await workers('Ada, 36');
+      const failing = await mockProvider((c) => (isCheck(c) ? { json: chatReply('PASS\nfine') } : { status: 400, json: { error: { message: 'bad request' } } }));
+      cleanups.push(failing.close);
+      const skills = (n: number) => ({ coding: n, reasoning: n, writing: n, longContext: n, speed: 5, vision: 0 });
+      const p = fails ? failing : strong;
+      writeConfig([
+        account({ id: 'cheap', baseUrl: cheap.url, local: true, models: [makeModel('small', { skills: skills(8) })] }),
+        account({ id: 'strong', baseUrl: p.url, apiKey: 'secret', models: [{ ...makeModel('big', { skills: skills(9) }), inputPrice: 3, outputPrice: 15 }] }),
+      ]);
+      const engine = new Engine();
+      const [job] = engine.dispatch([task({ escalate: true, check: true, acceptance: 'names the sender' })]);
+      const [done] = await engine.wait([job!.id], 20);
+      expect(engine.getJob(done!.escalatedTo!)!.status).toBe(fails ? 'failed' : 'done');
+      expect(p.calls.filter(isCheck)).toHaveLength(fails ? 1 : 0);
+      expect(done!.check?.status).toBe(fails ? 'pass' : undefined);
+    }
+  }, 30_000);
 });
 
 it('says why a schema cannot be used when it is nested too deep or contains itself', () => {

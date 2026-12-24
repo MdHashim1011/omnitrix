@@ -1915,10 +1915,10 @@ export class Engine {
     }
   }
 
-  /** A cut answer went to a stronger model without the check its task asked for. When that fails, it is the answer. */
+  /** A cut answer, or one in the wrong format, went to a stronger model without the check its task asked for. When that fails, it is the answer. */
   private checkAfterAll(id: string): void {
     const first = this.getJob(id);
-    if (first?.cut && first.task.check && !first.check && !first.verdict && isMine(first)) this.setCheck(first, { status: 'pending' });
+    if (first && unfitEscalates(first) && first.task.check && !first.check && !first.verdict && isMine(first)) this.setCheck(first, { status: 'pending' });
   }
 
   /**
@@ -2495,8 +2495,8 @@ export class Engine {
       if (job.task.outputSchema) job.structured = readStructured(text, job.task.outputSchema);
       // nothing is missing from an answer that is one whole value; with words around it, the model was not done
       job.cut = (result.cut && !(job.structured?.status === 'valid' && completeJson(text))) || undefined;
-      // an answer that goes to a stronger model for its missing end needs no opinion of a second one first
-      if (job.task.check && !cutEscalates(job)) job.check = { status: 'pending' };
+      // an answer that goes to a stronger model for its missing end or its format needs no opinion of a second one first
+      if (job.task.check && !unfitEscalates(job)) job.check = { status: 'pending' };
       attempt.ok = true;
     } catch (err) {
       const e = err instanceof DriverError ? err : new DriverError(err instanceof Error ? err.message : String(err), 'unknown');
@@ -3047,6 +3047,9 @@ function leftBy<T extends NonNullable<JobVerify['test']>>(test: T, dir: string, 
  */
 const cutEscalates = (job: Job) => !!job.cut && !!job.task.escalate && !job.task.test?.length;
 
+/** The same for an answer whose value does not have the format that the task asks for. */
+const unfitEscalates = (job: Job) => cutEscalates(job) || (!!job.task.escalate && !!job.structured && job.structured.status !== 'valid');
+
 /** How long a job that is to go to a stronger model may take to say so in its record. */
 const ESCALATION_MS = 5000;
 
@@ -3056,7 +3059,7 @@ const ESCALATION_MS = 5000;
  */
 function escalatesSoon(job: Job): boolean {
   if (!job.task.escalate || job.status !== 'done' || job.escalatedTo || job.retriedAs || job.verdict) return false;
-  const failed = cutEscalates(job) || job.check?.status === 'fail' || job.verify?.test?.status === 'failed' || (!!job.structured && job.structured.status !== 'valid');
+  const failed = unfitEscalates(job) || job.check?.status === 'fail' || job.verify?.test?.status === 'failed';
   const age = Date.now() - job.updatedAt;
   return failed && age >= -ESCALATION_MS && age < ESCALATION_MS;
 }
