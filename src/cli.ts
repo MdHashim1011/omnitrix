@@ -33,7 +33,7 @@ import { refreshQuotas } from './quota.js';
 import { amount, formatTokens, readLedger, recordUsage, typicalLatency, wasChecked } from './usage.js';
 import { describeDelegated } from './value.js';
 import { checkLockfiles, describeLock } from './lockfile.js';
-import { addNudgeHook, installSkill } from './skill.js';
+import { addNudgeHook, installSkill, isOurStatusLine, removeNudgeHook, removeSkill } from './skill.js';
 import { claudeProjectsDir, countNudges, formatOverhead, measureOverhead, resultTokens } from './overhead.js';
 import { canTakeOver, findSessions, gitState, installed, interactiveArgs, openJobs, readSession, saveBrief, startWorker, writeBrief, type SessionBrief } from './handover.js';
 
@@ -1399,6 +1399,99 @@ program
     console.log(JSON.stringify({ mcpServers: { omnitrix: entry } }, null, 2));
   });
 
+const claudeDir = () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+
+/** Claude Code's settings, or undefined when the file does not hold any that can be changed. PowerShell can put a mark before the text. */
+function readClaudeSettings(file: string): Record<string, any> | undefined {
+  try {
+    const all = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    return all && typeof all === 'object' && !Array.isArray(all) ? all : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Takes the server out of Claude Code with its own command, from every scope it is in, and says what happened. False
+ * when it may still be there. An entry of that name that does not start omnitrix's cli.js was not made by setup-claude.
+ */
+function unregister(dryRun: boolean): boolean {
+  const byHand = 'run "claude mcp remove omnitrix" in a terminal where the "claude" command works';
+  const claude = resolveCommand('claude');
+  if (!claude) {
+    console.log(`1. the omnitrix server: the "claude" command was not found, so Claude Code could not be asked; ${byHand}`);
+    return dryRun;
+  }
+  const ask = (...args: string[]) => {
+    const start = launch(claude, ['mcp', ...args]);
+    if (start.error) return { ok: false, out: '' };
+    const r = spawnSync(start.file, start.args, { encoding: 'utf8', timeout: 60_000, env: { ...process.env, ...start.env }, windowsVerbatimArguments: start.verbatim });
+    return { ok: r.status === 0, out: `${r.stdout ?? ''}${r.stderr ?? ''}` };
+  };
+  let removed = 0;
+  // one entry for each of the three scopes at most
+  for (let i = 0; i < 3; i++) {
+    const found = ask('get', 'omnitrix');
+    if (!found.ok) break;
+    if (!/cli\.js/.test(found.out)) {
+      console.log(`1. the omnitrix server: left alone, because its entry was not made by setup-claude; to remove it, ${byHand}`);
+      return true;
+    }
+    if (dryRun) {
+      console.log('1. the omnitrix server: would be removed from Claude Code');
+      return true;
+    }
+    const scope = /scope:\s*(user|project|local)\b/i.exec(found.out)?.[1]?.toLowerCase();
+    const gone = ask('remove', ...(scope ? ['--scope', scope] : []), 'omnitrix');
+    if (!gone.ok) {
+      console.log(`1. the omnitrix server: Claude Code did not remove it${gone.out.trim() ? ` (${redact(gone.out.trim()).slice(0, 200)})` : ''}; ${byHand}`);
+      return false;
+    }
+    removed++;
+  }
+  console.log(`1. the omnitrix server: ${removed ? 'removed from Claude Code' : 'not registered in Claude Code, seen from this folder'}`);
+  return true;
+}
+
+/** Undoes setup-claude: only what it wrote, with a copy of the settings made before the first change. */
+function removeFromClaude(o: { statusline: boolean; hook: boolean; skill: boolean; dryRun?: boolean }, script: string): void {
+  const dry = !!o.dryRun;
+  const would = dry ? 'would be removed' : 'removed';
+  const file = path.join(claudeDir(), 'settings.json');
+  const old = fs.existsSync(file) ? readClaudeSettings(file) : {};
+  let settings = old ?? {};
+  const line = o.statusline && isOurStatusLine(settings.statusLine, script);
+  if (line) {
+    const { statusLine: _ours, ...rest } = settings;
+    settings = rest;
+  }
+  const unhooked = o.hook ? removeNudgeHook(settings, path.resolve(path.dirname(script), '..', 'hooks', 'nudge.mjs')) : undefined;
+  if (unhooked) settings = unhooked;
+  const copy = `${file}.bak-omnitrix-remove`;
+  const changed = line || !!unhooked;
+  if (changed && !dry) {
+    fs.copyFileSync(file, copy);
+    console.log(`A copy of your Claude Code settings as they were is in ${copy}`);
+  }
+  let clean = unregister(dry);
+  if (changed && !dry) fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n');
+  if (!old) {
+    console.log(`2. and 3. ${file} does not hold valid JSON settings, so it was left alone; take out the entries that name omnitrix yourself`);
+    clean = false;
+  } else {
+    if (o.statusline) console.log(`2. the status line: ${line ? would : settings.statusLine ? 'left alone, because it is your own' : 'there is none'}`);
+    if (o.hook) console.log(`3. the reminder hook: ${unhooked ? would : 'there is none'}`);
+  }
+  if (o.skill) {
+    const gone = removeSkill(claudeDir(), path.resolve(path.dirname(script), '..', 'skills', 'delegation'), dry);
+    console.log(`4. the delegation skill: ${gone ? `${would}${gone.kept.length ? `, but the folder ${gone.dir} stays, because it holds files of your own (${sayNames(gone.kept)})` : ''}` : 'there is none'}`);
+  }
+  if (dry) return console.log('Nothing was changed.');
+  console.log('Nothing else in Claude Code was changed. Restart Claude Code. If you installed the omnitrix plugin as well, run "claude plugin uninstall omnitrix@omnitrix".');
+  console.log(`To remove omnitrix itself, run "omnitrix dashboard --stop" and then "npm uninstall -g omnitrix". Your accounts, saved keys and job history stay in ${homeDir()} until you delete that folder.`);
+  if (!clean) fail('something of omnitrix is still in Claude Code; the lines above say what to do');
+}
+
 program
   .command('setup-claude')
   .description('register omnitrix in Claude Code, add the status line, the delegation reminder and the delegation skill')
@@ -1406,9 +1499,11 @@ program
   .option('--no-statusline', 'do not touch the status line')
   .option('--no-skill', 'do not install the skill that teaches Claude when and how to delegate')
   .option('--no-hook', 'do not add the hook that reminds Claude to hand long reading to omnitrix')
+  .option('--remove', 'take out again what this command added to Claude Code, and nothing else')
   .option('--dry-run', 'only print what would be done')
   .action((o) => {
     const script = fileURLToPath(import.meta.url);
+    if (o.remove) return removeFromClaude(o, script);
     const node = process.execPath;
     const mcpArgs = ['mcp', 'add', '--scope', o.scope, 'omnitrix', '--', node, script, 'mcp'];
     console.log(`1. claude ${mcpArgs.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`);
@@ -1434,15 +1529,11 @@ program
         }
       }
     }
-    const settingsFile = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'settings.json');
+    const settingsFile = path.join(claudeDir(), 'settings.json');
     let settings: Record<string, any> = {};
     let changed = false;
     if (!o.dryRun && (o.statusline || o.hook) && fs.existsSync(settingsFile)) {
-      try {
-        settings = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
-      } catch {
-        die(`${settingsFile} is not valid JSON; fix it first`);
-      }
+      settings = readClaudeSettings(settingsFile) ?? die(`${settingsFile} is not valid JSON; fix it first`);
       // keep a copy so the user can always get their old settings back
       // only the first time: a later run would otherwise replace it with settings omnitrix has already changed
       if (!fs.existsSync(`${settingsFile}.bak-omnitrix`)) fs.copyFileSync(settingsFile, `${settingsFile}.bak-omnitrix`);
@@ -1479,7 +1570,7 @@ program
     if (o.skill) {
       let dir = '';
       try {
-        dir = installSkill(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), path.resolve(path.dirname(script), '..', 'skills', 'delegation'), !!o.dryRun);
+        dir = installSkill(claudeDir(), path.resolve(path.dirname(script), '..', 'skills', 'delegation'), !!o.dryRun);
       } catch (e) {
         die((e as Error).message);
       }

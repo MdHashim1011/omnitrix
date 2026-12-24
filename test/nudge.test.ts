@@ -373,7 +373,7 @@ it('adds or replaces the npm hook while preserving other hooks and settings', ()
   const next = 'C:/new/node_modules/omnitrix/hooks/nudge.mjs';
   const matcher = pluginHooks.hooks.PostToolUse[0].matcher;
   // exec form: no shell has to parse the quoted paths
-  expect(addNudgeHook({}, node, first).hooks.PostToolUse).toEqual([{ matcher, hooks: [{ type: 'command', command: node, args: [first], timeout: 10 }] }]);
+  expect(addNudgeHook({}, node, first).hooks.PostToolUse).toEqual([{ matcher, hooks: [{ type: 'command', command: node, args: ['-e', expect.any(String), first], timeout: 10 }] }]);
 
   const post = { matcher: 'WebFetch', hooks: [{ type: 'command', command: 'node record-fetch.mjs' }] };
   // someone else's script of the same name, and an omnitrix entry in the older shell form that is replaced
@@ -389,7 +389,7 @@ it('adds or replaces the npm hook while preserving other hooks and settings', ()
     post,
     theirs,
     { matcher: 'Read', hooks: [{ type: 'command', command: 'node keep.mjs' }] },
-    { matcher, hooks: [{ type: 'command', command: node, args: [next], timeout: 10 }] },
+    { matcher, hooks: [{ type: 'command', command: node, args: ['-e', expect.any(String), next], timeout: 10 }] },
   ]);
 });
 

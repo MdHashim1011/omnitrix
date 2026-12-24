@@ -216,6 +216,18 @@ These commands list the available providers, add your local Ollama models and a 
 
 Claude Code reads the omnitrix tools when it starts, so restart it after the setup. Claude receives the omnitrix tools along with brief instructions on when to delegate work. Those instructions ask Claude to hand a step to the pool without being asked when it means reading or summarizing more than about 5 files or 500 lines that Claude will not edit itself, reading a log longer than about 200 lines, writing a first draft longer than about 100 lines, making the same change in many files, or getting a review. Small changes, work that needs the conversation's context, the plan and the final review stay with Claude. Claude Code keeps only the first 4,096 characters of a server's instructions, so they are kept shorter than that.
 
+### Removing omnitrix
+
+```bash
+omnitrix setup-claude --remove
+omnitrix dashboard --stop
+npm uninstall -g omnitrix
+```
+
+Run the first command before the others. It takes out of Claude Code what `omnitrix setup-claude` added: the MCP server, the status line, the reminder hook and the delegation skill. It first copies your settings to `settings.json.bak-omnitrix-remove` in the same folder, says what it removed, and leaves your own status line, hooks and files as they are. Add `--dry-run` to see what it would do. If you installed the plugin, run `claude plugin uninstall omnitrix@omnitrix` instead of the first and the last command.
+
+Your accounts, the keys that omnitrix saved, the sign-ins of the agent programs and the job history stay in the folder `.omnitrix` in your user folder, or in the folder that `OMNITRIX_HOME` names. Delete that folder yourself if you no longer need them.
+
 ## How tasks are routed
 
 <picture>
@@ -501,7 +513,7 @@ omnitrix run <prompt>           run one task and print the answer (--type, --pri
 omnitrix routes                 list the named routes; "routes add <name>" and "routes remove <name>" manage your own
 omnitrix settings               set the mode, private protection, pins, bans, the job time limit, the preview length, --open-dashboard, --auto-effort and --codex-tools
 omnitrix dashboard              open the live dashboard on 127.0.0.1:4590, which runs in the background (--stop, --port, --no-open, --serve)
-omnitrix setup-claude           register with Claude Code, add the reminder hook and install the delegation skill (--scope user|project|local, --no-statusline, --no-hook, --no-skill, --dry-run)
+omnitrix setup-claude           register with Claude Code, add the reminder hook and install the delegation skill (--scope user|project|local, --no-statusline, --no-hook, --no-skill, --dry-run); --remove takes all of it out again
 omnitrix mcp-config             print the MCP server entry for other apps, such as Cursor or VS Code
 omnitrix team                   join, review or leave a team file, and show your spending (join --as, --yes; leave; status)
 omnitrix usage                  requests, tokens and cost for the last 30 days (--by person|account|model|day, --days, --team)
