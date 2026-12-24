@@ -107,12 +107,18 @@ describe('small messages', () => {
   it('tells a user without accounts how to start', () => {
     expect(run(['route', 'hi']).stdout).toMatch(/nobody can take this task: no accounts yet\. Run "omnitrix init"/);
     expect(run(['test', 'x']).stderr).toMatch(/no account "x": no accounts yet\. Run "omnitrix init"/);
+    // with accounts, the reason is another one
+    writeConfig([account({ id: 'gem', trainsOnData: true })]);
+    const other = run(['route', 'hi']).stdout;
+    expect(other).toContain('nobody can take this task');
+    expect(other).not.toContain('no accounts yet');
   }, 30_000);
 
   it('knows an omnitrix that npx started', () => {
     expect(fromNpx(String.raw`C:\Users\x\AppData\Local\npm-cache\_npx\1a2b\node_modules\omnitrix\dist\cli.js`)).toBe(true);
     expect(fromNpx('/home/x/.npm/_npx/1a2b/node_modules/omnitrix/dist/cli.js')).toBe(true);
     expect(fromNpx(cli)).toBe(false);
+    expect(fromNpx('/usr/lib/node_modules/omnitrix/dist/cli.js')).toBe(false);
   });
 
   it('gives the port of a dashboard on another port with the command that stops it', () => {
@@ -147,6 +153,10 @@ describe('setup-claude', () => {
     }
     fs.writeFileSync(file(), JSON.stringify({ theme: 'mine' }));
     expect(run(['setup-claude', '--no-skill']).stdout).toContain(`a copy from before the first setup is in ${file()}.bak-omnitrix`);
+    expect(JSON.parse(fs.readFileSync(`${file()}.bak-omnitrix`, 'utf8'))).toEqual({ theme: 'mine' });
+    // the first copy stays, whatever happens to the settings later
+    fs.writeFileSync(file(), JSON.stringify({ theme: 'later' }));
+    run(['setup-claude', '--no-skill']);
     expect(JSON.parse(fs.readFileSync(`${file()}.bak-omnitrix`, 'utf8'))).toEqual({ theme: 'mine' });
   }, 90_000);
 
@@ -194,7 +204,11 @@ describe('omnitrix init', () => {
     writeConfig([account({ id: 'api', apiKey: 'env:FIRST_TEST_KEY' })]);
     program('codex', 1);
     const env = { ...offline(), FIRST_TEST_KEY: 'demo-key-0123456789' };
-    expect(run(['init', '--apply', '--no-open'], env).stdout).toMatch(/Not checked yet: api\. "omnitrix test --all" sends each account one small request\./);
+    const first = run(['init', '--apply', '--no-open'], env).stdout;
+    expect(first).toMatch(/Not checked yet: api\. "omnitrix test --all" sends each account one small request\./);
+    // it connected codex in the same run
+    expect(first).toContain('codex');
+    expect(first).not.toContain('Not connected');
     saveHealth({ api: { state: 'ready' } });
     expect(run(['init', '--apply', '--no-open'], env).stdout).not.toContain('Not checked yet');
   }, 60_000);
