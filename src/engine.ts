@@ -13,6 +13,7 @@ import { beat, isMine, OWNER, ownerAlive, ownerMaybeAlive, STALE_MS, sweepOwners
 import { claimFile, releaseClaim } from './claim.js';
 import { reachable } from './init.js';
 import { budgetBlocks, budgetFor, estimateCost, loadTeam, periodStart, personSpend, readShared, shareRecord, type Reserved, type TeamSummary } from './team.js';
+import { getProvider } from './providers.js';
 import { loadQuotas, readsQuota, refreshQuotas } from './quota.js';
 import { stepWriter, sweepSteps } from './live.js';
 import { OUTPUT_SAVE_MS } from './progress.js';
@@ -53,6 +54,16 @@ const MODEL_PAUSE_MS = 5 * 60_000;
 const SERVER_WAIT_MAX_MS = 3600_000;
 /** Sets aside what stops an account only for now: rests, sign-ins, limits, budgets and a program not installed yet. */
 const ANY_TIME: Partial<RouteContext> = { health: {}, usage: {}, blocked: {}, notInstalled: {} };
+
+/** Who gets what is sent to this account: the company, the host of an address the user added, or this computer. */
+function takerName(a: Account): string {
+  if (a.local && loopback(a.baseUrl)) return 'a model on this computer';
+  const spec = getProvider(a.provider);
+  const own = a.baseUrl && (a.local || !spec || a.provider.startsWith('custom-') || a.driver === 'cli') && URL.canParse(a.baseUrl);
+  const name = own ? new URL(a.baseUrl!).hostname : (spec?.name.replace(/ \(.*\)$/, '') ?? a.label);
+  return a.trainsOnData ? `${name}, which may train on prompts` : name;
+}
+
 const NO_CREDIT = /insufficient[ _](balance|credits?|funds)|credit balance|(out of|no|not enough) credits?\b/i;
 const MODEL_FAULTS = new Set(['model_gone', 'paid_model', 'model_quota', 'server', 'timeout', 'too_long']);
 /** Faults of one model that another model of the same account may not have; they do not use up a job's attempts. */
@@ -870,6 +881,20 @@ export class Engine {
     const cfg = this.config();
     knownRoute(task, cfg.settings);
     return route(task, this.routeContext(cfg));
+  }
+
+  /**
+   * In plain words, everyone the task could go to: a job moves to the next account when one fails, so an account that
+   * rests now is named too. Empty when no account but the Claude plan of the user can take the task now.
+   */
+  takers(task: TaskSpec): string[] {
+    const cfg = this.config();
+    const t = this.followUp(task);
+    const ctx = this.routeContext(cfg);
+    const others = (c: RouteContext) => route(t, c).candidates.filter((x) => !x.lastResort);
+    if (!others(ctx).length) return [];
+    const names = others({ ...ctx, ...ANY_TIME }).map((c) => takerName(cfg.accounts.find((a) => a.id === c.accountId)!));
+    return [...new Set(names)];
   }
 
   /**

@@ -87,7 +87,7 @@ For an npm installation, the hook is written to Claude Code's settings with Node
 | Tool | What it does |
 |---|---|
 | `pool_status` | Lists every account with its state, its owner, its first six models with the number of the others, its remaining quota where it is known, and the named routes |
-| `route_preview` | Shows which account would receive each of up to 30 tasks, and why, without running anything |
+| `route_preview` | Shows which account would receive each of up to 30 tasks, and why, without running anything. It also names every company that the task could go to |
 | `dispatch` | Sends up to 30 tasks at once and runs independent tasks in parallel |
 | `get_results` | Waits for up to 50 jobs and returns their results |
 | `read_output` | Reads a full result in pages of 12,000 characters by default and at most 40,000 |
