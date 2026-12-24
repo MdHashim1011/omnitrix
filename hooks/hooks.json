@@ -1,5 +1,6 @@
 {
-  "description": "After a run of reading steps or a long result, a short reminder that omnitrix could have done that reading",
+  "description": "After a run of reading steps or a long result, a short reminder that omnitrix could have done that reading. The module, which is off until the user turns it on, offers reading subagents to the other accounts",
+  "modules": ["./subagents.ts"],
   "hooks": {
     "PostToolUse": [
       {
