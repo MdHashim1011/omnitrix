@@ -325,6 +325,11 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
   const twin = !o.id && cfg.accounts.find((a) => a.provider === spec.id && sameUrl(a.baseUrl, baseUrl) && a.driver === driver && ((apiKey?.startsWith('env:') && a.apiKey === apiKey) || (spec.local && !apiKey && !a.apiKey)));
   if (twin) die(`${twin.id} already connects ${spec.name}${apiKey ? ` with ${apiKey.slice(4)}` : ''}. Change it with "omnitrix set ${twin.id}", or pass --id to add a second account on purpose.`);
 
+  // A plan signs in once, and every account of an agent program gets a profile of its own. So "add codex --login" after
+  // init, which had added codex already, made a second account with nobody signed in.
+  const same = driver === 'cli' && !o.id && o.label === undefined && !apiKey && !baseUrl && cfg.accounts.find((a) => a.provider === spec.id && !a.apiKey && !a.baseUrl && !a.team);
+  if (same) die(`${same.id} already connects ${spec.name}. To sign it in, run: omnitrix login ${same.id}. To add another account of yours, give it a name of its own: omnitrix add ${spec.id} --label "My second account" --login`);
+
   const account: Account = {
     id,
     label,

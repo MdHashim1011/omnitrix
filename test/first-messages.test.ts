@@ -80,3 +80,20 @@ describe('an account that rests', () => {
     expect(reason).toContain(message.slice(0, 20));
   }, 30_000);
 });
+
+describe('omnitrix add for an agent program that is connected already', () => {
+  it('names the sign-in instead of making a second, empty account', () => {
+    program('codex', 1);
+    writeConfig([codex()]);
+    const again = run(['add', 'codex', '--login']);
+    expect(again.status).toBe(1);
+    expect(again.stderr).toMatch(/codex already connects ChatGPT \/ Codex CLI\. To sign it in, run: omnitrix login codex\. .*--label "My second account" --login/);
+    const ids = () => JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8')).accounts.map((a: { id: string }) => a.id);
+    expect(ids()).toEqual(['codex']);
+    // on purpose it still works, and so does another provider
+    expect(run(['add', 'codex', '--label', 'Second']).status).toBe(0);
+    expect(run(['add', 'codex', '--id', 'third']).status).toBe(0);
+    expect(run(['add', 'qwen-code']).status).toBe(0);
+    expect(ids()).toEqual(['codex', 'second', 'third', 'qwen-code']);
+  }, 60_000);
+});
