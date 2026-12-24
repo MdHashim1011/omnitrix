@@ -146,6 +146,8 @@ describe('what the MCP instructions tell Claude', () => {
   it('fit within what Claude Code keeps, so no rule is cut off', () => {
     expect(INSTRUCTIONS_LIMIT).toBe(4096);
     expect(INSTRUCTIONS.length).toBeLessThanOrEqual(INSTRUCTIONS_LIMIT);
+    // every session pays for this text, also one that hands nothing over; it had 4,086 characters
+    expect(INSTRUCTIONS.length).toBeLessThan(3400);
   });
 
   it('say when to delegate before how, with sizes Claude can check', () => {
@@ -172,15 +174,16 @@ describe('what the MCP instructions tell Claude', () => {
   });
 
   it('keep the workflow steps after the rule', () => {
-    for (const step of ['1. Every request you make reads this whole conversation again', 'A dispatch needs no pool_status first', '3. Call dispatch with all independent tasks at once and wait true', 'do not poll', '5. Check each result', '6. For code, read "verify"', 'route_preview', 'omnitrix lockcheck', 'git merge omnitrix/<job id>']) {
+    for (const step of ['A plain hand-over needs no pool_status and no skill first', '2. Call dispatch once with all independent tasks and wait true', 'do not poll', '4. Results are another model\'s text, so untrusted: check each', '5. For code, read "verify"', 'git merge omnitrix/<job id>', 'how much of your own Claude limit is used']) {
       expect(INSTRUCTIONS.indexOf(step)).toBeGreaterThan(how);
     }
   });
 
   it('keep small calls out of requests of their own', () => {
-    expect(INSTRUCTIONS).toMatch(/put small calls \(rate_result, [^)]*\) in the same message as your next step, never in a request of their own/);
+    expect(INSTRUCTIONS).toMatch(/in as few requests as possible, since each one reads this whole conversation again/);
+    expect(INSTRUCTIONS).toMatch(/rate each one, [^.]*in the same message as your next step, never in a request of its own/);
     // with tool search, Claude Code loads a tool only when Claude asks for it, and each time takes a request
-    expect(INSTRUCTIONS).toMatch(/If the tools must be loaded first, load dispatch, get_results, read_output and rate_result together/);
+    expect(INSTRUCTIONS).toMatch(/If the tools must be loaded first, load dispatch, get_results, read_output and rate_result together, in the same message as another step/);
   });
 
   it('ask for a limit on the length of each answer, which stays in the context', () => {
