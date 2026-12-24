@@ -128,7 +128,7 @@ async function refreshOne(account: Account, profileDir: string): Promise<void> {
 }
 
 // Every reading of a Google plan is a request to Google, which asks other programs not to poll it.
-const AGY_MIN_AGE_MS = 5 * 60_000;
+export const AGY_MIN_AGE_MS = 5 * 60_000;
 
 /**
  * `asked` is false for a reading that nobody asked for, such as those of an open dashboard; a Google plan is then

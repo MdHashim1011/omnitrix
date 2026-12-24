@@ -308,8 +308,10 @@ function tightest(windows: WindowUse[]): number | undefined {
 
 /** The usage as it stands for the models of one family: without the windows that count other models. */
 export function forFamily(summary: UsageSummary, family: string | undefined): UsageSummary {
-  const windows = (summary.windows ?? []).filter((w) => !w.family || w.family === family);
-  return windows.length === (summary.windows ?? []).length ? summary : { ...summary, windows, percentUsed: tightest(windows) };
+  const all = summary.windows ?? [];
+  if (!all.some((w) => w.family)) return summary;
+  const windows = all.filter((w) => !w.family || w.family === family);
+  return { ...summary, windows, percentUsed: tightest(windows) };
 }
 
 /** Start of the current calendar month in local time. */
@@ -515,17 +517,32 @@ export function opensAt(summary: UsageSummary): number | undefined {
 /**
  * The window that keeps the account back for the user's reserve at `now`, or undefined when none does: of several,
  * the one that does so the longest. `inFlight` jobs still run, and what they will use is not known yet. Requests are
- * counted one by one in the summary; of any other window, each running job is taken to use RUNNING_JOB percent.
+ * counted one by one in the summary; of any other window, each running job is taken to use RUNNING_JOB percent. So is
+ * each of the `sinceReading` jobs, which ended after the provider's figures were read.
  */
-export function reserveHold(summary: UsageSummary, now = Date.now(), inFlight = 0): WindowUse | undefined {
+export function reserveHold(summary: UsageSummary, now = Date.now(), inFlight = 0, sinceReading = 0): WindowUse | undefined {
   let hold: WindowUse | undefined;
   for (const w of summary.windows ?? []) {
-    const spoken = w.unit === 'requests' || w.name === MINUTE ? 0 : inFlight * RUNNING_JOB;
+    const spoken = w.unit === 'requests' || w.name === MINUTE ? 0 : (inFlight + (w.source === 'provider' ? sinceReading : 0)) * RUNNING_JOB;
     const short = w.held || (spoken > 0 && (w.remaining / w.limit) * 100 - spoken < (summary.reserve ?? 0));
     if (!short || (w.freeAt && w.freeAt <= now)) continue;
     if (!hold || (w.freeAt ?? Infinity) > (hold.freeAt ?? Infinity)) hold = w;
   }
   return hold;
+}
+
+/**
+ * The window that keeps the whole account back for the reserve. When its models have allowances apart, it is held only
+ * while each of them is, so until the first of those has enough again.
+ */
+export function accountHold(account: Account, summary: UsageSummary, now = Date.now()): WindowUse | undefined {
+  let first: WindowUse | undefined;
+  for (const family of new Set(account.models.map((m) => modelFamily(account, m.id)))) {
+    const hold = reserveHold(forFamily(summary, family), now);
+    if (!hold) return undefined;
+    if (!first || (hold.freeAt ?? Infinity) < (first.freeAt ?? Infinity)) first = hold;
+  }
+  return first;
 }
 
 // An assumption, not a measurement: large enough that a few jobs at once do not run far into the reserve, small

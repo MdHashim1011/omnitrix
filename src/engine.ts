@@ -14,7 +14,7 @@ import { claimFile, releaseClaim } from './claim.js';
 import { reachable } from './init.js';
 import { budgetBlocks, budgetFor, estimateCost, loadTeam, periodStart, personSpend, readShared, shareRecord, type Reserved, type TeamSummary } from './team.js';
 import { getProvider } from './providers.js';
-import { loadQuotas, readsQuota, refreshQuotas } from './quota.js';
+import { AGY_MIN_AGE_MS, loadQuotas, readsQuota, refreshQuotas } from './quota.js';
 import { stepWriter, sweepSteps } from './live.js';
 import { OUTPUT_SAVE_MS } from './progress.js';
 import { fingerprint, type GivenFile } from './source-lines.js';
@@ -27,7 +27,7 @@ import { recordAccepted } from './setup-time.js';
 import { dropModel, ensureHome, files, findAccount, homeDir, follower, inside, JOB_ID, loadConfig, networkPath, loadHealth, processAlive, redact, saveHealth, sayNames, updateHealth, withLock, writeJson } from './store.js';
 import { DriverError, type Account, type AccountHealth, type Config, type Effort, type Job, type JobCheck, type JobVerify, type TaskSpec, type TaskType, type UsageRecord } from './types.js';
 import { statsKey } from './models.js';
-import { amount, compactLedger, describeHold, forFamily, headroom, LedgerTail, modelFamily, recordUsage, reserveHold, reserveOf, summarize, typicalLatency, wasChecked, type UsageSummary } from './usage.js';
+import { accountHold, amount, compactLedger, describeHold, forFamily, headroom, LedgerTail, modelFamily, recordUsage, reserveHold, reserveOf, summarize, typicalLatency, wasChecked, type UsageSummary } from './usage.js';
 import { isLockfile } from './lockfile.js';
 import { compareLocks } from './lockrun.js';
 import { findProgram, outsideFiles, runTest } from './verify.js';
@@ -651,6 +651,7 @@ export class Engine {
    * Whether an account with a reserve needs a new reading of its quota before a job may start on it. Every finished
    * job has used some, and the user may be using the same plan elsewhere, so a queue that went by one reading could
    * run far past the reserve. A failed read, or none within READING_WAIT_MS, leaves the last reading to go by.
+   * Google may not be asked that often: there, a reading does until a new one is allowed (see endedSince).
    */
   private readingDue(a: Account): boolean {
     if (!reserveOf(a) || !readsQuota(a)) return false;
@@ -659,13 +660,24 @@ export class Engine {
     this.usageCache = undefined;
     const q = loadQuotas()[a.id];
     const lastUse = Math.max(0, ...(this.records().get(a.id) ?? []).slice(-50).map((r) => r.ts).filter((t) => t <= now));
-    if (Math.max(q?.at ?? 0, q?.failedAt ?? 0) > Math.max(lastUse, now - READING_AGE_MS)) {
+    const oldest = a.provider === 'antigravity' ? now - AGY_MIN_AGE_MS : Math.max(lastUse, now - READING_AGE_MS);
+    if (Math.max(q?.at ?? 0, q?.failedAt ?? 0) > oldest) {
       this.quotaAsked.delete(a.id);
       return false;
     }
     const asked = this.quotaAsked.get(a.id) ?? now;
     this.quotaAsked.set(a.id, asked);
     return now - asked < READING_WAIT_MS;
+  }
+
+  /**
+   * How many jobs of the model's allowance ended after the last reading of a Google plan, which is not read again before
+   * each job. Not counted for longer than a new reading may take, or a plan that cannot be read would never be used again.
+   */
+  private endedSince(a: Account, modelId: string, now: number): number {
+    if (a.provider !== 'antigravity') return 0;
+    const from = Math.max(loadQuotas()[a.id]?.at ?? 0, now - AGY_MIN_AGE_MS);
+    return (this.records().get(a.id) ?? []).filter((r) => r.ts > from && modelFamily(a, r.model) === modelFamily(a, modelId)).length;
   }
 
   /**
@@ -678,8 +690,9 @@ export class Engine {
       // A request that another process finished after the cached read has left its seat, so only a fresh read of
       // the ledger counts it. The ledger is read incrementally, so this costs only the lines added since.
       this.usageCache = undefined;
-      const usage = forFamily(summarize(a, this.records().get(a.id) ?? [], this.health[a.id], Date.now(), loadQuotas()[a.id], held), modelFamily(a, modelId));
-      return usage.windows.every((w) => w.remaining > 0) && !reserveHold(usage, Date.now(), held);
+      const now = Date.now();
+      const usage = forFamily(summarize(a, this.records().get(a.id) ?? [], this.health[a.id], now, loadQuotas()[a.id], held), modelFamily(a, modelId));
+      return usage.windows.every((w) => w.remaining > 0) && !reserveHold(usage, now, held, this.endedSince(a, modelId, now));
     };
   }
 
@@ -808,7 +821,7 @@ export class Engine {
         note = ctx.blocked[a.id];
       }
       if (state === 'ready' && headroom(ctx.usage[a.id]!) <= 0) state = 'exhausted';
-      const hold = state === 'ready' ? reserveHold(ctx.usage[a.id]!, now) : undefined;
+      const hold = state === 'ready' ? accountHold(a, ctx.usage[a.id]!, now) : undefined;
       if (hold) {
         state = 'reserved';
         note = describeHold(hold, ctx.usage[a.id]!.reserve!);

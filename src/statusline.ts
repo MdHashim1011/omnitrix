@@ -4,7 +4,7 @@ import { existingSignInBlocked } from './existing-signin.js';
 import { readLeadInput, saveLeadQuota } from './lead.js';
 import { loadQuotas } from './quota.js';
 import { loadConfig, loadHealth } from './store.js';
-import { headroom, readLedger, reserveHold, summarize, wasChecked } from './usage.js';
+import { accountHold, headroom, readLedger, summarize, wasChecked } from './usage.js';
 import type { UsageRecord } from './types.js';
 
 /**
@@ -38,7 +38,7 @@ export function renderStatusLine(stdinJson: string, now = Date.now()): string {
         const s = summarize(a, byAccount.get(a.id) ?? [], h, now, quotas[a.id]);
         // the router's own test, so the line never calls ready an account the router skips
         const full = headroom(s) <= 0;
-        const held = !full && reserveHold(s, now);
+        const held = !full && accountHold(a, s, now);
         const checked = wasChecked(h, byAccount.get(a.id) ?? []);
         if (!blocked && !full && !held && checked) ready++;
         let tag: string;

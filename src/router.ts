@@ -3,7 +3,7 @@
 import { keyArrived, MIN_ANSWER } from './drivers/http.js';
 import { basisOf, statsKey } from './models.js';
 import { acceptanceFactor } from './stats.js';
-import { describeHold, forFamily, headroom, modelFamily, opensAt, reserveHold, roughSpan, type UsageSummary } from './usage.js';
+import { accountHold, describeHold, forFamily, headroom, modelFamily, opensAt, reserveHold, roughSpan, type UsageSummary } from './usage.js';
 import type { Account, AccountHealth, Config, ModelInfo, Privacy, RouteDef, Settings, Skills, TaskSpec, TaskType } from './types.js';
 
 /** Why a private task passes over an account; the job's error adds what the user can do about it. */
@@ -255,7 +255,7 @@ export function route(task: TaskSpec, ctx: RouteContext, fastest?: number): { ca
     const all = roomIn(whole);
     if (all.room <= 0) { reject('no quota left in the current window', undefined, all.opens); continue; }
     // what the user keeps for themselves counts as used up, for as long as the window lasts
-    const hold = whole && reserveHold(whole, now);
+    const hold = whole && accountHold(account, whole, now);
     if (hold) {
       rejected.push({ accountId: account.id, reason: describeHold(hold, whole.reserve!), reserved: true, ...(hold.freeAt ? { until: hold.freeAt } : {}) });
       continue;
@@ -277,6 +277,11 @@ export function route(task: TaskSpec, ctx: RouteContext, fastest?: number): { ca
       const usage = whole && forFamily(whole, modelFamily(account, model.id));
       const { opens, room } = usage === whole ? all : roomIn(usage);
       if (room <= 0) { reject('no quota left for this model in the current window', model.id, opens); continue; }
+      const kept = usage && usage !== whole && reserveHold(usage, now);
+      if (kept) {
+        rejected.push({ accountId: account.id, model: model.id, reason: describeHold(kept, usage.reserve!), reserved: true, ...(kept.freeAt ? { until: kept.freeAt } : {}) });
+        continue;
+      }
       const paused = ctx.health[modelHealthKey(account.id, model.id)];
       if (paused && paused.state === 'cooling' && (paused.until ?? 0) > now) {
         reject(`paused until ${new Date(paused.until!).toLocaleTimeString()} (${paused.reason ?? 'not answering'})`, model.id, paused.until);

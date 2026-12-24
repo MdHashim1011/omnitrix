@@ -68,6 +68,7 @@ The reserve is a whole number from 0 to 90. It works on every kind of account an
 How omnitrix keeps to the reserve when it cannot know what a job will cost:
 
 - Before each job on a Codex account with a reserve, omnitrix asks Codex for the figures again, unless it has some that are less than a minute old and newer than the last finished job. The job waits up to 30 seconds for them. If Codex cannot be read, omnitrix goes by the last figures.
+- A Google plan is read at most every five minutes. Until the next reading, each job that has ended since the last one counts as 5% too. The reserve looks at the Gemini models and at the Claude and GPT models separately: when only one of the two allowances is below it, the other models go on working.
 - Each job that is still running counts as 5% of a window measured in percent or tokens. This is an assumption, not a measurement. When it would reach the reserve, the next job waits until a running one has finished. Running requests count one by one against a limit of requests.
 - When the size of a window is unknown, there is nothing to take a share of, so nothing is held back. `omnitrix set`, `omnitrix list`, `pool_status` and the dashboard say so. This is the case for a provider that only sends how many requests remain, and for a Codex account that could never be read. Set a limit of your own to give the reserve something to count from.
 

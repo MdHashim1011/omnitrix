@@ -109,7 +109,11 @@ describe('an account whose models have allowances of their own', () => {
   });
 
   it('is not full when only one of them is known, and full', () => {
-    expect(headroom(summary({ o5: 0, ow: 0.5 }))).toBeGreaterThan(0);
+    const s = summary({ o5: 0, ow: 0.5 });
+    expect(headroom(s)).toBeGreaterThan(0);
+    // the models of the known one still have nothing
+    expect(headroom(forFamily(s, '3p'))).toBe(0);
+    expect(headroom(forFamily(s, 'gemini'))).toBeGreaterThan(0);
   });
 
   it('gets tasks only for models that have some left, and says when the others do', () => {
