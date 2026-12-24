@@ -154,6 +154,26 @@ describe('a test that fails after the job', () => {
     expect(job.verify!.test!.before).toMatchObject({ status: 'failed', same: true });
   });
 
+  it('is compared all the same when the test installs the packages that the worker had installed too', async () => {
+    const engine = setup();
+    const does = "fs.mkdirSync(path.join(cwd,'packages'));fs.writeFileSync(path.join(cwd,'packages','p.js'),'');fs.writeFileSync(path.join(cwd,'new.txt'),'n')";
+    const job = await run(engine, task(repo(), "fs.mkdirSync('packages',{recursive:true});fs.writeFileSync('packages/p.js','');process.exit(1)", does));
+    expect(job.verify!.test!.before).toMatchObject({ status: 'failed', same: true });
+  });
+
+  it('is compared with the commit the job started from, not with one that came later', async () => {
+    const engine = setup();
+    const r = repo();
+    // the fix reaches the repository while the job's own test runs
+    const fix = path.join(home, 'fix.cjs');
+    fs.writeFileSync(fix, `const git=(...a)=>require('child_process').spawnSync('git',['-c','user.name=t','-c','user.email=t@t',...a],{cwd:${JSON.stringify(r)}});
+require('fs').writeFileSync(${JSON.stringify(path.join(r, 'fix.txt'))},'f');git('add','fix.txt');git('commit','-q','-m','fix');`);
+    const code = `if(has('new.txt'))require(${JSON.stringify(fix)});process.exit(has('fix.txt')?0:1)`;
+    const job = await run(engine, task(r, code));
+    expect(spawnSync('git', ['log', '-1', '--format=%s'], { cwd: r, encoding: 'utf8' }).stdout.trim()).toBe('fix');
+    expect(job.verify!.test!.before).toMatchObject({ status: 'failed', same: true });
+  });
+
   it('says so when the run on the starting commit takes too long', async () => {
     const engine = setup({ jobTimeoutSec: 20 });
     const job = await run(engine, task(repo(), "if(has('new.txt'))process.exit(1);setTimeout(()=>{},60000)"));
