@@ -92,7 +92,7 @@ describe('reading the packages in a lockfile', () => {
   });
 
   it('says when it cannot read a format', () => {
-    expect(lockEntries('yarn.lock', 'a@1:\n  version "1"\n')).toBeUndefined();
+    expect(lockEntries('bun.lock', 'a@1:\n  version "1"\n')).toBeUndefined();
   });
 
   it('throws on a lockfile that is not valid, such as one with merge conflict markers', () => {
@@ -143,17 +143,17 @@ describe('comparing two versions of a lockfile', () => {
   });
 
   it('reports a format it cannot read without claiming anything about its contents', () => {
-    const d = diffLock('yarn.lock', 'a', 'b');
+    const d = diffLock('bun.lock', 'a', 'b');
     expect(d).toMatchObject({ supported: false, added: [], changed: [], removed: [] });
     expect(d.additiveOnly).toBeUndefined();
-    expect(describeLock(d)).toBe('yarn.lock changed; omnitrix cannot read this format, so review it by hand');
+    expect(describeLock(d)).toBe('bun.lock changed; omnitrix cannot read this format, so review it by hand');
   });
 
   it('reports a lockfile it cannot parse', () => {
     const d = diffLock('package-lock.json', npm3({ a: '1.0.0' }), '<<<<<<< HEAD');
     expect(d.unreadable).toBe(true);
     expect(d.additiveOnly).toBeUndefined();
-    expect(describeLock(d)).toMatch(/package-lock\.json could not be read/);
+    expect(describeLock(d)).toMatch(/package-lock\.json was not checked/);
   });
 
   it('describes the change in one line', () => {
@@ -261,8 +261,8 @@ describe('checking a lockfile against a git revision', () => {
     fs.writeFileSync(path.join(dir, 'web'), 'now a file');
     expect(checkLockfiles(dir, 'HEAD', ['web/Cargo.lock'])[0]).toMatchObject({ removed: ['serde@1.0.0'] });
     // a format omnitrix cannot read stays marked as such
-    fs.mkdirSync(path.join(dir, 'yarn.lock'));
-    expect(checkLockfiles(dir, 'HEAD', ['yarn.lock'])[0]).toMatchObject({ supported: false });
+    fs.mkdirSync(path.join(dir, 'bun.lock'));
+    expect(checkLockfiles(dir, 'HEAD', ['bun.lock'])[0]).toMatchObject({ supported: false });
     fs.rmSync(outside, { recursive: true, force: true });
     fs.rmSync(dir, { recursive: true, force: true });
   });
@@ -318,10 +318,10 @@ describe('the lockcheck command', () => {
 
   it('fails for a lockfile it cannot read, so it is reviewed by hand', async () => {
     const dir = repo();
-    fs.writeFileSync(path.join(dir, 'yarn.lock'), 'a@1:\n  version "1"\n');
+    fs.writeFileSync(path.join(dir, 'bun.lock'), 'a@1:\n  version "1"\n');
     const r = await run(['--repo', dir]);
     expect(r.code).toBe(1);
-    expect(r.out).toContain('yarn.lock changed; omnitrix cannot read this format');
+    expect(r.out).toContain('bun.lock changed; omnitrix cannot read this format');
     fs.rmSync(dir, { recursive: true, force: true });
   });
 

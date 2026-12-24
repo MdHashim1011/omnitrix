@@ -125,9 +125,11 @@ The command never uses the `.git` file in the checkout of the worker, because th
 
 Lockfiles such as `package-lock.json`, `Cargo.lock` or `go.sum` get their own check. Two jobs that each add a package both change the lockfile, and combining lockfiles by hand rarely works.
 
-For up to 20 lockfiles that a job changed, `get_results` lists under `lockfiles` up to 20 packages each that the job added, changed and removed, counts the rest, and says whether it only added. "Changed" means that an existing version was replaced by another, or that a version was kept but with another source or hash, or without the hash that it had.
+For up to 20 lockfiles that a job changed, `get_results` lists under `lockfiles` up to 20 packages each that the job added, changed and removed, counts the rest, and says whether it only added. "Changed" means that an existing version was replaced by another, or that a version was kept but with another source or hash, or without the hash that it had. It also means that a folder or a dependent package got another of the versions that were there already, and for Composer that a package kept its version with other `autoload`, `bin`, plugin or download settings, because Composer takes these from the lockfile.
 
-omnitrix reads `package-lock.json`, `npm-shrinkwrap.json`, `Cargo.lock`, `poetry.lock`, `uv.lock`, `go.sum`, `composer.lock` and `Pipfile.lock`. Others, such as `yarn.lock` or `pnpm-lock.yaml`, are flagged for review by hand.
+omnitrix reads `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml` (versions 6 and 9 of the format, which pnpm 8 and later write), `Cargo.lock`, `poetry.lock`, `uv.lock`, `go.sum`, `composer.lock` and `Pipfile.lock`. Others, such as `bun.lock` or `Gemfile.lock`, are flagged for review by hand.
+
+A worker writes these files, so a job's lockfiles are compared in a process of their own, with a limit of 1 GB of memory, one minute for each file and three minutes for all files of a job. The server goes on meanwhile. A file that goes over a limit, is larger than 32 MB (8 MB for `Cargo.lock`, `poetry.lock` and `uv.lock`) or is written in a way that the package manager does not use is reported as not checked, never as unchanged.
 
 When two jobs changed the same lockfile, omnitrix asks Claude to:
 
