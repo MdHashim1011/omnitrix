@@ -314,3 +314,29 @@ describe('a Composer package that keeps its version', () => {
     expect(diffLock('composer.lock', lock({}, 'packages-dev'), lock({ source: { reference: '4567' } }, 'packages-dev')).changed).toHaveLength(1);
   });
 });
+
+describe('a Pipfile package that keeps its version', () => {
+  const lock = (over: object = {}, url = 'https://pypi.org/simple', group = 'default') =>
+    JSON.stringify({ _meta: { sources: [{ name: 'pypi', url }] }, [group]: { demo: { version: '==1.0.0', hashes: ['sha256:aa', 'sha256:bb'], index: 'pypi', ...over } } });
+  const changed = (before: string, after: string) => diffLock('Pipfile.lock', before, after).changed;
+
+  it('is reported for another hash, one more hash or none', () => {
+    expect(changed(lock(), lock({ hashes: ['sha256:aa', 'sha256:cc'] }))).toEqual([{ name: 'demo', from: '1.0.0 with hash sha256:bb, sha256:aa', to: '1.0.0 with hash sha256:cc, sha256:aa' }]);
+    expect(changed(lock(), lock({ hashes: ['sha256:aa', 'sha256:bb', 'sha256:cc'] }))).toHaveLength(1);
+    for (const hashes of [[], undefined, 'sha256:aa']) expect(changed(lock(), lock({ hashes }))).toHaveLength(1);
+    expect(changed(lock(), lock({ hashes: ['sha256:bb', 'sha256:aa'], markers: 'x' }))).toEqual([]);
+  });
+
+  it('is reported for another index, repository or folder', () => {
+    expect(changed(lock(), lock({}, 'https://example.invalid/simple'))).toEqual([{ name: 'demo', from: '1.0.0 from https://pypi.org/simple', to: '1.0.0 from https://example.invalid/simple' }]);
+    expect(changed(lock({ index: undefined }), lock({ index: undefined }, 'https://example.invalid/simple'))).toHaveLength(1);
+    expect(changed(lock(), lock({ path: './x' }))).toHaveLength(1);
+    const git = { version: undefined, hashes: undefined, ref: '0123' };
+    expect(changed(lock({ ...git, git: 'https://example.com/a' }), lock({ ...git, git: 'https://example.invalid/a' }))).toHaveLength(1);
+  });
+
+  it('is seen in a group with a name of its own', () => {
+    const [before, after] = [lock({}, undefined, 'docs'), lock({ version: '==2.0.0' }, undefined, 'docs')];
+    expect(changed(before, after)).toEqual([{ name: 'demo', from: '1.0.0', to: '2.0.0' }]);
+  });
+});

@@ -186,14 +186,22 @@ function composer(text: string): Entries {
 }
 
 function pipfile(text: string): Entries {
-  const data = object(text) as Record<string, Record<string, { version?: string; ref?: string; path?: string; file?: string }> | undefined>;
+  type Package = { version?: string; ref?: string; path?: string; file?: string; git?: string; index?: string; hashes?: unknown };
+  const { _meta: meta, ...groups } = object(text);
   const e: Entries = new Map();
-  for (const group of ['default', 'develop']) {
+  const sources = ((meta as { sources?: { name?: string; url?: string }[] } | undefined)?.sources ?? []);
+  // "default", "develop" and any group the project named itself
+  for (const group of Object.values(groups) as Record<string, Package>[]) {
     // a package taken from git has a commit instead of a version, and one from a folder or file only its place
     // the first field that holds text: an empty version or ref does not hide the folder after it
     const text = (v: unknown) => (typeof v === 'string' ? v : '');
-    for (const [name, p] of Object.entries(data[group] ?? {})) {
-      put(e, name, versionOf(text(p.version).replace(/^==/, '') || (text(p.ref) && `git:${p.ref}`) || (text(p.path) && `path:${p.path}`) || (text(p.file) && `file:${p.file}`)));
+    for (const [name, p] of Object.entries(group ?? {})) {
+      const version = versionOf(text(p.version).replace(/^==/, '') || (text(p.ref) && `git:${p.ref}`) || (text(p.path) && `path:${p.path}`) || (text(p.file) && `file:${p.file}`));
+      put(e, name, version);
+      const index = p.index === undefined ? sources[0] : sources.find((s) => s.name === p.index);
+      pin(e, name, version, ADDRESS, text(p.git) || text(p.path) || text(p.file) || text(index?.url) || text(p.index));
+      const hashes = Array.isArray(p.hashes) && p.hashes.length ? p.hashes : [''];
+      for (const h of hashes) pin(e, name, version, 'hash', h);
     }
   }
   return e;
