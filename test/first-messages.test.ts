@@ -190,7 +190,7 @@ describe('omnitrix init', () => {
   it('names two ways to start when it finds nothing', () => {
     const r = run(['init'], offline());
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toMatch(/Nothing to connect was found\. Two ways to start:\n.*npm install -g @openai\/codex.*\n.*GROQ_API_KEY "?.*open a new terminal/);
+    expect(r.stdout).toMatch(/Nothing to connect was found\. Two ways to start:\n.*npm install -g @openai\/codex.*\n.*(setx GROQ_API_KEY "your-key"|~\/\.\w+rc 'export GROQ_API_KEY="your-key"'), open a new terminal/);
   }, 30_000);
 
   it('repeats at the end what it could not connect', () => {

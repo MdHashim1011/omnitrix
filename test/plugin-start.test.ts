@@ -20,6 +20,11 @@ const nodeDir = path.dirname(process.execPath);
 const npx = [path.join(nodeDir, 'node_modules', 'npm', 'bin', 'npx-cli.js'), path.join(nodeDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js')].find((f) => fs.existsSync(f));
 
 const cleanups: (() => unknown)[] = [];
+// npm before 10.9, which comes with Node.js 20, stops at a percent sign in the path of any folder it runs in
+const npmVersion: string = npx ? JSON.parse(fs.readFileSync(path.join(path.dirname(npx), '..', 'package.json'), 'utf8')).version : '0.0';
+const [major, minor] = npmVersion.split('.').map(Number);
+const percent = major > 10 || (major === 10 && minor >= 9) ? '%TEMP%' : '';
+
 afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
@@ -72,7 +77,7 @@ async function stand(program = says('from npm')): Promise<Stand> {
   const foreign = await registry(make('foreign'), says('from the project'));
   // the repository itself, whose package.json is omnitrix and whose program is not built, in a folder with every
   // character that a shell on Windows may read as its own
-  const installed = make("plug in (x86) & 100%TEMP% ^a !b 'c");
+  const installed = make(`plug in (x86) & 100${percent} ^a !b 'c`);
   for (const name of ['hooks', 'package.json']) fs.cpSync(path.join(root, name), path.join(installed, name), { recursive: true });
   const project = make('project');
   fs.writeFileSync(path.join(project, 'package.json'), '{}');

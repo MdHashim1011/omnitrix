@@ -185,7 +185,7 @@ describe('omnitrix doctor', () => {
   it('says that a key variable is not set, and counts one model as one', () => {
     writeConfig([account({ id: 'api', apiKey: 'env:NOT_SET_HERE' })]);
     const r = run(['doctor']);
-    expect(r.stdout).toMatch(/FAIL {2}api: API key from NOT_SET_HERE, which is not set in this terminal\. Run: \w+ NOT_SET_HERE/);
+    expect(r.stdout).toMatch(/FAIL {2}api: API key from NOT_SET_HERE, which is not set in this terminal\. Run: (setx NOT_SET_HERE "your-key"|echo >> ~\/\.\w+rc 'export NOT_SET_HERE="your-key"')\. Then/);
     expect(r.stdout).toMatch(/api: 1 model$/m);
   }, 30_000);
 });
