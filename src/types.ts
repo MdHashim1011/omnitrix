@@ -76,6 +76,11 @@ export interface Account {
   advisor?: string;
   models: ModelInfo[];
   limits: Limits;
+  /**
+   * The share of each limit, in percent (0 to 90), that the user keeps: with less than that left, omnitrix starts no
+   * new job here (see reserveOf). Set only in the user's own config, never by a team file.
+   */
+  reserve?: number;
   /** max jobs at the same time on this account */
   concurrency: number;
   enabled: boolean;
@@ -344,7 +349,7 @@ export interface Job {
   restWaitSince?: number;
   /** how long the job waited for such rests before, in earlier waits */
   restWaitedMs?: number;
-  /** while queued: the account the job waits for, and why, such as every account being busy */
+  /** while queued: the account the job waits for, and why, such as every account being busy or held back by its reserve */
   waitingFor?: string;
   /** the task forced an account or model that could not serve, so it went to another one */
   /** attempts: how many attempts the job had made when it moved */

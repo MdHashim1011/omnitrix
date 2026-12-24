@@ -243,6 +243,10 @@ export interface WindowUse {
   runsOutAt?: number;
   /** for a counted window that is full, when it has room again */
   opensAt?: number;
+  /** less than the account's reserve is left of it */
+  held?: boolean;
+  /** for a held window, when the reserve is there again; unset when nobody can tell */
+  freeAt?: number;
 }
 
 export interface UsageSummary {
@@ -262,6 +266,10 @@ export interface UsageSummary {
   windows: WindowUse[];
   /** highest percent used across all limits, 0-100; undefined when no limits are known */
   percentUsed?: number;
+  /** the share of each window in percent that the user keeps, when they set one (see reserveOf) */
+  reserve?: number;
+  /** there is a reserve, but no window that it could count from, so it holds nothing back */
+  reserveUnknown?: boolean;
   /** where the limit numbers come from: measured when any window, or without windows the rate-limit headers,
    * come from the provider; estimated when every window is omnitrix's own count */
   source: 'measured' | 'estimated' | 'untracked';
@@ -293,6 +301,18 @@ function runOut(remaining: number, perMs: number, now: number, horizonMs: number
 // A pace needs some evidence: three requests in the last hour, or a provider window at least 15 minutes old.
 const MIN_PACE_REQUESTS = 3;
 const MIN_PACE_MS = 15 * MIN;
+
+/** The most a reserve can be; the rest would leave omnitrix next to nothing to work with. */
+export const MAX_RESERVE = 90;
+/** A limit for one minute is a speed, not an allowance that can be used up, so a reserve leaves it alone. */
+const MINUTE = '1 minute';
+const THIS_MONTH = 'this month';
+
+/** The account's reserve in percent, or 0. A value edited by hand is held to the range; a team file sets none. */
+export function reserveOf(account: Pick<Account, 'reserve' | 'team'>): number {
+  const r = account.reserve;
+  return !account.team && typeof r === 'number' && r > 0 ? Math.min(MAX_RESERVE, r) : 0;
+}
 
 /**
  * `inFlight` is the account's requests still running, from every omnitrix process. They are not in the records
@@ -354,11 +374,11 @@ export function summarize(account: Account, records: UsageRecord[], health: Acco
   // A full window opens when enough of its oldest use has left it: one request more than the limit, or one large
   // request among small ones, keeps it full after the oldest has gone. Filled only by requests still running, it opens one
   // window after now at the latest, since each of them ends and is recorded after now.
-  const opens = (used: number, limit: number, unit: WindowUse['unit'], spanMs: number): number => {
+  const opens = (used: number, room: (left: number) => boolean, unit: WindowUse['unit'], spanMs: number): number => {
     let left = used;
     for (const c of counted.filter((x) => x.ts >= now - spanMs).sort((a, b) => a.ts - b.ts)) {
       left -= unit === 'tokens' ? c.tokens : 1;
-      if (left < limit) return c.ts + spanMs;
+      if (room(left)) return c.ts + spanMs;
     }
     return now + spanMs;
   };
@@ -369,18 +389,22 @@ export function summarize(account: Account, records: UsageRecord[], health: Acco
     if (!(limit > 0) || limit === Infinity) return;
     const remaining = Math.max(0, limit - used);
     const perMs = paced ? (unit === 'tokens' ? hourTokens : hour) / HOUR : 0;
-    const opensAt = remaining > 0 ? undefined : resets ?? opens(used, limit, unit, spanMs);
-    windows.push({ name, used, limit, remaining, unit, source: 'counted', runsOutAt: runOut(remaining, perMs, now, horizonMs), ...(opensAt ? { opensAt } : {}) });
+    const opensAt = remaining > 0 ? undefined : resets ?? opens(used, (n) => n < limit, unit, spanMs);
+    // multiplied out, because a share such as 29 of 100 is not exact as a fraction
+    const kept = (n: number) => (limit - n) * 100 >= reserve * limit;
+    const held = reserve > 0 && name !== MINUTE && !kept(used);
+    windows.push({ name, used, limit, remaining, unit, source: 'counted', runsOutAt: runOut(remaining, perMs, now, horizonMs), ...(opensAt ? { opensAt } : {}), ...(held ? { held, freeAt: resets ?? opens(used, kept, unit, spanMs) } : {}) });
   };
+  const reserve = reserveOf(account);
   const l = account.limits;
   const running = Math.max(0, Math.floor(inFlight) || 0);
   const nextMonth = new Date(new Date(monthFrom).getFullYear(), new Date(monthFrom).getMonth() + 1, 1).getTime();
-  add('1 minute', minute + running, l.requestsPerMinute, 'requests', 0, MIN);
+  add(MINUTE, minute + running, l.requestsPerMinute, 'requests', 0, MIN);
   add('5 hours', fiveHours + running, l.requestsPer5h, 'requests', 5 * HOUR, 5 * HOUR);
   add('24 hours', day + running, l.requestsPerDay, 'requests', DAY, DAY);
   add('7 days', week + running, l.requestsPerWeek, 'requests', 0, 7 * DAY);
   add('24 hours', dayTokens, l.tokensPerDay, 'tokens', DAY, DAY);
-  add('this month', monthTokens, l.tokensPerMonth, 'tokens', 0, nextMonth - monthFrom, nextMonth);
+  add(THIS_MONTH, monthTokens, l.tokensPerMonth, 'tokens', 0, nextMonth - monthFrom, nextMonth);
 
   // Use only climbs inside a window, so an old reading stays a safe lower bound until the window resets.
   // Without a reset time there is no telling when it stopped being true.
@@ -394,7 +418,7 @@ export function summarize(account: Account, records: UsageRecord[], health: Acco
     const enough = w.minutes! * MIN > DAY ? DAY : MIN_PACE_MS;
     const end = elapsed >= enough ? runOut(100 - w.usedPercent, w.usedPercent / elapsed, at, w.resetsAt! - at) : undefined;
     const runsOutAt = end && end > now ? end : undefined;
-    windows.push({ name: w.name, used: w.usedPercent, limit: 100, remaining: 100 - w.usedPercent, unit: 'percent', source: 'provider', readAt: quota!.at, resetsAt: w.resetsAt, runsOutAt });
+    windows.push({ name: w.name, used: w.usedPercent, limit: 100, remaining: 100 - w.usedPercent, unit: 'percent', source: 'provider', readAt: quota!.at, resetsAt: w.resetsAt, runsOutAt, ...(100 - w.usedPercent < reserve ? { held: true, freeAt: w.resetsAt } : {}) });
   }
 
   let percentUsed: number | undefined;
@@ -422,6 +446,8 @@ export function summarize(account: Account, records: UsageRecord[], health: Acco
     costEstimated: dayCostEstimated || undefined,
     windows,
     percentUsed,
+    ...(reserve ? { reserve } : {}),
+    ...(reserve && windows.every((w) => w.name === MINUTE) ? { reserveUnknown: true } : {}),
     source,
     measured: fresh ? m : undefined,
     plan: quota?.plan,
@@ -448,6 +474,35 @@ export function opensAt(summary: UsageSummary): number | undefined {
     at = Math.max(at, m.resetAt);
   }
   return at || undefined;
+}
+
+/**
+ * The window that keeps the account back for the user's reserve at `now`, or undefined when none does: of several,
+ * the one that does so the longest. `inFlight` jobs still run, and what they will use is not known yet. Requests are
+ * counted one by one in the summary; of any other window, each running job is taken to use RUNNING_JOB percent.
+ */
+export function reserveHold(summary: UsageSummary, now = Date.now(), inFlight = 0): WindowUse | undefined {
+  let hold: WindowUse | undefined;
+  for (const w of summary.windows ?? []) {
+    const spoken = w.unit === 'requests' || w.name === MINUTE ? 0 : inFlight * RUNNING_JOB;
+    const short = w.held || (spoken > 0 && (w.remaining / w.limit) * 100 - spoken < (summary.reserve ?? 0));
+    if (!short || (w.freeAt && w.freeAt <= now)) continue;
+    if (!hold || (w.freeAt ?? Infinity) > (hold.freeAt ?? Infinity)) hold = w;
+  }
+  return hold;
+}
+
+// An assumption, not a measurement: large enough that a few jobs at once do not run far into the reserve, small
+// enough that jobs still run side by side while much is left.
+const RUNNING_JOB = 5;
+
+/** Why a reserve keeps an account back, for the router, the pool and the dashboard card. */
+export function describeHold(w: WindowUse, reserve: number): string {
+  const left = Math.max(0, Math.floor((w.remaining / w.limit) * 100));
+  const when = w.freeAt && new Date(w.freeAt).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  // a counted window rolls: it has no reset, its older use leaves it bit by bit
+  const until = !when ? 'more of it is left' : w.source === 'provider' || w.name === THIS_MONTH ? `the window resets on ${when}` : `older use has left the window, on ${when}`;
+  return `only ${left}% of its quota for ${w.name} is left and ${reserve}% is reserved, so omnitrix starts no new job here until ${until}`;
 }
 
 /**

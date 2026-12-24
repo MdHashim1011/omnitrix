@@ -104,7 +104,7 @@ export function benchSpec(t: BenchTask, repo: string, lane: string): TaskSpec {
 const FENCE = '```';
 
 /** How the router words an account or model that only rests, with or without a known end. */
-const RESTING = /\b(?:cooling|exhausted|offline|paused) until |\bno quota left in the current window\b/;
+const RESTING = /\b(?:cooling|exhausted|offline|paused) until |\bno quota left in the current window\b|% is reserved, so omnitrix starts no new job here\b/;
 
 /** Pass or fail for one finished job, decided only by code. */
 export function score(t: BenchTask, job: Job, output: string | undefined): Pick<BenchRow, 'status' | 'reason'> {

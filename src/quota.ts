@@ -85,6 +85,11 @@ export function loadQuotas(): Record<string, AccountQuota> {
   return out;
 }
 
+/** Whether omnitrix can ask for this account's quota: Codex reports it, for the plan signed in to its profile. */
+export function readsQuota(account: Account): boolean {
+  return account.enabled && account.provider === 'codex' && !!account.profileDir;
+}
+
 const reading = new Map<string, Promise<void>>();
 // Failed reads count too, or a logged-out account would start Codex on every dashboard poll.
 const lastTried = new Map<string, number>();
@@ -126,12 +131,12 @@ export async function refreshQuotas(accounts: Account[], maxAgeMs = 60_000, wait
   const saved = loadQuotas();
   const pending: Promise<void>[] = [];
   for (const account of accounts) {
-    if (!account.enabled || account.provider !== 'codex' || !account.profileDir) continue;
+    if (!readsQuota(account)) continue;
     let read = reading.get(account.id);
     if (!read) {
       if (now - Math.max(saved[account.id]?.at ?? 0, saved[account.id]?.failedAt ?? 0, lastTried.get(account.id) ?? 0) < maxAgeMs) continue;
       lastTried.set(account.id, now);
-      read = refreshOne(account, account.profileDir);
+      read = refreshOne(account, account.profileDir!);
       reading.set(account.id, read);
     }
     pending.push(read);

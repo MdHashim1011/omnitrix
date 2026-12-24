@@ -3,7 +3,7 @@
 import { keyArrived, MIN_ANSWER } from './drivers/http.js';
 import { basisOf, statsKey } from './models.js';
 import { acceptanceFactor } from './stats.js';
-import { headroom, opensAt, roughSpan, type UsageSummary } from './usage.js';
+import { describeHold, headroom, opensAt, reserveHold, roughSpan, type UsageSummary } from './usage.js';
 import type { Account, AccountHealth, Config, ModelInfo, Privacy, RouteDef, Settings, Skills, TaskSpec, TaskType } from './types.js';
 
 /** Why a private task passes over an account; the job's error adds what the user can do about it. */
@@ -43,6 +43,8 @@ export interface Rejected {
   reason: string;
   /** when the account or model stops resting, for a reason that passes by itself */
   until?: number;
+  /** the account has quota, but the user keeps it (see reserveHold) */
+  reserved?: boolean;
 }
 
 export interface RouteContext {
@@ -249,6 +251,12 @@ export function route(task: TaskSpec, ctx: RouteContext, fastest?: number): { ca
     const opens = usage ? opensAt(usage) : undefined;
     const room = opens !== undefined && opens <= now ? 0.01 : usage ? headroom(usage) : 0.8;
     if (room <= 0) { reject('no quota left in the current window', undefined, opens); continue; }
+    // what the user keeps for themselves counts as used up, for as long as the window lasts
+    const hold = usage && reserveHold(usage, now);
+    if (hold) {
+      rejected.push({ accountId: account.id, reason: describeHold(hold, usage.reserve!), reserved: true, ...(hold.freeAt ? { until: hold.freeAt } : {}) });
+      continue;
+    }
 
     const models = forcedModel ? account.models.filter((m) => m.id === forcedModel) : account.models;
     if (models.length === 0) { reject(forcedModel ? `model ${forcedModel} not on this account` : 'no models configured'); continue; }

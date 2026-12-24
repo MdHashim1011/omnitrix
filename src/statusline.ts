@@ -3,7 +3,7 @@ import { keyArrived, lacksKey } from './drivers/http.js';
 import { readLeadInput, saveLeadQuota } from './lead.js';
 import { loadQuotas } from './quota.js';
 import { loadConfig, loadHealth } from './store.js';
-import { headroom, readLedger, summarize, wasChecked } from './usage.js';
+import { headroom, readLedger, reserveHold, summarize, wasChecked } from './usage.js';
 import type { UsageRecord } from './types.js';
 
 /**
@@ -37,15 +37,17 @@ export function renderStatusLine(stdinJson: string, now = Date.now()): string {
         const s = summarize(a, byAccount.get(a.id) ?? [], h, now, quotas[a.id]);
         // the router's own test, so the line never calls ready an account the router skips
         const full = headroom(s) <= 0;
+        const held = !full && reserveHold(s, now);
         const checked = wasChecked(h, byAccount.get(a.id) ?? []);
-        if (!blocked && !full && checked) ready++;
+        if (!blocked && !full && !held && checked) ready++;
         let tag: string;
         if (blocked) tag = absent ? 'not installed' : keyless ? 'no key' : unsigned ? 'login?' : h!.state === 'offline' ? 'off' : 'wait';
+        else if (held) tag = `held, ${Math.floor((held.remaining / held.limit) * 100)}% left`;
         else if (!checked && !full) tag = 'not checked';
         else if (s.measured?.remainingRequests !== undefined) tag = `${s.measured.remainingRequests} left`;
         else if (s.percentUsed !== undefined) tag = `${100 - s.percentUsed}%`;
         else tag = `${s.requestsToday}req`;
-        shown.push(`${a.id} ${tag}${!blocked && a.trainsOnData && cfg.settings.protectPrivate ? ' (public tasks only)' : ''}`);
+        shown.push(`${a.id} ${tag}${!blocked && s.reserve ? ` (${s.reserve}% reserved)` : ''}${!blocked && a.trainsOnData && cfg.settings.protectPrivate ? ' (public tasks only)' : ''}`);
       }
       const max = 4;
       parts.push(`omnitrix ${ready}/${accounts.length} ready · ${shown.slice(0, max).join(' · ')}${shown.length > max ? ` +${shown.length - max}` : ''}`);

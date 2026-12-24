@@ -12,7 +12,7 @@ import { beat, isMine, OWNER, ownerAlive, ownerMaybeAlive, STALE_MS, sweepOwners
 import { claimFile, releaseClaim } from './claim.js';
 import { reachable } from './init.js';
 import { budgetBlocks, budgetFor, estimateCost, loadTeam, periodStart, personSpend, readShared, shareRecord, type Reserved, type TeamSummary } from './team.js';
-import { loadQuotas, refreshQuotas } from './quota.js';
+import { loadQuotas, readsQuota, refreshQuotas } from './quota.js';
 import { stepWriter, sweepSteps } from './live.js';
 import { OUTPUT_SAVE_MS } from './progress.js';
 import { fingerprint, type GivenFile } from './source-lines.js';
@@ -25,7 +25,7 @@ import { recordAccepted } from './setup-time.js';
 import { dropModel, ensureHome, files, findAccount, homeDir, follower, inside, JOB_ID, loadConfig, networkPath, loadHealth, processAlive, redact, saveHealth, sayNames, updateHealth, withLock, writeJson } from './store.js';
 import { DriverError, type Account, type AccountHealth, type Config, type Effort, type Job, type JobCheck, type JobVerify, type TaskSpec, type TaskType, type UsageRecord } from './types.js';
 import { statsKey } from './models.js';
-import { amount, compactLedger, headroom, LedgerTail, recordUsage, summarize, typicalLatency, wasChecked, type UsageSummary } from './usage.js';
+import { amount, compactLedger, describeHold, headroom, LedgerTail, recordUsage, reserveHold, reserveOf, summarize, typicalLatency, wasChecked, type UsageSummary } from './usage.js';
 import { isLockfile } from './lockfile.js';
 import { compareLocks } from './lockrun.js';
 import { findProgram, outsideFiles, runTest } from './verify.js';
@@ -214,7 +214,8 @@ export interface PoolAccountView {
   provider: string;
   driver: string;
   enabled: boolean;
-  state: AccountHealth['state'];
+  /** reserved: it has quota, but less than the share the user keeps, so no new job starts on it */
+  state: AccountHealth['state'] | 'reserved';
   /** ready as far as omnitrix can tell, but no request has shown that it works (see wasChecked) */
   unchecked?: boolean;
   until?: number;
@@ -240,6 +241,11 @@ export interface PoolAccountView {
   /** the advisor model Claude Code consults on review and reasoning tasks */
   advisor?: string;
 }
+
+// Before a job starts on an account with a reserve, its quota is read again when the reading is older than this. Up to
+// the second time, the job waits for it.
+const READING_AGE_MS = 60_000;
+const READING_WAIT_MS = 30_000;
 
 /** How long after its dispatch a queued job keeps a process running that has nothing else to do. */
 const STAY_FOR_QUEUED_MS = 30 * 60_000;
@@ -619,17 +625,41 @@ export class Engine {
     return this.apiAgentFound;
   }
 
+  /** For each account whose quota is due, when this process first asked for a new reading. */
+  private quotaAsked = new Map<string, number>();
+
   /**
-   * For an account with a request limit: whether one more request fits with the seats held now, asked when the
+   * Whether an account with a reserve needs a new reading of its quota before a job may start on it. Every finished
+   * job has used some, and the user may be using the same plan elsewhere, so a queue that went by one reading could
+   * run far past the reserve. A failed read, or none within READING_WAIT_MS, leaves the last reading to go by.
+   */
+  private readingDue(a: Account): boolean {
+    if (!reserveOf(a) || !readsQuota(a)) return false;
+    const now = Date.now();
+    const q = loadQuotas()[a.id];
+    const lastUse = Math.max(0, ...(this.records().get(a.id) ?? []).slice(-50).map((r) => r.ts).filter((t) => t <= now));
+    if (Math.max(q?.at ?? 0, q?.failedAt ?? 0) > Math.max(lastUse, now - READING_AGE_MS)) {
+      this.quotaAsked.delete(a.id);
+      return false;
+    }
+    const asked = this.quotaAsked.get(a.id) ?? now;
+    this.quotaAsked.set(a.id, asked);
+    return now - asked < READING_WAIT_MS;
+  }
+
+  /**
+   * For an account with a request limit or a reserve: whether one more request fits with the seats held now, asked when the
    * seat is taken. Routing counted the seats earlier, and another process may have taken one since.
    */
   private requestRoom(a: Account): ((held: number) => boolean) | undefined {
-    if (!limitsRequests(a)) return undefined;
+    if (!limitsRequests(a) && !reserveOf(a)) return undefined;
     return (held) => {
       // A request that another process finished after the cached read has left its seat, so only a fresh read of
       // the ledger counts it. The ledger is read incrementally, so this costs only the lines added since.
       this.usageCache = undefined;
-      return summarize(a, this.records().get(a.id) ?? [], this.health[a.id], Date.now(), loadQuotas()[a.id], held).windows.every((w) => w.remaining > 0);
+      if (this.readingDue(a)) return false;
+      const usage = summarize(a, this.records().get(a.id) ?? [], this.health[a.id], Date.now(), loadQuotas()[a.id], held);
+      return usage.windows.every((w) => w.remaining > 0) && !reserveHold(usage, Date.now(), held);
     };
   }
 
@@ -639,6 +669,11 @@ export class Engine {
    * the check made for the whole pass is older, and another process may have spent the budget since.
    */
   private seatFor(acc: Account, cfg: Config, job: Job, modelId: string): string | undefined {
+    // until the reading is there, the account counts as busy, and the job is looked at again every second
+    if (this.readingDue(acc)) {
+      void refreshQuotas([acc], 2000);
+      return undefined;
+    }
     const room = this.requestRoom(acc);
     if (!acc.team) return takeSeat(acc.id, acc.concurrency, job.id, room, this.judgesHeartbeats());
     // what this request may cost at most, from its prompt with the attached files and its output limit, until its
@@ -728,7 +763,7 @@ export class Engine {
     const now = Date.now();
     return cfg.accounts.map((a) => {
       const h = this.health[a.id];
-      let state: AccountHealth['state'] = a.enabled ? 'ready' : 'disabled';
+      let state: PoolAccountView['state'] = a.enabled ? 'ready' : 'disabled';
       if (a.enabled && h && h.state !== 'ready' && h.state !== 'busy') {
         const expired = (h.state === 'cooling' || h.state === 'exhausted' || h.state === 'offline') && (h.until ?? 0) <= now;
         if (!expired && !keyArrived(a, h)) state = h.state;
@@ -753,6 +788,11 @@ export class Engine {
         note = ctx.blocked[a.id];
       }
       if (state === 'ready' && headroom(ctx.usage[a.id]!) <= 0) state = 'exhausted';
+      const hold = state === 'ready' ? reserveHold(ctx.usage[a.id]!, now) : undefined;
+      if (hold) {
+        state = 'reserved';
+        note = describeHold(hold, ctx.usage[a.id]!.reserve!);
+      }
       if (state === 'ready' && (this.running[a.id] ?? 0) > 0) state = 'busy';
       // every model paused means the account cannot take work either, so say so until the first one is back
       let pausedUntil: number | undefined;
@@ -781,7 +821,7 @@ export class Engine {
         enabled: a.enabled,
         state,
         ...(state === 'ready' && !wasChecked(h, this.records().get(a.id) ?? []) ? { unchecked: true } : {}),
-        until: absent ? undefined : pausedUntil ?? (h?.until && h.until > now ? h.until : undefined),
+        until: absent ? undefined : hold ? hold.freeAt : pausedUntil ?? (h?.until && h.until > now ? h.until : undefined),
         reason: note ?? (pausedUntil ? 'every model is paused after errors' : state === 'ready' || state === 'busy' ? undefined : h?.reason),
         running: this.running[a.id] ?? 0,
         models: a.models.map((m) => m.id),
@@ -2238,7 +2278,7 @@ export class Engine {
         endRestWait(job);
         if (job.waitingUntil !== back) {
           job.waitingUntil = back;
-          job.waitingFor = undefined;
+          job.waitingFor = heldBack(rejected, back);
           job.updatedAt = Date.now();
           this.saveJob(job);
           this.notify();
@@ -2277,7 +2317,7 @@ export class Engine {
           job.restWaitSince ??= ctx!.now ?? Date.now();
           if (job.waitingUntil !== back) {
             job.waitingUntil = back;
-            job.waitingFor = undefined;
+            job.waitingFor = heldBack(rejected, back);
             job.updatedAt = Date.now();
             this.saveJob(job);
             this.notify();
@@ -2836,6 +2876,12 @@ function limitsRequests(a: Account): boolean {
 
 function ended(job: Job): boolean {
   return job.status === 'done' || job.status === 'failed' || job.status === 'cancelled';
+}
+
+/** The account whose reserve a job waits for until `back`, with the reason; unset when it waits only for rests. */
+function heldBack(rejected: Rejected[], back: number): string | undefined {
+  const r = rejected.find((x) => x.reserved && x.until !== undefined && x.until <= back);
+  return r && `${r.accountId}: ${r.reason}`;
 }
 
 /** Whether a job ended without an answer. */

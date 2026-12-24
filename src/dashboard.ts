@@ -704,7 +704,7 @@ function icon(name){
     chip:'<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>'}[name];
   return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+p+'</svg>';
 }
-var STATES={ready:['Ready','s-ok'],busy:['Working','s-busy'],cooling:['Resting','s-warn'],exhausted:['Out of quota','s-bad'],offline:['Offline','s-warn'],auth_error:['Needs sign-in','s-bad'],disabled:['Turned off','s-idle']};
+var STATES={ready:['Ready','s-ok'],busy:['Working','s-busy'],cooling:['Resting','s-warn'],exhausted:['Out of quota','s-bad'],reserved:['Held for you','s-warn'],offline:['Offline','s-warn'],auth_error:['Needs sign-in','s-bad'],disabled:['Turned off','s-idle']};
 var SOURCES={provider:'Read from the provider',counted:'Counted by omnitrix on this PC against the limits set in omnitrix'};
 function sourceOf(w,stale){return w.source==='provider'?SOURCES.provider+(w.readAt&&!stale?', '+ago(w.readAt):''):SOURCES.counted}
 function leftOf(w){return w.unit==='percent'?Math.max(0,Math.min(100,w.remaining)):(w.limit>0?Math.max(0,Math.min(100,w.remaining/w.limit*100)):0)}
@@ -739,7 +739,7 @@ function cardHtml(a,open,movable){
   if(a.state==='auth_error'&&a.keyed)st=/^no API key for /.test(a.reason||'')?['No API key','s-bad']:['Access refused','s-bad'];
   if(a.unchecked)st=['Not checked yet','s-idle'];
   var ico=a.local?'chip':a.driver==='cli'?'terminal':'cloud';
-  var facts=[a.owner?'<span class="who">Owned by '+esc(a.owner)+'</span>':'','<code>'+esc(a.id)+'</code>',u.plan?esc(u.plan)+' plan':'',a.local?(a.onThisPc?'Runs on this PC':'Runs on a local server'):'',a.trainsOnData?'May train on prompts':'',a.claudeLimit?'Uses your Claude limit, so last in line':'',a.advisor?'Advisor '+esc(a.advisor):'',a.running?a.running+' job'+(a.running>1?'s':'')+' running':''];
+  var facts=[a.owner?'<span class="who">Owned by '+esc(a.owner)+'</span>':'','<code>'+esc(a.id)+'</code>',u.plan?esc(u.plan)+' plan':'',a.local?(a.onThisPc?'Runs on this PC':'Runs on a local server'):'',a.trainsOnData?'May train on prompts':'',u.reserve?u.reserve+'% reserved for you':'',a.claudeLimit?'Uses your Claude limit, so last in line':'',a.advisor?'Advisor '+esc(a.advisor):'',a.running?a.running+' job'+(a.running>1?'s':'')+' running':''];
   var sub=facts.filter(Boolean).join(' · ');
   var notes='';
   if(a.state!=='ready'&&a.state!=='busy'){
@@ -749,8 +749,9 @@ function cardHtml(a,open,movable){
     var why=String(a.reason||DEFAULT[a.state]||'').replace(/[.]+$/,'');
     // a refusal starts with the command that ends it, for Claude; the card gives that command itself, after the message
     if(a.state==='auth_error')why=why.replace(/^(run|check its API key, then run) "omnitrix (login|test) [^"]+"( in a terminal to sign in)?: /,'');
-    if(/^(rate limited|provider error|no answer|every model is paused)/.test(why))why=why.charAt(0).toUpperCase()+why.slice(1);
-    var back=a.until?' Back in '+esc(span(a.until-Date.now()))+', '+esc(clock(a.until))+'.':'';
+    if(/^(only |rate limited|provider error|no answer|every model is paused)/.test(why))why=why.charAt(0).toUpperCase()+why.slice(1);
+    // the reason of a reserve gives the day and the time itself
+    var back=a.until&&a.state!=='reserved'?' Back in '+esc(span(a.until-Date.now()))+', '+esc(clock(a.until))+'.':'';
     var fix=a.state==='auth_error'&&a.keyed?' Check its API key, then run <code>omnitrix test '+esc(a.id)+'</code> to use it again.':a.state==='auth_error'?' Run <code>omnitrix login '+esc(a.id)+'</code> to sign in again.':a.state==='disabled'?' Run <code>omnitrix enable '+esc(a.id)+'</code> to turn it on.':'';
     if(/^not signed in yet: /.test(why)){why='Not signed in yet';fix=' Run <code>omnitrix login '+esc(a.id)+'</code>, or <code>omnitrix test '+esc(a.id)+'</code> if it is signed in already.'}
     // there is no key to check; the reason already says how to give it one, and the account then works again by itself
@@ -763,6 +764,7 @@ function cardHtml(a,open,movable){
     if((a.state==='exhausted'||a.state==='cooling')&&u.source==='estimated'&&u.windows.length&&u.windows.every(function(w){return w.remaining>0}))
       notes+='<div class="note">The bars count only the limits set in omnitrix. They do not show why this account is resting; the reason is given above.</div>';
   }
+  if(u.reserveUnknown)notes+='<div class="note">The reserve of '+esc(u.reserve)+'% holds nothing back now, because no limit of a known size is there.</div>';
   if(a.unchecked)notes+='<div class="note">It takes tasks, but nothing has been answered yet. <code>omnitrix test '+esc(a.id)+'</code> sends one small request.</div>';
   var paused=a.pausedModels||[];
   if(paused.length)notes+='<div class="note warn">Resting after errors: '+esc(paused.join(', '))+'.'+(paused.length<(a.models||[]).length?' omnitrix uses the other models meanwhile.':'')+'</div>';
@@ -886,7 +888,7 @@ function draw(d){
   document.getElementById('ver').textContent='v'+d.version+(d.installed&&d.installed!==d.version?' · '+d.installed+' is installed: to switch, run omnitrix dashboard --stop and then omnitrix dashboard':'');
   var acc=d.accounts, ready=acc.filter(function(a){return (a.state==='ready'||a.state==='busy')&&!a.unchecked}).length, unchecked=acc.filter(function(a){return a.unchecked}).length;
   var sum=function(k){return acc.reduce(function(s,a){return s+(a.usage[k]||0)},0)};
-  var attention=acc.filter(function(a){return a.enabled&&a.state!=='ready'&&a.state!=='busy'}).length;
+  var attention=acc.filter(function(a){return a.enabled&&a.state!=='ready'&&a.state!=='busy'&&a.state!=='reserved'}).length;
   var kpisHtml='<div class="kpi"><span>Accounts ready</span><b>'+ready+' of '+acc.length+'</b>'+(attention?'<em>'+attention+' need'+(attention>1?'':'s')+' attention</em>':'')+(unchecked?'<small>'+unchecked+' not checked yet</small>':'')+'</div>'
     +[['Requests, last 24 h',String(sum('answeredToday')+sum('failedToday'))]]
     .map(function(k){return '<div class="kpi"><span>'+k[0]+'</span><b>'+esc(k[1])+'</b></div>'}).join('')

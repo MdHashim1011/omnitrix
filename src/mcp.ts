@@ -110,7 +110,8 @@ const accountOut = z.object({
   costEstimated: z.boolean().optional().describe('true when part of costToday is estimated from the prices set in omnitrix'),
   costToday: z.number().optional().describe('left out when it is 0'),
   remainingRequests: z.number().optional().describe('what the provider itself last said is left'),
-  until: z.number().optional().describe('epoch ms when a cooling or exhausted account is back'),
+  until: z.number().optional().describe('epoch ms when a cooling, exhausted or reserved account is back'),
+  reserve: z.number().optional().describe('the percent of each limit that the user keeps; with less left the state is reserved, and omnitrix starts no new job there'),
   reason: z.string().optional(),
   models: z.array(z.string()).describe('first six models'),
   modelCount: z.number(),
@@ -356,7 +357,9 @@ export function describeAccount(a: PoolAccountView): string {
   if (u.measured?.remainingRequests !== undefined) bits.push(`provider says ${u.measured.remainingRequests} requests left`);
   // a rolling day, and failures shown, so the line matches `omnitrix usage`
   bits.push(`last 24 h: ${u.answeredToday} answered${u.failedToday ? `, ${u.failedToday} failed` : ''}, ${formatTokens(u.tokensToday)} tokens${u.untokenedToday ? ` (${u.untokenedToday} answers reported none)` : ''}${u.costToday ? `, ${u.costEstimated ? 'about ' : ''}$${u.costToday.toFixed(3)}` : ''}`);
-  if (a.until) bits.push(`back at ${new Date(a.until).toLocaleTimeString()}`);
+  if (u.reserve) bits.push(`${u.reserve}% of each limit is reserved for the user's own use${u.reserveUnknown ? ', but no limit of a known size is there now, so nothing is held back' : ''}`);
+  // the reason of a reserve gives the day and the time itself
+  if (a.until && a.state !== 'reserved') bits.push(`back at ${new Date(a.until).toLocaleTimeString()}`);
   if (a.reason) bits.push(a.reason);
   if (a.publicOnly) bits.push('takes only tasks marked public, because the provider may train on prompts');
   if (a.unchecked) bits.push(`takes tasks, but nothing has been answered yet; "omnitrix test ${a.id}" sends one small request`);
@@ -483,7 +486,7 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, r
   const damage = unusable(j) ? undefined : damageNote(j);
   if (damage) out.damaged = damage;
   if (j.movedFrom) out.moved = movedLine(j);
-  if (j.status === 'queued' && j.waitingUntil && j.waitingUntil > Date.now()) out.waiting = `every account that can take this task is resting; omnitrix tries again at ${new Date(j.waitingUntil).toLocaleTimeString()}`;
+  if (j.status === 'queued' && j.waitingUntil && j.waitingUntil > Date.now()) out.waiting = `every account that can take this task is resting${j.waitingFor ? ` or held back (${j.waitingFor})` : ''}; omnitrix tries again at ${new Date(j.waitingUntil).toLocaleTimeString()}`;
   else if (j.status === 'queued' && j.waitingFor) out.waiting = `waiting for ${j.waitingFor}`;
   const progress = j.status === 'running' ? progressLine(j, engine.attemptLimitMs(j)) : undefined;
   if (progress) out.progress = progress;
@@ -659,7 +662,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
         ...(a.usage.costEstimated ? { costEstimated: true } : {}),
         // what is empty or 0 is left out: with six accounts it was a quarter of the answer
         ...(a.usage.costToday ? { costToday: a.usage.costToday } : {}),
-        ...given({ remainingRequests: a.usage.measured?.remainingRequests, until: a.until, reason: a.reason }),
+        ...given({ remainingRequests: a.usage.measured?.remainingRequests, until: a.until, reserve: a.usage.reserve, reason: a.reason }),
         models: a.models.slice(0, 6),
         modelCount: a.models.length,
         seats: a.seats,

@@ -29,8 +29,8 @@ import { loadJob } from './job-file.js';
 import { readSteps, stepsHidden } from './live.js';
 import { progressLine } from './progress.js';
 import { EFFORTS, DriverError, TASK_TYPES, type Account, type Config, type Job, type Limits, type RouteDef, type TaskType, type UsageRecord } from './types.js';
-import { refreshQuotas } from './quota.js';
-import { amount, formatTokens, readLedger, recordUsage, typicalLatency, wasChecked } from './usage.js';
+import { readsQuota, refreshQuotas } from './quota.js';
+import { amount, formatTokens, MAX_RESERVE, readLedger, recordUsage, typicalLatency, wasChecked } from './usage.js';
 import { describeDelegated } from './value.js';
 import { checkLockfiles, describeLock } from './lockfile.js';
 import { addNudgeHook, hasNudgeHook, installSkill, isOurStatusLine, removeNudgeHook, removeSkill } from './skill.js';
@@ -136,6 +136,13 @@ function score(v: string): number {
 function int(v: string): number {
   const n = /^\s*\d+\s*$/.test(v) ? Number(v) : NaN;
   if (!Number.isSafeInteger(n)) throw new Error(`not a whole number of zero or more: ${v}`);
+  return n;
+}
+
+/** The share of each limit that omnitrix leaves to the user, as "40" or "40%". */
+function reservePercent(v: string): number {
+  const n = /^\s*\d+\s*%?\s*$/.test(v) ? Number.parseInt(v, 10) : NaN;
+  if (!(n >= 0 && n <= MAX_RESERVE)) throw new Error(`not a whole number from 0 to ${MAX_RESERVE}: ${v}`);
   return n;
 }
 
@@ -429,6 +436,9 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
     if (o.login) process.exitCode = 1;
     return;
   }
+  if (spec.id === 'codex' && !account.apiKey) {
+    console.log(`tip: ChatGPT and Codex share one allowance. To keep part of it for your own use, 40% for example, run: omnitrix set ${id} --reserve 40`);
+  }
   if (driver === 'cli') {
     if (o.login) {
       const code = signIn(account);
@@ -489,11 +499,13 @@ program
 limitOptions(
   program
     .command('set <id>')
-    .description('change an account: label, owner, limits, concurrency, priority, key, base URL, effort, advisor, free models only, and whether it trains on prompts')
+    .description('change an account: label, owner, limits, reserve, concurrency, priority, key, base URL, effort, advisor, free models only, and whether it trains on prompts')
     .option('--label <text>')
     .option('--owner <name>')
     .option('--concurrency <n>', 'jobs at the same time', int)
     .option('--priority <n>', 'lower is preferred when scores tie', int)
+    .option('--reserve <percent>', 'start no new job while less than this share of a limit is left, from 0 to 90, so that the rest stays for your own use', reservePercent)
+    .option('--no-reserve', 'use the whole limit again (the same as --reserve 0)')
     .option('--trains-on-data')
     .option('--no-trains-on-data')
     .option('--free-only', 'OpenRouter: use only the free models (ids ending in ":free")')
@@ -506,8 +518,10 @@ limitOptions(
 ).action((id: string, o: Record<string, any>) => {
   if (o.key && o.keyEnv) die('use either --key or --key-env, not both');
   if (o.keyEnv) keyNameOrDie(o.keyEnv);
-  updateConfig((cfg) => {
+  const changed = updateConfig((cfg) => {
     const acc = ownAccount(cfg, id);
+    if (o.reserve) acc.reserve = o.reserve;
+    else if (o.reserve !== undefined) delete acc.reserve;
     if (o.label !== undefined) acc.label = nameOrDie(o.label);
     if (o.owner) acc.owner = o.owner;
     if (o.concurrency !== undefined) acc.concurrency = Math.max(1, o.concurrency);
@@ -540,9 +554,17 @@ limitOptions(
       acc.apiKey = `env:${o.keyEnv}`;
     }
     acc.limits = limitsFrom(o, acc.limits);
+    return acc;
   });
   if (o.key || o.keyEnv) saveHealth({ [id]: { state: 'ready', unchecked: true } });
   console.log(`updated ${id}`);
+  if (o.reserve) {
+    console.log(`omnitrix starts no new job on ${id} while less than ${o.reserve}% of one of its limits is left. Jobs that already run are finished.`);
+    const { requestsPerMinute: _speed, ...allowances } = changed.limits;
+    if (!Object.values(allowances).some((n) => Number(n) > 0) && !(readsQuota(changed) && !changed.apiKey)) {
+      console.log(`note: omnitrix knows no limit of ${id} that a reserve could count from, so nothing is held back yet. Set one with your real limit, for example: omnitrix set ${id} --rpd 1000 --reserve ${o.reserve}`);
+    }
+  } else if (o.reserve !== undefined) console.log(`${id} has no reserve now, so omnitrix may use all of its limits`);
 });
 
 for (const [name, value] of [['enable', true], ['disable', false]] as const) {
