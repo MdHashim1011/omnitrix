@@ -2,7 +2,7 @@
 // merging them by hand rarely works, and a regenerated lockfile can quietly change versions nobody reviewed.
 // This module tells, for a lockfile, which packages were added, changed or removed between two versions.
 import { gitSync } from './programs.js';
-import { inside, leaves, sayName } from './store.js';
+import { inside, leaves, networkPath, sayName } from './store.js';
 import { parseToml, type Table } from './toml.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -370,7 +370,10 @@ export function checkLockfiles(repo: string, rev = 'HEAD', named?: string[]): Lo
   if (named?.length) {
     const from = real(repo);
     targets = named.map((f) => {
-      const rel = path.relative(root, path.resolve(from, f));
+      const full = path.resolve(from, f);
+      let rel = path.relative(root, full);
+      // a full path may be spelled another way than git's, as the folder above it
+      if (leaves(rel) && !networkPath(full)) rel = path.relative(root, path.join(real(path.dirname(full)), path.basename(full)));
       if (!rel || leaves(rel)) throw new Error(`${f} is outside the repository ${root}`);
       return rel.replace(/\\/g, '/');
     });

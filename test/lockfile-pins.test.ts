@@ -340,3 +340,15 @@ describe('a Pipfile package that keeps its version', () => {
     expect(changed(before, after)).toEqual([{ name: 'demo', from: '1.0.0', to: '2.0.0' }]);
   });
 });
+
+it('takes the full path of a lockfile through a folder link, and still refuses one that leads outside', () => {
+  const { dir } = repo('go.sum', 'm v1.0.0 h1:a=\n');
+  const link = path.join(path.dirname(dir), 'link');
+  fs.symlinkSync(dir, link, 'junction');
+  fs.writeFileSync(path.join(dir, 'go.sum'), 'm v1.0.0 h1:b=\n');
+  expect(checkLockfiles(link, 'HEAD', [path.join(link, 'go.sum')])).toMatchObject([{ file: 'go.sum', additiveOnly: false }]);
+  const outside = path.join(path.dirname(dir), 'outside');
+  fs.mkdirSync(outside);
+  fs.symlinkSync(outside, path.join(dir, 'out'), 'junction');
+  for (const f of [path.join(outside, 'go.sum'), path.join(link, 'out', 'go.sum')]) expect(() => checkLockfiles(link, 'HEAD', [f]), f).toThrow(/outside/);
+});
