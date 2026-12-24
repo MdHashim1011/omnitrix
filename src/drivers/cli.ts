@@ -24,7 +24,13 @@ export interface CliTool {
   /** env var that points the tool at a config folder; "HOME" means override the home folder */
   profileEnv: string;
   /** args for a run; edit=true when the task may change files */
-  args(opts: { model?: string; edit: boolean; cwd: string; outFile: string; effort?: Effort; off?: string[]; advisor?: string; web?: boolean; existing?: boolean; shell?: boolean }): string[];
+  args(opts: { model?: string; edit: boolean; cwd: string; outFile: string; effort?: Effort; off?: string[]; advisor?: string; web?: boolean; existing?: boolean; shell?: boolean; settingsFile?: string }): string[];
+  /** settings for one run, written to a file of their own that args() names and that goes when the run ends */
+  settings?(edit: boolean): object;
+  /** the prompt as the tool reads it from standard input, when that is not the plain text */
+  input?(prompt: string): string;
+  /** what the tool's own error text means, where the general rules (classifyCliError) would read it wrongly */
+  classify?(text: string): { kind: ErrorKind; retryAfterMs?: number } | undefined;
   /**
    * `failure` is a failure the tool reported even though it also wrote an answer; it explains a bad exit. `cut` is set
    * by the tools that say why the model stopped, Claude Code and OpenCode; Codex and Gemini CLI do not say it.
@@ -265,20 +271,37 @@ export const CLI_TOOLS: Record<string, CliTool> = {
     env: (account) => ({ OPENAI_API_KEY: resolveKey(account), OPENAI_BASE_URL: account.baseUrl }),
   },
 
+  // Written from Google's documentation and release notes (up to 1.6.4) and tested with a stand-in; not yet run with
+  // the real program on a real account.
   agy: {
     id: 'agy',
-    install: 'see https://antigravity.google',
+    // from the official installation page; the Antigravity app and the Antigravity IDE do not contain this program
+    install: 'see https://antigravity.google/docs/install',
     command: 'agy',
     profileEnv: 'HOME',
-    // Antigravity has no --approval-mode; its documented --mode accept-edits lets a code task change files
-    args: ({ model, edit }) => [
-      '-p', 'Follow the instructions given on standard input.',
-      '--output-format', 'json',
+    // -p would make agy ignore standard input, so the task goes in as one event of its documented JSON input
+    args: ({ model, edit, settingsFile }) => [
+      '--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands',
+      ...(settingsFile ? ['--settings', settingsFile] : []),
       ...(edit ? ['--mode', 'accept-edits'] : []),
       ...(model && model !== 'default' ? ['--model', model] : []),
     ],
-    parse: parseGeminiStyle,
-    loginArgs: [],
+    // A headless run without a mode takes "auto", which edits files, runs commands and reads outside the folder, so
+    // the mode is always set. The refusals hold in every mode. AI credits, which cost money, stay unused.
+    settings: (edit) => ({
+      agentMode: edit ? 'accept-edits' : '',
+      toolPermission: 'request-review',
+      allowNonWorkspaceAccess: false,
+      useG1Credits: false,
+      permissions: { deny: [...(edit ? [] : ['write_file(*)']), 'command(*)', 'mcp(*)', 'read_url(*)', 'execute_url(*)', 'download_url(*)'] },
+    }),
+    // a message that starts with "/" would be taken for a command of agy
+    input: (prompt) => `${JSON.stringify({ event: 'user', message: { content: /^\s*\//.test(prompt) ? `Task: ${prompt}` : prompt } })}\n`,
+    parse: parseAgy,
+    step: agyStep,
+    classify: classifyAgyError,
+    // agy keeps its sign-in itself, in the system's own store for secrets; omnitrix never looks for it
+    loginArgs: ['login'],
   },
 
   opencode: {
@@ -332,6 +355,16 @@ export function openCodeStep(e: any): WorkerStep | undefined {
   if (tool === 'read') return says(failed ? 'Read failed' : 'Read', input.filePath);
   if (tool === 'edit' || tool === 'write') return says(failed ? 'Change failed' : 'Changed', input.filePath);
   return says(failed ? 'Tool failed' : 'Used tool', names([tool, input.pattern ?? input.query ?? input.url]));
+}
+
+/** A step of `agy --output-format stream-json`. What a tool printed is never part of it. */
+export function agyStep(e: any): WorkerStep | undefined {
+  const s = e?.step_update;
+  if (e?.event !== 'step_update' || s?.step_type !== 'tool' || s.state !== 'DONE') return undefined;
+  const name = s.tool_info?.name ?? s.tool_name;
+  const failed = !!s.tool_info?.error;
+  if (name === 'run_command') return says(failed ? 'Command failed' : 'Ran', s.tool_info?.parameters?.CommandLine);
+  return says(failed ? 'Tool failed' : 'Used tool', name);
 }
 
 // a longer event is not looked at; it can hold all that a command printed
@@ -434,6 +467,43 @@ function parseGeminiStyle(stdout: string) {
   return { text, inputTokens, outputTokens, error };
 }
 
+/**
+ * The last "result" event of agy's stream, which has the shape of its plain JSON answer. A run that ended in any
+ * other way than SUCCESS is a failure, also with part of an answer in it. The thinking is part of output_tokens.
+ */
+function parseAgy(stdout: string): ReturnType<CliTool['parse']> {
+  const events = lines(stdout).filter((e) => typeof e?.event === 'string');
+  if (!events.length) return parseGeminiStyle(stdout);
+  const result = events.reverse().find((e) => e.event === 'result')?.result;
+  if (!result) return { text: '', inputTokens: 0, outputTokens: 0, error: 'agy ended without a result' };
+  const parsed = parseGeminiStyle(JSON.stringify(result));
+  const status = textOf(result.status, 'no status');
+  return { ...parsed, error: parsed.error ?? (status === 'SUCCESS' ? undefined : `agy ended with status ${status}`) };
+}
+
+/** Milliseconds in "Resets in 2d3h", "1h1m35s" or "45s". */
+function resetsIn(text: string): number | undefined {
+  const m = /resets in\s+((?:\d+(?:\.\d+)?\s*[dhms]\s*)+)/i.exec(text);
+  if (!m) return undefined;
+  const unit: Record<string, number> = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000 };
+  let ms = 0;
+  for (const [, n, u] of m[1]!.matchAll(/(\d+(?:\.\d+)?)\s*([dhms])/gi)) ms += Number(n) * unit[u!.toLowerCase()]!;
+  return Math.round(ms);
+}
+
+/**
+ * agy reports a used-up plan and a short overload with the same code, 429 RESOURCE_EXHAUSTED; only the words differ.
+ * Its Gemini models and those of other companies have allowances of their own, so a used-up one rests only its models.
+ */
+export function classifyAgyError(text: string): { kind: ErrorKind; retryAfterMs?: number } | undefined {
+  if (/invalid model selection|not recognized as a known model/i.test(text)) return { kind: 'model_gone' };
+  if (/authentication required|not (logged|signed) in|terms of service|account.{0,30}(suspended|disabled)|(suspended|disabled).{0,30}account/i.test(text)) return { kind: 'auth' };
+  if (/quota (limit )?reached|quota is (used up|exhausted)|out of ai credits|(insufficient|not enough) ai credits/i.test(text)) return { kind: 'model_quota', retryAfterMs: resetsIn(text) };
+  if (/RESOURCE_EXHAUSTED/.test(text)) return { kind: 'rate_limit', retryAfterMs: resetsIn(text) };
+  if (/[Rr]equested entity was not found|\bUNAVAILABLE\b|\bINTERNAL\b|\(code 5\d\d\)/.test(text) ) return { kind: 'server' };
+  return undefined;
+}
+
 export interface Resolved {
   file: string;
   prefix: string[];
@@ -459,12 +529,28 @@ export function resolveCommand(command: string): Resolved | undefined {
   return found;
 }
 
+/**
+ * Whether a program called "agy" is the launcher that the Antigravity editor once installed under that name. It would
+ * open the editor's window instead of doing a task. Like every launcher of an editor built on VS Code, it lies in the
+ * bin folder next to the app's own out/cli.js (on macOS inside the app itself, reached through a link).
+ */
+function opensEditor(file: string): boolean {
+  let real = file;
+  try {
+    real = fs.realpathSync(file);
+  } catch {
+    // looked at where it is
+  }
+  const app = path.dirname(path.dirname(real));
+  return fs.existsSync(path.join(app, 'resources', 'app', 'out', 'cli.js')) || fs.existsSync(path.join(app, 'out', 'cli.js'));
+}
+
 function findCommand(command: string): Resolved | undefined {
   if (process.platform !== 'win32') {
     // A shell's `command -v` also searched the current folder (an empty PATH entry or ".") and relative entries,
     // so a cloned repository could plant the program; the name went into the shell's command text as well.
     if (!command || command.includes('/') || command.includes('\0')) return undefined;
-    const file = pathMatches([command])[0];
+    const file = pathMatches([command]).find((f) => command !== 'agy' || !opensEditor(f));
     return file ? { file, prefix: [], shell: false } : undefined;
   }
   // The same search as where.exe, without starting it (it took most of a second on some computers and blocked the
@@ -476,7 +562,7 @@ function findCommand(command: string): Resolved | undefined {
   const exts = (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter((e) => /^\.(exe|cmd)$/i.test(e));
   // like where.exe, a name with an extension of its own ("codex.exe", but also "python3.12") is tried as written too
   const names = exts.map((e) => command + e.toLowerCase());
-  const hits = pathMatches(path.extname(command) ? [command, ...names] : names);
+  const hits = pathMatches(path.extname(command) ? [command, ...names] : names).filter((f) => command !== 'agy' || !opensEditor(f));
   const exe = hits.find((h) => /\.exe$/i.test(h));
   if (exe) return { file: exe, prefix: [], shell: false };
   const cmd = hits.find((h) => /\.cmd$/i.test(h));
@@ -919,8 +1005,11 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
     throw new DriverError('cancelled', 'cancelled');
   }
   // on Windows through the helper that stops what the tool leaves running (see contain.ts)
-  const start = contained(launch(resolved, tool.args({ model: req.model, edit, cwd, outFile, effort: req.effort, off, advisor: req.advisor, web: req.web, existing: !via && !!account.existingSignIn, shell: resolved.shell })));
+  const settingsFile = tool.settings && `${outFile}.settings.json`;
+  if (settingsFile) fs.writeFileSync(settingsFile, JSON.stringify(tool.settings!(edit)), { flag: 'wx', mode: 0o600 });
+  const start = contained(launch(resolved, tool.args({ model: req.model, edit, cwd, outFile, settingsFile, effort: req.effort, off, advisor: req.advisor, web: req.web, existing: !via && !!account.existingSignIn, shell: resolved.shell })));
   if (start.error) {
+    if (settingsFile) fs.rmSync(settingsFile, { force: true });
     if (tempCwd) fs.rmSync(tempCwd, { recursive: true, force: true });
     throw new DriverError(`cannot start ${tool.command} safely: ${start.error}`, 'bad_request');
   }
@@ -954,6 +1043,7 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
       clearTimeout(silentStart);
       req.signal?.removeEventListener('abort', onAbort);
       fs.rm(outFile, { force: true }, () => {});
+      if (settingsFile) fs.rmSync(settingsFile, { force: true });
       if (tempCwd) fs.rm(tempCwd, { recursive: true, force: true }, () => {});
       fn();
     };
@@ -1040,15 +1130,16 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
         // control codes become spaces.
         const printed = stripTerminalCodes(said + '\n' + stderr.slice(-1500) + (plain ? '\n' + stdout.slice(-500) : ''));
         const detail = redact(printed.replace(/\p{Cf}/gu, '').replace(/[\p{Zl}\p{Zp}\x80-\x9f]/gu, ' ')).trim();
+        const own = tool.classify?.(detail);
         // What the program printed can hold text its worker wrote, so it goes to Claude as one quoted string: no line
         // of it can pass for omnitrix's own words.
-        reject(new DriverError(`${tool.command} exited with code ${code}: ${detail ? quoteCut(detail, QUOTED_CHARS) : 'no output'}`, classifyCliError(detail)));
+        reject(new DriverError(`${tool.command} exited with code ${code}: ${detail ? quoteCut(detail, QUOTED_CHARS) : 'no output'}`, own?.kind ?? classifyCliError(detail), undefined, own?.retryAfterMs));
       });
     });
     child.stdin.on('error', () => {
       /* the tool may exit before reading stdin; the close handler reports it */
     });
-    child.stdin.end(fullPrompt);
+    child.stdin.end(tool.input ? tool.input(fullPrompt) : fullPrompt);
   });
 }
 
