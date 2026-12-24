@@ -42,7 +42,9 @@ You need [Node.js](https://nodejs.org) 20 or later, Claude Code with its `claude
    omnitrix init --apply
    ```
 
-3. Run the sign-in commands that it names at the end, such as `omnitrix login codex`. Do this even if you already use Codex, because omnitrix keeps its own sign-in.
+   Is your own Codex already signed in with a ChatGPT plan? Then it asks whether omnitrix may use that sign-in. Press Enter for yes, and there is no second sign-in. [What this means](https://github.com/MdHashim1011/omnitrix/blob/main/docs/accounts.md#use-the-codex-sign-in-you-already-have).
+
+3. Run the sign-in commands that it names at the end, if any, such as `omnitrix login codex`.
 
 4. Connect omnitrix to Claude Code, then restart Claude Code:
 

@@ -44,7 +44,7 @@ Connect one of these first, then run `omnitrix init --apply` again in a new term
 
 ## An account is shown as not signed in
 
-Run `omnitrix login <id>`, even if you already use that tool. omnitrix keeps a separate profile for each account.
+Run `omnitrix login <id>`, even if you already use that tool. omnitrix keeps a separate profile for each account. For Codex, `omnitrix login codex --existing-signin` can use [the sign-in you already have](accounts.md#use-the-codex-sign-in-you-already-have) instead.
 
 ## An account is shown as not checked yet
 

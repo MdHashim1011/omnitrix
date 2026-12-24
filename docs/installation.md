@@ -20,10 +20,10 @@ omnitrix setup-claude
 ```
 
 1. `npm install -g omnitrix` installs the command.
-2. `omnitrix init --apply` connects the AI tools, API keys and local models that it finds. Its last lines name each account that still needs a sign-in, such as `omnitrix login codex`.
+2. `omnitrix init --apply` connects the AI tools, API keys and local models that it finds. If your own Codex is signed in already, it asks whether omnitrix may use that sign-in. Its last lines name each account that still needs a sign-in, such as `omnitrix login codex`.
 3. `omnitrix setup-claude` connects omnitrix to Claude Code.
 
-Run the sign-in commands too, even if you already use Codex. omnitrix keeps a separate profile for each account. Until then, `pool_status`, `omnitrix list`, the dashboard and the status line show the account as not signed in.
+Run the sign-in commands too, if it names any. omnitrix keeps a separate profile for each account. Until then, `pool_status`, `omnitrix list`, the dashboard and the status line show the account as not signed in.
 
 Then restart Claude Code, because it reads the omnitrix tools when it starts.
 
@@ -96,6 +96,19 @@ You can add each of them yourself: see [Accounts](accounts.md).
 ### Sign-ins
 
 CLI accounts that do not use an API key, such as Codex, OpenCode and Qwen Code, need `omnitrix login <id>` once before they can run jobs. The last lines of `init --apply` name each one.
+
+Codex is the exception. When your own Codex is already signed in with a ChatGPT plan, `init --apply` asks one question:
+
+```
+Use that sign-in for omnitrix, without your Codex settings? [Y/n]
+```
+
+- Enter or `y` connects Codex at once, and `omnitrix login` is not needed.
+- `n` gives omnitrix a sign-in of its own, with `omnitrix login codex`.
+- `omnitrix init --apply --existing-signin` answers yes and `--no-existing-signin` answers no, without the question.
+- Where nobody can answer, such as in a script or when Claude runs the command, omnitrix does not take the sign-in. It prints the command that does: `omnitrix login codex --existing-signin`.
+
+[Accounts](accounts.md#use-the-codex-sign-in-you-already-have) explains what omnitrix does with it, and when it cannot use it.
 
 ### The dashboard after setup
 

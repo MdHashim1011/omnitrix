@@ -26,7 +26,7 @@ These commands:
 
 `omnitrix providers --free` lists only the providers with a free tier, free credits or a free allowance, plus local servers.
 
-Did `omnitrix init --apply` already add Codex? Then only sign in, with `omnitrix login codex`. Do not add it again for the same plan, because a second account shares the limits of the first.
+Did `omnitrix init --apply` already add Codex? Then only sign in, with `omnitrix login codex`, unless it uses [the sign-in you already have](#use-the-codex-sign-in-you-already-have). Do not add it again for the same plan, because a second account shares the limits of the first.
 
 `--key-env` takes the name of the variable, such as `DEEPSEEK_API_KEY`, never the key itself.
 
@@ -51,6 +51,43 @@ For services that are not in the list, `custom-openai` takes any service that us
 `omnitrix init` does not add GitHub Models or Cloudflare on its own, because `GITHUB_TOKEN` and `CLOUDFLARE_API_TOKEN` are often set for other tools.
 
 Each CLI account has its own profile folder, so two Codex logins never mix.
+
+## Use the Codex sign-in you already have
+
+If you use Codex on this computer with a ChatGPT plan, omnitrix can use that sign-in, so you do not sign in a second time:
+
+```bash
+omnitrix add codex --existing-signin
+omnitrix login codex --existing-signin
+omnitrix login codex
+```
+
+1. The first command adds a Codex account that uses your sign-in.
+2. The second one switches an account that you already have to it.
+3. The third one gives the account a sign-in of its own again. Your own Codex stays signed in.
+
+omnitrix never takes this sign-in without your answer or the flag, and `omnitrix list` shows which account uses it. The tasks count toward the same ChatGPT plan as your own work in Codex. If you sign your own Codex in to another account or with an API key later, the tasks use that one.
+
+What omnitrix does with it:
+
+- It starts the official `codex` program in your Codex folder, which is `~/.codex` or the folder in `CODEX_HOME`. It checks that the sign-in file exists, but it does not open or copy it. Codex renews the sign-in itself, as it does when you use it.
+- It starts each task with `--ignore-user-config` and `--ignore-rules`, and with plugins and memories off. So your Codex settings, MCP servers, plugins and rules, and the hooks in your settings, do not reach a task.
+- It runs one task at a time on this account. OpenAI advises [not to share one sign-in file between concurrent jobs](https://learn.chatgpt.com/docs/auth/ci-cd-auth). If your own Codex renews the sign-in at the same moment as a task, one of the two can fail. Then try again. If this happens often, use a sign-in of its own.
+
+Codex has no safe switch for some files. If your Codex folder holds one of these, omnitrix does not use the sign-in, and says so:
+
+- `AGENTS.md` or `AGENTS.override.md`
+- `.env`
+- `hooks.json`
+- skills of your own in the `skills` folder
+
+omnitrix looks again before every task. If you add such a file later, the account stops until you run `omnitrix login codex` or remove the file.
+
+It also cannot use a Codex that is signed in with an API key, that keeps its sign-in in the keychain of the operating system, or that is too old to know the two flags. In each case, `omnitrix login codex` works as before.
+
+`omnitrix handover` is different: it opens Codex for you to work in, so with this sign-in it is your own Codex with your own settings.
+
+A second ChatGPT plan of yours needs a sign-in of its own: `omnitrix add codex --label "My second plan" --login`. Only one account can use the sign-in of your own Codex.
 
 ## Where keys are stored
 

@@ -7,10 +7,10 @@ Run `omnitrix <command> --help` for every option of a command. With the plugin a
 ## All commands
 
 ```
-omnitrix init                   list what can be connected on this computer (--apply connects it, --no-open skips the dashboard)
+omnitrix init                   list what can be connected on this computer (--apply connects it, --existing-signin uses the sign-in of your own Codex, --no-open skips the dashboard)
 omnitrix providers              list the providers you can connect (--free for free ones)
 omnitrix add <provider>         connect an account (--label, --owner, --id, --key-env, --base-url, --model, --concurrency, limits)
-omnitrix login <id>             sign in a CLI account in its own profile
+omnitrix login <id>             sign in a CLI account in its own profile (--existing-signin uses the sign-in that your own Codex already has)
 omnitrix list                   show accounts, usage and remaining quota (also "status"; --json for machine-readable output)
 omnitrix test <id>              send a small request to check an account (--model picks one); a model that gives an empty answer, or that the provider has retired, counts as failed and the next model is tried, unless --model names one
 omnitrix test --all             check every enabled account in turn; exits with 1 when any fails, so it suits a weekly scheduled check
