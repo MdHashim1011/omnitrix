@@ -26,6 +26,7 @@ import { JOB_ID, sayNames, shortName } from './store.js';
 import { describeLead, leadOut, loadLeadQuota, saveLeadQuota } from './lead.js';
 import { isLockfile, lockTotals } from './lockfile.js';
 import { progressLine } from './progress.js';
+import { noAnswer, rate, stillChecking, unratable } from './rate.js';
 import { SKILL_NAME } from './worker-skill.js';
 import { MAX_JOBS, onlyJson, REST_GRACE_MS, waitSeconds, wholeResults } from './collect.js';
 
@@ -291,14 +292,6 @@ function pageOf(out: string, offset: number, length: number): { text: string; st
   return { text: out.slice(start, end), start, end };
 }
 
-/** Why a job has no answer to rate or read, or undefined when it has finished with one. */
-function noAnswer(job: Job | undefined, id: string, what: string): string | undefined {
-  if (!job) return `no job with id ${id}`;
-  if (job.status === 'queued' || job.status === 'running') return `job ${id} has not finished yet (it is ${job.status}); call get_results to wait for it`;
-  if (job.status !== 'done') return `job ${id} ended as ${job.status}, so it has no ${what}`;
-  return undefined;
-}
-
 /**
  * A page for read_output: omnitrix's own line first, then the worker's text alone. The text can hold anything,
  * a paging note like omnitrix's or instructions included, so where it starts and ends is said outside it.
@@ -367,9 +360,6 @@ export function describeAccount(a: PoolAccountView): string {
   if (a.claudeLimit) bits.push(`uses the same Claude plan limit as you, so it gets a task only when no other account can take it or the task names it (use, or route claude); the user turns it off with "omnitrix disable ${a.id}"${a.advisor ? `; advisor ${a.advisor} on reviews and reasoning` : ''}`);
   return '- ' + bits.join(' | ');
 }
-
-/** The part of omnitrix's own look at a finished job that still runs, if any: its test or its second-model check. */
-const stillChecking = (j: Job) => (j.verify?.test?.status === 'running' ? 'test' : j.check?.status === 'pending' ? 'check' : undefined);
 
 const MAX_NESTING = 200;
 
@@ -871,18 +861,17 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       if (wait && !retry) return fail('wait only applies to a retry');
       if (retry && !note?.trim()) return fail('a retry needs a note saying what was wrong, so the next worker can avoid it');
       const found = engine.getJob(job_id);
-      const why = noAnswer(found, job_id, 'result to rate') ?? (found!.model ? undefined : `job ${job_id} does not say which model answered, so it cannot be rated`);
+      const why = unratable(found, job_id);
       if (why) {
         // a retry or a stronger attempt that failed leaves the first job open, which its own id does not show
         const first = found && (found.status === 'failed' || found.status === 'cancelled') ? engine.getJob(found.retryOf ?? found.escalatedFrom ?? '') : undefined;
         return fail(why + (first?.status === 'done' && !engine.replacedBy(first) ? `; to send its task again, call rate_result for job ${first.id} with accepted false, retry true and a note` : ''));
       }
-      // a verdict on a check would count for the checker's model, not for the work Claude meant to rate
-      if (found!.checkOf) return fail(`job ${job_id} is a check of job ${found!.checkOf}; rate job ${found!.checkOf} instead`);
-      const early = found!.task.escalate && !found!.escalatedTo ? stillChecking(found!) : undefined;
-      const job = retry ? found! : engine.verdict(job_id, accepted, note);
-      if (!job) return fail(`job ${job_id} changed while it was being rated, so nothing was recorded; call get_results and try again`);
-      if (!retry) return text(`recorded: ${job.model} ${accepted ? 'accepted' : 'rejected'} for ${job.task.type}${early && !job.escalatedTo ? `. Its ${early} was still running, and your verdict settles the job, so no stronger attempt follows even if the ${early} fails${accepted ? '' : '; to send the task again, call rate_result with retry true and a note'}` : ''}`);
+      const job = found!;
+      if (!retry) {
+        const out = rate(engine, job, accepted, note);
+        return 'error' in out ? fail(out.error) : text(out.said);
+      }
       const next = engine.replacedBy(job);
       if (next) return fail(`job ${job_id} was already ${next === job.retriedAs ? 'retried' : 'sent to a stronger model'} as ${next}; rate that job instead`);
       const again = engine.retry(job_id, note!.trim());

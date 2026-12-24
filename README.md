@@ -519,6 +519,7 @@ omnitrix team                   join, review or leave a team file, and show your
 omnitrix usage                  requests, tokens and cost for the last 30 days (--by person|account|model|day, --days, --team)
 omnitrix jobs                   the jobs that run or wait now, with the last steps of a Codex or OpenCode worker; the dashboard shows the same steps
 omnitrix report                 what the workers did: jobs, how many Claude accepted, median time and tokens per model and task type (--days, --json)
+omnitrix rate <job> yes|no [note]  accept or reject a finished job, as rate_result does; Claude can chain it after the test that decides
 omnitrix rebase <job>           replay a finished code job onto the current HEAD and check it again (--json)
 omnitrix apply <jobs...>        stage the changes of finished code jobs in your checkout, all of them or none, without a commit (--dry-run, --json)
 omnitrix lockcheck [files]      show which packages a regenerated lockfile added, changed or removed (--base, --repo, --json)

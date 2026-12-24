@@ -69,6 +69,7 @@ import type { BenchTask } from './bench-tasks.js';
 import { budgetFor, estimateCost, fingerprint, loadTeam, officialHost, parseTeam, periodStart, personSpend, readShared, reviewCode, shareRecord, teamAccounts, unpricedModels, validUser, type TeamFile } from './team.js';
 import { buildReport, dayCount, formatReport } from './report.js';
 import { driftHint } from './drift.js';
+import { rate, unratable } from './rate.js';
 import { VERSION } from './version.js';
 
 // "omnitrix add" alone stops with an error, so a new user is sent to init, which finds and lists what it can connect
@@ -1306,6 +1307,32 @@ program
       for (const s of readSteps(j)) console.log(`  ${new Date(s.at).toLocaleTimeString()}  ${s.text}`);
       if (progress && j.lastOutputAt && stepsHidden(j, engine.config().accounts)) console.log('  its steps are not shown, because the task is private');
     }
+  });
+
+program
+  .command('rate <job> <yes|no> [note]')
+  .description("say whether a finished job was good enough, as Claude's rate_result does; the router learns from it")
+  .action(async (id: string, verdict: string, note?: string) => {
+    if (verdict !== 'yes' && verdict !== 'no') die(`say yes or no, not "${verdict}"`);
+    if ((note?.length ?? 0) > 500) die('a note has at most 500 characters');
+    if (!JOB_ID.test(id)) die(`"${id}" is not a job id`);
+    const engine = new Engine();
+    const job = engine.getJob(id);
+    const why = unratable(job, id);
+    if (!job || why) return die(why ?? `no job with id ${id}`);
+    const before = job.verdict;
+    const word = verdict === 'yes' ? 'accepted' : 'rejected';
+    // a verdict without a note would also remove the note of the first one
+    if (before === word && (note === undefined || note === job.verdictNote)) {
+      console.log(`job ${id} was already ${word}; nothing changed`);
+      process.exit();
+    }
+    const out = rate(engine, job, verdict === 'yes', note);
+    if ('error' in out) return die(out.error);
+    // a save that failed is otherwise tried again only by a server that keeps running
+    if (!(await engine.flushSaves())) die(`the verdict on job ${id} could not be saved; try again`);
+    console.log(before === word ? `job ${id} was already ${word}; its note was replaced` : `${out.said}${before ? ` (it was ${before} before)` : ''}`);
+    process.exit();
   });
 
 program
