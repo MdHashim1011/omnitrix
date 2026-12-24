@@ -439,6 +439,36 @@ describe('omnitrix apply puts back what a failed write changed', () => {
   });
 });
 
+// Linux and macOS say ENOTDIR about a path below a file, which Windows calls missing, so this also makes Windows say it.
+describe('omnitrix apply and a file that becomes a folder', () => {
+  const isFile = (p: string) => fs.statSync(p, { throwIfNoEntry: false })?.isFile() ?? false;
+  beforeEach(() => {
+    const real = fs.lstatSync;
+    const spy = vi.spyOn(fs, 'lstatSync').mockImplementation(((p: string, o?: object) => {
+      for (let up = path.dirname(String(p)); up !== path.dirname(up); up = path.dirname(up)) if (isFile(up)) throw Object.assign(new Error(`ENOTDIR: not a directory, lstat '${p}'`), { code: 'ENOTDIR' });
+      return real(p, o);
+    }) as never);
+    cleanups.push(() => spy.mockRestore());
+  });
+  const changes = { 'a.txt': null, 'a.txt/x.txt': 'x\n', 'a.txt/deep/y.txt': 'y\n' };
+
+  it('applies it', () => {
+    expect(applyJobs([job('jaaaa1', changes)], fine)).toMatchObject({ status: 'applied', files: Object.keys(changes).sort() });
+    expect(read('a.txt/deep/y.txt')).toBe('y\n');
+  });
+
+  it('puts the file back after a write that failed, and names no other file', () => {
+    const one = job('jaaaa1', changes);
+    instead = (args) => {
+      if (!args.includes('read-tree') || !args.includes('-u') || args.includes('--dry-run')) return undefined;
+      fs.rmSync(at('a.txt'));
+      write('a.txt/x.txt', 'x\n');
+      return { status: 128, stdout: '', stderr: 'no' };
+    };
+    refused([one], /put back\. Nothing was changed/);
+  });
+});
+
 describe('omnitrix apply and letter case, where the disk ignores it', () => {
   beforeEach(() => git(['config', 'core.ignorecase', 'true']));
 

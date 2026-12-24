@@ -279,6 +279,19 @@ function caseClash(changed: Map<string, string>, names: string[]): { renamed: st
   };
 }
 
+/**
+ * What stands at a path itself, or undefined when nothing does. That is also so below a file: Windows calls such a path
+ * missing, but on Linux and macOS lstat fails with ENOTDIR there, which throwIfNoEntry does not cover.
+ */
+function look(file: string): fs.BigIntStats | undefined {
+  try {
+    return fs.lstatSync(file, { bigint: true });
+  } catch (err) {
+    if (['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '')) return undefined;
+    throw err;
+  }
+}
+
 /** Links, junctions included, that stand where git has a folder with changed files. git writes changed files through them. */
 function throughLinks(root: string, changed: Map<string, string>): string[] {
   const found = new Set<string>();
@@ -287,7 +300,7 @@ function throughLinks(root: string, changed: Map<string, string>): string[] {
     for (let n = 1; n < parts.length; n++) {
       const at = parts.slice(0, n).join('/');
       // a link that git itself tracks and that the change removes is no way out
-      if (changed.get(at) !== 'D' && fs.lstatSync(path.join(root, at), { throwIfNoEntry: false })?.isSymbolicLink()) found.add(at);
+      if (changed.get(at) !== 'D' && look(path.join(root, at))?.isSymbolicLink()) found.add(at);
     }
   }
   return [...found];
@@ -304,7 +317,7 @@ function inTheWay(root: string, status: Map<string, string>): string[] {
     const parts = file.split('/');
     for (let n = 1; n <= parts.length; n++) {
       const at = parts.slice(0, n).join('/');
-      const there = fs.lstatSync(path.join(root, at), { throwIfNoEntry: false });
+      const there = look(path.join(root, at));
       if (!there) break;
       // a folder on the way is fine, and so is a tracked file there that the same change deletes
       if (n < parts.length && (there.isDirectory() || status.get(at) === 'D')) continue;
@@ -327,7 +340,7 @@ function keep(root: string, changed: Map<string, string>, before: string, tree: 
   const all = [...changed.keys()];
   const stat = (file: string) => {
     try {
-      const s = fs.lstatSync(path.join(root, file), { throwIfNoEntry: false, bigint: true });
+      const s = look(path.join(root, file));
       return s && `${s.ino} ${s.size} ${s.mtimeNs} ${s.ctimeNs}`;
     } catch {
       return 'not readable';
