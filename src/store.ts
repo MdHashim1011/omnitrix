@@ -2,9 +2,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { makeModel } from './models.js';
 import { getProvider } from './providers.js';
 import { loadTeam } from './team.js';
-import type { Account, AccountHealth, Config, Settings } from './types.js';
+import type { Account, AccountHealth, Config, ModelInfo, Settings } from './types.js';
 
 export function homeDir(): string {
   return process.env.OMNITRIX_HOME || path.join(os.homedir(), '.omnitrix');
@@ -308,17 +309,33 @@ function readConfig(): Config | null {
   }
   const cfg = parsed as Partial<Config> | null;
   const accounts = cfg?.accounts;
-  if (typeof cfg !== 'object' || cfg === null || Array.isArray(cfg) || (accounts !== undefined && (!Array.isArray(accounts) || !accounts.every((a) => a && typeof a === 'object')))) {
+  if (typeof cfg !== 'object' || cfg === null || Array.isArray(cfg) || (cfg.settings != null && (typeof cfg.settings !== 'object' || Array.isArray(cfg.settings))) || (accounts != null && (!Array.isArray(accounts) || !accounts.every((a) => a && typeof a === 'object')))) {
     throw new Error(`the config file ${files.config()} does not hold a valid configuration; fix it or move it away`);
   }
+  // nothing can stand in for an id, and leaving the account out would lose it at the next save
+  const nameless = accounts?.findIndex((a) => typeof a.id !== 'string' || !a.id) ?? -1;
+  if (nameless >= 0) throw new Error(`account number ${nameless + 1} in the config file ${files.config()} has no id; give it one, as text of its own`);
   return cfg as Config;
+}
+
+/** A model as saved, with scores for every skill, or nothing when the entry names no model. */
+function savedModel(m: ModelInfo | string | null): ModelInfo[] {
+  if (typeof m === 'string' && m) return [makeModel(m)];
+  if (!m || typeof m !== 'object' || typeof m.id !== 'string' || !m.id) return [];
+  const known = m.skills && typeof m.skills === 'object' ? m.skills : undefined;
+  const { skills } = makeModel(m.id);
+  const kinds = Object.keys(skills) as (keyof ModelInfo['skills'])[];
+  if (known && kinds.every((k) => typeof known[k] === 'number')) return [m];
+  for (const k of kinds) if (typeof known?.[k] === 'number') skills[k] = known[k];
+  return [{ ...m, skills }];
 }
 
 export function loadConfig(): Config {
   const cfg = readConfig();
   // a copy of the defaults for each load, so a change to one loaded config never reaches the next
   if (!cfg) return { version: 1, accounts: [], settings: structuredClone(defaultSettings) };
-  cfg.settings = { ...structuredClone(defaultSettings), ...cfg.settings };
+  // a setting that is null counts as one that is not there
+  cfg.settings = { ...structuredClone(defaultSettings), ...Object.fromEntries(Object.entries(cfg.settings ?? {}).filter(([, v]) => v !== null)) };
   cfg.accounts ??= [];
   if (cfg.settings.team) {
     // the developer's own account wins when an id is used by both
@@ -332,7 +349,8 @@ export function loadConfig(): Config {
     if (a.apiKey !== undefined && typeof a.apiKey !== 'string') delete a.apiKey;
     // without this, private work would go to a provider that may train on prompts; what the provider is known for decides
     if (typeof a.trainsOnData !== 'boolean') a.trainsOnData = !!getProvider(a.provider)?.trainsOnData;
-    if (!Array.isArray(a.models)) a.models = [];
+    a.models = Array.isArray(a.models) ? a.models.flatMap(savedModel) : [];
+    if (!a.limits || typeof a.limits !== 'object') a.limits = {};
   }
   return cfg;
 }

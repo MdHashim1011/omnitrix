@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { tempHome } from './helpers.js';
+import { Engine } from '../src/engine.js';
+import { account, tempHome } from './helpers.js';
 import { dropModel, files, inside, loadConfig, loadHealth, processAlive, resolveKey, saveHealth, setSecret } from '../src/store.js';
 import { keyVariables } from '../src/drivers/cli.js';
 
@@ -30,6 +31,56 @@ describe('an account in config.json that does not say whether its provider train
     fs.writeFileSync(files.config(), JSON.stringify({ version: 1, accounts, settings: {} }));
     // only the last Gemini account says that it does not, as after "omnitrix set --no-trains-on-data"
     expect(loadConfig().accounts.map((a) => a.trainsOnData)).toEqual([true, true, true, false, false]);
+  });
+});
+
+describe('null and missing values in config.json', () => {
+  const save = (config: unknown) => {
+    tempHome();
+    fs.writeFileSync(files.config(), JSON.stringify(config));
+  };
+  const usable = (accounts: unknown[], settings: unknown = {}) => {
+    save({ version: 1, accounts, settings });
+    const engine = new Engine();
+    engine.pool();
+    return engine.preview({ title: 't', type: 'writing', prompt: 'p', privacy: 'public' }).candidates.map((c) => `${c.accountId}/${c.model}`);
+  };
+  const good = account({ id: 'a', local: true });
+
+  it('leave an account usable, whichever field it is', () => {
+    expect(usable([good])).toEqual(['a/test-model']);
+    for (const field of ['label', 'owner', 'limits', 'concurrency', 'trainsOnData', 'priority', 'addedAt', 'apiKey']) {
+      for (const value of [null, undefined]) expect(usable([{ ...good, [field]: value }]), `${field} ${value}`).toEqual(['a/test-model']);
+    }
+  });
+
+  it('leave its other models usable, and fill in the scores of one that has none', () => {
+    const { skills } = good.models[0]!;
+    expect(usable([{ ...good, models: [null, 5, {}, { id: 7 }, 'by-name', { id: 'bare' }, { id: 'nulls', skills: null }, { id: 'half', skills: { coding: 2 } }] }]).sort()).toEqual(['a/bare', 'a/by-name', 'a/half', 'a/nulls']);
+    const { models } = loadConfig().accounts[0]!;
+    for (const m of models) expect(Object.keys(m.skills).sort(), m.id).toEqual(Object.keys(skills).sort());
+    expect(models.find((m) => m.id === 'half')!.skills).toMatchObject({ coding: 2, writing: expect.any(Number) });
+  });
+
+  it('count as the default when they are settings, so private work stays protected', () => {
+    for (const settings of [null, undefined, { protectPrivate: null, bannedProviders: null, pins: null, mode: null }]) {
+      expect(usable([good], settings)).toEqual(['a/test-model']);
+      expect(loadConfig().settings).toMatchObject({ protectPrivate: true, bannedProviders: [], pins: {}, mode: 'balanced' });
+    }
+  });
+
+  it('are no accounts when the whole list is null', () => {
+    save({ version: 1, accounts: null, settings: {} });
+    expect(loadConfig().accounts).toEqual([]);
+  });
+
+  it('are refused, and the file left as it is, when nothing can stand in for them', () => {
+    for (const config of [{ accounts: [good, { ...good, id: null }] }, { accounts: [good, { ...good, id: undefined }] }, { accounts: [good, { ...good, id: 7 }] }, { accounts: [good], settings: 'saver' }, { accounts: [good], settings: ['saver'] }]) {
+      save(config);
+      const before = fs.readFileSync(files.config(), 'utf8');
+      expect(() => dropModel('a', 'test-model')).toThrow('settings' in config ? /valid configuration/ : /account number 2 .* has no id/);
+      expect(fs.readFileSync(files.config(), 'utf8')).toBe(before);
+    }
   });
 });
 
