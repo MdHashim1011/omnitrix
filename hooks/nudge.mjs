@@ -233,6 +233,8 @@ export function contextSize(file) {
 const homeDir = () => process.env.OMNITRIX_HOME || path.join(os.homedir(), '.omnitrix');
 /** In omnitrix's own folder, so the state is per user and the same whatever TEMP says. */
 export const stateDir = () => path.join(homeDir(), 'nudge');
+/** Set by hooks/subagents.ts while it offers Claude's subagents to the other accounts. */
+const offersSubagents = () => process.env.OMNITRIX_SUBAGENTS === 'on';
 const off = () => String(process.env.OMNITRIX_NUDGE ?? '').toLowerCase() === 'off';
 
 /** Whether omnitrix has any account to hand work to; without one, a reminder would only cost Claude tokens. */
@@ -258,6 +260,7 @@ export function handle(input, o = {}) {
   if (!tool || typeof input?.session_id !== 'string' || !input.session_id) return undefined;
   // a subagent has its parent's session id but often no omnitrix tool; its steps are not the conversation's
   if (input.agent_id) return undefined;
+  if (offersSubagents() && (tool === 'Agent' || tool === 'Task' || /omnitrix__route_preview$/.test(tool))) return undefined;
   // a hash keeps any session id a plain file name, also on Windows, where case and names such as CON matter
   const session = crypto.createHash('sha256').update(input.session_id).digest('hex').slice(0, 32);
   const dir = o.stateDir ?? stateDir();

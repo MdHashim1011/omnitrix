@@ -745,7 +745,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
         const { candidates, rejected } = preview;
         if (!candidates.length) lines.push('  nobody can take it: ' + rejected.slice(0, 6).map((r) => `${r.accountId}: ${r.reason}`).join('; '));
         candidates.slice(0, 3).forEach((c, i) => lines.push(`  ${i + 1}. ${c.accountId}/${c.model}  score ${c.score.toFixed(2)}  (${c.why.join(', ')})`));
-        // the mod of the plugin reads this line to tell the user who would get the task (hooks/handover.tsx)
+        // the mod of the plugin reads this line to tell the user who would get the task (hooks/subagents.ts)
         const names = engine.takers(t);
         if (names.length) lines.push(`  may go to: ${names.join('; ')}`);
       }
