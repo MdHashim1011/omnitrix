@@ -364,6 +364,49 @@ it('takes the full path of a lockfile through a folder link, and still refuses o
   for (const f of [path.join(outside, 'go.sum'), path.join(link, 'out', 'go.sum')]) expect(() => checkLockfiles(link, 'HEAD', [f]), f).toThrow(/outside/);
 });
 
+// The name as typed was looked up in git, which tells letter case apart, so the lockfile looked like a new one.
+describe('a lockfile named another way than git names it', () => {
+  const lock = (sum: string) => `[[package]]\nname = "a"\nversion = "1.0.0"\nchecksum = "${sum}"\n`;
+  const nested = () => {
+    const r = repo('a.txt', 'a');
+    const file = path.join(r.dir, 'packages', 'app', 'Cargo.lock');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, lock('aa'));
+    r.git('add', '-A');
+    r.git('commit', '-q', '-m', 'nested');
+    fs.writeFileSync(file, lock('bb'));
+    return { ...r, file, anyCase: fs.existsSync(path.join(r.dir, 'PACKAGES')) };
+  };
+  const tampered = { file: 'packages/app/Cargo.lock', changed: [{ name: 'a' }], additiveOnly: false };
+
+  it('is compared with its own earlier version', () => {
+    const { dir, anyCase } = nested();
+    if (!anyCase) return; // here the other spelling is another file
+    for (const f of ['Packages/app/Cargo.lock', 'packages/app/CARGO.LOCK', path.join(dir.toUpperCase(), 'PACKAGES', 'APP', 'cargo.lock')]) expect(checkLockfiles(dir, 'HEAD', [f]), f).toMatchObject([tampered]);
+  });
+
+  it('is compared when the folder on disk got another letter case than in git', () => {
+    const { dir, anyCase } = nested();
+    if (!anyCase) return;
+    fs.renameSync(path.join(dir, 'packages'), path.join(dir, 'Packages'));
+    for (const f of ['Packages/app/Cargo.lock', 'packages/app/Cargo.lock']) expect(checkLockfiles(dir, 'HEAD', [f]), f).toMatchObject([tampered]);
+  });
+
+  it('is compared through a link to a folder of the repository', () => {
+    const { dir } = nested();
+    fs.symlinkSync(path.join(dir, 'packages'), path.join(dir, 'link'), 'junction');
+    expect(checkLockfiles(dir, 'HEAD', ['link/app/Cargo.lock'])).toMatchObject([tampered]);
+  });
+
+  it('is said to be deleted when it is gone, and a new one is still new', () => {
+    const { dir, file, anyCase } = nested();
+    fs.rmSync(file);
+    if (anyCase) expect(checkLockfiles(dir, 'HEAD', ['Packages/app/Cargo.lock'])).toMatchObject([{ file: 'packages/app/Cargo.lock', deleted: true, removed: ['a@1.0.0'] }]);
+    fs.writeFileSync(path.join(dir, 'Cargo.lock'), lock('cc'));
+    expect(checkLockfiles(dir, 'HEAD', ['Cargo.lock'])).toMatchObject([{ file: 'Cargo.lock', added: ['a@1.0.0'], additiveOnly: true }]);
+  });
+});
+
 it('keeps a job record small when a worker writes a version of a million characters', () => {
   const lock = (a: string, name = 'b') => npm({ 'node_modules/a': { version: a }, [`node_modules/${name}`]: { version: '1.0.0' } });
   const d = diffLock('package-lock.json', lock('1.0.0'), lock('9'.repeat(1_000_000), 'c'.repeat(1_000_000)));

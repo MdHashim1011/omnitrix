@@ -386,8 +386,12 @@ export function checkLockfiles(repo: string, rev = 'HEAD', named?: string[]): Lo
     targets = named.map((f) => {
       const full = path.resolve(from, f);
       let rel = path.relative(root, full);
-      // a full path may be spelled another way than git's, as the folder above it
-      if (leaves(rel) && !networkPath(full)) rel = path.relative(root, path.join(real(path.dirname(full)), path.basename(full)));
+      // The name may be spelled another way than git's: in other letter case, or through a link. A link that leads
+      // outside keeps its own name, and the look at the file below refuses it.
+      if (!networkPath(full)) {
+        const found = path.relative(root, path.join(real(path.dirname(full)), path.basename(full)));
+        if (!leaves(found)) rel = found;
+      }
       if (!rel || leaves(rel)) throw new Error(`${f} is outside the repository ${root}`);
       return rel.replace(/\\/g, '/');
     });
@@ -402,7 +406,18 @@ export function checkLockfiles(repo: string, rev = 'HEAD', named?: string[]): Lo
     const untracked = listed(['ls-files', '--others', '--exclude-standard', '-z']);
     targets = [...new Set([...changed, ...untracked].filter((f) => f && isLockfile(f)))].sort();
   }
-  return targets.map((f) => {
+  // Where letter case does not matter, a file or folder can be called otherwise on disk than in git. That file must
+  // not look like a new one, so a name that the revision does not have is looked for in any case.
+  let names: string[] | undefined;
+  const asInGit = (f: string): string => {
+    names ??= git(root, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', rev]).out.split('\0');
+    if (names.includes(f)) return f;
+    const other = names.find((n) => n.toLowerCase() === f.toLowerCase());
+    // on a disk that does tell them apart these are two files
+    return other && !networkPath(path.join(root, f)) && real(path.join(root, other)) === real(path.join(root, f)) ? other : f;
+  };
+  return targets.map((given) => {
+    const f = asInGit(given);
     const before = git(root, ['cat-file', 'blob', `${rev}:${f}`], MAX_LOCKFILE);
     const file = path.join(root, f);
     let stat: fs.Stats | undefined;
