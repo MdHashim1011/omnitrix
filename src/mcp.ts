@@ -112,6 +112,7 @@ const accountOut = z.object({
   remainingRequests: z.number().optional().describe('what the provider itself last said is left'),
   until: z.number().optional().describe('epoch ms when a cooling, exhausted or reserved account is back'),
   reserve: z.number().optional().describe('the percent of each limit that the user keeps; with less left the state is reserved, and omnitrix starts no new job there'),
+  reserve_unknown: z.boolean().optional().describe('true when no limit of a known size is there, so the reserve holds nothing back'),
   reason: z.string().optional(),
   models: z.array(z.string()).describe('first six models'),
   modelCount: z.number(),
@@ -662,7 +663,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
         ...(a.usage.costEstimated ? { costEstimated: true } : {}),
         // what is empty or 0 is left out: with six accounts it was a quarter of the answer
         ...(a.usage.costToday ? { costToday: a.usage.costToday } : {}),
-        ...given({ remainingRequests: a.usage.measured?.remainingRequests, until: a.until, reserve: a.usage.reserve, reason: a.reason }),
+        ...given({ remainingRequests: a.usage.measured?.remainingRequests, until: a.until, reserve: a.usage.reserve, reserve_unknown: a.usage.reserveUnknown, reason: a.reason }),
         models: a.models.slice(0, 6),
         modelCount: a.models.length,
         seats: a.seats,

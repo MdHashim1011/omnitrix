@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PAGE } from '../src/dashboard.js';
 import { forgetCodexFeatures } from '../src/drivers/cli.js';
 import { Engine } from '../src/engine.js';
-import { availableLine, describeAccount, jobView } from '../src/mcp.js';
+import { availableLine, buildServer, describeAccount, jobView } from '../src/mcp.js';
 import { makeModel } from '../src/models.js';
 import { route, type RouteContext } from '../src/router.js';
 import { renderStatusLine } from '../src/statusline.js';
@@ -319,6 +320,25 @@ describe('what the user and Claude see', () => {
   it('says when a reserve has nothing to act on', () => {
     writeConfig([account({ id: 'a', reserve: 40 })]);
     expect(describeAccount(new Engine().pool()[0]!)).toContain('40% of each limit is reserved for the user\'s own use, but no limit of a known size is there now, so nothing is held back');
+  });
+
+  // some clients show Claude only the data, and pool_status leaves out what is empty
+  it('is in the data of pool_status, and left out without a reserve', async () => {
+    writeConfig([account({ id: 'held', reserve: 40 }), account({ id: 'open', reserve: 40 }), account({ id: 'unknown', reserve: 40 }), account({ id: 'none' })]);
+    const reset = Date.now() + 48 * H;
+    writeJson(files.quota(), { held: week(65, reset), open: week(20, reset), none: week(20, reset) });
+    const [one, two] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 't', version: '0' });
+    await Promise.all([buildServer(new Engine()).connect(one), client.connect(two)]);
+    cleanups.push(() => client.close());
+    const r: any = await client.callTool({ name: 'pool_status', arguments: {} });
+    const [held, open, unknown, none] = r.structuredContent.accounts;
+    expect(r.structuredContent.ready).toBe(3);
+    expect(held).toMatchObject({ state: 'reserved', reserve: 40, until: reset, reason: expect.stringContaining('40% is reserved') });
+    expect(open).toMatchObject({ state: 'ready', reserve: 40 });
+    for (const field of ['until', 'reason', 'reserve_unknown']) expect(open).not.toHaveProperty(field);
+    expect(unknown).toMatchObject({ reserve: 40, reserve_unknown: true });
+    for (const field of ['reserve', 'reserve_unknown']) expect(none).not.toHaveProperty(field);
   });
 
   it('is in the status line, held back or not', () => {

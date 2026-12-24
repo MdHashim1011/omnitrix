@@ -61,6 +61,7 @@ describe('the delegation skill as Claude Code loads it', () => {
       /spends the same limit as you/, /never in a request of its own/, /do not send it twice/, /`source` holds the lines around the places/,
     ]) expect(skill).toMatch(rule);
     expect(special).toMatch(/never loosen the privacy level to make a task run unless the user agrees/);
+    expect(special).toMatch(/never lower that reserve yourself/);
     expect(special).toMatch(/never copy one job's files over the other's/);
   });
 
@@ -109,7 +110,7 @@ describe('the delegation skill as Claude Code loads it', () => {
       // dispatch and get_results arguments, and the results of a dispatch that waits
       'wait', 'wait_seconds', 'results',
       // what pool_status, dispatch and get_results report
-      'claude_limit', 'lead', 'stale', 'next', 'dashboard_open', 'jobs', 'job_ids', 'pending', 'unknown',
+      'claude_limit', 'reserved', 'lead', 'stale', 'next', 'dashboard_open', 'jobs', 'job_ids', 'pending', 'unknown',
       'status', 'error', 'attempts', 'branch', 'escalated_to', 'escalated_from', 'errors', 'value',
       'waiting', 'moved', 'verify', 'outside', 'also_changed', 'lockfiles', 'supported', 'unreadable', 'more',
       'behind', 'changed_since_check', 'branch_moved', 'uncommitted', 'structured', 'file', 'cut', 'source', 'not_shown', 'agreement', 'omnitrix',
