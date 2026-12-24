@@ -322,7 +322,7 @@ wheels = [
 
   // Read to the end, each of these takes gigabytes or minutes, and the server with all its jobs ends when memory runs out.
   it.each([
-    ['a name of a million parts', () => `${'9.'.repeat(1_000_000)}9=1\n`],
+    ['a name of a million parts', () => `${'a.'.repeat(1_100_000)}a=1\n`],
     ['many tables with a number as key', () => `x=[${'{322=1},'.repeat(100_000)}]\n`],
     ['more values than a lockfile has', () => `x=[${'1,'.repeat(1_100_000)}]\n`],
     ['one long list of hashes for thousands of versions', () => `${Array.from({ length: 2000 }, (_, i) => `[[package]]\nname="a"\nversion="1.${i}"\n`).join('')}[metadata.files]\na=[${'"h",'.repeat(20_000)}]\n`],
@@ -466,6 +466,14 @@ describe('a lockfile named another way than git names it', () => {
     const { dir, anyCase } = nested();
     if (!anyCase) return; // here the other spelling is another file
     for (const f of ['Packages/app/Cargo.lock', 'packages/app/CARGO.LOCK', path.join(dir.toUpperCase(), 'PACKAGES', 'APP', 'cargo.lock')]) expect(checkLockfiles(dir, 'HEAD', [f]), f).toMatchObject([tampered]);
+  });
+
+  it('is another lockfile where the disk tells letter case apart', () => {
+    const { dir, anyCase } = nested();
+    if (anyCase) return;
+    fs.mkdirSync(path.join(dir, 'Packages', 'app'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'Packages', 'app', 'Cargo.lock'), lock('cc'));
+    expect(checkLockfiles(dir, 'HEAD', ['Packages/app/Cargo.lock'])).toMatchObject([{ file: 'Packages/app/Cargo.lock', added: ['a@1.0.0'], changed: [] }]);
   });
 
   it('is compared when the folder on disk got another letter case than in git', () => {
