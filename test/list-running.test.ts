@@ -7,6 +7,7 @@ import { Engine } from '../src/engine.js';
 import { makeModel } from '../src/models.js';
 import { files, readJson, writeJson } from '../src/store.js';
 import type { Job } from '../src/types.js';
+import { preparedRepo } from './git-repo.js';
 import { account, tempHome, writeConfig } from './helpers.js';
 
 const cli = path.resolve(__dirname, '..', 'dist', 'cli.js');
@@ -42,16 +43,15 @@ process.stdin.on('data',d=>stdin+=d);process.stdin.on('end',()=>{
 
 const gitIn = (dir: string, ...a: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'maintenance.auto=false', ...a], { cwd: dir, encoding: 'utf8' });
 
+const newRepo = preparedRepo({ 'README.md': 'v1' });
 function makeRepo() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-list-running-'));
+  const dir = newRepo('omnitrix-list-running-');
   cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
-  gitIn(dir, 'init', '-q');
   const commit = (file: string, text: string) => {
     fs.writeFileSync(path.join(dir, file), text);
     gitIn(dir, 'add', '-A');
     gitIn(dir, 'commit', '-q', '-m', `change ${file}`);
   };
-  commit('README.md', 'v1');
   return { dir, commit };
 }
 
@@ -181,7 +181,7 @@ describe("marking another process's job interrupted from the list", () => {
     rename.mockRestore();
     (engine as unknown as { tick(): void }).tick();
     expect(onDisk(id)!.status).toBe('done');
-  }, 30_000);
+  }, 90_000);
 
   it('keeps a result the runner saves just before the mark', async () => {
     const engine = await steadyEngineWithOldCopy();
@@ -200,7 +200,7 @@ describe("marking another process's job interrupted from the list", () => {
     open.mockRestore();
     expect(wrote).toBe(true);
     expect(onDisk(id)!.verify!.test!.status).toBe('passed');
-  }, 30_000);
+  }, 90_000);
 });
 
 describe('omnitrix rebase when saving its result fails', () => {

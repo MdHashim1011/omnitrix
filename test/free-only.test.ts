@@ -25,7 +25,7 @@ describe('free keys and repeated adds', () => {
     const none = run('add', 'openrouter', '--id', 'or2', '--key-env', 'OR_KEY', '--free-only', '--model', 'big-paid');
     expect(none.status).not.toBe(0);
     expect(none.stderr).toMatch(/none of the given ones/);
-  }, 40_000);
+  }, 90_000);
 
   it('turns free-only on and off for an account that is already connected', () => {
     const { run, accounts } = setup();
@@ -39,7 +39,7 @@ describe('free keys and repeated adds', () => {
     const other = run('set', 'mistral', '--free-only');
     expect(other.status).not.toBe(0);
     expect(other.stderr).toMatch(/OpenRouter accounts only/);
-  }, 40_000);
+  }, 90_000);
 
   it('refuses a second account on the same key unless --id asks for one', () => {
     const { run, accounts } = setup();

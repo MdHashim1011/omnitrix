@@ -1,12 +1,12 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanOld } from '../src/clean.js';
 import { files, readJson, writeJson } from '../src/store.js';
 import type { Job } from '../src/types.js';
 import { branchExists, branchTip, createWorktree, finishWorktree } from '../src/worktree.js';
+import { preparedRepo } from './git-repo.js';
 import { tempHome } from './helpers.js';
 
 // The age of a job says nothing about its checkout and its branch: the user may have worked in them yesterday.
@@ -17,16 +17,12 @@ const git = (cwd: string, ...args: string[]) => spawnSync('git', ['-c', 'user.na
 const made: string[] = [];
 let home = '';
 let repo = '';
+const newRepo = preparedRepo({ 'a.txt': 'base\n', '.gitignore': 'build/\n.env\n' }, { branch: 'main' });
 
 beforeEach(() => {
   home = tempHome();
-  repo = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-keep-'));
+  repo = newRepo('omnitrix-keep-');
   made.push(repo);
-  git(repo, 'init', '-q', '-b', 'main');
-  fs.writeFileSync(path.join(repo, 'a.txt'), 'base\n');
-  fs.writeFileSync(path.join(repo, '.gitignore'), 'build/\n.env\n');
-  git(repo, 'add', '.');
-  git(repo, 'commit', '-q', '-m', 'base');
 });
 afterEach(() => {
   for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });

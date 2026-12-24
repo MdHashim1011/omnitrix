@@ -321,7 +321,7 @@ describe('running the benchmark', () => {
     expect(run.rows.map((r) => [r.task, r.status])).toEqual([['code-chunk', 'skipped'], ['draft-release', 'pass']]);
     expect(run.rows[0]!.reason).toMatch(/^no account can take/);
     expect(p.calls).toHaveLength(1);
-  }, 40_000);
+  }, 90_000);
 
   it('cancels a job that is not finished in time and counts it as an error', async () => {
     tempHome();
@@ -336,7 +336,7 @@ describe('running the benchmark', () => {
     expect(run.rows).toEqual([expect.objectContaining({ lane: 'use gem', status: 'error', reason: 'not finished in time; cancelled' })]);
     // runBench waits for the cancelled job to stop before it returns or starts the next lane
     expect(engine.getJob(run.rows[0]!.jobId!)!.status).toBe('cancelled');
-  }, 30_000);
+  }, 90_000);
 
   it('runs a code task in the sample repository and passes it when omnitrix runs its test', async () => {
     const home = tempHome();

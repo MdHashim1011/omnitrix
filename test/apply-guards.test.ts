@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyJobs, describeApply } from '../src/apply.js';
 import { files } from '../src/store.js';
 import type { Job } from '../src/types.js';
+import { commitOnBranch, preparedRepo } from './git-repo.js';
 import { tempHome } from './helpers.js';
 
 // What a job must not be able to do through `omnitrix apply`, and what a write that fails must leave behind.
@@ -20,8 +21,10 @@ vi.mock('../src/programs.js', async (importOriginal) => {
 const cleanups: (() => unknown)[] = [];
 let dir = '';
 let base = '';
-const git = (args: string[], o: { input?: string; index?: string } = {}) => {
-  const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'maintenance.auto=false', ...args], { cwd: dir, encoding: 'utf8', input: o.input, env: { ...process.env, ...(o.index ? { GIT_INDEX_FILE: o.index } : {}) } });
+let firstCommit = '';
+const newRepo = preparedRepo({ 'a.txt': 'a.txt\n', 'b.txt': 'b.txt\n', 'folder/c.txt': 'folder/c.txt\n' }, { branch: 'main', autocrlf: false });
+const git = (args: string[], o: { input?: string } = {}) => {
+  const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'maintenance.auto=false', ...args], { cwd: dir, encoding: 'utf8', input: o.input });
   if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 };
@@ -31,20 +34,13 @@ const write = (file: string, text: string) => {
   fs.writeFileSync(at(file), text);
 };
 const read = (file: string) => fs.readFileSync(at(file), 'utf8');
-const commit = () => {
-  git(['add', '-A']);
-  git(['commit', '-q', '-m', 'more']);
-  base = git(['rev-parse', 'HEAD']);
-};
 beforeEach(() => {
   tempHome();
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix guards & co-'));
+  dir = newRepo('omnitrix guards & co-');
   const made = dir;
   cleanups.push(() => fs.rmSync(made, { recursive: true, force: true, maxRetries: 5 }));
-  git(['init', '-q', '-b', 'main']);
-  git(['config', 'core.autocrlf', 'false']);
-  for (const f of ['a.txt', 'b.txt', 'folder/c.txt']) write(f, `${f}\n`);
-  commit();
+  // the same in every copy
+  base = firstCommit ||= git(['rev-parse', 'HEAD']);
 });
 afterEach(async () => {
   instead = undefined;
@@ -53,16 +49,7 @@ afterEach(async () => {
 
 /** A finished job with these changes, made inside git alone, because Windows cannot write some of the names. */
 function job(id: string, changes: Record<string, string | null>): Job {
-  const index = path.join(dir, '.git', `index-${id}`);
-  const plain = ['-c', 'core.protectNTFS=false', '-c', 'core.protectHFS=false', '-c', 'core.ignorecase=false'];
-  git(['read-tree', base], { index });
-  for (const [file, text] of Object.entries(changes)) {
-    if (text === null) git([...plain, 'update-index', '--force-remove', '--', file], { index });
-    else git([...plain, 'update-index', '--add', '--cacheinfo', `100644,${git(['hash-object', '-w', '--stdin'], { input: text })},${file}`], { index });
-  }
-  const tip = git(['commit-tree', git(['write-tree'], { index }), '-p', base, '-m', id]);
-  fs.rmSync(index);
-  git(['branch', `omnitrix/${id}`, tip]);
+  const tip = commitOnBranch(dir, id, changes, base);
   return {
     id, status: 'done', createdAt: 1, updatedAt: 1, attempts: [], task: { title: id, type: 'code', prompt: 'x', repo: dir },
     worktree: { path: path.join(files.worktrees(), id), branch: `omnitrix/${id}` },
@@ -83,7 +70,8 @@ const state = () => {
     }
   };
   walk('');
-  return { all, status: git(['status', '--porcelain', '--ignored']), head: git(['rev-parse', 'HEAD']) };
+  // one call of git for the status and the commit of HEAD
+  return { all, status: git(['status', '--porcelain=v2', '--branch', '--ignored']) };
 };
 function refused(jobs: Job[], why: RegExp) {
   const before = state();

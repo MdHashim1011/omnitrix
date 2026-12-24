@@ -8,6 +8,7 @@ import { applyJobs, describeApply } from '../src/apply.js';
 import { files } from '../src/store.js';
 import type { Job } from '../src/types.js';
 import { branchTip } from '../src/worktree.js';
+import { commitOnBranch, preparedRepo } from './git-repo.js';
 import { tempHome } from './helpers.js';
 
 // Accepted code jobs come into the user's checkout in one step: all of them, staged, or none of them.
@@ -15,15 +16,11 @@ import { tempHome } from './helpers.js';
 const cleanups: (() => unknown)[] = [];
 let home = '';
 let dir = '';
+const newRepo = preparedRepo({ 'a.txt': 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n', 'b.txt': 'b\n' }, { branch: 'main', autocrlf: false });
 beforeEach(() => {
   home = tempHome();
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix apply & co-'));
+  dir = newRepo('omnitrix apply & co-');
   cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
-  git('init', '-q', '-b', 'main');
-  git('config', 'core.autocrlf', 'false');
-  write('a.txt', 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n');
-  write('b.txt', 'b\n');
-  commit('init');
 });
 afterEach(() => {
   while (cleanups.length) cleanups.pop()!();
@@ -46,15 +43,7 @@ const commit = (message: string) => {
 
 /** A finished code job whose one commit makes these changes; null deletes a file. Leaves the checkout as it was. */
 function job(id: string, changes: Record<string, string | null>, more: Partial<Job> = {}): Job {
-  const from = git('rev-parse', '--abbrev-ref', 'HEAD');
-  git('switch', '-q', '-c', `omnitrix/${id}`);
-  for (const [file, text] of Object.entries(changes)) {
-    if (text === null) fs.rmSync(path.join(dir, file));
-    else write(file, text);
-  }
-  commit(`work of ${id}`);
-  const tip = git('rev-parse', 'HEAD');
-  git('switch', '-q', from);
+  const tip = commitOnBranch(dir, id, changes, git('rev-parse', 'HEAD'));
   return {
     id, status: 'done', createdAt: 1, updatedAt: 1, attempts: [], task: { title: id, type: 'code', prompt: 'x', repo: dir },
     worktree: { path: path.join(files.worktrees(), id), branch: `omnitrix/${id}` },
@@ -66,7 +55,8 @@ const since = (j: Job) => {
   const tip = branchTip(dir, j.worktree!.branch);
   return tip ? { branchMoved: tip !== j.verify!.commit, uncommitted: [] as string[] } : undefined;
 };
-const state = () => ({ status: git('status', '--porcelain'), head: git('rev-parse', 'HEAD') });
+/** The state of the checkout and the commit of HEAD, in one call of git. */
+const state = () => git('status', '--porcelain=v2', '--branch');
 
 /** The jobs are refused for this reason, and the checkout, the index and HEAD stay as they were. */
 function refused(jobs: Job[], why: RegExp, look = since) {
@@ -201,7 +191,7 @@ describe('omnitrix apply', () => {
     refused([wrong], /Nothing was changed|changed just now|could not/, () => ({ branchMoved: false, uncommitted: [] }));
     expect(read('b.txt')).toBe('b\n');
     dir = mine;
-    expect(state().status).toBe('');
+    expect(git('status', '--porcelain')).toBe('');
     expect(read('b.txt')).toBe('b\n');
   });
 

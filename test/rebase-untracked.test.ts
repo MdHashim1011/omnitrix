@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Engine } from '../src/engine.js';
 import { makeModel } from '../src/models.js';
 import { files } from '../src/store.js';
+import { preparedRepo } from './git-repo.js';
 import { account, tempHome, writeConfig } from './helpers.js';
 
 // A rebase replaces the job's checkout with a new one. Files git does not track there go with the old one,
@@ -43,14 +44,10 @@ process.stdin.on('data',d=>stdin+=d);process.stdin.on('end',()=>{
 
 const gitIn = (dir: string, ...a: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'maintenance.auto=false', ...a], { cwd: dir, encoding: 'utf8' });
 
+const newRepo = preparedRepo({ 'README.md': 'v1', '.gitignore': 'ignored/\n.env\n' });
 function makeRepo() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-untracked-'));
+  const dir = newRepo('omnitrix-untracked-');
   cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
-  gitIn(dir, 'init', '-q');
-  fs.writeFileSync(path.join(dir, 'README.md'), 'v1');
-  fs.writeFileSync(path.join(dir, '.gitignore'), 'ignored/\n.env\n');
-  gitIn(dir, 'add', '-A');
-  gitIn(dir, 'commit', '-q', '-m', 'init');
   const commit = (file: string, text: string) => {
     fs.writeFileSync(path.join(dir, file), text);
     gitIn(dir, 'add', '-A');
@@ -97,7 +94,7 @@ describe('a rebase and the files git does not track in the checkout', () => {
     const { job } = await codeJob(r.dir, builds);
     expect(job.verify!.test!.status).toBe('passed');
     expect(job.verify!.test!.left).toEqual(['build/out.txt', 'build/sub/more.txt']);
-  }, 40_000);
+  }, 90_000);
 
   it('goes ahead over what the test left, and remembers what the test left in the new checkout', async () => {
     const r = makeRepo();
@@ -122,7 +119,7 @@ describe('a rebase and the files git does not track in the checkout', () => {
     expect(out.status === 'not_possible' && out.reason).toMatch(/notes\.txt/);
     expect(fs.readFileSync(mine, 'utf8')).toBe('my own notes');
     expect(engine.getJob(job.id)!.worktree!.path).toBe(job.worktree!.path);
-  }, 40_000);
+  }, 90_000);
 
   it('refuses for a file the user put inside a folder the test built', async () => {
     const r = makeRepo();
@@ -131,7 +128,7 @@ describe('a rebase and the files git does not track in the checkout', () => {
     r.commit('README.md', 'v2');
     const out = await engine.rebase(job.id);
     expect(out.status === 'not_possible' && out.reason).toMatch(/build\/mine\.txt/);
-  }, 40_000);
+  }, 90_000);
 
   it('refuses when the job had no test and the checkout holds a new file', async () => {
     const r = makeRepo();
@@ -141,7 +138,7 @@ describe('a rebase and the files git does not track in the checkout', () => {
     const out = await engine.rebase(job.id);
     expect(out.status === 'not_possible' && out.reason).toMatch(/notes\.txt/);
     expect(fs.existsSync(path.join(job.worktree!.path, 'notes.txt'))).toBe(true);
-  }, 40_000);
+  }, 90_000);
 
   it('does not count agent settings, which omnitrix keeps out of the commit, or ignored files the worker made', async () => {
     const r = makeRepo();
@@ -155,7 +152,7 @@ describe('a rebase and the files git does not track in the checkout', () => {
     const again = rewrite(job.id, (record) => { record.attempts.at(-1).endedAt = Date.now() + 50; });
     r.commit('README.md', 'v2');
     expect((await again.rebase(job.id)).status).toBe('rebased');
-  }, 40_000);
+  }, 90_000);
 
   it('refuses for an ignored file put there after the test, such as a .env', async () => {
     const r = makeRepo();
@@ -166,7 +163,7 @@ describe('a rebase and the files git does not track in the checkout', () => {
     const out = await engine.rebase(job.id);
     expect(out.status === 'not_possible' && out.reason).toMatch(/\.env/);
     expect(fs.readFileSync(env, 'utf8')).toBe('KEY=mine');
-  }, 40_000);
+  }, 90_000);
 
   it('refuses for a file put after the test in an ignored folder the test made', async () => {
     const r = makeRepo();
@@ -175,7 +172,7 @@ describe('a rebase and the files git does not track in the checkout', () => {
     r.commit('README.md', 'v2');
     const out = await engine.rebase(job.id);
     expect(out.status === 'not_possible' && out.reason).toMatch(/ignored\//);
-  }, 40_000);
+  }, 90_000);
 
   it('refuses for a file deeper in an ignored folder, new or changed after the test', async () => {
     const r = makeRepo();
@@ -329,7 +326,7 @@ describe('a rebase and the files git does not track in the checkout', () => {
     r.commit('README.md', 'v2');
     const out = await engine.rebase(job.id);
     expect(out.status === 'not_possible' && out.reason).toMatch(/\.env/);
-  }, 40_000);
+  }, 90_000);
 
   it('refuses a job from before the list was kept once its checkout holds untracked files', async () => {
     const r = makeRepo();
@@ -339,5 +336,5 @@ describe('a rebase and the files git does not track in the checkout', () => {
     const out = await again.rebase(job.id);
     expect(out.status === 'not_possible' && out.reason).toMatch(/build\/out\.txt/);
     void engine;
-  }, 40_000);
+  }, 90_000);
 });

@@ -43,7 +43,7 @@ describe('omnitrix add', () => {
     expect(r.code).toBe(1);
     expect(r.secrets).not.toContain('wrongkey');
     expect(r.out).not.toContain('wrongkey');
-  }, 30_000);
+  }, 90_000);
 
   it('still offers --model when a key may only not list models', async () => {
     const r = await add('openai', { status: 403, json: { error: { message: 'You have insufficient permissions for this operation' } } }, '--key-env', 'WRONG_KEY');

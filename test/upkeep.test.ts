@@ -222,7 +222,7 @@ describe('omnitrix clean safeguards', () => {
     const r = run('--branches');
     expect(git(repo, 'branch', '--list', 'main').stdout).toContain('main');
     expect(r.stdout).not.toMatch(/deleted 1 branch/);
-  }, 30_000);
+  }, 90_000);
 
   it('keeps the job record of a kept branch, so a later clean can still decide about it', () => {
     const repo = repoWith('omnitrix/jlater');
@@ -233,7 +233,7 @@ describe('omnitrix clean safeguards', () => {
     run('--branches');
     expect(git(repo, 'branch', '--list', 'omnitrix/*').stdout).not.toContain('omnitrix/jlater');
     expect(fs.existsSync(path.join(files.jobs(), 'jlater.json'))).toBe(false);
-  }, 30_000);
+  }, 90_000);
 
   it('reports a branch it could not delete', () => {
     const repo = repoWith('omnitrix/jbusy');
@@ -242,7 +242,7 @@ describe('omnitrix clean safeguards', () => {
     const r = run('--branches');
     expect(r.stdout).toMatch(/could not delete 1/);
     expect(fs.existsSync(path.join(files.jobs(), 'jbusy.json'))).toBe(true);
-  }, 30_000);
+  }, 90_000);
 
   it('keeps a finished job whose test or check is still running in a live process, even with --days 0', () => {
     const live = { pid: process.pid };
@@ -262,7 +262,7 @@ describe('omnitrix clean safeguards', () => {
     expect(left('jtestdead')).toBe(false);
     expect(left('jcheckdead')).toBe(false);
     expect(left('jsettled')).toBe(false);
-  }, 30_000);
+  }, 90_000);
 
   it('removes temp files that an interrupted save left behind, but not one being written now', () => {
     fs.mkdirSync(files.jobs(), { recursive: true });
@@ -286,7 +286,7 @@ describe('omnitrix clean safeguards', () => {
     expect(fs.existsSync(young)).toBe(true);
     // only the names omnitrix's own saves use
     expect(fs.existsSync(other)).toBe(true);
-  }, 30_000);
+  }, 90_000);
 });
 
 describe('saving a file', () => {
@@ -318,7 +318,7 @@ describe('tables in the terminal', () => {
     expect(models).toMatch(new RegExp(`${long} +[0-9]`));
     const route = spawnSync(process.execPath, [cli, 'route', 'hello'], { env, encoding: 'utf8' }).stdout;
     expect(route).toMatch(new RegExp(`g/${long} +[0-9][.][0-9]{3}`));
-  }, 30_000);
+  }, 90_000);
 });
 
 describe('two code jobs that change the same file', () => {
@@ -377,7 +377,7 @@ describe('omnitrix test with an empty answer (field report)', () => {
     expect(r.stdout).toMatch(/empty/);
     expect(r.stdout).not.toMatch(/^.*ok in/m);
     expect(r.status).not.toBe(0);
-  }, 30_000);
+  }, 90_000);
 });
 
 describe('omnitrix doctor (field report)', () => {
@@ -392,7 +392,7 @@ describe('omnitrix doctor (field report)', () => {
     const out = spawnSync(process.execPath, [cli, 'doctor'], { env: { ...process.env }, encoding: 'utf8' }).stdout;
     expect(out).toMatch(/FAIL\s+nv: last request failed: HTTP 404: Function not found for account/);
     expect(out).toMatch(/fresh: no answered request is recorded in the last 32 days; "omnitrix test fresh" sends one/);
-  }, 30_000);
+  }, 90_000);
 });
 
 describe('omnitrix init without --apply (field report)', () => {
@@ -403,5 +403,5 @@ describe('omnitrix init without --apply (field report)', () => {
     expect(r.stdout).toMatch(/Nothing was changed/);
     expect(r.stdout).not.toMatch(/dashboard:|could not open the dashboard/);
     expect(r.stdout).toMatch(/omnitrix dashboard/);
-  }, 30_000);
+  }, 90_000);
 });

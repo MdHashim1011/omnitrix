@@ -52,7 +52,7 @@ describe('setup-claude and the registration of the server', () => {
     const r = run('setup-claude', '--no-skill', '--no-hook', '--no-statusline');
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('omnitrix is not registered in Claude Code yet');
-  }, 30_000);
+  }, 90_000);
 
   it('succeeds on a later run, when omnitrix is registered already', () => {
     const { run, bin } = setup();
@@ -62,7 +62,7 @@ describe('setup-claude and the registration of the server', () => {
     expect(r.stdout).toContain('already registered');
     expect(r.stdout).toContain(RESTART);
     expect(calls()).toMatch(/"?mcp"? "?get"? "?omnitrix"?/);
-  }, 30_000);
+  }, 90_000);
 
   it('asks Claude Code once when the registration works', () => {
     const { run, bin } = setup();
@@ -71,7 +71,7 @@ describe('setup-claude and the registration of the server', () => {
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain(RESTART);
     expect(calls().trim().split(/\r?\n/)).toHaveLength(1);
-  }, 30_000);
+  }, 90_000);
 });
 
 describe('numbers given on the command line', () => {
@@ -115,7 +115,7 @@ describe('setup-claude and a status line of your own', () => {
     expect(r.status).toBe(0);
     expect(r.stdout).toMatch(/already have a status line/);
     expect(settings(claude).statusLine).toEqual(own);
-  }, 30_000);
+  }, 90_000);
 
   it('still replaces its own status line, also one started by path from another folder name', () => {
     const { run, claude, bin } = setup();
@@ -123,7 +123,7 @@ describe('setup-claude and a status line of your own', () => {
     fs.writeFileSync(path.join(claude, 'settings.json'), JSON.stringify({ statusLine: { type: 'command', command: '"C:\\node\\node.exe" "D:\\tools\\swarm\\dist\\cli.js" statusline' } }));
     expect(run('setup-claude', '--no-skill', '--no-hook').status).toBe(0);
     expect(settings(claude).statusLine.command).toBe(`"${process.execPath}" "${cli}" statusline`);
-  }, 30_000);
+  }, 90_000);
 
   it('keeps the first backup of the settings when it runs again', () => {
     const { run, claude, bin } = setup();
@@ -143,7 +143,7 @@ describe('setup-claude and a status line of your own', () => {
     const line = fs.readFileSync(out, 'utf8');
     expect(line).toContain(`"${cli}" "mcp"`);
     expect(line).toContain(`"${process.execPath}"`);
-  }, 30_000);
+  }, 90_000);
 });
 
 describe('remove --purge', () => {

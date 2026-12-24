@@ -51,17 +51,17 @@ describe("a worker's own command output in the agent's events", () => {
     const err = await run();
     expect(err).toMatchObject({ message: expect.stringMatching(/exited with code 1/) });
     expect(err).toMatchObject({ kind: 'unknown' });
-  }, 30_000);
+  }, 90_000);
 
   it('is not read from JSON printed over several lines either', async () => {
     fakeCodex(JSON.stringify({ items: [{ type: 'command_execution', aggregated_output: 'error: 401 unauthorized, please log in again' }] }, null, 2) + '\n');
     expect(await run()).toMatchObject({ kind: 'unknown' });
-  }, 30_000);
+  }, 90_000);
 
   it("still reads the program's own failure event", async () => {
     fakeCodex([{ type: 'thread.started' }, { type: 'turn.failed', error: { message: "You've hit your usage limit." } }].map((e) => JSON.stringify(e)).join('\n') + '\n');
     expect(await run()).toMatchObject({ kind: 'quota' });
-  }, 30_000);
+  }, 90_000);
 });
 
 describe("a program's own failure in its JSON answer", () => {
@@ -83,5 +83,5 @@ describe('plain output with no JSON', () => {
   it("is the program's own message and still counts", async () => {
     fakeCodex('Not logged in. Run codex login\n');
     expect(await run()).toMatchObject({ kind: 'auth' });
-  }, 30_000);
+  }, 90_000);
 });

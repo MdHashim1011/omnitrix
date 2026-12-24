@@ -9,6 +9,7 @@ import { jobView } from '../src/mcp.js';
 import { makeModel } from '../src/models.js';
 import { files } from '../src/store.js';
 import { objectIds } from '../src/worktree.js';
+import { preparedRepo } from './git-repo.js';
 import { account, tempHome, writeConfig } from './helpers.js';
 
 // git fails for one kind of call only, as it can on a locked index, a broken fsmonitor hook or a repository that a
@@ -66,16 +67,15 @@ process.stdin.on('data',d=>stdin+=d);process.stdin.on('end',()=>{
 
 const gitIn = (dir: string, ...a: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'maintenance.auto=false', ...a], { cwd: dir, encoding: 'utf8' });
 
+const newRepo = preparedRepo({ 'README.md': 'v1' });
 function makeRepo() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-git-fail-'));
+  const dir = newRepo('omnitrix-git-fail-');
   cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
-  gitIn(dir, 'init', '-q');
   const commit = (file: string, text: string) => {
     fs.writeFileSync(path.join(dir, file), text);
     gitIn(dir, 'add', '-A');
     gitIn(dir, 'commit', '-q', '-m', `change ${file}`);
   };
-  commit('README.md', 'v1');
   return { dir, commit };
 }
 
