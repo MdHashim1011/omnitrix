@@ -1136,6 +1136,33 @@ program
     startMcp();
   });
 
+/**
+ * The last step of init --apply: connects omnitrix to Claude Code too, when the flag or an answer in this terminal says
+ * so. It changes the user's Claude settings, so without one of the two it only names the command.
+ */
+async function offerClaude(wanted: boolean | undefined): Promise<void> {
+  const settings = readClaudeSettings(path.join(claudeDir(), 'settings.json')) ?? {};
+  const script = fileURLToPath(import.meta.url);
+  // the plugin brings the same server, skill and hook, so setup-claude next to it would add each a second time
+  if (Object.entries(settings.enabledPlugins ?? {}).some(([name, on]) => name.startsWith('omnitrix@') && on)) {
+    console.log('\nClaude Code has the omnitrix plugin, so it is connected already. Restart Claude Code if it is open.');
+    return;
+  }
+  // the folder npx runs from does not stay, and Claude Code would be sent there at every start
+  if ((await import('./mcp.js')).fromNpx()) {
+    console.log('\nTo use omnitrix from Claude Code: if you did not install the omnitrix plugin there, run "npm install -g omnitrix" and then "omnitrix setup-claude". Then restart Claude Code.');
+    return;
+  }
+  let yes = wanted;
+  const done = isOurStatusLine(settings.statusLine, script) || hasNudgeHook(settings, path.resolve(path.dirname(script), '..', 'hooks', 'nudge.mjs'));
+  if (yes === undefined && !done && process.stdin.isTTY && process.stdout.isTTY && resolveCommand('claude')) {
+    console.log('\nomnitrix can connect itself to Claude Code now. It registers its server there and adds a status line, a reminder hook and a skill to your Claude Code settings. "omnitrix setup-claude --remove" takes all of it out again. Say no if you use the omnitrix plugin.');
+    yes = await askYes('Connect omnitrix to Claude Code? [Y/n] ');
+  }
+  if (yes) setupClaude({ scope: 'user', statusline: true, hook: true, skill: true });
+  else console.log('\nTo use omnitrix from Claude Code: if you did not install the omnitrix plugin there, run "omnitrix setup-claude" once. Then restart Claude Code.');
+}
+
 program
   .command('init')
   .description('find AI tools, API keys and local models on this computer and connect them')
@@ -1143,6 +1170,8 @@ program
   .option('--no-open', 'do not open the dashboard afterwards')
   .option('--existing-signin', 'with --apply: let omnitrix use the ChatGPT sign-in that your own Codex already has, without your Codex settings')
   .option('--no-existing-signin', 'with --apply: do not ask about that sign-in')
+  .option('--setup-claude', 'with --apply: also connect omnitrix to Claude Code, as "omnitrix setup-claude" does')
+  .option('--no-setup-claude', 'with --apply: do not ask about that')
   .action(async (o) => {
     const startedAt = Date.now();
     // looking changes nothing; addAccount creates the data folder when something is connected
@@ -1158,6 +1187,7 @@ program
   with a ChatGPT plan: run "${CLI_TOOLS.codex!.install.replace(/^run "|"$/g, '')}", then "omnitrix init --apply"
   with a free API key: make one at https://console.groq.com, run ${setKeyCommand('GROQ_API_KEY')}, open a new terminal and run "omnitrix init --apply" there
 "omnitrix providers" lists everything that omnitrix can connect.`);
+      if (o.apply && o.setupClaude) await offerClaude(true);
       await dashboard();
       return;
     }
@@ -1179,8 +1209,7 @@ program
         if (!loadConfig().accounts.some((a) => a.provider === f.provider)) refused.push(f.name);
       }
     }
-    // the plugin brings the same server, skill and hook, so setup-claude next to it would add each a second time
-    console.log('\nTo use omnitrix from Claude Code: if you did not install the omnitrix plugin there, run "omnitrix setup-claude" once. Then restart Claude Code.');
+    await offerClaude(o.apply ? o.setupClaude : false);
     await dashboard();
     // last, because a pool whose accounts nobody signed in looks ready until the first task fails
     const unsigned = o.apply ? needSignIn() : [];
@@ -1651,6 +1680,90 @@ function removeFromClaude(o: { statusline: boolean; hook: boolean; skill: boolea
   if (!clean) fail('something of omnitrix is still in Claude Code; the lines above say what to do');
 }
 
+interface SetupClaude { scope: string; statusline: boolean; hook: boolean; skill: boolean; dryRun?: boolean }
+
+/** Connects omnitrix to Claude Code: the server, the status line, the reminder hook and the skill. */
+function setupClaude(o: SetupClaude): void {
+  const script = fileURLToPath(import.meta.url);
+  const node = process.execPath;
+  const mcpArgs = ['mcp', 'add', '--scope', o.scope, 'omnitrix', '--', node, script, 'mcp'];
+  console.log(`1. claude ${mcpArgs.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`);
+  // the other steps are of no use without the server, so the end of the command says so when this one failed
+  let registered = !!o.dryRun;
+  if (!o.dryRun) {
+    const claude = resolveCommand('claude');
+    if (!claude) {
+      console.log('   the "claude" command was not found. The Claude app works without it, but this step needs it: run "npm install -g @anthropic-ai/claude-code", then this command again.');
+    } else {
+      // a .cmd program goes through cmd.exe with every argument quoted, so a path with a space or & stays one argument
+      const start = launch(claude, mcpArgs);
+      const run = (s: typeof start, stdio: 'inherit' | 'ignore', timeout?: number) => spawnSync(s.file, s.args, { stdio, timeout, env: { ...process.env, ...s.env }, windowsVerbatimArguments: s.verbatim }).status === 0;
+      if (start.error) console.log(`   could not start Claude Code safely (${start.error}); run the line above yourself.`);
+      else if (run(start, 'inherit')) registered = true;
+      else {
+        // Claude Code refuses to add a name it has, which is what happens on every later run
+        const look = launch(claude, ['mcp', 'get', 'omnitrix']);
+        registered = !look.error && run(look, 'ignore', 60_000);
+        console.log(registered
+          ? '   omnitrix is already registered, perhaps in another scope, so nothing was added. To replace that entry, run "claude mcp remove omnitrix" and then this command again.'
+          : '   that did not work; the message above, if there is one, comes from Claude Code.');
+      }
+    }
+  }
+  const settingsFile = path.join(claudeDir(), 'settings.json');
+  const before = `${settingsFile}.bak-omnitrix`;
+  const hook = path.resolve(path.dirname(script), '..', 'hooks', 'nudge.mjs');
+  let settings: Record<string, any> = {};
+  let changed = false;
+  if (!o.dryRun && (o.statusline || o.hook) && fs.existsSync(settingsFile)) {
+    const now = readClaudeSettings(settingsFile);
+    if (!now) return fail(`${settingsFile} is not valid JSON; fix it first`);
+    settings = now;
+    // keep a copy so the user can always get their old settings back
+    // only the first time, and never settings that omnitrix has already changed, also when there were none before
+    if (!fs.existsSync(before) && !isOurStatusLine(settings.statusLine, script) && !hasNudgeHook(settings, hook)) fs.copyFileSync(settingsFile, before);
+  }
+  if (o.statusline) {
+    const command = `"${node}" "${script}" statusline`;
+    console.log(`2. statusLine in ${settingsFile}: ${command}`);
+    if (!o.dryRun) {
+      // never replace a status line someone set up themselves: Claude Code names its own script for one
+      // statusline-command.sh, so only a command naming omnitrix, or a cli.js run with "statusline", is ours
+      const current = String(settings.statusLine?.command ?? '');
+      if (settings.statusLine && !current.includes('omnitrix') && !/cli\.js"?\s+statusline\s*$/.test(current)) {
+        console.log(`   you already have a status line (${settings.statusLine.command}); left it alone. To show omnitrix in it too, let your own command pass its input on to "omnitrix statusline" and print the line that comes back.`);
+      } else {
+        // Claude Code stops redrawing while it waits on tools, so refresh on a timer as well
+        settings.statusLine = { type: 'command', command, refreshInterval: 15 };
+        changed = true;
+      }
+    }
+  }
+  if (o.hook) {
+    console.log(`3. a hook in ${settingsFile} that reminds Claude to hand runs of reading to omnitrix: "${node}" "${hook}"`);
+    if (!o.dryRun) {
+      settings = addNudgeHook(settings, node, hook);
+      changed = true;
+    }
+  }
+  if (changed) {
+    fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
+    fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2) + '\n');
+    console.log(`   settings saved${fs.existsSync(before) ? `; a copy from before the first setup is in ${before}` : ''}. To take this out again, run "omnitrix setup-claude --remove".`);
+  }
+  if (o.skill) {
+    let dir = '';
+    try {
+      dir = installSkill(claudeDir(), path.resolve(path.dirname(script), '..', 'skills', 'delegation'), !!o.dryRun);
+    } catch (e) {
+      return fail((e as Error).message);
+    }
+    console.log(`4. the delegation skill in ${dir}${o.dryRun ? '' : ': done'}`);
+  }
+  if (registered) console.log('Restart Claude Code, then ask it to "use omnitrix" for big jobs.');
+  else fail('omnitrix is not registered in Claude Code yet, so Claude has no omnitrix tools: run the line of step 1 in a terminal where the "claude" command works, then restart Claude Code. For another app, "omnitrix mcp-config" prints the entry to put into its settings.');
+}
+
 program
   .command('setup-claude')
   .description('register omnitrix in Claude Code, add the status line, the delegation reminder and the delegation skill')
@@ -1660,85 +1773,7 @@ program
   .option('--no-hook', 'do not add the hook that reminds Claude to hand long reading to omnitrix')
   .option('--remove', 'take out again what this command added to Claude Code, and nothing else')
   .option('--dry-run', 'only print what would be done')
-  .action((o) => {
-    const script = fileURLToPath(import.meta.url);
-    if (o.remove) return removeFromClaude(o, script);
-    const node = process.execPath;
-    const mcpArgs = ['mcp', 'add', '--scope', o.scope, 'omnitrix', '--', node, script, 'mcp'];
-    console.log(`1. claude ${mcpArgs.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`);
-    // the other steps are of no use without the server, so the end of the command says so when this one failed
-    let registered = !!o.dryRun;
-    if (!o.dryRun) {
-      const claude = resolveCommand('claude');
-      if (!claude) {
-        console.log('   the "claude" command was not found. The Claude app works without it, but this step needs it: run "npm install -g @anthropic-ai/claude-code", then this command again.');
-      } else {
-        // a .cmd program goes through cmd.exe with every argument quoted, so a path with a space or & stays one argument
-        const start = launch(claude, mcpArgs);
-        const run = (s: typeof start, stdio: 'inherit' | 'ignore', timeout?: number) => spawnSync(s.file, s.args, { stdio, timeout, env: { ...process.env, ...s.env }, windowsVerbatimArguments: s.verbatim }).status === 0;
-        if (start.error) console.log(`   could not start Claude Code safely (${start.error}); run the line above yourself.`);
-        else if (run(start, 'inherit')) registered = true;
-        else {
-          // Claude Code refuses to add a name it has, which is what happens on every later run
-          const look = launch(claude, ['mcp', 'get', 'omnitrix']);
-          registered = !look.error && run(look, 'ignore', 60_000);
-          console.log(registered
-            ? '   omnitrix is already registered, perhaps in another scope, so nothing was added. To replace that entry, run "claude mcp remove omnitrix" and then this command again.'
-            : '   that did not work; the message above, if there is one, comes from Claude Code.');
-        }
-      }
-    }
-    const settingsFile = path.join(claudeDir(), 'settings.json');
-    const before = `${settingsFile}.bak-omnitrix`;
-    const hook = path.resolve(path.dirname(script), '..', 'hooks', 'nudge.mjs');
-    let settings: Record<string, any> = {};
-    let changed = false;
-    if (!o.dryRun && (o.statusline || o.hook) && fs.existsSync(settingsFile)) {
-      settings = readClaudeSettings(settingsFile) ?? die(`${settingsFile} is not valid JSON; fix it first`);
-      // keep a copy so the user can always get their old settings back
-      // only the first time, and never settings that omnitrix has already changed, also when there were none before
-      if (!fs.existsSync(before) && !isOurStatusLine(settings.statusLine, script) && !hasNudgeHook(settings, hook)) fs.copyFileSync(settingsFile, before);
-    }
-    if (o.statusline) {
-      const command = `"${node}" "${script}" statusline`;
-      console.log(`2. statusLine in ${settingsFile}: ${command}`);
-      if (!o.dryRun) {
-        // never replace a status line someone set up themselves: Claude Code names its own script for one
-        // statusline-command.sh, so only a command naming omnitrix, or a cli.js run with "statusline", is ours
-        const current = String(settings.statusLine?.command ?? '');
-        if (settings.statusLine && !current.includes('omnitrix') && !/cli\.js"?\s+statusline\s*$/.test(current)) {
-          console.log(`   you already have a status line (${settings.statusLine.command}); left it alone. To show omnitrix in it too, let your own command pass its input on to "omnitrix statusline" and print the line that comes back.`);
-        } else {
-          // Claude Code stops redrawing while it waits on tools, so refresh on a timer as well
-          settings.statusLine = { type: 'command', command, refreshInterval: 15 };
-          changed = true;
-        }
-      }
-    }
-    if (o.hook) {
-      console.log(`3. a hook in ${settingsFile} that reminds Claude to hand runs of reading to omnitrix: "${node}" "${hook}"`);
-      if (!o.dryRun) {
-        settings = addNudgeHook(settings, node, hook);
-        changed = true;
-      }
-    }
-    if (changed) {
-      fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
-      fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2) + '\n');
-      console.log(`   settings saved${fs.existsSync(before) ? `; a copy from before the first setup is in ${before}` : ''}. To take this out again, run "omnitrix setup-claude --remove".`);
-    }
-    if (o.skill) {
-      let dir = '';
-      try {
-        dir = installSkill(claudeDir(), path.resolve(path.dirname(script), '..', 'skills', 'delegation'), !!o.dryRun);
-      } catch (e) {
-        die((e as Error).message);
-      }
-      console.log(`4. the delegation skill in ${dir}${o.dryRun ? '' : ': done'}`);
-    }
-    if (registered) console.log('Restart Claude Code, then ask it to "use omnitrix" for big jobs.');
-    else fail('omnitrix is not registered in Claude Code yet, so Claude has no omnitrix tools: run the line of step 1 in a terminal where the "claude" command works, then restart Claude Code. For another app, "omnitrix mcp-config" prints the entry to put into its settings.');
-  });
+  .action((o) => (o.remove ? removeFromClaude(o, fileURLToPath(import.meta.url)) : setupClaude(o)));
 
 program
   .command('lockcheck [files...]')

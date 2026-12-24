@@ -16,18 +16,26 @@ An agent CLI is a program in the terminal that can read and edit files with an A
 ```bash
 npm install -g omnitrix
 omnitrix init --apply
-omnitrix setup-claude
 ```
 
 1. `npm install -g omnitrix` installs the command.
 2. `omnitrix init --apply` connects the AI tools, API keys and local models that it finds. If your own Codex is signed in already, it asks whether omnitrix may use that sign-in. Its last lines name each account that still needs a sign-in, such as `omnitrix login codex`.
-3. `omnitrix setup-claude` connects omnitrix to Claude Code.
+   At the end it asks whether to connect omnitrix to Claude Code too. Enter or `y` does what `omnitrix setup-claude` does.
 
 Run the sign-in commands too, if it names any. omnitrix keeps a separate profile for each account. Until then, `pool_status`, `omnitrix list`, the dashboard and the status line show the account as not signed in.
 
 Then restart Claude Code, because it reads the omnitrix tools when it starts.
 
 On Windows, use Command Prompt, because PowerShell blocks `npm` and `omnitrix` with its default settings. For more on this, or for `EACCES`, see [Troubleshooting](troubleshooting.md).
+
+### Connecting Claude Code
+
+`init --apply` changes your Claude Code settings only when you say so:
+
+- In a terminal it asks once: `Connect omnitrix to Claude Code? [Y/n]`. It does not ask again when that is done, when Claude Code has the omnitrix plugin, or when there is no `claude` command.
+- `omnitrix init --apply --setup-claude` does it without the question, for example in a script. `--no-setup-claude` leaves it out.
+- Where nobody can answer, it changes nothing and names the command: `omnitrix setup-claude`.
+- When you start omnitrix with `npx`, it does not connect it, because the folder that `npx` uses may be deleted.
 
 ### What `setup-claude` does
 

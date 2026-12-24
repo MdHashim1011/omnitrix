@@ -36,23 +36,15 @@ You need [Node.js](https://nodejs.org) 20 or later, Claude Code with its `claude
    npm install -g omnitrix
    ```
 
-2. Connect the AI tools, API keys and local models on your computer:
+2. Connect your AI tools, API keys and local models, and Claude Code:
 
    ```bash
    omnitrix init --apply
    ```
 
-   Is your own Codex already signed in with a ChatGPT plan? Then it asks whether omnitrix may use that sign-in. Press Enter for yes, and there is no second sign-in. [What this means](https://github.com/MdHashim1011/omnitrix/blob/main/docs/accounts.md#use-the-codex-sign-in-you-already-have).
+   It asks at most two questions, and Enter means yes: whether to use the ChatGPT sign-in that your own Codex already has ([what this means](https://github.com/MdHashim1011/omnitrix/blob/main/docs/accounts.md#use-the-codex-sign-in-you-already-have)), and whether to [connect itself to Claude Code](https://github.com/MdHashim1011/omnitrix/blob/main/docs/installation.md#what-setup-claude-does). If it names a sign-in command at the end, such as `omnitrix login codex`, run that too.
 
-3. Run the sign-in commands that it names at the end, if any, such as `omnitrix login codex`.
-
-4. Connect omnitrix to Claude Code, then restart Claude Code:
-
-   ```bash
-   omnitrix setup-claude
-   ```
-
-5. Ask for your first task, with a file of your own project:
+3. Open Claude Code, or restart it if it was open, and ask for your first task, with a file of your own project:
 
    > Use omnitrix to review src/cart.js
 
