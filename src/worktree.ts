@@ -91,21 +91,32 @@ function emptyHooks(): string {
 
 /**
  * A throwaway copy of the repo at its HEAD, on no branch, with agent settings removed. Read-only tasks for
- * agent CLIs run here, so a worker can neither change the real repo nor load the repo's own hooks.
+ * agent CLIs run here, so a worker can neither change the real repo nor load the repo's own hooks. A job's test
+ * runs in one at the commit the job started from; fetchNothing makes it as rebaseBranch makes its checkouts.
  */
-export function createScratch(repo: string, jobId: string): { path: string; root: string } {
+export function createScratch(repo: string, jobId: string, commit = 'HEAD', fetchNothing = false): { path: string; root: string } {
   const root = git(repo, ['rev-parse', '--show-toplevel']);
   // a new name for each attempt, so a copy that Windows would not let go of never blocks the next one
   const dir = path.join(files.worktrees(), `${jobId}-ro-${Date.now().toString(36)}`);
   fs.mkdirSync(path.dirname(dir), { recursive: true });
-  git(root, [...workerGit(root, undefined), 'worktree', 'add', '--detach', dir, 'HEAD']);
+  const add = gitSync([...(fetchNothing ? NO_FETCH : []), ...workerGit(root, undefined), 'worktree', 'add', '--detach', dir, commit], { cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT, ...(fetchNothing ? { env: noFetchEnv() } : {}) });
   try {
+    if (add.status !== 0) throw gitFailed('make a copy of the repository', add);
     stripAgentConfig(dir);
+    return { path: dir, root };
   } catch (err) {
     removeScratch(root, dir);
     throw err;
   }
-  return { path: dir, root };
+}
+
+// Git LFS downloads nothing, and no submodule is fetched
+const NO_FETCH = ['-c', 'filter.lfs.process=', '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.required=false', '-c', 'submodule.recurse=false'];
+const noFetchEnv = () => ({ ...process.env, GIT_LFS_SKIP_SMUDGE: '1' });
+
+/** The git folder of a checkout omnitrix has just made. Afterwards, what runs there could point its .git anywhere. */
+export function gitDirOf(dir: string): string {
+  return git(dir, ['rev-parse', '--absolute-git-dir']);
 }
 
 /** Remove a throwaway copy made by createScratch. */
@@ -520,6 +531,12 @@ export function sameStart(repo: string, branch: string, commit: string | undefin
   return now!.ok && then!.ok && !!now!.out && now!.out === then!.out;
 }
 
+/** The commit that a job's one commit was made on; undefined when git does not know it. */
+export function startOf(repo: string, commit: string): string | undefined {
+  const start = tryGit(repo, ['rev-parse', '--verify', '--quiet', `${commit}~1`]);
+  return start.ok && start.out ? start.out : undefined;
+}
+
 /** The commit a branch points at, read in the repository itself; undefined when the branch is gone. */
 export function branchTip(repo: string, branch: string): string | undefined {
   const tip = tryGit(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
@@ -590,6 +607,16 @@ export function untrackedFiles(dir: string, gitDir: string): string[] {
   const r = gitSync(['--no-optional-locks', ...workerGit(dir, gitDir), 'ls-files', '--others', '--exclude-standard', '-z'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT, timeout: GIT_TIMEOUT_MS });
   if (r.status !== 0 || r.error) throw new Error('git could not list the files it does not track in the checkout');
   return r.stdout.split('\0').filter(Boolean).filter((f) => !AGENT_CONFIG.some((name) => f === name || f.startsWith(`${name}/`)));
+}
+
+/**
+ * The files and folders in a checkout that git does not track, ignored ones included, without agent settings. A folder
+ * in which git tracks nothing is named once, with a slash at its end. Throws when git cannot answer.
+ */
+export function untrackedEntries(dir: string, gitDir: string): string[] {
+  const r = gitSync(['--no-optional-locks', ...workerGit(dir, gitDir), 'ls-files', '--others', '--directory', '-z'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT, timeout: GIT_TIMEOUT_MS });
+  if (r.status !== 0 || r.error) throw new Error('git could not list the files it does not track in the checkout');
+  return r.stdout.split('\0').filter(Boolean).filter((f) => !AGENT_CONFIG.includes(f.split('/')[0]!));
 }
 
 /**
@@ -681,9 +708,8 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
   // The checkout and the rebase write the worker's files, so its .gitattributes and .lfsconfig apply: Git LFS
   // must not download from an address the worker chose, and no submodule it names is fetched.
   // rebase.updateRefs would also move any other branch that points at the job's commit
-  const noFetch = ['-c', 'filter.lfs.process=', '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.required=false', '-c', 'submodule.recurse=false', '-c', 'rebase.updateRefs=false'];
-  const env = { ...process.env, GIT_LFS_SKIP_SMUDGE: '1' };
-  const run = (cwd: string, args: string[]) => gitSync([...noFetch, ...args], { cwd, encoding: 'utf8', windowsHide: true, env });
+  const env = noFetchEnv();
+  const run = (cwd: string, args: string[]) => gitSync([...NO_FETCH, '-c', 'rebase.updateRefs=false', ...args], { cwd, encoding: 'utf8', windowsHide: true, env });
   const add = run(root, [...workerGit(root, undefined), 'worktree', 'add', '--detach', tmp, tip]);
   if (add.status !== 0) {
     dropCheckout(root, tmp);

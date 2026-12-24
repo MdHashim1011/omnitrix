@@ -6,6 +6,7 @@ import path from 'node:path';
 import { networkPath } from './netpath.js';
 import { gitSync } from './programs.js';
 import { inside, processAlive, sayName, sayNames } from './store.js';
+import { describeBefore, failedBefore } from './test-failures.js';
 import type { Job } from './types.js';
 import { AGENT_CONFIG, branchTip, gitFailed, workerGit } from './worktree.js';
 
@@ -50,7 +51,9 @@ function refusal(job: Job, since: Since, root: string, hooks: string | undefined
   if (job.verdict === 'rejected') return 'it was rejected';
   if (!job.verify.files.length) return 'it changed no files';
   const test = job.verify.test;
-  if (test && test.status !== 'passed') return test.status === 'running' ? 'its test is still running' : `its test did not pass (${test.status})`;
+  if (test?.status === 'running') return 'its test is still running';
+  // one that failed in the same way before the job says as little about the work as no test, and that is accepted too
+  if (test && test.status !== 'passed' && !failedBefore(test)) return `its test did not pass (${test.status})${test.before ? `; ${describeBefore(test.before)}` : ''}`;
   if (!job.verify.commit) return 'omnitrix has no record of which commit it checked';
   const now = since(job);
   if (!now) return 'its branch is gone';
@@ -135,6 +138,7 @@ function combine(jobs: Job[], since: Since, dryRun: boolean): ApplyOutcome {
     const diffStat = git('list the changes', ['diff', '--no-ext-diff', '--no-textconv', '--stat', before, tree, '--']);
     const notes = jobs.length > 1 ? ['no test has run on the combination: each job was tested on its own branch'] : [];
     if (jobs.some((j) => !j.verify!.test)) notes.push(`no test ran for ${jobs.filter((j) => !j.verify!.test).map((j) => j.id).join(', ')}`);
+    for (const j of jobs) if (failedBefore(j.verify!.test)) notes.push(`the test of ${j.id} fails (${j.verify!.test!.command}); ${describeBefore(j.verify!.test!.before!)}. So the test does not show whether this work is right; read the change`);
     if (jobs.some((j) => j.verify!.lockfiles?.length)) notes.push('a lockfile changed; run the package manager, then omnitrix lockcheck');
 
     const look = list.filter(worthALook);

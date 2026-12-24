@@ -28,7 +28,10 @@ function removable(job: Job, cutoff: number): boolean {
 
 /** Whether the job is waiting, running, tested or checked in a process that may still be there. */
 function busy(job: Job | undefined): boolean {
-  return !!job && !removable(job, Infinity) && ownerMaybeAlive(job.owner, job.pid);
+  if (!job || removable(job, Infinity)) return false;
+  const test = job.verify?.test;
+  // the test of a rebase runs in a process of its own
+  return ownerMaybeAlive(job.owner, job.pid) || (test?.status === 'running' && !!test.runner && ownerMaybeAlive(test.runner, undefined));
 }
 
 /** Whether a folder itself is there, not a link to one. */

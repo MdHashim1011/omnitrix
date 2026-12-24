@@ -14,9 +14,10 @@ import { extractJson } from './schema.js';
 import { copyAgreements } from './agreement.js';
 import { sourceLines, type SourceLines } from './source-lines.js';
 import { upgradeCodexModels } from './drivers/index.js';
-import { EFFORTS, TASK_TYPES, type Job, type TaskSpec } from './types.js';
+import { EFFORTS, TASK_TYPES, type Job, type TaskSpec, type TestBefore } from './types.js';
 import { amount, formatTokens, roughSpan, type WindowUse } from './usage.js';
 import { damageNote, unusable } from './job-file.js';
+import { failedBefore } from './test-failures.js';
 import { testSeconds, verifySummary } from './verify.js';
 import { describeDelegated } from './value.js';
 import { VERSION } from './version.js';
@@ -75,7 +76,7 @@ export const taskSchema = z.object({
   skill: z.string().refine((v) => SKILL_NAME.test(v), 'not a skill name').optional().describe('folder name of a Claude skill; the worker gets only the text of its SKILL.md'),
   web: z.boolean().optional().describe('needs web pages; not for code or secret tasks. Searches leave this computer, so put nothing confidential in the prompt or files'),
   route: z.string().min(1).max(40).optional().describe('fast, deep (strongest models), cheap, local (this computer only), claude (only when the user asks: it spends your limit), or one the user defined'),
-  escalate: z.boolean().optional().describe('a cheap model first, then the strongest when the check or test fails or the answer does not match output_schema. Needs check, output_schema, or test for a code task'),
+  escalate: z.boolean().optional().describe('a cheap model first, then the strongest when the check fails, the test fails in a new way or the answer does not match output_schema. Needs check, output_schema, or test for a code task'),
   output_schema: z.record(z.string(), z.unknown()).optional().describe('JSON Schema for the answer, not for code; "structured" gives the parsed value'),
   to_file: z.boolean().optional().describe('for a long text that belongs in a file, with size "large": you get a preview and the path in "file" to copy with a shell command. Not for code'),
   follow_up_of: JOB_ID_ARG.optional().describe('id of a finished job, not a code job, to continue: the same model gets that task and its answer before this prompt. If it cannot serve now, another may, unless strict is true'),
@@ -189,7 +190,10 @@ const jobOut = z.object({
     summary: z.string(),
     files: z.array(z.string()),
     outside: z.array(z.string()).optional(),
-    test: z.object({ command: z.string(), status: z.enum(['running', 'passed', 'failed', 'error', 'interrupted', 'cancelled']), exit_code: z.number().optional(), output: z.string().optional(), seconds: z.number().optional() }).optional(),
+    test: z.object({ command: z.string(), status: z.enum(['running', 'passed', 'failed', 'error', 'interrupted', 'cancelled']), exit_code: z.number().optional(), output: z.string().optional(), seconds: z.number().optional(),
+      before: z.object({ status: z.enum(['passed', 'failed', 'unknown']), same_failure: z.boolean().optional(), compared: z.enum(['tests', 'exit_code']).optional(), new_failures: z.array(z.string()).optional(), more: z.number().optional(), exit_code: z.number().optional(), output: z.string().optional(), reason: z.string().optional(), reused: z.boolean().optional() }).optional()
+        .describe("only when the test failed: the same command on the commit the job started from. same_failure true: nothing shows that the worker caused the failure, and 'compared' says what that rests on; with exit_code, compare the two outputs yourself. new_failures: tests that fail only now"),
+    }).optional(),
     also_changed: z.array(z.object({ job_id: z.string(), files: z.array(z.string()), more: z.number().optional() })).optional(),
     more: z.number().optional(),
     behind: z.object({ commits: z.number(), files: z.array(z.string()), more: z.number().optional() }).optional()
@@ -223,6 +227,22 @@ const resultsOut = z.object({
 });
 
 const dispatchOut = dispatched.extend({ results: resultsOut.omit({ next: true }).optional().describe('with wait: what get_results would return for these jobs; ask get_results only for jobs still pending') });
+
+/** How the job's failed test did on the starting commit. Its output is shown only where the names of the tests could not be compared. */
+function beforeView(b: TestBefore): Record<string, unknown> {
+  const left = (b.newCount ?? 0) - (b.newFailures?.length ?? 0);
+  return {
+    status: b.status,
+    ...(b.same !== undefined ? { same_failure: b.same } : {}),
+    ...(b.by ? { compared: b.by } : {}),
+    ...(b.newFailures?.length ? { new_failures: b.newFailures.map(shortName) } : {}),
+    ...(left > 0 ? { more: left } : {}),
+    ...(b.exitCode !== undefined ? { exit_code: b.exitCode } : {}),
+    ...(b.by === 'exit_code' && b.output ? { output: tail(b.output, 700) } : {}),
+    ...(b.reason ? { reason: b.reason } : {}),
+    ...(b.reused ? { reused: true } : {}),
+  };
+}
 
 /** What Claude must do about files that other jobs changed too. Lockfiles are regenerated, not combined by hand. */
 /** What get_results says when the repository has commits the job did not start from. */
@@ -536,7 +556,7 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, r
       files: changed.shown,
       ...(outside ? { outside: outside.shown } : {}),
       ...(left ? { more: left } : {}),
-      ...(t ? { test: { command: t.command, status: t.status, ...(t.exitCode !== undefined ? { exit_code: t.exitCode } : {}), ...(t.output ? { output: tail(t.output, 1500) } : {}), ...(t.durationMs !== undefined ? { seconds: testSeconds(t.durationMs) } : {}) } } : {}),
+      ...(t ? { test: { command: t.command, status: t.status, ...(t.exitCode !== undefined ? { exit_code: t.exitCode } : {}), ...(t.output ? { output: tail(t.output, 1500) } : {}), ...(t.durationMs !== undefined ? { seconds: testSeconds(t.durationMs) } : {}), ...(t.before ? { before: beforeView(t.before) } : {}) } } : {}),
       ...(also.length ? { also_changed: also.map((o) => {
         const shared = few(o.files);
         return { job_id: o.jobId, files: shared.shown, ...(shared.left ? { more: shared.left } : {}) };
@@ -925,7 +945,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     'list_jobs',
     {
       title: 'List jobs',
-      description: 'Recent jobs with their status. A code job is "done" when the worker stops, while its test or check can still be running or have failed, so a job with a test adds "test" and its state (running, passed, failed, error, interrupted or cancelled), and a job with a check adds "check" and its state (pending while it runs, then pass, fail, unclear when the checker gave no clear answer, or unavailable when no check could run). Call get_results for the details.',
+      description: 'Recent jobs with their status. A code job is "done" when the worker stops, while its test or check can still be running or have failed, so a job with a test adds "test" and its state (running, passed, failed, error, interrupted or cancelled; "also before the job" marks a failure that was there before the worker began), and a job with a check adds "check" and its state (pending while it runs, then pass, fail, unclear when the checker gave no clear answer, or unavailable when no check could run). Call get_results for the details.',
       inputSchema: z.object({ limit: z.number().int().min(1).max(100).optional() }),
       annotations: { readOnlyHint: true },
     },
@@ -936,7 +956,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       const state = (j: Job) => {
         const test = j.verify?.test?.status ?? lost(j, 'verify.test');
         const check = j.check?.status ?? lost(j, 'check');
-        return (test ? `  test ${test}` : '') + (check ? `  check ${check}` : '') + (j.damaged?.length ? `  [damaged record: ${j.damaged.join(', ')}]` : '');
+        return (test ? `  test ${test}${failedBefore(j.verify?.test) ? ' (also before the job)' : ''}` : '') + (check ? `  check ${check}` : '') + (j.damaged?.length ? `  [damaged record: ${j.damaged.join(', ')}]` : '');
       };
       const link = (what: string, id?: string) => (typeof id === 'string' && JOB_ID.test(id) ? `  [${what} of ${id}]` : '');
       return text(jobs.map((j) => `${j.id}  ${j.status.padEnd(9)} ${j.accountId ?? '-'}/${j.model ?? '-'}${state(j)}  ${shortName(j.task.title)}${j.verdict ? `  [${j.verdict}]` : ''}${j.status === 'running' ? `  (${progressLine(j, engine.attemptLimitMs(j)) ?? 'running'})` : ''}${link('check', j.checkOf)}${link('retry', j.retryOf)}`).join('\n'));

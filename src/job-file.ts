@@ -63,6 +63,15 @@ const OPTIONAL: Record<string, (v: unknown) => boolean> = {
   seen: listOf((v) => v === null || isText(v)),
 };
 
+const TEST: Record<string, (v: unknown) => boolean> = {
+  command: isText, status: isOneOf('running', 'passed', 'failed', 'error', 'interrupted', 'cancelled'),
+  exitCode: number, output: text, durationMs: number, runner: text, at: number, left: optional(isTexts), leftAt: number,
+  before: optional(shape({
+    commit: text, status: isOneOf('passed', 'failed', 'unknown'), reason: text, same: flag, by: optional(isOneOf('tests', 'exit_code')),
+    newFailures: optional(isTexts), newCount: number, exitCode: number, output: text, at: number, durationMs: number, reused: flag,
+  })),
+};
+
 /** The same for the fields inside verify; files is always there. */
 const VERIFY: Record<string, (v: unknown) => boolean> = {
   commit: isText, outside: isTexts,
@@ -70,10 +79,7 @@ const VERIFY: Record<string, (v: unknown) => boolean> = {
     file: isText, supported: (v) => typeof v === 'boolean', unreadable: flag, deleted: flag, additiveOnly: flag, added: isTexts, removed: isTexts, changed: listOf(shape({ name: isText, from: isText, to: isText })),
     total: optional(shape({ added: isTime, changed: isTime, removed: isTime })),
   })),
-  test: shape({
-    command: isText, status: isOneOf('running', 'passed', 'failed', 'error', 'interrupted', 'cancelled'),
-    exitCode: number, output: text, durationMs: number, runner: text, at: number, left: optional(isTexts), leftAt: number,
-  }),
+  test: shape({ ...TEST, found: optional(shape(TEST)) }),
 };
 
 /** Without these nobody can say what the job was or how it ended, so it counts as failed. */

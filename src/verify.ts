@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { childEnv, launch, resolveCommand, stopTree, stripTerminalCodes, type Resolved } from './drivers/cli.js';
 import { redact, sayName } from './store.js';
+import { describeBefore, failingTests, type TestRun } from './test-failures.js';
 import { describeLock } from './lockfile.js';
 import type { JobVerify, TaskSpec } from './types.js';
 import { contained, couldNotStart } from './contain.js';
@@ -67,7 +68,7 @@ type TestResult = NonNullable<JobVerify['test']>;
 
 
 /** Run the task's test command in the job's worktree, within `timeoutMs`; `signal` stops it early. */
-export function runTest(command: string[], cwd: string, timeoutMs: number, signal?: AbortSignal): Promise<TestResult> {
+export function runTest(command: string[], cwd: string, timeoutMs: number, signal?: AbortSignal): Promise<TestRun> {
   const shown = command.join(' ');
   const t0 = Date.now();
   const refuse = (output: string): Promise<TestResult> => Promise.resolve({ command: shown, status: 'error', output, durationMs: 0 });
@@ -96,9 +97,11 @@ export function runTest(command: string[], cwd: string, timeoutMs: number, signa
       // possibly partial line is dropped
       // terminal colour and cursor codes mean nothing to Claude and only take up its context
       let text = redact(stripTerminalCodes(r.output ?? ''));
+      // read before the cut, which leaves too little of a long output
+      const failing = r.status === 'failed' ? failingTests(text) : undefined;
       // unless it is the only line: one long assertion message would otherwise leave no output at all
       if (text.length > MAX_OUTPUT) text = text.slice(-MAX_OUTPUT).replace(/^[^\n]*\n(?=[\s\S]*\S)/, '');
-      resolve({ ...r, output: text, durationMs: Date.now() - t0 });
+      resolve({ ...r, output: text, durationMs: Date.now() - t0, ...(failing ? { failing } : {}) });
     };
     let stopped: string | undefined;
     // A program the test started outside its own process tree can keep the output open after the test is
@@ -169,7 +172,7 @@ export function verifySummary(v: JobVerify, lost = false): string {
     parts.push(
       t.status === 'running' ? `tests running (${t.command})`
         : t.status === 'passed' ? `tests passed (${t.command}${took})`
-        : t.status === 'failed' ? `tests failed (${why}, ${t.command}${took})`
+        : t.status === 'failed' ? `tests failed (${why}, ${t.command}${took})${t.before ? `; ${describeBefore(t.before)}` : ''}`
         : t.status === 'interrupted' ? `tests interrupted (${t.command})`
         : t.status === 'cancelled' ? `tests cancelled (${t.command})`
         : `tests could not run (${t.command})`,
