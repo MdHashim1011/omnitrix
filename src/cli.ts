@@ -33,7 +33,7 @@ import { refreshQuotas } from './quota.js';
 import { amount, formatTokens, readLedger, recordUsage, typicalLatency, wasChecked } from './usage.js';
 import { describeDelegated } from './value.js';
 import { checkLockfiles, describeLock } from './lockfile.js';
-import { addNudgeHook, installSkill, isOurStatusLine, removeNudgeHook, removeSkill } from './skill.js';
+import { addNudgeHook, hasNudgeHook, installSkill, isOurStatusLine, removeNudgeHook, removeSkill } from './skill.js';
 import { claudeProjectsDir, countNudges, formatOverhead, measureOverhead, resultTokens } from './overhead.js';
 import { canTakeOver, findSessions, gitState, installed, interactiveArgs, openJobs, readSession, saveBrief, startWorker, writeBrief, type SessionBrief } from './handover.js';
 
@@ -1535,13 +1535,15 @@ program
       }
     }
     const settingsFile = path.join(claudeDir(), 'settings.json');
+    const before = `${settingsFile}.bak-omnitrix`;
+    const hook = path.resolve(path.dirname(script), '..', 'hooks', 'nudge.mjs');
     let settings: Record<string, any> = {};
     let changed = false;
     if (!o.dryRun && (o.statusline || o.hook) && fs.existsSync(settingsFile)) {
       settings = readClaudeSettings(settingsFile) ?? die(`${settingsFile} is not valid JSON; fix it first`);
       // keep a copy so the user can always get their old settings back
-      // only the first time: a later run would otherwise replace it with settings omnitrix has already changed
-      if (!fs.existsSync(`${settingsFile}.bak-omnitrix`)) fs.copyFileSync(settingsFile, `${settingsFile}.bak-omnitrix`);
+      // only the first time, and never settings that omnitrix has already changed, also when there were none before
+      if (!fs.existsSync(before) && !isOurStatusLine(settings.statusLine, script) && !hasNudgeHook(settings, hook)) fs.copyFileSync(settingsFile, before);
     }
     if (o.statusline) {
       const command = `"${node}" "${script}" statusline`;
@@ -1560,7 +1562,6 @@ program
       }
     }
     if (o.hook) {
-      const hook = path.resolve(path.dirname(script), '..', 'hooks', 'nudge.mjs');
       console.log(`3. a hook in ${settingsFile} that reminds Claude to hand runs of reading to omnitrix: "${node}" "${hook}"`);
       if (!o.dryRun) {
         settings = addNudgeHook(settings, node, hook);
@@ -1570,7 +1571,7 @@ program
     if (changed) {
       fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
       fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2) + '\n');
-      console.log(`   settings saved (a copy from before the first setup, if there were any, is next to them).`);
+      console.log(`   settings saved${fs.existsSync(before) ? `; a copy from before the first setup is in ${before}` : ''}. To take this out again, run "omnitrix setup-claude --remove".`);
     }
     if (o.skill) {
       let dir = '';

@@ -110,3 +110,37 @@ describe('small messages', () => {
     expect(run(['dashboard', '--stop', '--port', String(port)], env).stdout).toMatch(/no dashboard of this data folder was stopped: none answered on port \d+\. For one on another port, add --port/);
   }, 90_000);
 });
+
+describe('setup-claude', () => {
+  const file = () => path.join(claude, 'settings.json');
+  const settings = () => JSON.parse(fs.readFileSync(file(), 'utf8'));
+
+  it('makes no copy of settings that omnitrix has already changed', () => {
+    program('claude');
+    const first = run(['setup-claude', '--no-skill']);
+    expect(first.status, first.stderr).toBe(0);
+    expect(first.stdout).not.toContain('a copy from before');
+    expect(first.stdout).toContain('omnitrix setup-claude --remove');
+    run(['setup-claude', '--no-skill']);
+    expect(fs.existsSync(`${file()}.bak-omnitrix`)).toBe(false);
+    // one of the two entries is enough to know
+    for (const key of ['hooks', 'statusLine']) {
+      fs.writeFileSync(file(), JSON.stringify({ [key]: settings()[key] }));
+      run(['setup-claude', '--no-skill']);
+      expect(fs.existsSync(`${file()}.bak-omnitrix`), key).toBe(false);
+    }
+    fs.writeFileSync(file(), JSON.stringify({ theme: 'mine' }));
+    expect(run(['setup-claude', '--no-skill']).stdout).toContain(`a copy from before the first setup is in ${file()}.bak-omnitrix`);
+    expect(JSON.parse(fs.readFileSync(`${file()}.bak-omnitrix`, 'utf8'))).toEqual({ theme: 'mine' });
+  }, 90_000);
+
+  it('reads settings that PowerShell saved with a mark at the start', () => {
+    program('claude');
+    fs.writeFileSync(file(), '\uFEFF{"theme":"mine"}');
+    expect(run(['setup-claude', '--no-skill']).status).toBe(0);
+    expect(settings()).toMatchObject({ theme: 'mine', statusLine: { type: 'command' } });
+    fs.writeFileSync(file(), '[]');
+    expect(run(['setup-claude', '--no-skill']).status).toBe(1);
+    expect(fs.readFileSync(file(), 'utf8')).toBe('[]');
+  }, 60_000);
+});

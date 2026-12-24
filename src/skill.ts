@@ -35,6 +35,9 @@ function withoutNudge(groups: unknown, script: string): { kept: any[]; removed: 
 
 const isRecord = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 
+/** Whether omnitrix's hook is in these settings. */
+export const hasNudgeHook = (settings: Record<string, any>, script: string) => removeNudgeHook(settings, script) !== undefined;
+
 /** The settings without omnitrix's hook, or undefined when it is not in them. */
 export function removeNudgeHook(settings: Record<string, any>, script: string): Record<string, any> | undefined {
   if (!isRecord(settings.hooks)) return undefined;
