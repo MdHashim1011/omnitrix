@@ -89,10 +89,11 @@ describe('omnitrix apply refuses names that Windows reads as another name', () =
 
   it.each([
     '.claude./settings.json', '.Claude /settings.json', '.mcp.json::$DATA', '.gitattributes. .', '.claude::$INDEX_ALLOCATION/settings.json', '.cl\u200caude/settings.json',
+    '.agents/hooks.json', '_Agent/MCP_config.json', 'sub/.agents/plugins/x/plugin.json',
   ])('%s', (name) => refused([job('jaaaa1', { [name]: '{}\n' })], ACTS));
 
   it('and takes names that only look a little like them', () => {
-    expect(applyJobs([job('jaaaa1', { 'notes~old.txt': 'x\n', 'claude/settings.json': 'x\n', 'a.mcp.json': 'x\n' })], fine).status).toBe('applied');
+    expect(applyJobs([job('jaaaa1', { 'notes~old.txt': 'x\n', 'claude/settings.json': 'x\n', 'a.mcp.json': 'x\n', '_agents/plugin.py': 'x\n', '.agents/skills/one/SKILL.md': 'x\n' })], fine).status).toBe('applied');
   });
 });
 

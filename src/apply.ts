@@ -8,7 +8,7 @@ import { gitSync } from './programs.js';
 import { inside, processAlive, sayName, sayNames } from './store.js';
 import { describeBefore, failedBefore } from './test-failures.js';
 import type { Job } from './types.js';
-import { AGENT_CONFIG, gitFailed, objectIds, rawAndStat, workerGit } from './worktree.js';
+import { AGENT_FOLDERS, AGENT_FOLDER_SETTINGS, AGENT_SETTINGS, gitFailed, objectIds, rawAndStat, workerGit } from './worktree.js';
 
 export type ApplyOutcome =
   | { status: 'applied' | 'would_apply'; root: string; files: string[]; diffStat: string; notes: string[]; undo?: string }
@@ -23,9 +23,9 @@ type Since = (job: Job) => { branchMoved: boolean; uncommitted: string[] } | und
 // attributes choose the filters that git runs.
 // Tools that run from git hooks which are already installed read their settings at the next commit.
 const HOOK_TOOLS = ['.husky', '.pre-commit-config.yaml', ...['lefthook', '.lefthook', 'lefthook-local', '.lefthook-local'].flatMap((n) => ['yml', 'yaml', 'toml', 'json'].map((end) => `${n}.${end}`))];
-const ACTS = new Set([...AGENT_CONFIG, ...HOOK_TOOLS, '.cursor', '.git', '.gitattributes', '.gitmodules', '.lfsconfig'].map((n) => n.toLowerCase()));
+const ACTS = new Set([...AGENT_SETTINGS, ...HOOK_TOOLS, '.cursor', '.git', '.gitattributes', '.gitmodules', '.lfsconfig'].map((n) => n.toLowerCase()));
 // Ordinary work changes these, so they are only named: agents take them as instructions, or programs run what they say.
-const WORTH_A_LOOK = new Set(['claude.md', 'claude.local.md', 'agents.md', 'gemini.md', '.vscode', '.devcontainer', '.devcontainer.json', '.envrc', '.npmrc', 'package.json']);
+const WORTH_A_LOOK = new Set(['.agents', '.agent', 'claude.md', 'claude.local.md', 'agents.md', 'gemini.md', '.vscode', '.devcontainer', '.devcontainer.json', '.envrc', '.npmrc', 'package.json']);
 const worthALook = (file: string) => {
   const parts = file.split('/').map(plainName);
   return parts.some((part, n) => WORTH_A_LOOK.has(part) || (part === '.github' && parts[n + 1] === 'workflows'));
@@ -34,7 +34,10 @@ const worthALook = (file: string) => {
 const SHORT_NAME = /~\d+(\.|$)/;
 /** A name as the disk may read it: Windows drops the end from a colon on, and dots and spaces there; macOS drops characters that do not show. */
 const plainName = (part: string) => part.replace(/\p{Default_Ignorable_Code_Point}/gu, '').replace(/:.*$/s, '').replace(/[. ]+$/, '').toLowerCase();
-const actsAlone = (file: string) => file.split('/').some((part) => ACTS.has(plainName(part)));
+const actsAlone = (file: string) => {
+  const parts = file.split('/').map(plainName);
+  return parts.some((part, n) => ACTS.has(part) || (AGENT_FOLDERS.includes(part) && AGENT_FOLDER_SETTINGS.includes(parts[n + 1] ?? '')));
+};
 
 /** The folder that the user's own settings name for git hooks. Asked without workerGit, which sets another one. */
 function hooksFolder(root: string): string | undefined {

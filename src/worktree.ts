@@ -192,17 +192,41 @@ export function removeScratch(root: string, dir: string): void {
   removeCheckout(root, dir);
 }
 
-/**
- * Agent settings a repository can carry: hooks, MCP servers, plugins and permission overrides. Antigravity reads them
- * from .agents and, for older projects, from the three names after it; its headless mode runs them without asking.
- */
-export const AGENT_CONFIG = ['.claude', '.mcp.json', '.codex', '.gemini', '.qwen', '.opencode', 'opencode.json', 'opencode.jsonc', '.agents', '.agent', '_agents', '_agent', '.agy', '.antigravity'];
+/** Folders whose names Antigravity reads its settings from, the last three for older projects. They can also hold skills or ordinary source files. */
+export const AGENT_FOLDERS = ['.agents', '.agent', '_agents', '_agent'];
+/** What starts programs or changes permissions in such a folder. Antigravity's headless mode runs it without asking. */
+export const AGENT_FOLDER_SETTINGS = ['hooks.json', 'mcp_config.json', 'mcp.json', 'settings.json', 'plugins'];
+
+/** Files and folders that hold nothing but agent settings a repository can carry: hooks, MCP servers, plugins and permission overrides. */
+export const AGENT_SETTINGS = ['.claude', '.mcp.json', '.codex', '.gemini', '.qwen', '.opencode', 'opencode.json', 'opencode.jsonc', '.agy', '.antigravity'];
+
+/** Everything that is kept out of a worker's copy and out of its commit. */
+export const AGENT_CONFIG = [...AGENT_SETTINGS, ...AGENT_FOLDERS.flatMap((f) => AGENT_FOLDER_SETTINGS.map((name) => `${f}/${name}`))];
+
+// Where the disk does not tell upper from lower case, ".Claude" is removed as well, so git must be asked in the same way
+const ANY_CASE = process.platform === 'win32' || process.platform === 'darwin';
+const asOnDisk = (name: string) => (ANY_CASE ? name.toLowerCase() : name);
+
+/** Whether git's name for a file or folder is one of AGENT_CONFIG or lies in it. */
+function isAgentConfig(file: string): boolean {
+  const f = asOnDisk(file);
+  return AGENT_CONFIG.some((name) => f === name || f.startsWith(`${name}/`));
+}
 
 /**
  * A repo can carry its own agent settings (hooks, MCP servers) that a worker CLI would run.
  * Remove them from the worker's copy so a task can never execute repo-provided hooks.
  */
 export function stripAgentConfig(dir: string): void {
+  for (const folder of AGENT_FOLDERS) {
+    const at = path.join(dir, folder);
+    // Behind a link, the settings are files of another folder, perhaps outside the copy, so the link goes and they stay.
+    // Git then leaves out the link as it does a file of a sparse checkout, and does not see it as deleted.
+    if (!fs.lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink() || !AGENT_FOLDER_SETTINGS.some((name) => fs.existsSync(path.join(at, name)))) continue;
+    const tracked = git(dir, ['ls-files', '-z', '--', `${ANY_CASE ? ':(icase)' : ''}${folder}`]).split('\0').filter(Boolean);
+    if (tracked.length) git(dir, ['update-index', '--skip-worktree', '--', ...tracked]);
+    fs.rmSync(at, { force: true });
+  }
   for (const name of AGENT_CONFIG) {
     fs.rmSync(path.join(dir, name), { recursive: true, force: true });
   }
@@ -354,8 +378,6 @@ function onBranchAt(dir: string, gitDir: string, safe: string[], branch: string,
   return r.status === 0 && r.stdout.trimEnd() === `${ref} ${commit}`;
 }
 
-const agentSetting = (file: string) => AGENT_CONFIG.some((name) => file === name || file.startsWith(`${name}/`));
-
 /** Commit whatever the worker changed and report a short diff summary. `made` is left out when git could not give it in one call. */
 export function finishWorktree(dir: string, message: string, gitDir?: string, start?: { base: string; branch: string; root?: string }): { diffStat: string; changed: boolean; made?: Made } {
   const safe = workerGit(dir, gitDir);
@@ -400,8 +422,8 @@ export function finishWorktree(dir: string, message: string, gitDir?: string, st
   const names = staged.stdout.split('\0').filter(Boolean);
   // the files removed by stripAgentConfig must not show up as deletions; one call for all of them, since each
   // git process costs a fifth of a second on Windows, and names that do not exist are no error
-  if (names.some(agentSetting)) gitSync([...safe, 'reset', '-q', 'HEAD', '--', ...AGENT_CONFIG], { cwd: dir, windowsHide: true });
-  if (names.every(agentSetting)) return { diffStat: 'no changes', changed: false };
+  if (names.some(isAgentConfig)) gitSync([...safe, 'reset', '-q', 'HEAD', '--', ...AGENT_CONFIG.map((name) => (ANY_CASE ? `:(icase)${name}` : name))], { cwd: dir, windowsHide: true });
+  if (names.every(isAgentConfig)) return { diffStat: 'no changes', changed: false };
   // use the repo owner's git identity; only fall back when none is set
   const hasIdentity = gitSync([...safe, 'config', 'user.email'], { cwd: dir, encoding: 'utf8', windowsHide: true }).stdout.trim() !== '';
   const identity = hasIdentity ? [] : ['-c', 'user.name=omnitrix', '-c', 'user.email=omnitrix@localhost'];
@@ -744,7 +766,7 @@ export function sinceCheck(repo: string, branch: string, commit: string, dir: st
     if (out === undefined) throw new Error('git could not read the state of the checkout');
     uncommitted = out.split('\0').filter(Boolean).map(changedName)
       // omnitrix removed these before the worker ran; their absence is not a change
-      .filter((f) => !agentSetting(f));
+      .filter((f) => !isAgentConfig(f));
   }
   return { branchMoved: tip !== commit, uncommitted };
 }
@@ -791,7 +813,7 @@ export const MAX_LEFT = 10_000;
 export function untrackedFiles(dir: string, gitDir: string): string[] {
   const r = gitSync(['--no-optional-locks', ...workerGit(dir, gitDir), 'ls-files', '--others', '--exclude-standard', '-z'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT, timeout: GIT_TIMEOUT_MS });
   if (r.status !== 0 || r.error) throw new Error('git could not list the files it does not track in the checkout');
-  return r.stdout.split('\0').filter(Boolean).filter((f) => !agentSetting(f));
+  return r.stdout.split('\0').filter(Boolean).filter((f) => !isAgentConfig(f));
 }
 
 /**
@@ -801,7 +823,7 @@ export function untrackedFiles(dir: string, gitDir: string): string[] {
 export function untrackedEntries(dir: string, gitDir: string): string[] {
   const r = gitSync(['--no-optional-locks', ...workerGit(dir, gitDir), 'ls-files', '--others', '--directory', '-z'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT, timeout: GIT_TIMEOUT_MS });
   if (r.status !== 0 || r.error) throw new Error('git could not list the files it does not track in the checkout');
-  return r.stdout.split('\0').filter(Boolean).filter((f) => !agentSetting(f.replace(/\/$/, '')));
+  return r.stdout.split('\0').filter(Boolean).filter((f) => !isAgentConfig(f));
 }
 
 /**
