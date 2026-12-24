@@ -82,6 +82,64 @@ After a run of reading steps, the line names up to three of the last files or fo
 
 For an npm installation, the hook is written to Claude Code's settings with Node.js and the script as separate words, so that no shell has to parse the paths. [`omnitrix overhead`](benchmarks.md#what-running-omnitrix-costs-claude) shows whether the reminders have any effect.
 
+## Handing over subagents (experimental)
+
+Claude often starts subagents of its own, and they spend the same Claude limit. The plugin can offer such work to your other accounts at the moment it starts. This is off until you turn it on, because so far I have tested it only with a simulated Claude, not in a real session of the Claude app.
+
+Type this in Claude Code:
+
+| Command | Effect |
+|---|---|
+| `/omnitrix-subagents ask` | omnitrix asks you before it sends anything |
+| `/omnitrix-subagents automatic` | It sends suitable work without asking, in every project |
+| `/omnitrix-subagents off` | Claude uses its own subagents again |
+| `/omnitrix-subagents` | Shows the current setting |
+
+It needs the [plugin](installation.md#install-as-a-claude-code-plugin) and a Claude Code that can load modules of a plugin: 2.1.287 in a terminal, 2.1.286 in the desktop app, 2.1.299 in VS Code. Older versions ignore it. `omnitrix setup-claude` does not install it.
+
+### The question
+
+The question names the task, the files that would leave your computer, every company that could get them and how much of your Claude limit is left, when Claude Code knows it.
+
+| Answer | Effect |
+|---|---|
+| Yes, in this session | Similar work goes to these companies until the session ends |
+| No, not in this session | Claude does it |
+| Always in this project | You are not asked again in this folder, unless the work could go to a company that you have not agreed to |
+| Never ask again | The same as `/omnitrix-subagents off` |
+
+You get one question in a session. After a no there is one more when 85% of your 5-hour or weekly limit is used. Closing the question counts as no.
+
+### What happens to the work
+
+Claude is told that the job has started and goes on working. The answer reaches Claude as a message, marked as the work of another model, and Claude is asked to check and rate it. A line above the prompt shows what is running.
+
+If you stop Claude or clear the conversation, the running jobs are cancelled, because their answers could no longer reach Claude. An answer that is not ready when you close the session does not reach Claude either. If a job fails, Claude is asked to start its own subagent, and the rest of the session is left to Claude.
+
+### What is sent
+
+The prompt has to name the files, at most 20, all of them inside the project. The worker gets the prompt and those files, nothing else. Two kinds of subagent count:
+
+- a general or Explore subagent whose prompt asks for reading or a review, and for no edit, command or web page
+- an agent from the `.claude/agents` folder of your project whose `tools` are only Read, Grep and Glob. The worker gets its instructions too
+
+Work stays with Claude when the prompt
+
+- asks for a search through the project
+- refers to your conversation
+- names a file outside the project
+- speaks of passwords, keys, secrets or confidential work
+
+It also stays with Claude when one of the files holds a key of a known form or is marked as confidential, or when the files are longer than 350,000 characters together.
+
+Every task is sent as `private`, so it does not go to a provider that may train on prompts, unless you turned that protection off. The question says so if you did. An agent program such as Codex runs on your computer and can open other files there.
+
+omnitrix cannot tell that a text is confidential when nothing in it says so. In a project with such work, answer no or leave this off.
+
+### When it stays silent
+
+It does nothing in `claude -p`, in programs that run Claude Code, without omnitrix, and when no other account is ready. If anything goes wrong before the work is sent, the subagent of Claude starts as usual. While it is on, the [reminder hook](#the-reminder-hook) does not mention subagents.
+
 ## The tools that Claude gets
 
 | Tool | What it does |
