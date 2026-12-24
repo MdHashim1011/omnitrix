@@ -73,23 +73,25 @@ The command also shows how many of Claude's requests only read files or searched
 
 ## When handing over pays
 
-Two small trials on 24 December 2026 compared Claude doing a task alone with Claude handing it over. All jobs ran on Codex, and Claude accepted them all.
+Three trials on 23 and 24 December 2026 compared Claude doing a task alone with Claude handing it over. All jobs ran on Codex.
 
-The unit is weighted tokens: input, plus 1.25 times cache writes, 0.1 times cache reads and 5 times output. That is an assumption about cost, not a published rule for the plan limit. The figures are adjusted to a conversation of 60,000 tokens and partly estimated.
+The unit is weighted tokens: input, plus 1.25 times cache writes, 0.1 times cache reads and 5 times output. That is an assumption about cost, not a published rule for the plan limit. The figures for the review and the draft are adjusted to a conversation of 60,000 tokens and partly estimated. For the reading task, the first two figures are as measured. A script called omnitrix there, so the cost of loading its tools and skill is not in them; the last figure adds it.
 
 | Task | Claude alone | Handed over | Handed over, first use in a session |
 |---|---|---|---|
 | Review of about 15,000 characters of code, with 2 copies | 61,500 | 69,700 (13% more) | about 81,000 (about 33% more) |
 | First draft of a test file for about 90 lines of code | 32,800 | 23,200 (29% less) | about 41,000 (about 24% more) |
+| Reference of 58 functions from 6 files (1,933 lines), written to a file | 218,305 | 146,648 (33% less) | about 164,000 (about 25% less) |
 
 What this suggests:
 
 - One small task alone in a session does not save any of Claude's limit. The first use costs about 17,500 weighted tokens, because Claude has to load the tools and the skill.
+- Large reading should save even as the first use, because the files stay out of Claude's conversation. Both references named all 58 functions. In the one that was handed over, Claude checked 15 entries against the source and found no error, but its sentences were long.
 - Several drafts in one session can save some.
 - A review buys quality rather than limit. Claude has to read the source again to check the findings. In this trial the two copies found ten different points in two files. Nine held up, and each copy missed two that the other one had.
 - Every request reads the conversation again, so handing over in one call matters more than the size of the answer.
 
-Limits: one run each, by one person, with different files for each way. Differences below about 15% mean nothing here. Larger tasks were not tried.
+Limits: one run each, by one person, with different files for each way. Differences below about 15% mean nothing here. In the reading task, a fault in the script of the trial made Claude send three jobs twice, and this is part of its figure.
 
 ## The benchmark
 

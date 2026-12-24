@@ -71,7 +71,7 @@ It does not run your tests. Each job was tested alone on its own branch, which s
 ### Limits of `apply` that you should know first
 
 - **Do not save files in that folder while the command runs.** Git checks all files first and then writes them, and an edit saved between the two is replaced without a word. In a test with 300 files that moment lasted a few tenths of a second; it is longer with more files or on a busy computer. `git checkout` has the same gap.
-- **If git stops part of the way**, for example because another program holds a file open on Windows, the command puts back what was written. It puts back only files that are missing or hold exactly what the change brings. Every other file stays as it is, and the command names it.
+- **If git stops part of the way**, for example because another program holds a file open on Windows, the command puts back what was written. It puts back only files that are missing or hold exactly what the change brings. Every other file stays as it is, and the command names it. This includes a file whose git filter does not give the same content back, which may then still hold the change.
 - **If the computer or the command stops during the write**, nothing is put back. `git status` shows what is left, and git's `index.lock` stays until you delete it, which is safe only when no git program is running.
 - **To take the changes out again**, use the git command that `apply` prints, but only before you commit, edit or create any file, because git replaces an ignored file without a word.
 - **Other git commands are refused meanwhile.** `apply` holds git's own lock on the index, and a second call or another git command that changes the index fails. Git does not hold that lock while a `pre-commit` hook runs, so work that you apply at that moment goes into the commit being made.
@@ -125,7 +125,7 @@ The command never uses the `.git` file in the checkout of the worker, because th
 
 Lockfiles such as `package-lock.json`, `Cargo.lock` or `go.sum` get their own check. Two jobs that each add a package both change the lockfile, and combining lockfiles by hand rarely works.
 
-For up to 20 lockfiles that a job changed, `get_results` lists under `lockfiles` up to 20 packages each that the job added, changed and removed, counts the rest, and says whether it only added. "Changed" means that an existing version was replaced by another, or that an npm version was kept but with another address or integrity hash.
+For up to 20 lockfiles that a job changed, `get_results` lists under `lockfiles` up to 20 packages each that the job added, changed and removed, counts the rest, and says whether it only added. "Changed" means that an existing version was replaced by another, or that a version was kept but with another source or hash, or without the hash that it had.
 
 omnitrix reads `package-lock.json`, `npm-shrinkwrap.json`, `Cargo.lock`, `poetry.lock`, `uv.lock`, `go.sum`, `composer.lock` and `Pipfile.lock`. Others, such as `yarn.lock` or `pnpm-lock.yaml`, are flagged for review by hand.
 

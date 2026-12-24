@@ -33,7 +33,7 @@ Connect one of these first, then run `omnitrix init --apply` again in a new term
 
 ## Codex is not installed
 
-omnitrix can list a Codex account although the program is missing. Install it with `npm install -g @openai/codex`, then run `omnitrix login codex`.
+`omnitrix list`, `pool_status` and the dashboard then show the account as not installed, and omnitrix gives it no tasks. Install the program with `npm install -g @openai/codex`, then run `omnitrix login codex`. For other agent programs, the message names the command.
 
 ## Claude does not use omnitrix
 
@@ -45,6 +45,10 @@ omnitrix can list a Codex account although the program is missing. Install it wi
 ## An account is shown as not signed in
 
 Run `omnitrix login <id>`, even if you already use that tool. omnitrix keeps a separate profile for each account.
+
+## An account is shown as not checked yet
+
+omnitrix has no answer from this account on record yet, so it does not call it ready. Run `omnitrix test <id>`, or give it a task. After an update from an older version, accounts can show this until their next answer.
 
 ## The key is not found
 

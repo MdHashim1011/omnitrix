@@ -96,7 +96,7 @@ omnitrix then ranks the accounts again at once and passes the task on, without a
 
 | What happened | Rest |
 |---|---|
-| The model needs a paid plan or credits (`402`) | A day, or as long as the provider asks. The free models of the account keep working |
+| The model needs a paid plan or credits (`402`) | A day, or as long as the provider asks. The free models of the account keep working. When OpenRouter answers that the credit left pays only for a shorter answer of at least 4,000 tokens, omnitrix first asks the same model once for an answer of that length |
 | The model's own allowance is used up, such as Groq's tokens per day for a model or Gemini's per-model quota | The time the provider gives, or else an hour |
 | The model is busy or overloaded, for example "under high demand", or the upstream provider of OpenRouter throttles it ("Provider returned error") | At least 5 minutes |
 | Timeout, server error or empty answer from an API model | 5 minutes, or up to an hour when the provider asks for longer after a server error |

@@ -60,7 +60,7 @@ Good to know:
 - A Gemini or Mistral account takes only tasks marked public, because those providers may train on prompts. If it is your only account, read [this](https://github.com/MdHashim1011/omnitrix/blob/main/docs/troubleshooting.md#only-tasks-marked-public) first.
 - Something fails? Run `omnitrix doctor`, or see [Troubleshooting](https://github.com/MdHashim1011/omnitrix/blob/main/docs/troubleshooting.md).
 
-You can also install omnitrix as a [Claude Code plugin](https://github.com/MdHashim1011/omnitrix/blob/main/docs/installation.md#install-as-a-claude-code-plugin). Use either the plugin or `setup-claude`, not both.
+You can also install omnitrix as a [Claude Code plugin](https://github.com/MdHashim1011/omnitrix/blob/main/docs/installation.md#install-as-a-claude-code-plugin). Use either the plugin or `setup-claude`, not both. To take omnitrix out again, see [Remove omnitrix](https://github.com/MdHashim1011/omnitrix/blob/main/docs/installation.md#remove-omnitrix).
 
 ## Every day
 
@@ -89,7 +89,7 @@ These are small samples from my own use.
 - In 30 days to 24 November 2026, other accounts used 2.7 million tokens on work that Claude accepted. For this, Claude wrote 58,000 tokens and read about 22,000 tokens of results.
 - In 30 days to 23 November 2026, Claude accepted all 8 Codex code jobs that it rated, but only 6 of 13 reviews by Gemini's free models.
 - In one week, only 3% of Claude's requests called omnitrix. Most of the limit still went into Claude's own work in long sessions.
-- In two small trials, handing over the only task of a session cost Claude more than doing it alone.
+- In a trial with a large reading task, handing it over cost Claude about a quarter to a third less. In two small trials, handing over the only task of a session cost Claude more than doing it alone. Each was run once.
 
 How much longer a Claude limit lasts with omnitrix has not been measured. `omnitrix report` and `omnitrix overhead` show your own figures. [More measurements](https://github.com/MdHashim1011/omnitrix/blob/main/docs/benchmarks.md)
 

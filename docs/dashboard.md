@@ -33,6 +33,8 @@ To rename an account from its card, see [Rename an account](accounts.md#rename-a
 
 ## Jobs
 
+A running Codex or OpenCode task shows its last five steps, unless it is marked `private` or `secret`. `omnitrix jobs` shows the same in the terminal.
+
 Each job in the list shows the tokens recorded for all its attempts, plus those of the check by a second model. A failed attempt usually counts as zero, because omnitrix records its tokens only when the model answered with nothing. So a job that was retried can have cost more than it shows.
 
 The account card shows "Last 24 h, all requests". That also counts checks, successful `omnitrix test` requests and jobs no longer in the list, so its total is usually larger than the sum of the jobs shown.

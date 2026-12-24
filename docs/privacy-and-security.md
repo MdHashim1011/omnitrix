@@ -34,6 +34,7 @@ If one of these accounts is your only one, ordinary tasks have nowhere to go. Se
 - Job records and results stay in `~/.omnitrix` until `omnitrix clean` deletes them.
 - API keys: see [Where keys are stored](accounts.md#where-keys-are-stored).
 - The dashboard page keeps the last state that it showed, including account names and job titles, in the local storage of your browser until the next state replaces it or you clear the site data of its address.
+- While Codex or OpenCode works on a task, its last steps are kept and shown on this computer only, and deleted when the job ends. This includes tasks without a privacy level, but not those marked `private` or `secret`.
 - In [team mode](team.md), omnitrix also writes usage records, without prompts or results, to the shared `auditDir`.
 
 ## Code that runs on your computer

@@ -47,7 +47,7 @@ The skill covers:
 - how to check and rate results and merge code jobs
 - what to do when a task cannot run
 
-A second file holds task templates for summaries, log triage, tests, repeated changes, reviews, second opinions, structured data, web research and first drafts. Claude reads it only when it needs a template. A test checks the tools, task fields, types and routes that the skill names against the definitions in omnitrix, and checks that `dispatch` accepts every template.
+What to do with code jobs, failures and the pool is in a second file, which Claude reads only when it needs it. A third file holds task templates for summaries, log triage, tests, repeated changes, reviews, second opinions, structured data, web research and first drafts. Claude reads it only when it needs a template. A test checks the tools, task fields, types and routes that the skill names against the definitions in omnitrix, and checks that `dispatch` accepts every template.
 
 ## The reminder hook
 
@@ -124,6 +124,7 @@ A job that still runs shows under `progress` for how long, and when its worker l
 
 - `get_results` returns the shortest results whole, up to 30,000 characters in one answer, and longer ones as a preview. `full` asks for all of them.
 - A preview has at most 1,500 characters, to keep Claude's token use low. `omnitrix settings --preview-chars` changes this, to no less than 100.
+- For a review or a reading task, `get_results` adds the source lines around the places that the answer names, up to 4,000 characters, so that Claude can check them without opening the files. It does this only when the task gave those files and they have not changed since, and never for `secret` tasks.
 - Full outputs stay on disk until `omnitrix clean` deletes them.
 - When the model stopped at its length limit, the result says so under `cut`, because the end of the answer is missing. The job still counts as done. A retry or an escalation after such an answer asks for the size `large`, whatever the task said. omnitrix can see this for API accounts, Claude Code and OpenCode. The other agent programs do not report it.
 
@@ -174,6 +175,14 @@ Who may check:
 If no account in the pool could ever check the task, `dispatch` refuses it. If the suitable accounts only cannot serve at that moment, the check is reported as unavailable, with the reasons.
 
 The check uses the quota of the checking account. For a code task it reads the report of the worker, not the changed files. It is advice for Claude's own review and does not replace it.
+
+## Rate a result from the command line
+
+`omnitrix rate <job> yes|no [note]` records what `rate_result` does. Claude can chain it after a test that decides whether the work is good, which saves a request:
+
+```bash
+npx vitest run test/cart.test.ts && omnitrix rate <job> yes
+```
 
 ## Retry a rejected result
 

@@ -36,7 +36,7 @@ Problems with PowerShell or `EACCES`: see [Troubleshooting](troubleshooting.md).
 - It adds the [reminder hook](delegating.md#the-reminder-hook).
 - It installs the [delegation skill](delegating.md#the-delegation-skill) as `omnitrix-delegation` in Claude Code's personal skills folder. Every run replaces that copy, so it follows updates.
 
-`--no-statusline`, `--no-hook` and `--no-skill` skip a step. `--scope user|project|local` chooses where the server is registered. `--dry-run` only prints what would be done. If you already had a settings file for Claude Code, the first run keeps a copy of it next to it, as `settings.json.bak-omnitrix`.
+`--no-statusline`, `--no-hook` and `--no-skill` skip a step. `--scope user|project|local` chooses where the server is registered. `--dry-run` only prints what would be done. If you already had a settings file for Claude Code, the first run keeps a copy of it next to it, as `settings.json.bak-omnitrix`. `--remove` takes everything out again: see [Remove omnitrix](#remove-omnitrix).
 
 ## Install as a Claude Code plugin
 
@@ -78,7 +78,7 @@ Know this about the plugin:
 
 It also shows which of them are already connected. Without `--apply`, it does not create, change or start anything.
 
-With `--apply`, it connects each new one in the same way as `omnitrix add <provider>` with no other options. It does not add an API account whose key the provider refuses. It shows only the names of environment variables, never their values. It stores a reference to the variable rather than the key, so the variable must also be set where Claude Code starts omnitrix.
+With `--apply`, it connects each new one in the same way as `omnitrix add <provider>` with no other options. It does not add an API account when the provider refuses the key or cannot be reached. It shows only the names of environment variables, never their values. It stores a reference to the variable rather than the key, so the variable must also be set where Claude Code starts omnitrix.
 
 ### Tools that it lists but does not add
 
@@ -149,6 +149,27 @@ The first command is for Windows, the second for macOS and Linux. The value must
 ```bash
 npm install -g ./omnitrix.tgz
 ```
+
+## Remove omnitrix
+
+```bash
+omnitrix setup-claude --remove
+omnitrix dashboard --stop
+npm uninstall -g omnitrix
+```
+
+Run the first command before the others. It takes out of Claude Code what `omnitrix setup-claude` added: the MCP server, the status line, the reminder hook and the delegation skill. Your own status line, hooks and files stay as they are. It first copies your settings to `settings.json.bak-omnitrix-remove` in the same folder, and it says what it removed. Add `--dry-run` to see what it would do.
+
+If you installed the plugin, run `claude plugin uninstall omnitrix@omnitrix` instead of the first and the last command.
+
+These stay in the folder `.omnitrix` in your user folder, or in the folder that `OMNITRIX_HOME` names:
+
+- your accounts
+- the keys that omnitrix saved
+- the sign-ins of the agent programs
+- the job history
+
+Delete that folder yourself if you no longer need them.
 
 ## Inside T3 Code
 
