@@ -14,8 +14,9 @@ const MAX_ERRORS = 10;
 /** Why this JSON Schema cannot be used, or undefined when it can. */
 export function schemaProblem(schema: unknown): string | undefined {
   if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return 'a JSON Schema is an object, such as {"type": "object", "properties": {...}}';
-  if (JSON.stringify(schema).length > MAX_SCHEMA_CHARS) return 'the schema is longer than 20,000 characters';
   try {
+    // JSON.stringify fails on a schema that is nested too deep or contains itself
+    if (JSON.stringify(schema).length > MAX_SCHEMA_CHARS) return 'the schema is longer than 20,000 characters';
     z().fromJSONSchema(schema as Parameters<typeof Zod.fromJSONSchema>[0]);
   } catch (err) {
     return err instanceof Error ? err.message : String(err);

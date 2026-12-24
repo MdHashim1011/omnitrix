@@ -144,3 +144,11 @@ describe('a job with an answer format', () => {
     expect(second.task.prompt).toMatch(/did not pass[\s\S]*JSON/);
   }, 30_000);
 });
+
+it('says why a schema cannot be used when it is nested too deep or contains itself', () => {
+  const deep = JSON.parse(`${'{"a":'.repeat(200_000)}1${'}'.repeat(200_000)}`) as unknown;
+  expect(schemaProblem(deep)).toMatch(/\w/);
+  const loop: Record<string, unknown> = {};
+  loop.a = loop;
+  expect(schemaProblem(loop)).toMatch(/circular/i);
+});
