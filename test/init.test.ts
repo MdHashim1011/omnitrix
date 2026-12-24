@@ -191,7 +191,7 @@ describe('the Claude Code plugin', () => {
     expect(plugin.version).toBe(pkg.version);
     // pinned, so that the server matches the skill and hook of this plugin version, and because plugin directories
     // refuse a launcher that runs whatever version npm has at the time
-    expect(plugin.mcpServers.omnitrix).toEqual({ command: 'npx', args: ['--prefix', '${CLAUDE_PLUGIN_ROOT}/hooks', '-y', `omnitrix@${pkg.version}`, 'mcp'] });
+    expect(plugin.mcpServers.omnitrix).toEqual({ command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/hooks/start.mjs', `omnitrix@${pkg.version}`, 'mcp'] });
     const market = JSON.parse(fs.readFileSync(path.join(root, '.claude-plugin', 'marketplace.json'), 'utf8'));
     // taken from the release's tag: the skill and commands on main may already describe options that this version lacks
     const source = { source: 'url', url: 'https://github.com/MdHashim1011/omnitrix.git', ref: `v${pkg.version}` };

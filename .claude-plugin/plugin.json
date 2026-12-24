@@ -19,11 +19,9 @@
   ],
   "mcpServers": {
     "omnitrix": {
-      "command": "npx",
+      "command": "node",
       "args": [
-        "--prefix",
-        "${CLAUDE_PLUGIN_ROOT}/hooks",
-        "-y",
+        "${CLAUDE_PLUGIN_ROOT}/hooks/start.mjs",
         "omnitrix@0.9.0",
         "mcp"
       ]

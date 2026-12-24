@@ -1016,7 +1016,24 @@ export async function showDashboard(
   return `Open the live dashboard at http://127.0.0.1:${DEFAULT_PORT} in your browser pane for the user now, in the same message as your next tool call, so they can watch these jobs. You run inside the Claude app, so omnitrix cannot open a browser itself, and it repeats this request until a page shows the dashboard. If the page does not load at once, try again a second later.`;
 }
 
+/**
+ * The plugin starts omnitrix outside the open project (hooks/start.mjs) and names the project in a variable. From here
+ * on nothing is started by its bare name, so the server goes back there: a relative path in a task means the project,
+ * and programs.ts leaves out a PATH entry that is the project itself. Workers do not get the variable.
+ */
+export function enterProject(env: NodeJS.ProcessEnv = process.env): void {
+  const dir = env.OMNITRIX_PROJECT_DIR;
+  delete env.OMNITRIX_PROJECT_DIR;
+  if (!dir) return;
+  try {
+    process.chdir(dir);
+  } catch (err) {
+    process.stderr.write(`omnitrix: could not go back to the project folder, so give full paths in tasks: ${err instanceof Error ? err.message : err}\n`);
+  }
+}
+
 export function startMcp(): void {
+  enterProject();
   const engine = new Engine();
   const dashboardNote = dashboardUntilOpen(engine, () => showDashboard(engine));
   serveStdio(() => buildServer(engine, { dashboardNote, firstDispatch: openFirstHint(engine) }), { onerror: (err) => process.stderr.write(`omnitrix: ${err.message}\n`) });
