@@ -1587,6 +1587,18 @@ export class Engine {
   }
 
   /**
+   * The same list with the models that refused an earlier retry or escalation of this job, which would most likely
+   * refuse it again; but only while another account can take the task without the user's own Claude limit.
+   */
+  private avoidRefused(task: TaskSpec, job: Job, avoid: string[]): string[] {
+    const refused = [...this.jobs.values()]
+      .filter((j) => j.retryOf === job.id || j.escalatedFrom === job.id)
+      .flatMap((j) => j.attempts.filter((a) => a.errorKind === 'bad_request' || a.errorKind === 'unknown').map((a) => `${a.accountId}/${a.model}`));
+    const all = [...new Set([...avoid, ...refused])];
+    return all.length > avoid.length && route({ ...task, avoid: all }, this.routeContext(this.config())).candidates.some((c) => !c.lastResort) ? all : avoid;
+  }
+
+  /**
    * avoidFailed leaves a model out on every account when another model seems able to take the task. That one may turn
    * out not to work: its key is missing, its program is not installed, its API is down. A retry or an escalation may
    * then use a rejected model on an account that neither it nor the jobs before it have tried. Returns whether the
@@ -1624,6 +1636,11 @@ export class Engine {
     return true;
   }
 
+  /** The retry or stronger attempt that took this job's place; one that failed or was cancelled left it open. */
+  replacedBy(job: Job): string | undefined {
+    return [job.retriedAs, job.escalatedTo].find((id) => id && !endedEmpty(this.getJob(id)));
+  }
+
   /**
    * Reject a finished job and send its task again with the reason attached. The new job avoids every model
    * already rejected for this task, and the worker sees the reason but not the rejected answer, which would
@@ -1638,8 +1655,8 @@ export class Engine {
     this.withJobLock(job.id, () => {
       this.mergeDisk(job);
       // a check is advice about another job, and a job is retried once; the retry can be retried in turn. A job
-      // that a stronger model already replaced is not retried beside it; its replacement can be.
-      if (job.checkOf || job.retriedAs || job.escalatedTo) return;
+      // that a stronger model already replaced is not retried beside it; its replacement can be, unless it gave no answer.
+      if (job.checkOf || this.replacedBy(job)) return;
       if (job.verdict !== 'rejected') this.verdict(id, false, note);
       if (job.check?.status === 'pending') this.cancel(job.id);
       // A follow-up's prompt already holds the earlier task and answer; dispatching it as a follow-up again would
@@ -1648,7 +1665,7 @@ export class Engine {
       [again] = this.dispatch([{
         ...task,
         ...roomier(job),
-        avoid: this.avoidFailed(task, job),
+        avoid: this.avoidRefused(task, job, this.avoidFailed(task, job)),
         prompt: `${otherModelPrompt(job.task)}\n\n## An earlier attempt was rejected\n${note}`,
       }], { retryOf: job.id });
       if (again) {
@@ -2023,7 +2040,8 @@ export class Engine {
       job.verdictNote = disk.verdictNote;
       job.verdictAt = disk.verdictAt;
     }
-    if (disk.retriedAs && !job.retriedAs) job.retriedAs = disk.retriedAs;
+    // after a retry that failed, another process may have sent the task again
+    if (disk.retriedAs && disk.retriedAs !== job.retriedAs && (!job.retriedAs || endedEmpty(loadJob(job.retriedAs)))) job.retriedAs = disk.retriedAs;
     if (disk.escalatedTo && !job.escalatedTo) job.escalatedTo = disk.escalatedTo;
     // the dashboard hides jobs from its own process; the owner's later saves must keep that
     if (disk.hidden && !job.hidden) job.hidden = true;
@@ -2724,6 +2742,9 @@ function limitsRequests(a: Account): boolean {
 function ended(job: Job): boolean {
   return job.status === 'done' || job.status === 'failed' || job.status === 'cancelled';
 }
+
+/** Whether a job ended without an answer. */
+const endedEmpty = (job: Job | undefined) => job?.status === 'failed' || job?.status === 'cancelled';
 
 /**
  * What a stronger model is told when the earlier attempt's test failed. The output comes from that attempt's code,

@@ -854,15 +854,19 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       if (retry && !note?.trim()) return fail('a retry needs a note saying what was wrong, so the next worker can avoid it');
       const found = engine.getJob(job_id);
       const why = noAnswer(found, job_id, 'result to rate') ?? (found!.model ? undefined : `job ${job_id} does not say which model answered, so it cannot be rated`);
-      if (why) return fail(why);
+      if (why) {
+        // a retry or a stronger attempt that failed leaves the first job open, which its own id does not show
+        const first = found && (found.status === 'failed' || found.status === 'cancelled') ? engine.getJob(found.retryOf ?? found.escalatedFrom ?? '') : undefined;
+        return fail(why + (first?.status === 'done' && !engine.replacedBy(first) ? `; to send its task again, call rate_result for job ${first.id} with accepted false, retry true and a note` : ''));
+      }
       // a verdict on a check would count for the checker's model, not for the work Claude meant to rate
       if (found!.checkOf) return fail(`job ${job_id} is a check of job ${found!.checkOf}; rate job ${found!.checkOf} instead`);
       const early = found!.task.escalate && !found!.escalatedTo ? stillChecking(found!) : undefined;
       const job = retry ? found! : engine.verdict(job_id, accepted, note);
       if (!job) return fail(`job ${job_id} changed while it was being rated, so nothing was recorded; call get_results and try again`);
       if (!retry) return text(`recorded: ${job.model} ${accepted ? 'accepted' : 'rejected'} for ${job.task.type}${early && !job.escalatedTo ? `. Its ${early} was still running, and your verdict settles the job, so no stronger attempt follows even if the ${early} fails${accepted ? '' : '; to send the task again, call rate_result with retry true and a note'}` : ''}`);
-      if (job.retriedAs) return fail(`job ${job_id} was already retried as ${job.retriedAs}; rate that job instead`);
-      if (job.escalatedTo) return fail(`job ${job_id} was already sent to a stronger model as ${job.escalatedTo}; rate that job instead`);
+      const next = engine.replacedBy(job);
+      if (next) return fail(`job ${job_id} was already ${next === job.retriedAs ? 'retried' : 'sent to a stronger model'} as ${next}; rate that job instead`);
       const again = engine.retry(job_id, note!.trim());
       if (!again) return fail(`job ${job_id} could not be retried`);
       const where = again.status === 'failed' ? `failed: ${again.error}` : again.accountId ? `${again.accountId}/${again.model}` : 'queued';

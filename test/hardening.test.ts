@@ -7,7 +7,7 @@ import { launch, runCli } from '../src/drivers/cli.js';
 import { makeModel } from '../src/models.js';
 import { loadHealth } from '../src/store.js';
 import { loadStats } from '../src/stats.js';
-import { account, tempHome } from './helpers.js';
+import { account, chatReply, mockProvider, tempHome, writeConfig } from './helpers.js';
 
 const dist = path.resolve(__dirname, '..', 'dist');
 const cleanups: (() => unknown)[] = [];
@@ -58,7 +58,10 @@ describe('files that several omnitrix processes change', () => {
 
   it('retry a job once when several processes retry it at once', async () => {
     fs.mkdirSync(path.join(home, 'jobs'), { recursive: true });
-    fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ version: 1, accounts: [], settings: {} }));
+    // the retry stays at work while the others look, since one that has failed may be repeated
+    const slow = await mockProvider(() => ({ json: chatReply('late'), delayMs: 20_000 }));
+    cleanups.push(slow.close);
+    writeConfig([account({ id: 'b', baseUrl: slow.url, local: true })]);
     const job = {
       id: 'jretry1', task: { title: 't', type: 'review', prompt: 'p' }, status: 'done', createdAt: Date.now(), updatedAt: Date.now(),
       attempts: [], accountId: 'a', model: 'm', pid: 2_000_000_000, owner: '2000000000.crashed',
@@ -67,7 +70,7 @@ describe('files that several omnitrix processes change', () => {
     const url = JSON.stringify('file:///' + path.join(dist, 'engine.js').replace(/\\/g, '/'));
     // every process waits for the same moment, so the retries meet; they start at very different times
     const start = Date.now() + 6000;
-    await inParallel(6, `const { Engine } = await import(${url}); const e = new Engine(); e.getJob('jretry1'); while (Date.now() < ${start}); e.retry('jretry1', 'note ' + process.argv[1]); await e.close();`);
+    await inParallel(6, `const { Engine } = await import(${url}); const e = new Engine(); e.getJob('jretry1'); while (Date.now() < ${start}); e.retry('jretry1', 'note ' + process.argv[1]); await new Promise((r) => setTimeout(r, 4000)); await e.close();`);
     const jobs = fs.readdirSync(path.join(home, 'jobs')).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(fs.readFileSync(path.join(home, 'jobs', f), 'utf8')));
     const retries = jobs.filter((j) => j.retryOf === 'jretry1');
     expect(retries).toHaveLength(1);
