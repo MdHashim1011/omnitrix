@@ -128,6 +128,19 @@ describe('a task that breaks a rule of a field', () => {
   });
 });
 
+describe('what Claude loads before its first dispatch', () => {
+  it('stays small: names, descriptions and input fields of the four tools that a hand-over uses', async () => {
+    tempHome();
+    writeConfig([account({ id: 'a' })]);
+    const { client } = await connect();
+    const { tools } = await client.listTools();
+    const four = tools.filter((t) => ['dispatch', 'get_results', 'read_output', 'rate_result'].includes(t.name));
+    // it was 10,724 characters, about 3,500 tokens, in every session that uses the pool
+    expect(JSON.stringify(four.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema }))).length).toBeLessThan(9400);
+    await client.close();
+  });
+});
+
 describe('the escalate description', () => {
   it('names every way omnitrix can tell that the cheap attempt failed', async () => {
     tempHome();
