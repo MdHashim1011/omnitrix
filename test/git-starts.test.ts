@@ -143,7 +143,7 @@ describe('the number of times git is started', () => {
     writeJson(file, { ...readJson<Job>(file, undefined as never), updatedAt: 1 });
     expect(cleanOld({ days: 0, branches: true })).toMatchObject({ jobs: 1, held: [], stuck: 0 });
     const forClean = taken('clean --branches of a rejected job');
-const most = { forJob: 11, forResults: 2, forRating: 0, forLater: 5, forRebase: 19, forApply: 16, forClean: 10 };
+    const most = { forJob: 11, forResults: 2, forRating: 0, forLater: 5, forRebase: 19, forApply: 16, forClean: 10 };
     const counted = { forJob, forResults, forRating, forLater, forRebase, forApply, forClean };
     for (const [step, names] of Object.entries(counted)) expect(names.length, `${step}: ${names.join(', ')}`).toBeLessThanOrEqual(most[step as keyof typeof most]);
   }, 180_000);
