@@ -58,6 +58,17 @@ describe('an account that nothing has shown to work', () => {
     expect(renderStatusLine('')).toMatch(/^omnitrix 1\/1 ready/);
   }, 30_000);
 
+  it('is not said to lack its key by a process started before the key was set, once it has answered another one', () => {
+    writeConfig([account({ id: 'api', apiKey: `env:${NAME}` })]);
+    delete process.env[NAME];
+    const engine = new Engine();
+    cleanups.push(() => engine.close());
+    answer('api', Date.now() - 3_600_000);
+    expect(engine.pool()[0]!.state).toBe('auth_error');
+    answer('api', Date.now() + 1);
+    expect(engine.pool()[0]!).toMatchObject({ state: 'ready', reason: undefined });
+  });
+
   it('is ready with an answer in the usage log, but not after a failure that has passed', () => {
     writeConfig([account({ id: 'api', apiKey: `env:${NAME}` })]);
     saveHealth({ api: { state: 'offline', until: Date.now() - 1000, reason: 'cannot reach api' } });

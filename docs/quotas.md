@@ -99,7 +99,7 @@ omnitrix then ranks the accounts again at once and passes the task on, without a
 | The model needs a paid plan or credits (`402`) | A day, or as long as the provider asks. The free models of the account keep working. When OpenRouter answers that the credit left pays only for a shorter answer of at least 4,000 tokens, omnitrix first asks the same model once for an answer of that length |
 | The model's own allowance is used up, such as Groq's tokens per day for a model or Gemini's per-model quota | The time the provider gives, or else an hour |
 | The model is busy or overloaded, for example "under high demand", or the upstream provider of OpenRouter throttles it ("Provider returned error") | At least 5 minutes |
-| Timeout, server error or empty answer from an API model | 5 minutes, or up to an hour when the provider asks for longer after a server error |
+| Timeout, server error or empty answer from an API model. When the answer is empty because thinking used up its room, omnitrix first asks once more with more room | 5 minutes, or up to an hour when the provider asks for longer after a server error |
 | The server process of a local model stopped, such as Ollama's `llama-server` | An hour, since it would most likely stop again |
 | The model is not pulled in Ollama | An hour. It stays in the account |
 | The provider no longer serves the model, or the plan has no allowance for it (`limit: 0`) | It is removed from the account, stays out of the list for 30 days, and also rests for 24 hours. A model of a team account rests but is not removed |

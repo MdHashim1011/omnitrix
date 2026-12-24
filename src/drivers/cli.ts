@@ -1046,21 +1046,29 @@ const notInstalled = (tool: CliTool) => `"${tool.command}" is not installed or n
 // when a program was last looked for in vain, by the same key as resolveCommand's
 const missedAt = new Map<string, number>();
 const MISS_MS = 5_000;
+// and when it was last found: an update takes a program away for a moment, and jobs that wait for it should not fail
+const foundAt = new Map<string, number>();
+const GONE_MS = 120_000;
 
 /**
  * Why an account cannot work on this computer at all: the agent program it runs is not here. The account is not marked
  * for it, so it works again as soon as the program is installed. Routing asks on every pass, and a search for a program
- * that is missing reads every PATH folder, so a miss is kept for a few seconds.
+ * that is missing reads every PATH folder, so a miss is kept for a few seconds. A program that was here in the last two
+ * minutes does not count as missing: a task sent to it meanwhile fails as with a lost connection, and waits.
  */
 export function missingProgram(account: Account): string | undefined {
   const tool = account.driver === 'cli' ? CLI_TOOLS[providerTool(account.provider)] : undefined;
   if (!tool) return undefined;
   const key = lookupKey(tool.command);
-  if (Date.now() - (missedAt.get(key) ?? 0) >= MISS_MS) {
-    if (resolveCommand(tool.command)) return undefined;
-    missedAt.set(key, Date.now());
+  const now = Date.now();
+  if (now - (missedAt.get(key) ?? 0) >= MISS_MS) {
+    if (resolveCommand(tool.command)) {
+      foundAt.set(key, now);
+      return undefined;
+    }
+    missedAt.set(key, now);
   }
-  return notInstalled(tool);
+  return now - (foundAt.get(key) ?? 0) < GONE_MS ? undefined : notInstalled(tool);
 }
 
 /**

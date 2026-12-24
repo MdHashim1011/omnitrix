@@ -319,6 +319,7 @@ export class Engine {
   /** when tick() last ran, and since when it has run every second without a gap, from this process's start */
   private lastTick = Date.now();
   private awakeSince = Date.now();
+  private readonly startedAt = Date.now();
   private timer: NodeJS.Timeout;
   private closed = false;
   /** engines not yet closed, so a test can close the ones it made before the next test changes the data folder */
@@ -734,7 +735,10 @@ export class Engine {
       // the same tests the router makes, so the pool never shows as ready an account the router skips
       let note: string | undefined;
       // before any other reason: without the program there is nothing to sign in to or to wait for
-      const absent = a.enabled ? ctx.notInstalled?.[a.id] : undefined;
+      // A process keeps the PATH and the variables it started with. When the account has answered since, another process
+      // has the program or the key, and what this one misses (the dashboard runs for days) says nothing about the account.
+      const answered = (this.records().get(a.id) ?? []).some((r) => r.ok && r.ts >= this.startedAt);
+      const absent = a.enabled && !answered ? ctx.notInstalled?.[a.id] : undefined;
       if (absent) {
         state = 'offline';
         note = absent;
@@ -759,7 +763,7 @@ export class Engine {
           pausedUntil = Math.min(...ends);
         }
       }
-      if (state === 'ready' && lacksKey(a)) {
+      if (state === 'ready' && !answered && lacksKey(a)) {
         state = 'auth_error';
         note = missingKey(a);
       }
@@ -2564,7 +2568,8 @@ export class Engine {
       }
       if (!answered) {
         this.applyFailure(account, e, cand.model);
-        this.tripBreaker(account, e);
+        // an answer without room says something about the task and the model's thinking, not about the account
+        if (!e.noRoom) this.tripBreaker(account, e);
         // A second paid model on the same account in one job most likely means the account has no credit at
         // all. It rests like an account out of quota, so no job tries its other models one by one; the paid
         // models stay paused afterwards, and its free ones are used again when the rest ends.

@@ -44,6 +44,16 @@ const run = async (t: TaskSpec) => {
 };
 
 describe('an answer that used up its room before it began', () => {
+  it('rests no account, so that its other model takes the work of several jobs at once', async () => {
+    const p = await provider((m) => m === 'thinks');
+    writeConfig([account({ id: 'a', baseUrl: p.baseUrl, local: true, models: [makeModel('thinks', { skills: skills(9) }), makeModel('plain', { skills: skills(6) })] })]);
+    const engine = new Engine();
+    const jobs = engine.dispatch([task({ size: 'small' }), task({ size: 'small' })]);
+    const done = await engine.wait(jobs.map((j) => j.id), 20);
+    expect(done.map((j) => [j.status, j.model])).toEqual([['done', 'plain'], ['done', 'plain']]);
+    expect(engine.pool()[0]!.state).toBe('ready');
+  }, 30_000);
+
   it('sends an escalating task to the stronger model at once, with more room', async () => {
     const cheap = await provider(() => true);
     const strong = await provider(() => false);

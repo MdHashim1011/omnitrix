@@ -9,7 +9,7 @@ omnitrix doctor        # check the setup, sends nothing
 omnitrix test <id>     # send one small request to an account
 ```
 
-`doctor` shows whether a request of an account was refused because of its sign-in, whether the account is resting, and whether its key is there. `omnitrix list` shows accounts that nobody has signed in yet. Only `omnitrix test` proves that an account works. It does not check disabled accounts, and it exits with code 1 when any check fails. `omnitrix test --all` checks every enabled account in turn and also exits with code 1 when any fails, so it suits a weekly scheduled check.
+`doctor` shows whether a request of an account was refused because of its sign-in, whether the account is resting, whether its key is there, whether its program is installed and whether anybody has signed in. It does not check disabled accounts, and it exits with code 1 when any check fails. Only `omnitrix test` proves that an account works. `omnitrix test --all` checks every enabled account in turn and also exits with code 1 when any fails, so it suits a weekly scheduled check.
 
 ## PowerShell says that running scripts is disabled
 

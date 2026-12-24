@@ -2,13 +2,14 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { missingProgram } from '../src/drivers/cli.js';
 import { Engine } from '../src/engine.js';
 import { describeAccount } from '../src/mcp.js';
 import { makeModel } from '../src/models.js';
 import { renderStatusLine } from '../src/statusline.js';
 import { loadHealth, saveHealth } from '../src/store.js';
+import { recordUsage } from '../src/usage.js';
 import type { Account } from '../src/types.js';
 import { account, chatReply, mockProvider, tempHome, writeConfig } from './helpers.js';
 
@@ -86,6 +87,32 @@ describe('an account whose agent program is not installed', () => {
     install();
     expect(missingProgram(codex())).toBeUndefined();
     expect(new Engine().pool()[0]!.state).toBe('ready');
+  });
+
+  it('stays an account to wait for while its program is away for a moment, as during an update', () => {
+    writeConfig([codex()]);
+    install();
+    expect(missingProgram(codex())).toBeUndefined();
+    for (const name of fs.readdirSync(bin)) fs.rmSync(path.join(bin, name));
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now');
+    cleanups.push(() => clock.mockRestore());
+    for (const seconds of [1, 60, 119]) {
+      clock.mockReturnValue(now + seconds * 1000);
+      expect(missingProgram(codex()), `${seconds} s`).toBeUndefined();
+    }
+    clock.mockReturnValue(now + 125_000);
+    expect(missingProgram(codex())).toBe(INSTALL);
+  });
+
+  it('is not shown as missing by a process with another PATH, once it has answered another one', () => {
+    writeConfig([codex()]);
+    const engine = new Engine();
+    cleanups.push(() => engine.close());
+    recordUsage({ ts: Date.now() - 3_600_000, accountId: 'cx', model: 'default', inputTokens: 1, outputTokens: 1, ok: true, latencyMs: 5 });
+    expect(engine.pool()[0]!.state).toBe('offline');
+    recordUsage({ ts: Date.now() + 1, accountId: 'cx', model: 'default', inputTokens: 1, outputTokens: 1, ok: true, latencyMs: 5 });
+    expect(engine.pool()[0]!).toMatchObject({ state: 'ready', reason: undefined });
   });
 
   it('is left alone while it is switched off, and an API account has no program', () => {

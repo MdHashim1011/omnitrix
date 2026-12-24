@@ -20,6 +20,7 @@ It lists the top eight candidates with the reasons, and the accounts it skipped.
 ## Accounts that are left out
 
 - disabled, signed out or banned in settings
+- an agent CLI whose program is not installed
 - cooling down after a rate limit, offline, or out of quota for the current window
 - not permitted to receive the task: private work never goes to an account that may train on prompts while private protection is on, and secret work goes only to local models at an address on this computer (`localhost`, `127.x.x.x` or `::1`), never to a model whose name ends in `-cloud` or `:cloud`
 - unable to do the task, such as a model that cannot read images
