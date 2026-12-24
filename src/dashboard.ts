@@ -17,6 +17,7 @@ import { ICON_SVG } from './icon.js';
 import { leadOut, loadLeadQuota } from './lead.js';
 import { claudeProjectsDir, measureOverhead, resultTokens, type Overhead } from './overhead.js';
 import { VERSION } from './version.js';
+import type { GitCache } from './worktree.js';
 import { installedVersion } from './installed.js';
 
 type Behind = { commits: number; files: string[] };
@@ -25,29 +26,32 @@ type Behind = { commits: number; files: string[] };
  * How far the repository moved past each finished code job, read with git at most once per `ttlMs` for each
  * job, because the page is rebuilt every second. Rejected jobs are left out: nobody will merge them.
  */
-export function behindReader(engine: Engine, ttlMs = 30_000): (j: Job) => Behind | Unread | undefined {
-  return gitReader((j) => engine.behind(j), ttlMs);
+export function behindReader(engine: Engine, ttlMs = 30_000): GitReader<Behind> {
+  return gitReader((j, git) => engine.behind(j, git), ttlMs);
 }
 
 type SinceCheck = { branchMoved: boolean; uncommitted: string[] };
 
 /** Whether each finished code job's branch or checkout changed after omnitrix checked it, read like behindReader. */
-export function sinceCheckReader(engine: Engine, ttlMs = 30_000): (j: Job) => SinceCheck | Unread | undefined {
-  return gitReader((j) => engine.changedSinceCheck(j), ttlMs);
+export function sinceCheckReader(engine: Engine, ttlMs = 30_000): GitReader<SinceCheck> {
+  return gitReader((j, git) => engine.changedSinceCheck(j, git), ttlMs);
 }
 
 /** Git could not answer, which must not look like an answer with nothing to report. */
 type Unread = 'unread';
 
-function gitReader<T>(read: (j: Job) => T | undefined, ttlMs: number): (j: Job) => T | Unread | undefined {
+/** `git` gives the answers shared by all jobs of one look at the page; it is asked for only when a reading is old. */
+type GitReader<T> = (j: Job, git?: () => GitCache) => T | Unread | undefined;
+
+function gitReader<T>(read: (j: Job, git?: GitCache) => T | undefined, ttlMs: number): GitReader<T> {
   const cache = new Map<string, { at: number; value: T | Unread | undefined }>();
-  return (j) => {
+  return (j, git) => {
     if (j.status !== 'done' || !j.worktree || !j.task.repo || j.verdict === 'rejected') return undefined;
     const hit = cache.get(j.id);
     if (hit && Date.now() - hit.at < ttlMs) return hit.value;
     let value: T | Unread | undefined;
     try {
-      value = read(j);
+      value = read(j, git?.());
     } catch {
       value = 'unread';
     }
@@ -100,10 +104,12 @@ export function overheadReader(ttlMs = 10 * 60_000, measure: (dir: string, since
 }
 
 /** The newest jobs for the page. A second check is shown on the job it checks, not as a job of its own. */
-export function recentJobs(engine: Engine, limit = 30, behindOf?: (j: Job) => Behind | Unread | undefined, sinceOf?: (j: Job) => SinceCheck | Unread | undefined): Record<string, unknown>[] {
+export function recentJobs(engine: Engine, limit = 30, behindOf?: GitReader<Behind>, sinceOf?: GitReader<SinceCheck>): Record<string, unknown>[] {
   const jobs = engine.listJobs(limit * 2).filter((j) => !j.checkOf && !j.hidden).slice(0, limit);
   const spend = engine.jobSpend(jobs);
   const accounts = engine.config().accounts;
+  let facts: GitCache | undefined;
+  const git = () => (facts ??= engine.gitFacts(jobs));
   return jobs.map((j) => ({
     id: j.id,
     status: j.status,
@@ -128,9 +134,9 @@ export function recentJobs(engine: Engine, limit = 30, behindOf?: (j: Job) => Be
     // omnitrix's own check of a code job, as one line; a failed test or files outside the task stand out
     verify: j.verify ? { summary: verifySummary(j.verify, j.damaged?.includes('verify.files')), warn: !!j.verify.outside?.length || (!!j.verify.test && j.verify.test.status !== 'passed' && j.verify.test.status !== 'running') } : undefined,
     check: j.check ? { status: j.check.status, by: j.check.by, note: j.check.note?.slice(0, 400) } : undefined,
-    behind: moved(known(behindOf?.(j))),
-    sinceCheck: changed(known(sinceOf?.(j))),
-    gitUnread: behindOf?.(j) === 'unread' || sinceOf?.(j) === 'unread' || undefined,
+    behind: moved(known(behindOf?.(j, git))),
+    sinceCheck: changed(known(sinceOf?.(j, git))),
+    gitUnread: behindOf?.(j, git) === 'unread' || sinceOf?.(j, git) === 'unread' || undefined,
     rebased: !!j.rebased,
   }));
 }
