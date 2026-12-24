@@ -134,14 +134,22 @@ const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : v === undefine
 const said = (v: unknown): string =>
   typeof v === 'string' ? v : v && typeof v === 'object' ? Object.entries(v).filter(([, x]) => typeof x === 'string').map(([k, x]) => `${k} ${x}`).join(' ') : '';
 
+// Reading TOML takes this program longer than JSON, and all other jobs wait meanwhile. Lockfiles of large projects have
+// a few megabytes.
+const MAX_TOML = 8 * 1024 * 1024;
+/** The most hashes looked at in one lockfile; the oldest formats give all versions of a package the same list. */
+const MAX_HASHES = 1_000_000;
+
 /** Cargo.lock, poetry.lock and uv.lock: one [[package]] table per package, with name and version keys. */
 function tomlPackages(text: string): Entries {
+  if (text.length > MAX_TOML) throw new Error('the lockfile is too large');
   const data = parseToml(noConflict(text));
   const e: Entries = new Map();
   if (data.package !== undefined && !Array.isArray(data.package)) throw new Error('"package" is not a list');
   // until 2020 Cargo and until 2022 Poetry kept the hashes in a table of their own
   const old = (data.metadata ?? {}) as Table;
   const files = (old.files ?? {}) as Table;
+  let looked = 0;
   for (const p of listOf(data.package) as Table[]) {
     const version = versionOf(p.version);
     put(e, p.name, version);
@@ -150,6 +158,7 @@ function tomlPackages(text: string): Entries {
     const sum = old[`checksum ${name} ${version} (${said(p.source)})`];
     // each file that can be installed: Cargo has one, the Python tools a source package and a wheel per system
     const hashes = [...listOf(p.checksum ?? (sum === '<none>' ? undefined : sum)), ...listOf(p.files ?? files[name]), ...listOf(p.sdist), ...listOf(p.wheels)];
+    if ((looked += hashes.length) > MAX_HASHES) throw new Error('the lockfile lists too many hashes');
     for (const h of hashes.length ? hashes : ['']) pin(e, name, version, 'hash', (h as Table | undefined)?.hash ?? said(h));
   }
   return e;

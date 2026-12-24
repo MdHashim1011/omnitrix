@@ -3,7 +3,6 @@
 
 export type Table = { [key: string]: unknown };
 
-const table = (): Table => Object.create(null) as Table;
 const isTable = (v: unknown): v is Table => !!v && typeof v === 'object' && !Array.isArray(v);
 
 const ESCAPES: Record<string, string> = { b: '\b', t: '\t', n: '\n', f: '\f', r: '\r', '"': '"', '\\': '\\' };
@@ -20,9 +19,23 @@ function unescaped(raw: string): string {
   });
 }
 
+// Limits what a hostile file can cost: "9.9.9" makes a table with every two characters, and a table with a number as its
+// key takes up to 4 KB. Every table and every value counts. A real lockfile of 8 MB holds some 300,000 of them, and
+// package names that are numbers are rare.
+const MAX_ROOM = 1_000_000;
+const NUMBER_KEY = 20;
+
 /** Reads TOML into plain objects without a prototype. Numbers, dates and true or false stay as they are written. */
 export function parseToml(text: string): Table {
   let at = 0;
+  let room = MAX_ROOM;
+  const use = (n: number): void => {
+    if ((room -= n) < 0) throw new Error('the TOML holds more than a lockfile does');
+  };
+  const table = (): Table => {
+    use(1);
+    return Object.create(null) as Table;
+  };
   const bad = (): never => {
     throw new Error(`not valid TOML at character ${at}`);
   };
@@ -50,7 +63,9 @@ export function parseToml(text: string): Table {
     const path: string[] = [];
     do {
       blank();
-      path.push(take(/[A-Za-z0-9_-]+/y)?.[0] ?? string() ?? bad());
+      const key = take(/[A-Za-z0-9_-]+/y)?.[0] ?? string() ?? bad();
+      if (/^\d{1,10}$/.test(key)) use(NUMBER_KEY);
+      path.push(key);
       blank();
     } while (take(/\./y));
     return path;
@@ -78,6 +93,7 @@ export function parseToml(text: string): Table {
   };
 
   const value = (): unknown => {
+    use(1);
     const s = string();
     if (s !== undefined) return s;
     if (take(/\[/y)) {

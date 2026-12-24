@@ -262,11 +262,31 @@ wheels = [
   });
 
   it('reads a very large file in a few seconds', () => {
-    const big = Array.from({ length: 100_000 }, (_, i) => `[[package]]\nname = "p${i}"\nversion = "1.0.0"\nsource = "registry+https://example.com"\nchecksum = "h${i}"\n`).join('\n');
+    const big = Array.from({ length: 70_000 }, (_, i) => `[[package]]\nname = "p${i}"\nversion = "1.0.0"\nsource = "registry+https://example.com"\nchecksum = "h${i}"\n`).join('\n');
     const start = Date.now();
-    expect(diffLock('Cargo.lock', big, big.replace('"h99999"', '"x"')).changed).toHaveLength(1);
+    expect(diffLock('Cargo.lock', big, big.replace('"h69999"', '"x"')).changed).toHaveLength(1);
     expect(Date.now() - start).toBeLessThan(20_000);
   }, 60_000);
+
+  // Read to the end, each of these takes gigabytes or minutes, and the server with all its jobs ends when memory runs out.
+  it.each([
+    ['a name of a million parts', () => `${'9.'.repeat(1_000_000)}9=1\n`],
+    ['many tables with a number as key', () => `x=[${'{322=1},'.repeat(100_000)}]\n`],
+    ['more values than a lockfile has', () => `x=[${'1,'.repeat(1_100_000)}]\n`],
+    ['one long list of hashes for thousands of versions', () => `${Array.from({ length: 2000 }, (_, i) => `[[package]]\nname="a"\nversion="1.${i}"\n`).join('')}[metadata.files]\na=[${'"h",'.repeat(20_000)}]\n`],
+    ['more than 8 MB', () => `#${'x'.repeat(8 * 1024 * 1024)}\n`],
+  ])('refuses a file with %s and does not call it unchanged', (_what, more) => {
+    const plain = '[[package]]\nname = "demo"\nversion = "1.0.0"\n';
+    const d = diffLock('poetry.lock', plain, more() + (_what.startsWith('one long') ? '' : plain));
+    expect(d).toMatchObject({ unreadable: true, added: [], changed: [], removed: [] });
+    expect(d.additiveOnly).toBeUndefined();
+    expect(describeLock(d)).toMatch(/could not be read .* review it by hand/);
+  }, 60_000);
+
+  it('still reads packages whose name is a number', () => {
+    const lock = Array.from({ length: 2000 }, (_, i) => `[[package]]\nname = "${i}"\nversion = "1.0.0"\n`).join('') + `[metadata.files]\n${Array.from({ length: 2000 }, (_, i) => `${i} = []\n`).join('')}`;
+    expect(diffLock('poetry.lock', undefined, lock).added).toHaveLength(2000);
+  });
 });
 
 describe('a Go module that keeps its version', () => {
