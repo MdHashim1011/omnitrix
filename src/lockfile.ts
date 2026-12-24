@@ -170,7 +170,7 @@ function goSum(text: string): Entries {
 }
 
 function composer(text: string): Entries {
-  type Place = { type?: string; url?: string; reference?: string; shasum?: string };
+  type Place = { type?: string; url?: string; reference?: string; shasum?: string; mirrors?: unknown[] };
   type Package = { name?: string; version?: string; source?: Place; dist?: Place };
   const data = object(text) as { packages?: Package[]; 'packages-dev'?: Package[] };
   const e: Entries = new Map();
@@ -179,6 +179,9 @@ function composer(text: string): Entries {
     put(e, p.name, version);
     // Composer installs from either place, and a tag can name another commit later
     const places = [p.source, p.dist].map((at) => (at ? [at.type, at.url, at.reference].filter((x) => typeof x === 'string' && x).join(' ') : '')).filter(Boolean);
+    // a preferred mirror is asked before the address itself
+    if (p.source?.mirrors?.length) places.push(`source mirrors ${JSON.stringify(p.source.mirrors)}`);
+    if (p.dist?.mirrors?.length) places.push(`dist mirrors ${JSON.stringify(p.dist.mirrors)}`);
     for (const at of places.length ? places : ['']) pin(e, p.name!, version, ADDRESS, at);
     pin(e, p.name!, version, 'hash', p.dist?.shasum);
   }

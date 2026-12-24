@@ -313,6 +313,17 @@ describe('a Composer package that keeps its version', () => {
     expect(diffLock('composer.lock', lock({ dist: { shasum: 'aa' } }), lock({ dist: { shasum: 'bb' } })).changed).toEqual([{ name: 'a/b', from: '1.0.0 with hash aa', to: '1.0.0 with hash bb' }]);
     expect(diffLock('composer.lock', lock({}, 'packages-dev'), lock({ source: { reference: '4567' } }, 'packages-dev')).changed).toHaveLength(1);
   });
+
+  // Composer asks a preferred mirror before the address itself, and most packages have no hash
+  it('is reported when a mirror is added, changed or removed', () => {
+    const mirrors = (url: string) => [{ url, preferred: true }];
+    for (const place of ['source', 'dist']) {
+      const [none, one, other] = [lock(), lock({ [place]: { mirrors: mirrors('https://example.invalid/%package%') } }), lock({ [place]: { mirrors: mirrors('https://example.org/%package%') } })];
+      for (const [x, y] of [[none, one], [one, other], [one, none]]) expect(diffLock('composer.lock', x, y).changed, place).toHaveLength(1);
+      expect(JSON.stringify(diffLock('composer.lock', none, one).changed)).toContain('https://example.invalid/%package%');
+      expect(diffLock('composer.lock', none, lock({ [place]: { mirrors: [] } })).changed).toEqual([]);
+    }
+  });
 });
 
 describe('a Pipfile package that keeps its version', () => {
