@@ -57,9 +57,12 @@ export function cleanOld(o: { days: number; branches?: boolean; dryRun?: boolean
   }
   for (const name of fs.existsSync(files.jobs()) ? fs.readdirSync(files.jobs()) : []) {
     const file = path.join(files.jobs(), name);
-    // cancel notes are empty files; one left from a cancel that raced a finishing job is just litter
+    // Cancel notes are empty files; one left from a cancel that raced a finishing job is just litter. One for a job
+    // that has not ended is still to be read, by its process or by the one that finds it crashed.
     if (name.endsWith('.cancel')) {
-      if (!o.dryRun && changedAt(file) < cutoff) fs.rmSync(file, { force: true });
+      if (o.dryRun || changedAt(file) >= cutoff) continue;
+      const job = loadJob(name.slice(0, -'.cancel'.length));
+      if (!job || removable(job, Infinity)) fs.rmSync(file, { force: true });
       continue;
     }
     // A rebase claim left by a process that is gone is litter too; a live one is handled with its job. It is

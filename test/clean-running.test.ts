@@ -53,3 +53,26 @@ describe('the read-only copy of a job', () => {
     expect(fs.existsSync(dir)).toBe(false);
   });
 });
+
+describe('a cancel note', () => {
+  const note = (id: string) => {
+    const file = path.join(files.jobs(), `${id}.cancel`);
+    fs.writeFileSync(file, '');
+    fs.utimesSync(file, (Date.now() - 5000) / 1000, (Date.now() - 5000) / 1000);
+    return file;
+  };
+
+  it('stays until the job has read it', () => {
+    save('jcancel01', { status: 'running', owner: OWNER, pid: process.pid });
+    const file = note('jcancel01');
+    cleanOld({ days: 0 });
+    expect(fs.existsSync(file)).toBe(true);
+  });
+
+  it('goes once its job has ended or is gone', () => {
+    save('jcancel02', {});
+    const left = [note('jcancel02'), note('jcancel03')];
+    cleanOld({ days: 0 });
+    expect(left.map((f) => fs.existsSync(f))).toEqual([false, false]);
+  });
+});
