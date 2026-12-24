@@ -98,7 +98,7 @@ const accountOut = z.object({
   public_only: z.boolean().optional().describe('true when only tasks with privacy "public" go here, because the provider may train on prompts'),
   provider: z.string(),
   owner: z.string(),
-  plan: z.string().nullable(),
+  plan: z.string().optional(),
   percentUsed: z.number().nullable(),
   source: z.enum(['measured', 'estimated', 'untracked']),
   quota: z.array(z.string()).describe('each tracked window, for example "5 hours: 94% left (resets Wed, 5:02 am)"'),
@@ -108,17 +108,17 @@ const accountOut = z.object({
   tokensToday: z.number(),
   untokenedToday: z.number().optional().describe('answered requests in the last 24 hours whose provider reported no token count, so tokensToday leaves them out; left out when there are none'),
   costEstimated: z.boolean().optional().describe('true when part of costToday is estimated from the prices set in omnitrix'),
-  costToday: z.number(),
-  remainingRequests: z.number().nullable().describe('what the provider itself last said is left'),
-  until: z.number().nullable().describe('epoch ms when a cooling or exhausted account is back'),
-  reason: z.string().nullable(),
+  costToday: z.number().optional().describe('left out when it is 0'),
+  remainingRequests: z.number().optional().describe('what the provider itself last said is left'),
+  until: z.number().optional().describe('epoch ms when a cooling or exhausted account is back'),
+  reason: z.string().optional(),
   models: z.array(z.string()).describe('first six models'),
   modelCount: z.number(),
   seats: z.number().describe('how many jobs this account runs at once; more jobs wait for a seat'),
-  running: z.number().describe('jobs this omnitrix process runs on it now; other processes may run more'),
-  windows: z.array(z.object({ name: z.string(), unit: z.enum(['requests', 'tokens', 'percent']), used: z.number(), limit: z.number(), remaining: z.number(), source: z.enum(['provider', 'counted']), readAt: z.number().nullable(), resetsAt: z.number().nullable(), runsOutAt: z.number().nullable() })).describe("the same windows as quota, as numbers; source provider is the provider's own reading, taken at readAt (epoch ms), and counted is omnitrix's count on this computer against a limit the user set; resetsAt is epoch ms; runsOutAt (epoch ms) is set when the current pace uses the window up before it resets"),
-  pausedModels: z.array(z.string()).describe('models resting after errors; the router skips them until their break ends'),
-  stale: z.boolean().describe("true when the provider's numbers could not be read again lately and may be out of date"),
+  running: z.number().optional().describe('jobs this omnitrix process runs on it now, left out when there are none; other processes may run more'),
+  windows: z.array(z.object({ name: z.string(), unit: z.enum(['requests', 'tokens', 'percent']), used: z.number(), limit: z.number(), remaining: z.number(), source: z.enum(['provider', 'counted']), readAt: z.number().optional(), resetsAt: z.number().optional(), runsOutAt: z.number().optional() })).describe("the same windows as quota, as numbers; source provider is the provider's own reading, taken at readAt (epoch ms), and counted is omnitrix's count on this computer against a limit the user set; resetsAt is epoch ms; runsOutAt (epoch ms) is set when the current pace uses the window up before it resets"),
+  pausedModels: z.array(z.string()).optional().describe('models resting after errors; the router skips them until their break ends'),
+  stale: z.boolean().optional().describe("true when the provider's numbers could not be read again lately and may be out of date"),
   claude_limit: z.boolean().optional().describe("true for Claude Code on the user's own Claude plan: it spends the same limit as you, so omnitrix gives it a task only when no other account can take it, or when the task names it with use or the route claude"),
   advisor: z.string().optional().describe('the model this Claude account consults as its advisor on review and reasoning tasks'),
 });
@@ -365,6 +365,9 @@ export function describeAccount(a: PoolAccountView): string {
   if (a.claudeLimit) bits.push(`uses the same Claude plan limit as you, so it gets a task only when no other account can take it or the task names it (use, or route claude); the user turns it off with "omnitrix disable ${a.id}"${a.advisor ? `; advisor ${a.advisor} on reviews and reasoning` : ''}`);
   return '- ' + bits.join(' | ');
 }
+
+/** The fields that have a value; 0 is one. */
+const given = (fields: Record<string, unknown>) => Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined && v !== null));
 
 const MAX_NESTING = 200;
 
@@ -644,7 +647,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
         provider: a.provider,
         owner: a.owner,
         // quota.json can be edited by hand; a bad value here must not fail the whole reply
-        plan: typeof a.usage.plan === 'string' ? a.usage.plan : null,
+        ...(typeof a.usage.plan === 'string' ? { plan: a.usage.plan } : {}),
         percentUsed: Number.isFinite(a.usage.percentUsed) ? a.usage.percentUsed! : null,
         source: a.usage.source,
         quota: a.usage.windows.map((w) => describeWindow(w)),
@@ -654,17 +657,16 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
         tokensToday: a.usage.tokensToday,
         ...(a.usage.untokenedToday ? { untokenedToday: a.usage.untokenedToday } : {}),
         ...(a.usage.costEstimated ? { costEstimated: true } : {}),
-        costToday: a.usage.costToday,
-        remainingRequests: a.usage.measured?.remainingRequests ?? null,
-        until: a.until ?? null,
-        reason: a.reason ?? null,
+        // what is empty or 0 is left out: with six accounts it was a quarter of the answer
+        ...(a.usage.costToday ? { costToday: a.usage.costToday } : {}),
+        ...given({ remainingRequests: a.usage.measured?.remainingRequests, until: a.until, reason: a.reason }),
         models: a.models.slice(0, 6),
         modelCount: a.models.length,
         seats: a.seats,
-        running: a.running,
-        windows: a.usage.windows.map((w) => ({ name: w.name, unit: w.unit, used: w.used, limit: w.limit, remaining: w.remaining, source: w.source, readAt: w.readAt ?? null, resetsAt: w.resetsAt ?? null, runsOutAt: w.runsOutAt ?? null })),
-        pausedModels: a.pausedModels,
-        stale: !!a.usage.stale,
+        ...(a.running ? { running: a.running } : {}),
+        windows: a.usage.windows.map((w) => ({ name: w.name, unit: w.unit, used: w.used, limit: w.limit, remaining: w.remaining, source: w.source, ...given({ readAt: w.readAt, resetsAt: w.resetsAt, runsOutAt: w.runsOutAt }) })),
+        ...(a.pausedModels.length ? { pausedModels: a.pausedModels } : {}),
+        ...(a.usage.stale ? { stale: true } : {}),
         ...(a.claudeLimit ? { claude_limit: true } : {}),
         ...(a.advisor ? { advisor: a.advisor } : {}),
       }));
