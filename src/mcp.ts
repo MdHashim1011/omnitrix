@@ -76,7 +76,7 @@ export const taskSchema = z.object({
   skill: z.string().refine((v) => SKILL_NAME.test(v), 'not a skill name').optional().describe('folder name of a Claude skill; the worker gets only the text of its SKILL.md'),
   web: z.boolean().optional().describe('needs web pages; not for code or secret tasks. Searches leave this computer, so put nothing confidential in the prompt or files'),
   route: z.string().min(1).max(40).optional().describe('fast, deep (strongest models), cheap, local (this computer only), claude (only when the user asks: it spends your limit), or one the user defined'),
-  escalate: z.boolean().optional().describe('a cheap model first, then the strongest when the check fails, the test fails in a new way or the answer does not match output_schema. Needs check, output_schema, or test for a code task'),
+  escalate: z.boolean().optional().describe('a cheap model first, then the strongest when the check fails, the test newly fails or the answer does not match output_schema. Needs check, output_schema, or test for a code task'),
   output_schema: z.record(z.string(), z.unknown()).optional().describe('JSON Schema for the answer, not for code; "structured" gives the parsed value'),
   to_file: z.boolean().optional().describe('for a long text that belongs in a file, with size "large": you get a preview and the path in "file" to copy with a shell command. Not for code'),
   follow_up_of: JOB_ID_ARG.optional().describe('id of a finished job, not a code job, to continue: the same model gets that task and its answer before this prompt. If it cannot serve now, another may, unless strict is true'),
