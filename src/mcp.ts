@@ -550,7 +550,7 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, r
 /** Source lines for the places that these results name. A rated or replaced job is done with, so it gets none. */
 function linesFor(engine: Engine, jobs: Job[], views: Map<string, Record<string, unknown>>): SourceLines | undefined {
   try {
-    return sourceLines(jobs.filter((j) => j.status === 'done' && j.seen && !j.verdict && !j.escalatedTo).map((j) => {
+    return sourceLines(jobs.filter((j) => j.status === 'done' && j.seen && !j.verdict && !engine.replacedBy(j)).map((j) => {
       const view = views.get(j.id)!;
       return { text: String(view.result ?? ''), value: (view.structured as { value?: unknown } | undefined)?.value, files: engine.givenFiles(j), read: engine.givenReader(j) };
     }));

@@ -66,6 +66,18 @@ describe('source lines beside a review', () => {
     expect(source.files[0].lines).toBe(lines(1, 6));
   });
 
+  it('come again when the stronger attempt gave no answer', async () => {
+    const { call, id, source } = await run('Wrong at src/clean.ts:46.');
+    const file = path.join(files.jobs(), `${id}.json`);
+    const job = JSON.parse(fs.readFileSync(file, 'utf8'));
+    writeJson(path.join(files.jobs(), 'jstronger1.json'), { ...job, id: 'jstronger1', status: 'failed', error: 'x', escalatedFrom: id });
+    writeJson(file, { ...job, escalatedTo: 'jstronger1', updatedAt: Date.now() + 1000 });
+    expect((await call('get_results', { job_ids: [id] })).structuredContent.source).toEqual(source);
+    writeJson(path.join(files.jobs(), 'jstronger1.json'), { ...job, id: 'jstronger1', escalatedFrom: id, updatedAt: Date.now() + 2000 });
+    const both = (await call('get_results', { job_ids: [id] })).structuredContent;
+    expect(both.jobs.map((j: { job_id: string }) => j.job_id)).toEqual([id, 'jstronger1']);
+  });
+
   it('are left out when the file changed after the job began, and the answer says so', async () => {
     const { call, id } = await run('Wrong at src/clean.ts:46.');
     write('src/clean.ts', `new first line\n${numbered(100)}`);
