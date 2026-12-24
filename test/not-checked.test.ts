@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { lacksKey, missingKey } from '../src/drivers/http.js';
 import { Engine } from '../src/engine.js';
 import { availableLine, describeAccount } from '../src/mcp.js';
@@ -58,7 +58,7 @@ describe('an account that nothing has shown to work', () => {
     expect(renderStatusLine('')).toMatch(/^omnitrix 1\/1 ready/);
   }, 30_000);
 
-  it('is not said to lack its key by a process started before the key was set, once it has answered another one', () => {
+  it('is not said to lack its key by a process started before the key was set, once it has answered another one', async () => {
     writeConfig([account({ id: 'api', apiKey: `env:${NAME}` })]);
     delete process.env[NAME];
     const engine = new Engine();
@@ -66,7 +66,8 @@ describe('an account that nothing has shown to work', () => {
     answer('api', Date.now() - 3_600_000);
     expect(engine.pool()[0]!.state).toBe('auth_error');
     answer('api', Date.now() + 1);
-    expect(engine.pool()[0]!).toMatchObject({ state: 'ready', reason: undefined });
+    // the usage log is read again every two seconds
+    await vi.waitFor(() => expect(engine.pool()[0]!).toMatchObject({ state: 'ready', reason: undefined }), 5_000);
   });
 
   it('is ready with an answer in the usage log, but not after a failure that has passed', () => {

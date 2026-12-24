@@ -105,14 +105,15 @@ describe('an account whose agent program is not installed', () => {
     expect(missingProgram(codex())).toBe(INSTALL);
   });
 
-  it('is not shown as missing by a process with another PATH, once it has answered another one', () => {
+  it('is not shown as missing by a process with another PATH, once it has answered another one', async () => {
     writeConfig([codex()]);
     const engine = new Engine();
     cleanups.push(() => engine.close());
     recordUsage({ ts: Date.now() - 3_600_000, accountId: 'cx', model: 'default', inputTokens: 1, outputTokens: 1, ok: true, latencyMs: 5 });
     expect(engine.pool()[0]!.state).toBe('offline');
     recordUsage({ ts: Date.now() + 1, accountId: 'cx', model: 'default', inputTokens: 1, outputTokens: 1, ok: true, latencyMs: 5 });
-    expect(engine.pool()[0]!).toMatchObject({ state: 'ready', reason: undefined });
+    // the usage log is read again every two seconds
+    await vi.waitFor(() => expect(engine.pool()[0]!).toMatchObject({ state: 'ready', reason: undefined }), 5_000);
   });
 
   it('is left alone while it is switched off, and an API account has no program', () => {
