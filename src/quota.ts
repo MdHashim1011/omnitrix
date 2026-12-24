@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import { createInterface } from 'node:readline';
-import { childEnv, launch, resolveCommand, stopTree } from './drivers/cli.js';
+import { childEnv, EXISTING_SIGN_IN_SERVER_ARGS, launch, resolveCommand, stopTree } from './drivers/cli.js';
 import { files, readJson, withLock, writeJson } from './store.js';
 import { codexFolder } from './existing-signin.js';
 import type { Account } from './types.js';
@@ -109,7 +109,7 @@ export function saveQuotaFailure(accountId: string, now = Date.now()): void {
 
 async function refreshOne(account: Account, profileDir: string): Promise<void> {
   try {
-    const quota = await readCodexQuota(profileDir);
+    const quota = await readCodexQuota(profileDir, !!account.existingSignIn);
     // Another process may have saved a newer reading while this one ran; the lock alone keeps writes whole, not in order.
     if (quota) withLock(files.quota(), () => {
       const all = loadQuotas();
@@ -149,13 +149,13 @@ export async function refreshQuotas(accounts: Account[], maxAgeMs = 60_000, wait
   clearTimeout(timer);
 }
 
-export async function readCodexQuota(profileDir: string, timeoutMs = 20000): Promise<AccountQuota | undefined> {
+export async function readCodexQuota(profileDir: string, existing = false, timeoutMs = 20000): Promise<AccountQuota | undefined> {
   try {
     const resolved = resolveCommand('codex');
     if (!resolved) return undefined;
     return await new Promise<AccountQuota | undefined>((resolve) => {
       // An exported API key would make Codex report that key's limits instead of this account's plan.
-      const start = launch(resolved, ['app-server']);
+      const start = launch(resolved, ['app-server', ...(existing ? EXISTING_SIGN_IN_SERVER_ARGS : [])]);
       const env = childEnv(process.env, { CODEX_HOME: profileDir, ...start.env });
       const child = spawn(start.file, start.args, {
         env: env as NodeJS.ProcessEnv,

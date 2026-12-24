@@ -135,7 +135,11 @@ describe('a task on the sign-in that the user already had', () => {
     expect(codexModels(codex())).toEqual(['gpt-x']);
     expect(neverSignedIn(codex(), undefined)).toBe(false);
     await refreshQuotas([codex()]);
-    expect(calls().at(-1)).toMatchObject({ dir: user, args: ['app-server'] });
+    expect(calls().at(-1)).toMatchObject({ dir: user, args: ['app-server', '-c', 'cli_auth_credentials_store=file', '-c', 'features.memories=false', '-c', 'features.plugins=false'] });
+    const own = codex({ id: 'own', existingSignIn: undefined });
+    fs.mkdirSync(own.profileDir!, { recursive: true });
+    await refreshQuotas([own]);
+    expect(calls().at(-1)).toMatchObject({ dir: own.profileDir, args: ['app-server'] });
     const engine = new Engine();
     try {
       expect(describeAccount(engine.pool()[0]!)).toContain("uses the user's own Codex sign-in, without their Codex settings");

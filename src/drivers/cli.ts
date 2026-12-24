@@ -125,6 +125,8 @@ export function codexModels(account: Account): string[] {
 const FILE_STORE = ['-c', 'cli_auth_credentials_store=file'];
 /** Start Codex in the user's own folder without their settings, MCP servers, rules, plugins and memories. A Codex too old for a flag refuses to run. */
 const EXISTING_SIGN_IN_ARGS = ['--ignore-user-config', '--ignore-rules', ...FILE_STORE, '-c', 'features.memories=false', '-c', 'features.plugins=false'];
+/** The same for `codex app-server`, which has no switch to leave the user's settings out: it reads the limits of the sign-in that tasks use. */
+export const EXISTING_SIGN_IN_SERVER_ARGS = EXISTING_SIGN_IN_ARGS.slice(2);
 
 export const CLI_TOOLS: Record<string, CliTool> = {
   codex: {
