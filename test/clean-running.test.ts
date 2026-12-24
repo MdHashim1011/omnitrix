@@ -76,3 +76,9 @@ describe('a cancel note', () => {
     expect(left.map((f) => fs.existsSync(f))).toEqual([false, false]);
   });
 });
+
+it('says the same about a checkout that is already gone in a dry run and in a real one', () => {
+  save('jnotree01', { worktree: { path: path.join(files.worktrees(), 'jnotree01'), branch: 'omnitrix/jnotree01' } });
+  expect(cleanOld({ days: 0, dryRun: true })).toMatchObject({ jobs: 1, trees: 0 });
+  expect(cleanOld({ days: 0 })).toMatchObject({ jobs: 1, trees: 0 });
+});

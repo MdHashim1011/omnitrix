@@ -190,7 +190,7 @@ function removeJob(job: Job, file: string, o: { branches?: boolean; dryRun?: boo
     return;
   }
   if (o.dryRun) {
-    if (tree) out.trees++;
+    if (tree && fs.existsSync(tree)) out.trees++;
   } else {
     const there = !!tree && fs.existsSync(tree);
     // the record and the branch stay too, so that a later clean can remove all three
