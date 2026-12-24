@@ -11,6 +11,7 @@ import { loadTeam } from '../team.js';
 import { DriverError, type Account, type AccountHealth, type DriverRequest, type DriverResult, type Effort, type ErrorKind, type WorkerStep } from '../types.js';
 import { contained, couldNotStart } from '../contain.js';
 import { codexFolder, existingSignInBlocked, inTheWay, settingsInTheWay, userCodexFolder } from '../existing-signin.js';
+import { withoutHomeSkills } from '../home-skills.js';
 
 /**
  * Agent CLIs (Codex, Claude Code, Gemini, Qwen, Antigravity, OpenCode).
@@ -23,7 +24,7 @@ export interface CliTool {
   /** env var that points the tool at a config folder; "HOME" means override the home folder */
   profileEnv: string;
   /** args for a run; edit=true when the task may change files */
-  args(opts: { model?: string; edit: boolean; cwd: string; outFile: string; effort?: Effort; off?: string[]; advisor?: string; web?: boolean; existing?: boolean }): string[];
+  args(opts: { model?: string; edit: boolean; cwd: string; outFile: string; effort?: Effort; off?: string[]; advisor?: string; web?: boolean; existing?: boolean; shell?: boolean }): string[];
   /**
    * `failure` is a failure the tool reported even though it also wrote an answer; it explains a bad exit. `cut` is set
    * by the tools that say why the model stopped, Claude Code and OpenCode; Codex and Gemini CLI do not say it.
@@ -132,7 +133,7 @@ export const CLI_TOOLS: Record<string, CliTool> = {
     reportsStart: true,
     command: 'codex',
     profileEnv: 'CODEX_HOME',
-    args: ({ model, edit, cwd, outFile, effort, off, web, existing }) => [
+    args: ({ model, edit, cwd, outFile, effort, off, web, existing, shell }) => [
       'exec', '--json', '--skip-git-repo-check', '--ephemeral',
       ...(existing ? EXISTING_SIGN_IN_ARGS : []),
       ...(effort ? ['-c', `model_reasoning_effort=${effort}`] : []),
@@ -144,6 +145,7 @@ export const CLI_TOOLS: Record<string, CliTool> = {
       // plain workspace-write still refuses file writes on Windows; --approve-for-me keeps that
       // sandbox but lets Codex's own reviewer approve the edits instead of a human
       ...(edit ? ['--approve-for-me'] : ['--sandbox', 'read-only']),
+      ...withoutHomeSkills(shell),
       '-C', cwd, '-o', outFile,
       ...(model && model !== 'default' ? ['-m', model] : []),
       '-',
@@ -915,7 +917,7 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
     throw new DriverError('cancelled', 'cancelled');
   }
   // on Windows through the helper that stops what the tool leaves running (see contain.ts)
-  const start = contained(launch(resolved, tool.args({ model: req.model, edit, cwd, outFile, effort: req.effort, off, advisor: req.advisor, web: req.web, existing: !via && !!account.existingSignIn })));
+  const start = contained(launch(resolved, tool.args({ model: req.model, edit, cwd, outFile, effort: req.effort, off, advisor: req.advisor, web: req.web, existing: !via && !!account.existingSignIn, shell: resolved.shell })));
   if (start.error) {
     if (tempCwd) fs.rmSync(tempCwd, { recursive: true, force: true });
     throw new DriverError(`cannot start ${tool.command} safely: ${start.error}`, 'bad_request');
