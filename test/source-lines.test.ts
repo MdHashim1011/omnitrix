@@ -224,7 +224,7 @@ describe('the places an answer names', () => {
     expect(at(text)).toEqual([{ file: 0, from: 46, to: 60 }]);
   });
 
-  it.each(['my-clean.ts:46', 'other/clean.ts:46', '../src/clean.ts:46', 'xsrc/clean.ts:46', 'src/clean.ts.bak:46', 'src/clean.ts: 46 tests', 'src/clean.ts (46)', 'src/clean.ts L46x', '46 of src/clean.ts', 'deadline 46 of src/clean.ts', 'line 46 of my-clean.ts', 'line 46 and src/clean.ts', 'src/clean.ts:46px', 'src/clean.ts:0', 'src/clean.ts', 'https://example.com/src/clean.ts#L46'])('are not found in %s', (text) => {
+  it.each(['my-clean.ts:46', 'other/clean.ts:46', '../src/clean.ts:46', 'xsrc/clean.ts:46', 'src/clean.ts.bak:46', 'src/clean.ts: 46 tests', 'src/clean.ts (46)', 'src/clean.ts L46x', '46 of src/clean.ts', 'deadline 46 of src/clean.ts', 'line 46 of my-clean.ts', 'line 46 and src/clean.ts', 'line 46 of other.ts, src/clean.ts', 'src/clean.ts:46px', 'src/clean.ts:0', 'src/clean.ts', 'https://example.com/src/clean.ts#L46'])('are not found in %s', (text) => {
     expect(at(text)).toEqual([]);
   });
 
