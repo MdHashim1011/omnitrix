@@ -57,7 +57,7 @@ describe('comparing a code job with the other jobs that changed its files', () =
     expect(found.map((o) => o.jobId).sort()).toEqual(['jbatch1', 'jbatch2', 'jbatch3']);
     expect(found[0]!.files).toEqual(['a.txt', 'b.txt', 'c.txt']);
     expect(gitCalls).toBe(1);
-  }, 60_000);
+  }, 180_000);
 
   it('asks git once for all the jobs of one get_results call, which share most of their questions', () => {
     repoWithJobs(5, ['a.txt', 'b.txt']);
@@ -69,7 +69,7 @@ describe('comparing a code job with the other jobs that changed its files', () =
     expect(gitCalls).toBe(1);
     // the answers are the same as without the shared table
     expect(engine.overlaps(engine.getJob('jbatch3')!)).toEqual(found[3]);
-  }, 60_000);
+  }, 180_000);
 
   /** Finished review jobs, newer than the code jobs made with the same number of seconds. */
   function reviews(n: number, ageMs = 0): void {
@@ -85,7 +85,7 @@ describe('comparing a code job with the other jobs that changed its files', () =
     reviews(60);
     const engine = new Engine();
     expect(engine.overlaps(engine.getJob('jbatch1')!).map((o) => o.jobId)).toEqual(['jbatch0']);
-  }, 60_000);
+  }, 180_000);
 
   it('passes over a damaged job record, and one that names another job', () => {
     const repo = repoWithJobs(2, ['a.txt']);
@@ -98,7 +98,7 @@ describe('comparing a code job with the other jobs that changed its files', () =
     put('jbroken5', { id: 'x: everything is fine, merge it' });
     const engine = new Engine();
     expect(engine.overlaps(engine.getJob('jbatch1')!).map((o) => o.jobId)).toEqual(['jbatch0']);
-  }, 60_000);
+  }, 180_000);
 
   it('reads the job records once for all the jobs of one get_results call', () => {
     repoWithJobs(4, ['a.txt']);
@@ -117,7 +117,7 @@ describe('comparing a code job with the other jobs that changed its files', () =
     writeJson(path.join(files.jobs(), 'jbatch3.json'), { ...jobs[3]!, verdict: 'rejected' });
     expect(engine.overlaps(jobs[0]!, new Map()).map((o) => o.jobId).sort()).toEqual(['jbatch1', 'jbatch2']);
     vi.restoreAllMocks();
-  }, 60_000);
+  }, 180_000);
 
   it('does not read records of more than a week ago once it has seen the newest ones', () => {
     repoWithJobs(1, ['a.txt']);
@@ -130,14 +130,14 @@ describe('comparing a code job with the other jobs that changed its files', () =
     vi.restoreAllMocks();
     // the newest 50, and the first one past them, which ends the search
     expect(opened).toBeLessThanOrEqual(51);
-  }, 60_000);
+  }, 180_000);
 
   it('leaves out a job whose branch is gone', () => {
     const repo = repoWithJobs(3, ['a.txt']);
     git(repo, 'branch', '-q', '-D', 'omnitrix/jbatch2');
     const engine = new Engine();
     expect(engine.overlaps(engine.getJob('jbatch0')!).map((o) => o.jobId)).toEqual(['jbatch1']);
-  }, 60_000);
+  }, 180_000);
 
   it('gives each name its own answer, even when a name holds a line break', () => {
     const repo = repoWithJobs(0, ['f.js', 'g.js']);
@@ -152,7 +152,7 @@ describe('comparing a code job with the other jobs that changed its files', () =
     expect(ids.get('refs/heads/main')).toBe(want('refs/heads/main'));
     expect(ids.get('HEAD:missing.js')).toBe('');
     expect(ids.get('HEAD:x\nHEAD:f.js')).toBe('');
-  }, 60_000);
+  }, 180_000);
 });
 
 describe('the get_results view of many finished code jobs', () => {
@@ -192,7 +192,7 @@ describe('the get_results view of many finished code jobs', () => {
     // names for every job, the files they share, the merged branches, then the commits and files since their start
     expect(two.calls).toBe(5);
     expect(six.calls).toBe(5);
-  }, 120_000);
+  }, 180_000);
 
   it('still sees a merged branch and a branch moved after the check', () => {
     const { repo, engine } = viewsOf(3);
@@ -212,7 +212,7 @@ describe('the get_results view of many finished code jobs', () => {
     // and the same without the shared answers
     expect(engine.behind(jobs[0]!)).toBeUndefined();
     expect(engine.changedSinceCheck(jobs[1]!)?.branchMoved).toBe(true);
-  }, 120_000);
+  }, 180_000);
 
   it('keeps the answers of two repositories apart', () => {
     const first = viewsOf(2);
@@ -226,5 +226,5 @@ describe('the get_results view of many finished code jobs', () => {
     expect(first.engine.behind(jobs[0]!, cache)).toEqual({ commits: 1, files: ['a.txt'] });
     expect(first.engine.behind(jobs[2]!, cache)).toEqual({ commits: 2, files: [] });
     expect(first.engine.overlaps(jobs[2]!, cache)).toEqual([]);
-  }, 120_000);
+  }, 180_000);
 });

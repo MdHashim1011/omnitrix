@@ -46,7 +46,7 @@ describe('a task forced to an account that does not exist', () => {
     }
     // an account that exists is not named that way
     expect(JSON.stringify(engine.previewTask({ title: 't', type: 'bulk', prompt: 'p', use: 'a' }))).not.toContain('no account has this id');
-  }, 90_000);
+  }, 180_000);
 });
 
 describe('lockcheck on a lockfile that is missing', () => {
@@ -58,7 +58,7 @@ describe('lockcheck on a lockfile that is missing', () => {
       expect(r.stdout).toBe('');
       expect(r.status).toBe(1);
     }
-  }, 90_000);
+  }, 180_000);
 
   it('says that a lockfile was deleted, whether or not its format can be read', () => {
     const dir = repo({ 'package-lock.json': npm({ a: '1.0.0', b: '2.0.0' }), 'yarn.lock': 'a@1:\n  version "1"\n', 'go.sum': '' });
@@ -71,7 +71,7 @@ describe('lockcheck on a lockfile that is missing', () => {
     ]);
     expect(results.every((r) => r.deleted === true && r.additiveOnly !== true)).toBe(true);
     expect(run('lockcheck', 'go.sum', '--repo', dir).status).toBe(1);
-  }, 90_000);
+  }, 180_000);
 
   it('names the added packages as well', () => {
     const dir = repo({ 'package-lock.json': npm({ a: '1.0.0', b: '2.0.0' }) });
@@ -81,7 +81,7 @@ describe('lockcheck on a lockfile that is missing', () => {
     expect(changed!.deleted).toBeUndefined();
     fs.writeFileSync(path.join(dir, 'package-lock.json'), npm({ a: '1.0.0', b: '2.0.0', c: '1.0.0', d: '1.0.0', e: '1.0.0', f: '1.0.0' }));
     expect(describeLock(checkLockfiles(dir)[0]!)).toBe('package-lock.json: 4 added (c@1.0.0, d@1.0.0, e@1.0.0, ...), nothing changed or removed');
-  }, 90_000);
+  }, 180_000);
 });
 
 describe('omnitrix clean --branches', () => {
@@ -118,7 +118,7 @@ describe('omnitrix clean --branches', () => {
     expect(real[1]).toBe('deleted 2 branches, kept 2 that are not merged');
     expect(block(one, real)).toEqual(['    deleted omnitrix/jfailed1', '    kept omnitrix/jkept1, omnitrix/jkept2']);
     expect(real.join('\n')).toContain('git branch -D <name>');
-  }, 60_000);
+  }, 180_000);
 });
 
 describe('a report over one day', () => {
@@ -139,5 +139,5 @@ describe('a report over one day', () => {
     }
     const job = { id: 'j1', status: 'done', task: { type: 'bulk' }, accountId: 'a', model: 'm', updatedAt: Date.now(), createdAt: Date.now(), attempts: [] };
     expect(formatReport(buildReport([job] as never, 0), 1)).toMatch(/^Last day: 1 job\b/);
-  }, 60_000);
+  }, 180_000);
 });

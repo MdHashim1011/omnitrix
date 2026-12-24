@@ -275,5 +275,5 @@ describe('omnitrix apply', () => {
     expect(await run('jzzzz9')).toMatchObject({ code: 1, out: expect.stringContaining('no job') });
     expect(await run('jaaaa1', 'jaaaa1')).toMatchObject({ code: 0, out: expect.stringContaining('1 file, staged and not committed') });
     expect(read('b.txt')).toBe('B\n');
-  }, 60_000);
+  }, 180_000);
 });

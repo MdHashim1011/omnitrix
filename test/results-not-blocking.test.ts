@@ -85,14 +85,14 @@ describe('get_results for several code jobs', () => {
     expect(blocking.filter((args) => args.includes('status'))).toEqual([]);
     expect(jobs.map((j) => j.verify.changed_since_check?.uncommitted)).toEqual([undefined, undefined, ['b.txt'], undefined, undefined, undefined]);
     for (const j of jobs) expect(j.verify.summary).not.toMatch(/git could not be asked/);
-  }, 120_000);
+  }, 180_000);
 
   it('says so for the one job whose checkout git cannot read', async () => {
     const { repo, ids } = repoWithJobs(3);
     fs.rmSync(path.join(repo, '.git', 'worktrees', ids[1]!, 'HEAD'));
     const jobs = await results(ids);
     expect(jobs.map((j) => /git could not be asked/.test(j.verify.summary))).toEqual([false, true, false]);
-  }, 120_000);
+  }, 180_000);
 
   it('reads a checkout again when its test ended while git was reading', async () => {
     const { ids } = repoWithJobs(2);
@@ -116,7 +116,7 @@ describe('get_results for several code jobs', () => {
     expect(jobs[0].verify.changed_since_check?.uncommitted).toEqual(['b.txt']);
     // only that one is read again
     expect(blocking.filter((args) => args.includes('status'))).toHaveLength(1);
-  }, 120_000);
+  }, 180_000);
 
   it('reads a checkout again when its test ended just before the jobs are looked up again', async () => {
     const { ids } = repoWithJobs(2);
@@ -132,7 +132,7 @@ describe('get_results for several code jobs', () => {
     const jobs = await results(ids, engine);
     expect(jobs.map((j) => j.verify.changed_since_check?.uncommitted)).toEqual([['b.txt'], undefined]);
     expect(blocking.filter((args) => args.includes('status'))).toHaveLength(1);
-  }, 120_000);
+  }, 180_000);
 
   it('brings the stronger attempt of a job that escalated while git was reading', async () => {
     const { ids } = repoWithJobs(1);
@@ -149,7 +149,7 @@ describe('get_results for several code jobs', () => {
       writeJson(file, { ...JSON.parse(fs.readFileSync(file, 'utf8')), escalatedTo: 'jstronger1' });
     });
     expect((await results(ids, engine, 1)).map((j) => j.job_id)).toEqual([ids[0], 'jstronger1']);
-  }, 120_000);
+  }, 180_000);
 
   it('still answers for the other jobs when one job record is damaged', async () => {
     const { ids } = repoWithJobs(2);
@@ -159,7 +159,7 @@ describe('get_results for several code jobs', () => {
     writeJson(file, job);
     const jobs = await results(ids);
     expect(jobs.map((j) => /git could not be asked/.test(j.verify.summary))).toEqual([true, false]);
-  }, 120_000);
+  }, 180_000);
 
   it('still answers for the other jobs when the repo in one job record is not text', async () => {
     const { ids } = repoWithJobs(3);
@@ -171,7 +171,7 @@ describe('get_results for several code jobs', () => {
     expect(jobs.map((j) => /git could not be asked/.test(j.verify.summary))).toEqual([true, false, false]);
     // the good jobs are still compared with each other
     expect(jobs[1].verify.also_changed.map((o: any) => o.job_id)).toEqual([ids[2]]);
-  }, 120_000);
+  }, 180_000);
 
   it('lists the job folder once, however many jobs are compared', async () => {
     const { ids } = repoWithJobs(4);
@@ -184,5 +184,5 @@ describe('get_results for several code jobs', () => {
     void new Engine();
     const start = list.mock.calls.filter(([dir]) => path.resolve(String(dir)) === path.resolve(files.jobs())).length;
     expect(engine - start).toBe(1);
-  }, 120_000);
+  }, 180_000);
 });

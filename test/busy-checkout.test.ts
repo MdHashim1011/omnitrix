@@ -65,7 +65,7 @@ describe.runIf(process.platform === 'win32')('a checkout that a program uses', (
     expect(fs.readdirSync(one.path).sort()).toEqual(['.git', 'a.txt', 'b.txt']);
     await close();
     expect(cleanOld({ days: 14, branches: true })).toMatchObject({ jobs: 1, trees: 1, held: [], deleted: [{ name: one.branch }] });
-  }, 90_000);
+  }, 180_000);
 
   it('does not stop clean when it is a read-only copy, whose job record stays to name the repository', async () => {
     const copy = createScratch(repo, 'jbusy3');
@@ -77,7 +77,7 @@ describe.runIf(process.platform === 'win32')('a checkout that a program uses', (
     await close();
     expect(cleanOld({ days: 14 })).toMatchObject({ jobs: 1, trees: 1, held: [] });
     expect(git(repo, 'worktree', 'list').stdout).not.toContain('jbusy3');
-  }, 90_000);
+  }, 180_000);
 
   it('is left complete by a refused rebase, and the next rebase works once the program is closed', async () => {
     const wt = job('jbusy4');
@@ -93,7 +93,7 @@ describe.runIf(process.platform === 'win32')('a checkout that a program uses', (
     await close();
     expect(rebaseBranch(repo, 'jbusy4', wt.branch, wt.path)).toMatchObject({ status: 'rebased', path: wt.path });
     expect(fs.readdirSync(wt.path).sort()).toEqual(['.git', 'a.txt', 'b.txt']);
-  }, 90_000);
+  }, 180_000);
 
   it('is named where it is when it was moved aside and cannot be moved back, and nothing in it is deleted', () => {
     const wt = job('jbusy6');
@@ -107,12 +107,12 @@ describe.runIf(process.platform === 'win32')('a checkout that a program uses', (
     const aside = path.join(files.worktrees(), fs.readdirSync(files.worktrees()).find((n) => n.startsWith('jbusy6.moving-'))!);
     expect(out).toMatchObject({ status: 'not_possible', reason: expect.stringContaining(`the folder is now at ${aside}`) });
     expect(fs.readdirSync(aside).sort()).toEqual(['.git', 'a.txt', 'b.txt']);
-  }, 90_000);
+  }, 180_000);
 
   it('still lets a job start again on another account, in the emptied folder', async () => {
     const wt = createWorktree(repo, 'jbusy5');
     await standIn(wt.path);
     discardWorktree(repo, wt.path, wt.branch);
     expect(createWorktree(repo, 'jbusy5').path).toBe(wt.path);
-  }, 90_000);
+  }, 180_000);
 });

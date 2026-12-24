@@ -25,7 +25,7 @@ describe('free keys and repeated adds', () => {
     const none = run('add', 'openrouter', '--id', 'or2', '--key-env', 'OR_KEY', '--free-only', '--model', 'big-paid');
     expect(none.status).not.toBe(0);
     expect(none.stderr).toMatch(/none of the given ones/);
-  }, 90_000);
+  }, 180_000);
 
   it('turns free-only on and off for an account that is already connected', () => {
     const { run, accounts } = setup();
@@ -39,7 +39,7 @@ describe('free keys and repeated adds', () => {
     const other = run('set', 'mistral', '--free-only');
     expect(other.status).not.toBe(0);
     expect(other.stderr).toMatch(/OpenRouter accounts only/);
-  }, 90_000);
+  }, 180_000);
 
   it('refuses a second account on the same key unless --id asks for one', () => {
     const { run, accounts } = setup();
@@ -53,7 +53,7 @@ describe('free keys and repeated adds', () => {
     expect(accounts().map((a) => a.id)).toEqual(['openrouter', 'openrouter-2', 'or-second']);
     // the same address written in capitals or with a closing slash is the same account
     expect(run('add', 'openrouter', '--key-env', 'OR_KEY', '--base-url', 'HTTPS://OPENROUTER.AI/api/v1/', '--model', 'small:free').status).not.toBe(0);
-  }, 60_000);
+  }, 180_000);
 
   it('lets a local server be added without a key next to one that uses a key', () => {
     const { run, accounts } = setup();
@@ -61,5 +61,5 @@ describe('free keys and repeated adds', () => {
     expect(run('add', 'ollama', '--model', 'llama3.2:3b').status).toBe(0);
     expect(run('add', 'ollama', '--model', 'llama3.2:3b').status).not.toBe(0);
     expect(accounts()).toHaveLength(2);
-  }, 60_000);
+  }, 180_000);
 });

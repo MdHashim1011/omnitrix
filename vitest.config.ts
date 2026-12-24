@@ -4,7 +4,8 @@ import { configDefaults, defineConfig } from 'vitest/config';
 // Files that spend their time starting git or omnitrix, one start after the other, and hold no short time limit. Each
 // file runs in a process of its own, with its own temp folder (test/setup.ts) and data folder, so they can run side by
 // side. Any other file runs alone: many of them check how long something takes, which other work on the computer changes.
-// Tests take longer here than alone, so a time limit of a test in these files should be 60 seconds or more.
+// Tests take longer here than alone: with other work on the computer, one that needs 20 seconds took over 60. So the time
+// limits in these files are three minutes, which only a test that hangs reaches.
 const sideBySide = [
   'add-refused', 'apply', 'apply-guards', 'audit-review', 'base-url', 'bench', 'busy-checkout', 'clean-count',
   'clean-keeps-work', 'clean-rebasing', 'cli-input', 'cli-worker-output', 'doctor-exit', 'free-only',
@@ -23,7 +24,7 @@ export default defineConfig({
       {
         extends: true,
         // three at most: measured on Windows, the computer starts no more programs per second with a fourth
-        test: { name: 'programs', include: sideBySide, maxWorkers: Math.max(1, Math.min(3, Math.floor(os.availableParallelism() / 2))) },
+        test: { name: 'programs', include: sideBySide, testTimeout: 180_000, maxWorkers: Math.max(1, Math.min(3, Math.floor(os.availableParallelism() / 2))) },
       },
       {
         extends: true,

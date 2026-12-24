@@ -87,7 +87,7 @@ async function editedJob() {
   const engine = new Engine();
   cleanups.push(() => engine.close());
   const [dispatched] = engine.dispatch([{ title: 'add hello', type: 'code', prompt: 'write hello.txt', repo: r.dir, files: ['hello.txt'], test: [process.execPath, '-e', 'process.exit(0)'] }]);
-  const [job] = await engine.wait([dispatched!.id], 30);
+  const [job] = await engine.wait([dispatched!.id], 120);
   expect(job!.verify?.test?.status).toBe('passed');
   r.commit('README.md', 'v2');
   const edited = path.join(job!.worktree!.path, 'hello.txt');
@@ -131,7 +131,7 @@ describe('a finished code job when git cannot be asked about it', () => {
       expect(out).toMatchObject({ status: 'not_possible', reason: expect.stringMatching(/could not/) });
       expect((out as { reason: string }).reason).not.toMatch(/\u001b/);
       expect(fs.readFileSync(edited, 'utf8')).toBe('my own edit');
-    }, 60_000);
+    }, 180_000);
   }
 
   for (const [what, call] of [['its object ids', '--batch-check=%(objectname)'], ['the commits since it started', 'rev-list'], ['the files changed since it started', 'diff'], ['the state of its checkout', 'status']] as const) {
@@ -142,7 +142,7 @@ describe('a finished code job when git cannot be asked about it', () => {
       const view = jobView(engine.getJob(job.id)!, false, engine, git) as { verify: { summary: string } };
       failing = undefined;
       expect(view.verify.summary).toMatch(/git could not be asked about this branch/);
-    }, 60_000);
+    }, 180_000);
   }
 
   it('is not rebased when the files git does not track in its checkout cannot be listed, so a file of the user is not lost', async () => {
@@ -157,7 +157,7 @@ describe('a finished code job when git cannot be asked about it', () => {
     expect(out).toMatchObject({ status: 'not_possible', reason: expect.stringMatching(/could not be checked for files git does not track/) });
     expect((out as { reason: string }).reason).not.toMatch(/\u001b|pretend/);
     expect(fs.readFileSync(mine, 'utf8')).toBe('my own notes');
-  }, 60_000);
+  }, 180_000);
 
   it('is not rebased when its record does not name the git folder of its checkout', async () => {
     const { engine, job, edited } = await editedJob();
@@ -170,7 +170,7 @@ describe('a finished code job when git cannot be asked about it', () => {
     const out = await engine.rebase(job.id);
     expect(out).toMatchObject({ status: 'not_possible', reason: expect.stringMatching(/cannot be checked/) });
     expect(fs.readFileSync(edited, 'utf8')).toBe('my own edit');
-  }, 60_000);
+  }, 180_000);
 
   it('does not pass text from git in the checkout into the reason', async () => {
     const { engine, job } = await editedJob();
@@ -181,7 +181,7 @@ describe('a finished code job when git cannot be asked about it', () => {
     expect(out).toMatchObject({ status: 'not_possible' });
     const reason = (out as { reason: string }).reason;
     expect(reason).not.toMatch(/\u001b|pretend/);
-  }, 60_000);
+  }, 180_000);
 
   it('asks git once in a get_results when git keeps failing, not once for every question', async () => {
     const { engine, job } = await editedJob();
@@ -192,7 +192,7 @@ describe('a finished code job when git cannot be asked about it', () => {
     jobView(engine.getJob(job.id)!, false, engine, git);
     failing = undefined;
     expect(calls.filter((a) => a.includes('--batch-check=%(objectname)'))).toHaveLength(1);
-  }, 60_000);
+  }, 180_000);
 
   it('says in get_results and on the dashboard that later edits are not reported when its commit could not be read', async () => {
     fakeCodex();
@@ -201,14 +201,14 @@ describe('a finished code job when git cannot be asked about it', () => {
     cleanups.push(() => engine.close());
     const [dispatched] = engine.dispatch([{ title: 'add hello', type: 'code', prompt: 'write hello.txt', repo: makeRepo().dir, files: ['hello.txt'] }]);
     failing = `rev-parse --verify --quiet refs/heads/omnitrix/${dispatched!.id}`;
-    const [job] = await engine.wait([dispatched!.id], 30);
+    const [job] = await engine.wait([dispatched!.id], 120);
     failing = undefined;
     expect(job).toMatchObject({ status: 'done', verify: { files: ['hello.txt'] } });
     expect(job!.verify!.commit).toBeUndefined();
     const view = jobView(job!, false, engine, engine.gitFacts([job!])) as { verify: { summary: string } };
     expect(view.verify.summary).toMatch(/no record of which commit it checked/);
     expect((recentJobs(engine)[0]!.verify as { summary: string }).summary).toMatch(/no record of which commit it checked/);
-  }, 60_000);
+  }, 180_000);
 
   it('says on the dashboard that the branch was not compared, for as long as git cannot answer', async () => {
     const { engine } = await editedJob();
@@ -219,12 +219,12 @@ describe('a finished code job when git cannot be asked about it', () => {
     expect(row()).toMatchObject({ gitUnread: true, behind: { commits: 1 }, sinceCheck: undefined });
     failing = undefined;
     expect(row()).toMatchObject({ gitUnread: undefined, behind: { commits: 1 }, sinceCheck: { files: ['hello.txt'] } });
-  }, 60_000);
+  }, 180_000);
 
   it('says nothing of the kind when git answers', async () => {
     const { engine, job } = await editedJob();
     const view = jobView(engine.getJob(job.id)!, false, engine, engine.gitFacts([job])) as { verify: { summary: string } };
     expect(view.verify.summary).not.toMatch(/git could not|no record/);
     expect(view.verify.summary).toMatch(/hello\.txt/);
-  }, 60_000);
+  }, 180_000);
 });

@@ -48,5 +48,5 @@ describe('hooks a worker plants', () => {
     expect(fin.changed).toBe(true);
     expect(fs.existsSync(marker)).toBe(false);
     discardWorktree(job.root, job.path, job.branch);
-  }, 60_000);
+  }, 180_000);
 });

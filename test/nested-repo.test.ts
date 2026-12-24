@@ -75,7 +75,7 @@ describe('a repository a worker makes inside its checkout', () => {
     // the setup is a real one: without the option, git runs the command
     git(wt.path, 'status', '--porcelain');
     expect(fs.existsSync(mark)).toBe(true);
-  }, 60_000);
+  }, 180_000);
 
   it('runs none of its commands when the repository already records a submodule there, and its commit is still taken', () => {
     const repo = makeRepo(true);
@@ -85,7 +85,7 @@ describe('a repository a worker makes inside its checkout', () => {
     expect(fs.existsSync(mark)).toBe(false);
     expect(changed).toBe(true);
     expect(git(repo, 'ls-tree', wt.branch, 'sub')).toContain(git(path.join(wt.path, 'sub'), 'rev-parse', 'HEAD'));
-  }, 60_000);
+  }, 180_000);
 
   it('leaves a submodule that was not fetched as it is', () => {
     const repo = makeRepo(true);
@@ -94,7 +94,7 @@ describe('a repository a worker makes inside its checkout', () => {
     finishWorktree(wt.path, 'work', wt.gitDir, { base: wt.base, branch: wt.branch });
     expect(git(repo, 'diff', '--name-only', `${wt.branch}~1`, wt.branch)).toBe('new.txt');
     expect(filledSubmodules(wt.path, wt.gitDir)).toEqual([]);
-  }, 60_000);
+  }, 180_000);
 
   it('takes the commit of an ignored one, and leaves one without a commit and an empty .git as they are', () => {
     const repo = makeRepo(false);
@@ -115,7 +115,7 @@ describe('a repository a worker makes inside its checkout', () => {
     expect(filledSubmodules(wt.path, wt.gitDir).sort()).toEqual(['bad', 'unborn', 'v/lib']);
     // two jobs that move a submodule to different commits must not look alike
     expect(objectIds(repo, [`${wt.branch}:v/lib`]).get(`${wt.branch}:v/lib`)).toBe(git(path.join(wt.path, 'v/lib'), 'rev-parse', 'HEAD'));
-  }, 60_000);
+  }, 180_000);
 
   it.skipIf(process.platform !== 'linux')('runs none of its commands when its name is not valid UTF-8', () => {
     const repo = makeRepo(false);
@@ -129,7 +129,7 @@ describe('a repository a worker makes inside its checkout', () => {
     finishWorktree(wt.path, 'work', wt.gitDir, { base: wt.base, branch: wt.branch });
     expect(fs.existsSync(mark)).toBe(false);
     expect(filledSubmodules(wt.path, wt.gitDir)).toHaveLength(1);
-  }, 60_000);
+  }, 180_000);
 
   it('runs none of its commands in a sparse checkout, and keeps a submodule that is left out of it', () => {
     const repo = makeRepo(true);
@@ -144,7 +144,7 @@ describe('a repository a worker makes inside its checkout', () => {
     finishWorktree(wt.path, 'work', wt.gitDir, { base: wt.base, branch: wt.branch });
     expect(fs.existsSync(mark)).toBe(false);
     expect(git(repo, 'diff', '--name-status', `${wt.branch}~1`, wt.branch)).toBe('M\tsub');
-  }, 60_000);
+  }, 180_000);
 
   it('does not fail the job when a merge left it in conflict or its parent folder became a file', () => {
     const repo = makeRepo(true);
@@ -159,7 +159,7 @@ describe('a repository a worker makes inside its checkout', () => {
     fs.writeFileSync(path.join(wt.path, 'vendor'), 'a file now');
     finishWorktree(wt.path, 'work', wt.gitDir, { base: wt.base, branch: wt.branch });
     expect(git(repo, 'diff', '--name-status', '--no-renames', `${wt.branch}~1`, wt.branch).split('\n')).toEqual(['M\tsub', 'A\tvendor', 'D\tvendor/lib']);
-  }, 60_000);
+  }, 180_000);
 
   it('runs none of its commands when get_results reads the checkout ahead', async () => {
     const repo = makeRepo(false);
@@ -171,7 +171,7 @@ describe('a repository a worker makes inside its checkout', () => {
     await readCheckouts([{ dir: wt.path, gitDir: wt.gitDir!, facts }]);
     expect(facts.checkouts.get(wt.path)).toBe('');
     expect(fs.existsSync(mark)).toBe(false);
-  }, 60_000);
+  }, 180_000);
 
   it('still reports a new commit made in it after the check', () => {
     const repo = makeRepo(false);
@@ -180,7 +180,7 @@ describe('a repository a worker makes inside its checkout', () => {
     finishWorktree(wt.path, 'work', wt.gitDir, { base: wt.base, branch: wt.branch });
     git(path.join(wt.path, 'sub'), 'commit', '-q', '--allow-empty', '-m', 'later');
     expect(sinceCheck(repo, wt.branch, branchTip(repo, wt.branch)!, wt.path, wt.gitDir)!.uncommitted).toEqual(['sub']);
-  }, 60_000);
+  }, 180_000);
 
   it('keeps a job from being rebased, since its commits and edits exist only in that checkout', async () => {
     writeConfig([]);
@@ -205,5 +205,5 @@ describe('a repository a worker makes inside its checkout', () => {
     fs.renameSync(path.join(wt.path, 'sub'), path.join(temp('omnitrix-moved-'), 'sub'));
     fs.mkdirSync(path.join(wt.path, 'sub'));
     expect(await engine.rebase('jnest5')).toMatchObject({ status: 'rebased' });
-  }, 60_000);
+  }, 180_000);
 });

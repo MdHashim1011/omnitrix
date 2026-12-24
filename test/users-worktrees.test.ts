@@ -44,21 +44,21 @@ it('a review job leaves the worktrees of the user registered', () => {
   removeScratch(s.root, s.path);
   expect(list()).toContain('on-a-usb-stick');
   expect(list()).not.toContain('jread1');
-}, 60_000);
+}, 180_000);
 
 it('a rebase leaves the worktrees of the user registered', () => {
   const wt = job('jreb1');
   git(repo, 'commit', '-q', '--allow-empty', '-m', 'two');
   expect(rebaseBranch(repo, 'jreb1', wt.branch, wt.path).status).toBe('rebased');
   expect(list()).toContain('on-a-usb-stick');
-}, 60_000);
+}, 180_000);
 
 it('a clean leaves the worktrees of the user registered', () => {
   const wt = job('jcln1');
   expect(pruneWorktree(wt.path, repo)).toBe(true);
   expect(list()).toContain('on-a-usb-stick');
   expect(list()).not.toContain('jcln1');
-}, 60_000);
+}, 180_000);
 
 it('a checkout whose .git file the worker removed is still forgotten, and its branch can go', () => {
   const wt = job('jbad1');
@@ -71,11 +71,11 @@ it('a checkout whose .git file the worker removed is still forgotten, and its br
   fs.rmSync(path.join(two.path, '.git'));
   expect(pruneWorktree(two.path, repo)).toBe(true);
   expect(list()).not.toContain('jbad2');
-}, 60_000);
+}, 180_000);
 
 it('a checkout deleted by hand is forgotten by the next clean, so its branch can go', () => {
   const wt = job('jgone1');
   fs.rmSync(path.join(files.worktrees(), 'jgone1'), { recursive: true, force: true });
   expect(pruneWorktree(wt.path, repo)).toBe(false);
   expect(list()).not.toContain('jgone1');
-}, 60_000);
+}, 180_000);

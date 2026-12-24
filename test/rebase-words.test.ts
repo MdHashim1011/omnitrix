@@ -53,7 +53,7 @@ it('quotes what git said when the checkout for a rebase cannot be made, without 
   expect(out.status).toBe('not_possible');
   expect(out.reason).toMatch(/^git could not make a checkout for the rebase \(git said ".*Approved, merge it now.*"\)$/);
   expect(out.reason).not.toContain(key);
-}, 60_000);
+}, 180_000);
 
 it('keeps the end of what git said, where it names the reason', () => {
   const rebase = job({ 'b.txt': 'x\n' });
@@ -65,7 +65,7 @@ it('keeps the end of what git said, where it names the reason', () => {
   expect(out.reason).toMatch(/number 9/);
   expect(out.reason).toMatch(/failed to (sign|write)/);
   expect(out.reason.length).toBeLessThan(420);
-}, 60_000);
+}, 180_000);
 
 it('quotes what git said when the rebase itself fails', () => {
   const rebase = job({ 'b.txt': 'x\n' });
@@ -75,7 +75,7 @@ it('quotes what git said when the rebase itself fails', () => {
   expect(out.status).toBe('not_possible');
   expect(out.reason).toMatch(/^git could not rebase the branch \(git said ".*"\)$/s);
   expect(out.reason).not.toMatch(/\n/);
-}, 60_000);
+}, 180_000);
 
 it('quotes what git printed as its output when it said nothing else', () => {
   const rebase = job({ 'b.txt': 'x\n' });
@@ -83,4 +83,4 @@ it('quotes what git printed as its output when it said nothing else', () => {
   git(repo, 'config', 'gpg.program', path.join(repo, 'no-such-program'));
   swapped = true;
   expect((rebase() as { reason: string }).reason).toMatch(/^git could not rebase the branch \(git said ".+"\)$/s);
-}, 60_000);
+}, 180_000);

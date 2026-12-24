@@ -48,7 +48,7 @@ describe('finishing a job', () => {
     expect(git(dir, 'rev-parse', `refs/heads/${job.branch}~1`)).toBe(job.base);
     expect(git(dir, 'show', `refs/heads/${job.branch}:tracked.txt`)).toBe('worker');
     discardWorktree(job.root, job.path, job.branch);
-  }, 60_000);
+  }, 180_000);
 
   it('commits an edit the worker hid from git with assume-unchanged or skip-worktree', () => {
     const dir = repo();
@@ -63,7 +63,7 @@ describe('finishing a job', () => {
     expect(changedFiles(job.path, job.gitDir).sort()).toEqual(['other.txt', 'tracked.txt']);
     expect(git(dir, 'show', `refs/heads/${job.branch}:tracked.txt`)).toBe('worker');
     discardWorktree(job.root, job.path, job.branch);
-  }, 60_000);
+  }, 180_000);
 
   it('keeps the files a sparse checkout leaves out of the folder', () => {
     const dir = repo();
@@ -77,7 +77,7 @@ describe('finishing a job', () => {
     expect(done.changed).toBe(true);
     expect(changedFiles(job.path, job.gitDir)).toEqual(['tracked.txt']);
     discardWorktree(job.root, job.path, job.branch);
-  }, 60_000);
+  }, 180_000);
 });
 
 describe('a worker file named like a revision', () => {
@@ -92,7 +92,7 @@ describe('a worker file named like a revision', () => {
     const moved = rebaseBranch(dir, 'jrevname1', job.branch, job.path);
     expect(moved.status === 'rebased' && moved.diffStat).toContain('HEAD');
     discardWorktree(job.root, job.path, job.branch);
-  }, 60_000);
+  }, 180_000);
 });
 
 describe('a repository file named like a revision', () => {
@@ -104,7 +104,7 @@ describe('a repository file named like a revision', () => {
     commitIn(dir, 'HEAD', 'theirs\n', 'a file named HEAD in the repository');
     expect(behind(dir, job.branch)).toEqual({ commits: 1, files: ['HEAD'] });
     discardWorktree(job.root, job.path, job.branch);
-  }, 60_000);
+  }, 180_000);
 });
 
 describe('rebasing a job', () => {
@@ -121,7 +121,7 @@ describe('rebasing a job', () => {
     expect(rebaseBranch(dir, 'jrefs1', job.branch, job.path).status).toBe('rebased');
     expect(git(dir, 'rev-parse', 'keep')).toBe(kept);
     discardWorktree(job.root, job.path, job.branch);
-  }, 60_000);
+  }, 180_000);
 
   it('reports a conflicting file whose name starts with a space by its whole name', () => {
     const dir = repo();
@@ -132,5 +132,5 @@ describe('rebasing a job', () => {
     commitIn(dir, ' notes.txt', 'main\n', 'main edits notes');
     expect(rebaseBranch(dir, 'jspace1', job.branch, job.path)).toEqual({ status: 'conflict', files: [' notes.txt'] });
     discardWorktree(job.root, job.path, job.branch);
-  }, 60_000);
+  }, 180_000);
 });

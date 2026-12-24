@@ -47,7 +47,7 @@ describe("git's location variables, which git sets for its hooks", () => {
     }
     const env = childEnv({ PATH: '/bin', GIT_DIR: '/x/.git', git_work_tree: '/x', GIT_CONFIG_PARAMETERS: "'core.hookspath'='/x'", GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_TERMINAL_PROMPT: '0' }, {}, new Set());
     expect(env).toEqual({ PATH: '/bin', GIT_TERMINAL_PROMPT: '0' });
-  }, 60_000);
+  }, 180_000);
 });
 
 describe('the repository hooks', () => {
@@ -72,7 +72,7 @@ describe('the repository hooks', () => {
     expect(rebaseBranch(dir, 'jhooks1', job.branch, job.path).status).toBe('rebased');
     expect(fs.existsSync(marker)).toBe(false);
     discardWorktree(job.root, job.path, job.branch);
-  }, 60_000);
+  }, 180_000);
 });
 
 describe("git's automatic maintenance", () => {
@@ -101,5 +101,5 @@ describe("git's automatic maintenance", () => {
     expect(ours.length).toBeGreaterThanOrEqual(2);
     expect(lines.filter((l) => /run_command: git (maintenance run|gc) --auto/.test(l))).toHaveLength(1);
     discardWorktree(job.root, job.path, job.branch);
-  }, 60_000);
+  }, 180_000);
 });

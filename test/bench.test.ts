@@ -52,7 +52,7 @@ describe('the benchmark task set', () => {
       expect(after.stdout).toMatch(/^# pass [1-9]/m);
       expect(after.stdout).toMatch(/^# fail 0\s*$/m);
     }
-  }, 60_000);
+  }, 180_000);
 
   it('commits the sample repository and refuses a folder that is not empty', () => {
     const repo = tempDir('omnitrix-bench-repo-');
@@ -304,7 +304,7 @@ describe('running the benchmark', () => {
     expect(readJson<BenchRun | null>(benchFile(run.id), null)).toEqual(run);
     // the benchmark leaves verdicts to the user
     for (const r of cheap) expect(engine.getJob(r.jobId!)!.verdict).toBeUndefined();
-  }, 60_000);
+  }, 180_000);
 
   it('waits for an account that only rests, and skips what it can never take', async () => {
     tempHome();
@@ -321,7 +321,7 @@ describe('running the benchmark', () => {
     expect(run.rows.map((r) => [r.task, r.status])).toEqual([['code-chunk', 'skipped'], ['draft-release', 'pass']]);
     expect(run.rows[0]!.reason).toMatch(/^no account can take/);
     expect(p.calls).toHaveLength(1);
-  }, 90_000);
+  }, 180_000);
 
   it('cancels a job that is not finished in time and counts it as an error', async () => {
     tempHome();
@@ -336,7 +336,7 @@ describe('running the benchmark', () => {
     expect(run.rows).toEqual([expect.objectContaining({ lane: 'use gem', status: 'error', reason: 'not finished in time; cancelled' })]);
     // runBench waits for the cancelled job to stop before it returns or starts the next lane
     expect(engine.getJob(run.rows[0]!.jobId!)!.status).toBe('cancelled');
-  }, 90_000);
+  }, 180_000);
 
   it('runs a code task in the sample repository and passes it when omnitrix runs its test', async () => {
     const home = tempHome();
@@ -362,5 +362,5 @@ process.stdin.on('data',d=>stdin+=d);process.stdin.on('end',()=>{
     cleanups.push(() => engine.close());
     const run = await runBench(engine, { lanes: ['deep'], only: ['code-slugify'], dir: tempDir('omnitrix-bench-code-'), waitSec: 60 });
     expect(run.rows).toEqual([expect.objectContaining({ task: 'code-slugify', kind: 'code', lane: 'deep', status: 'pass', by: 'cx/default', tokens: 5 })]);
-  }, 90_000);
+  }, 180_000);
 });

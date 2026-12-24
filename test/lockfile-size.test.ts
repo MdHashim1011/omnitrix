@@ -38,7 +38,7 @@ it('does not parse a huge lockfile that a worker committed', () => {
   expect(d).toMatchObject({ unreadable: true, removed: [] });
   expect(describeLock(d)).toMatch(/too large/);
   expect(fileText(repo, 'HEAD', 'none.json', undefined, MAX_LOCKFILE)).toBeUndefined();
-}, 60_000);
+}, 180_000);
 
 // spread into one push call, that many arguments overflow the stack, and the job's paid answer is lost
 it('compares a lockfile that lists very many versions of one package', () => {
@@ -47,7 +47,7 @@ it('compares a lockfile that lists very many versions of one package', () => {
   expect(diffLock('go.sum', undefined, sum(0, n)).added).toHaveLength(n);
   expect(diffLock('go.sum', sum(0, n), undefined).removed).toHaveLength(n);
   expect(diffLock('go.sum', sum(0, 1), sum(0, n)).added).toHaveLength(n - 1);
-}, 60_000);
+}, 180_000);
 
 it('lockcheck does not parse a huge lockfile on either side', () => {
   commit(small);
@@ -58,4 +58,4 @@ it('lockcheck does not parse a huge lockfile on either side', () => {
   write(small);
   expect(checkLockfiles(repo)).toMatchObject([{ unreadable: true, added: [] }]);
   expect(parse.mock.calls.some(([t]) => t.length > MAX_LOCKFILE)).toBe(false);
-}, 60_000);
+}, 180_000);

@@ -48,7 +48,7 @@ describe('a code worker that tampers with its git folder', () => {
     expect(fin.changed).toBe(true);
     // the commit went to the job's own branch in the real repository
     expect(spawnSync('git', ['show', '--name-only', '--format=', `omnitrix/jtamper1`], { cwd: r, encoding: 'utf8' }).stdout).toContain('b.txt');
-  }, 60_000);
+  }, 180_000);
 });
 
 describe('a code worker that commits its own work', () => {
@@ -68,7 +68,7 @@ describe('a code worker that commits its own work', () => {
     expect(changedFiles(wt.path, wt.gitDir).sort()).toEqual(['b.txt', 'c.txt']);
     // the job's branch holds one commit on top of where it started
     expect(spawnSync('git', ['rev-list', '--count', `${wt.base}..omnitrix/jselfcommit1`], { cwd: r, encoding: 'utf8' }).stdout.trim()).toBe('1');
-  }, 60_000);
+  }, 180_000);
 });
 
 describe('a code worker that moves HEAD away from its job branch, after review', () => {
@@ -88,7 +88,7 @@ describe('a code worker that moves HEAD away from its job branch, after review',
     expect(tip(r, 'release')).toBe(release);
     expect(show(r, wt.branch)).toEqual(['b.txt']);
     expect(tip(r, `${wt.branch}~1`)).toBe(wt.base);
-  }, 60_000);
+  }, 180_000);
 
   it('lists what is in the job branch when the worker detached and deleted it', () => {
     const r = repo();
@@ -106,7 +106,7 @@ describe('a code worker that moves HEAD away from its job branch, after review',
     expect(fin.changed).toBe(true);
     expect(show(r, wt.branch)).toEqual(['ok.txt', 'outside.txt']);
     expect(tip(r, `${wt.branch}~1`)).toBe(wt.base);
-  }, 60_000);
+  }, 180_000);
 
   it('makes one plain commit when the worker left a merge half done', () => {
     const r = repo();
@@ -124,7 +124,7 @@ describe('a code worker that moves HEAD away from its job branch, after review',
     expect(fin.changed).toBe(true);
     expect(spawnSync('git', ['rev-list', '--parents', '-n', '1', wt.branch], { cwd: r, encoding: 'utf8' }).stdout.trim().split(' ')).toHaveLength(2);
     expect(tip(r, `${wt.branch}~1`)).toBe(wt.base);
-  }, 60_000);
+  }, 180_000);
 
   it('counts a changed submodule pointer even when git is set to ignore submodules', async () => {
     const r = repo();
@@ -141,7 +141,7 @@ describe('a code worker that moves HEAD away from its job branch, after review',
     expect(fin.changed).toBe(true);
     const { changedFiles } = await import('../src/worktree.js');
     expect(changedFiles(wt.path, wt.gitDir)).toEqual(['deps/lib']);
-  }, 60_000);
+  }, 180_000);
 
   it('refuses to give an empty list when git cannot list the changes', async () => {
     const r = repo();
@@ -149,7 +149,7 @@ describe('a code worker that moves HEAD away from its job branch, after review',
     const { changedFiles } = await import('../src/worktree.js');
     // the job's first commit has no parent here, so the list cannot be made
     expect(() => changedFiles(wt.path, path.join(wt.gitDir, 'missing'))).toThrow(/changed files/);
-  }, 60_000);
+  }, 180_000);
 });
 
 describe('a code worker that changes a great many files', () => {
@@ -164,7 +164,7 @@ describe('a code worker that changes a great many files', () => {
     g(undefined, 'commit', '-q', '-m', 'many');
     const { changedFiles } = await import('../src/worktree.js');
     expect(changedFiles(wt.path, wt.gitDir)).toHaveLength(12_000);
-  }, 120_000);
+  }, 180_000);
 });
 
 describe('files attached to a task without a repository', () => {

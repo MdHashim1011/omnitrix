@@ -44,7 +44,7 @@ describe('setup-claude and the registration of the server', () => {
     expect(r.stderr).toMatch(/omnitrix is not registered in Claude Code yet.*step 1/);
     // only looking is not a failure
     expect(run('setup-claude', '--dry-run').status).toBe(0);
-  }, 60_000);
+  }, 180_000);
 
   it('says so too when Claude Code refuses and does not know omnitrix', () => {
     const { run, bin } = setup();
@@ -52,7 +52,7 @@ describe('setup-claude and the registration of the server', () => {
     const r = run('setup-claude', '--no-skill', '--no-hook', '--no-statusline');
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('omnitrix is not registered in Claude Code yet');
-  }, 90_000);
+  }, 180_000);
 
   it('succeeds on a later run, when omnitrix is registered already', () => {
     const { run, bin } = setup();
@@ -62,7 +62,7 @@ describe('setup-claude and the registration of the server', () => {
     expect(r.stdout).toContain('already registered');
     expect(r.stdout).toContain(RESTART);
     expect(calls()).toMatch(/"?mcp"? "?get"? "?omnitrix"?/);
-  }, 90_000);
+  }, 180_000);
 
   it('asks Claude Code once when the registration works', () => {
     const { run, bin } = setup();
@@ -71,7 +71,7 @@ describe('setup-claude and the registration of the server', () => {
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain(RESTART);
     expect(calls().trim().split(/\r?\n/)).toHaveLength(1);
-  }, 90_000);
+  }, 180_000);
 });
 
 describe('numbers given on the command line', () => {
@@ -86,7 +86,7 @@ describe('numbers given on the command line', () => {
     expect(config().accounts[0].limits.requestsPerDay).toBeUndefined();
     expect(run('set', 'ollama', '--rpd', ' 1000 ').status).toBe(0);
     expect(config().accounts[0].limits.requestsPerDay).toBe(1000);
-  }, 60_000);
+  }, 180_000);
 
   it('refuses a price that is not a number of zero or more, instead of saving null or a negative cost', () => {
     const { run, config } = setup();
@@ -99,7 +99,7 @@ describe('numbers given on the command line', () => {
     expect(config().accounts[0].models[0].inputPrice).toBeUndefined();
     expect(run('model', 'ollama', 'llama3', '--input-price', '0.15', '--output-price', '0').status).toBe(0);
     expect(config().accounts[0].models[0]).toMatchObject({ inputPrice: 0.15, outputPrice: 0 });
-  }, 60_000);
+  }, 180_000);
 });
 
 describe('setup-claude and a status line of your own', () => {
@@ -115,7 +115,7 @@ describe('setup-claude and a status line of your own', () => {
     expect(r.status).toBe(0);
     expect(r.stdout).toMatch(/already have a status line/);
     expect(settings(claude).statusLine).toEqual(own);
-  }, 90_000);
+  }, 180_000);
 
   it('still replaces its own status line, also one started by path from another folder name', () => {
     const { run, claude, bin } = setup();
@@ -123,7 +123,7 @@ describe('setup-claude and a status line of your own', () => {
     fs.writeFileSync(path.join(claude, 'settings.json'), JSON.stringify({ statusLine: { type: 'command', command: '"C:\\node\\node.exe" "D:\\tools\\swarm\\dist\\cli.js" statusline' } }));
     expect(run('setup-claude', '--no-skill', '--no-hook').status).toBe(0);
     expect(settings(claude).statusLine.command).toBe(`"${process.execPath}" "${cli}" statusline`);
-  }, 90_000);
+  }, 180_000);
 
   it('keeps the first backup of the settings when it runs again', () => {
     const { run, claude, bin } = setup();
@@ -133,7 +133,7 @@ describe('setup-claude and a status line of your own', () => {
     expect(run('setup-claude', '--no-skill', '--no-hook').status).toBe(0);
     expect(run('setup-claude', '--no-skill', '--no-hook').status).toBe(0);
     expect(JSON.parse(fs.readFileSync(`${file}.bak-omnitrix`, 'utf8'))).toEqual({ theme: 'mine' });
-  }, 60_000);
+  }, 180_000);
 
   it.runIf(process.platform === 'win32')('hands a .cmd Claude Code each path whole, even one with a space and an ampersand', () => {
     const { run, bin } = setup();
@@ -143,7 +143,7 @@ describe('setup-claude and a status line of your own', () => {
     const line = fs.readFileSync(out, 'utf8');
     expect(line).toContain(`"${cli}" "mcp"`);
     expect(line).toContain(`"${process.execPath}"`);
-  }, 90_000);
+  }, 180_000);
 });
 
 describe('remove --purge', () => {
@@ -171,5 +171,5 @@ describe('remove --purge', () => {
     expect(fs.existsSync(own)).toBe(true);
     expect(run('remove', 'second', '--purge').status).toBe(0);
     expect(fs.existsSync(own)).toBe(false);
-  }, 60_000);
+  }, 180_000);
 });

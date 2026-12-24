@@ -117,14 +117,14 @@ describe('a file put in the checkout while its rebase runs', () => {
       expect(branchTip(repo, wt.branch)).toBe(tip);
       // the checkout made for the rebase is gone again
       expect(fs.readdirSync(files.worktrees())).toEqual(['jlate1']);
-    }, 60_000);
+    }, 180_000);
   }
 
   it('is not in the way of a rebase when nothing was put there', async () => {
     const { repo, wt, tip } = finishedJob('jlate2');
     expect(await newEngine().rebase('jlate2')).toMatchObject({ status: 'rebased' });
     expect(branchTip(repo, wt.branch)).not.toBe(tip);
-  }, 60_000);
+  }, 180_000);
 });
 
 describe('saving what a rebase and its test found', () => {

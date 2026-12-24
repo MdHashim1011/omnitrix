@@ -91,7 +91,7 @@ describe('omnitrix init command', () => {
     expect(r.stdout).toContain('Nothing was changed');
     expect(r.stdout + r.stderr).not.toContain('initsecret');
     expect(fs.existsSync(path.join(home, 'config.json'))).toBe(false);
-  }, 90_000);
+  }, 180_000);
 
   it('does not say that everything is connected when it left something out', async () => {
     const { spawnSync } = await import('node:child_process');
@@ -108,7 +108,7 @@ describe('omnitrix init command', () => {
     expect(r.stdout).toMatch(/- GitHub Models .*not added: GITHUB_TOKEN/);
     expect(r.stdout).not.toContain('Everything found is already connected');
     expect(r.stdout).toContain('Nothing was changed. The lines marked with -');
-  }, 90_000);
+  }, 180_000);
 });
 
 describe('omnitrix init: CLIs that need a key or a login', () => {
@@ -134,7 +134,7 @@ describe('omnitrix init: CLIs that need a key or a login', () => {
     const saved = JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8'));
     expect(saved.accounts.find((a: { provider: string }) => a.provider === 'gemini-cli').apiKey).toBe('env:GEMINI_API_KEY');
     expect(fs.readFileSync(path.join(home, 'config.json'), 'utf8')).not.toContain('initsecret');
-  }, 90_000);
+  }, 180_000);
 
   it('creates nothing without --apply', async () => {
     const { spawnSync } = await import('node:child_process');
@@ -146,7 +146,7 @@ describe('omnitrix init: CLIs that need a key or a login', () => {
     const r = spawnSync(process.execPath, [cli, 'init'], { env: { ...process.env, OMNITRIX_HOME: home }, encoding: 'utf8', timeout: 20_000 });
     expect(r.status).toBe(0);
     expect(fs.existsSync(home)).toBe(false);
-  }, 90_000);
+  }, 180_000);
 });
 
 describe('more free and open-model providers', () => {
@@ -178,7 +178,7 @@ describe('omnitrix providers --free', () => {
     const out = spawnSync(process.execPath, [path.resolve(__dirname, '..', 'dist', 'cli.js'), 'providers', '--free'], { encoding: 'utf8' }).stdout;
     for (const id of ['gemini', 'groq', 'openrouter', 'cerebras', 'sambanova', 'github-models', 'cloudflare', 'ollama']) expect(out).toMatch(new RegExp(`^  ${id} `, 'm'));
     for (const id of ['openai', 'anthropic', 'deepinfra', 'codex']) expect(out).not.toMatch(new RegExp(`^  ${id} `, 'm'));
-  }, 90_000);
+  }, 180_000);
 });
 
 describe('the Claude Code plugin', () => {
