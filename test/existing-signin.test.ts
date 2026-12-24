@@ -104,17 +104,24 @@ describe('a task on the sign-in that the user already had', () => {
     expect(missingProgram(codex())).toBeUndefined();
   }, 60_000);
 
-  it('does not start with a skill of the user, but the skills Codex brings are fine', () => {
-    const skills = path.join(user, 'skills');
-    fs.mkdirSync(path.join(skills, '.system', 'one'), { recursive: true });
-    fs.writeFileSync(path.join(skills, 'notes.txt'), 'x');
-    expect(settingsInTheWay(user)).toBeUndefined();
-    fs.mkdirSync(path.join(skills, 'mine'));
-    expect(settingsInTheWay(user)).toBe('skills');
-    fs.rmdirSync(path.join(skills, 'mine'));
-    fs.writeFileSync(path.join(skills, 'SKILL.md'), 'x');
-    expect(settingsInTheWay(user)).toBe('skills');
-  });
+  it('starts with the skills of the user turned off, and not at all when they cannot be', async () => {
+    const mine = path.join(user, 'skills', 'mine', 'SKILL.md');
+    fs.mkdirSync(path.dirname(mine), { recursive: true });
+    fs.writeFileSync(mine, 'x');
+    expect(missingProgram(codex())).toBeUndefined();
+    await runCli(task(codex()), false);
+    expect(calls().at(-1)!.args.find((a) => a.startsWith('skills.config='))).toContain(`{path='''${fs.realpathSync(mine)}''',enabled=false}`);
+    if (process.platform !== 'win32') return;
+    // a batch file that is not npm's: omnitrix has to start it through cmd.exe
+    const other = path.join(bin, 'other');
+    fs.mkdirSync(other);
+    fs.writeFileSync(path.join(other, 'codex.cmd'), '@ECHO off\r\nnode "%~dp0..\\fake.js" %*\r\n');
+    process.env.PATH = other + path.delimiter + process.env.PATH;
+    const before = calls().length;
+    await expect(runCli(task(codex()), false)).rejects.toThrow('your Codex folder now holds skills of your own');
+    expect(calls()).toHaveLength(before);
+    expect(findExistingSignIn()).toEqual({ why: expect.stringContaining('skills of your own') });
+  }, 60_000);
 
   it('gives no task to such an account, and says why', async () => {
     writeConfig([codex()]);

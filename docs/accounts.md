@@ -73,6 +73,7 @@ What omnitrix does with it:
 
 - It starts the official `codex` program in your Codex folder, which is `~/.codex` or the folder in `CODEX_HOME`. It checks that the sign-in file exists, but it does not open or copy it. Codex renews the sign-in itself, as it does when you use it.
 - It starts each task with `--ignore-user-config` and `--ignore-rules`, and with plugins and memories off. So your Codex settings, MCP servers, plugins and rules, and the hooks in your settings, do not reach a task.
+- It turns off each of your own skills for the task. Skills in the repository stay.
 - It runs one task at a time on this account. OpenAI advises [not to share one sign-in file between concurrent jobs](https://learn.chatgpt.com/docs/auth/ci-cd-auth). If your own Codex renews the sign-in at the same moment as a task, one of the two can fail. Then try again. If this happens often, use a sign-in of its own.
 
 Codex has no safe switch for some files. If your Codex folder holds one of these, omnitrix does not use the sign-in, and says so:
@@ -80,7 +81,7 @@ Codex has no safe switch for some files. If your Codex folder holds one of these
 - `AGENTS.md` or `AGENTS.override.md`
 - `.env`
 - `hooks.json` or `managed_config.toml`
-- skills of your own in the `skills` folder
+- skills of your own in the `skills` folder, but only when omnitrix cannot turn them off: when they are too many for one command line, or when Codex starts through a batch file that omnitrix cannot bypass
 
 omnitrix looks again before every task. If you add such a file later, the account stops until you run `omnitrix login codex` or remove the file.
 

@@ -11,7 +11,7 @@ import { loadTeam } from '../team.js';
 import { DriverError, type Account, type AccountHealth, type DriverRequest, type DriverResult, type Effort, type ErrorKind, type WorkerStep } from '../types.js';
 import { contained, couldNotStart } from '../contain.js';
 import { codexFolder, existingSignInBlocked, inTheWay, settingsInTheWay, userCodexFolder } from '../existing-signin.js';
-import { withoutHomeSkills } from '../home-skills.js';
+import { withoutUserSkills } from '../home-skills.js';
 
 /**
  * Agent CLIs (Codex, Claude Code, Gemini, Qwen, Antigravity, OpenCode).
@@ -23,8 +23,8 @@ export interface CliTool {
   command: string;
   /** env var that points the tool at a config folder; "HOME" means override the home folder */
   profileEnv: string;
-  /** args for a run; edit=true when the task may change files */
-  args(opts: { model?: string; edit: boolean; cwd: string; outFile: string; effort?: Effort; off?: string[]; advisor?: string; web?: boolean; existing?: boolean; shell?: boolean; settingsFile?: string }): string[];
+  /** args for a run; edit=true when the task may change files, existing=the user's own folder when the task uses their sign-in */
+  args(opts: { model?: string; edit: boolean; cwd: string; outFile: string; effort?: Effort; off?: string[]; advisor?: string; web?: boolean; existing?: string; shell?: boolean; settingsFile?: string }): string[];
   /** settings for one run, written to a file of their own that args() names and that goes when the run ends */
   settings?(edit: boolean): object;
   /** the prompt as the tool reads it from standard input, when that is not the plain text */
@@ -153,7 +153,7 @@ export const CLI_TOOLS: Record<string, CliTool> = {
       // plain workspace-write still refuses file writes on Windows; --approve-for-me keeps that
       // sandbox but lets Codex's own reviewer approve the edits instead of a human
       ...(edit ? ['--approve-for-me'] : ['--sandbox', 'read-only']),
-      ...withoutHomeSkills(shell),
+      ...withoutUserSkills(shell, existing).args,
       '-C', cwd, '-o', outFile,
       ...(model && model !== 'default' ? ['-m', model] : []),
       '-',
@@ -992,7 +992,7 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
   // or "omnitrix test". No sign-in error: once the program is back, the account works.
   if (!resolved) throw new DriverError(notInstalled(tool), 'network');
   // routing looked already; the user may have added such a file since
-  const blocked = via ? undefined : existingSignInBlocked(account);
+  const blocked = via ? undefined : existingSignInBlocked(account, resolved.shell);
   if (blocked) throw new DriverError(blocked, 'network');
 
   const tempCwd = req.cwd ? undefined : fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-'));
@@ -1008,7 +1008,7 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
   // on Windows through the helper that stops what the tool leaves running (see contain.ts)
   const settingsFile = tool.settings && `${outFile}.settings.json`;
   if (settingsFile) fs.writeFileSync(settingsFile, JSON.stringify(tool.settings!(edit)), { flag: 'wx', mode: 0o600 });
-  const start = contained(launch(resolved, tool.args({ model: req.model, edit, cwd, outFile, settingsFile, effort: req.effort, off, advisor: req.advisor, web: req.web, existing: !via && !!account.existingSignIn, shell: resolved.shell })));
+  const start = contained(launch(resolved, tool.args({ model: req.model, edit, cwd, outFile, settingsFile, effort: req.effort, off, advisor: req.advisor, web: req.web, existing: via ? undefined : account.existingSignIn, shell: resolved.shell })));
   if (start.error) {
     if (settingsFile) fs.rmSync(settingsFile, { force: true });
     if (tempCwd) fs.rmSync(tempCwd, { recursive: true, force: true });
@@ -1171,9 +1171,10 @@ export function missingProgram(account: Account): string | undefined {
   const key = lookupKey(tool.command);
   const now = Date.now();
   if (now - (missedAt.get(key) ?? 0) >= MISS_MS) {
-    if (resolveCommand(tool.command)) {
+    const found = resolveCommand(tool.command);
+    if (found) {
       foundAt.set(key, now);
-      return existingSignInBlocked(account);
+      return existingSignInBlocked(account, found.shell);
     }
     missedAt.set(key, now);
   }
@@ -1226,7 +1227,7 @@ export function findExistingSignIn(): { folder: string } | { why: string } | und
   }
   const resolved = resolveCommand('codex');
   if (!resolved) return undefined;
-  const name = settingsInTheWay(folder);
+  const name = settingsInTheWay(folder, resolved.shell);
   if (name) return { why: `your Codex folder holds ${inTheWay(name)}` };
   const ask = (args: string[]) => {
     const start = launch(resolved, args);
