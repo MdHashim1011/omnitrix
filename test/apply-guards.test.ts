@@ -314,7 +314,9 @@ describe('omnitrix apply puts back what a failed write changed', () => {
     write('.gitattributes', 'a.txt filter=once\n');
     // git reads a file again, through the filter, when it is as new as the index
     fs.utimesSync(at('a.txt'), 1e9, 1e9);
-    commit();
+    git(['add', '-A']);
+    git(['commit', '-q', '-m', 'more']);
+    base = git(['rev-parse', 'HEAD']);
     const one = job('jaaaa1', changes);
     // what is in the folder never gives the content that git holds
     git(['config', 'filter.once.clean', 'sed s/^/x/']);
