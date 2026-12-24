@@ -48,6 +48,7 @@ const MODEL_PAUSE_MS = 5 * 60_000;
 const SERVER_WAIT_MAX_MS = 3600_000;
 /** Sets aside what stops an account only for now: rests, sign-ins, limits, budgets and a program not installed yet. */
 const ANY_TIME: Partial<RouteContext> = { health: {}, usage: {}, blocked: {}, notInstalled: {} };
+const NO_CREDIT = /insufficient[ _](balance|credits?|funds)|credit balance|(out of|no|not enough) credits?\b/i;
 const MODEL_FAULTS = new Set(['model_gone', 'paid_model', 'model_quota', 'server', 'timeout', 'too_long']);
 /** Faults of one model that another model of the same account may not have; they do not use up a job's attempts. */
 const ONE_MODEL = new Set(['model_gone', 'paid_model', 'model_quota', 'too_long']);
@@ -2638,6 +2639,8 @@ export class Engine {
       case 'paid_model':
         // the provider rarely says when quota comes back; check again in an hour unless told otherwise
         if (e.kind === 'quota' && e.status === 402) this.restAccount(account.id, { state: 'exhausted', until: now + PLAN_REST_MS, reason: `needs a paid plan or a payment method at the provider; after adding one, run "omnitrix test ${account.id}": ${clipQuoted(e.message, 120)}`, measured: prev?.measured });
+        // an empty balance does not come back by itself, unlike an allowance
+        else if (e.kind === 'paid_model' || e.status === 402 || NO_CREDIT.test(e.message)) this.restAccount(account.id, { state: 'exhausted', until: now + Math.max(e.retryAfterMs ?? 3600_000, MIN_REST_MS), reason: `no credit left; add some at the provider, then run "omnitrix test ${account.id}": ${clipQuoted(e.message, 120)}`, measured: prev?.measured });
         else this.restAccount(account.id, { state: 'exhausted', until: now + Math.max(e.retryAfterMs ?? 3600_000, MIN_REST_MS), reason: clipQuoted(e.message, 160), measured: prev?.measured });
         break;
       case 'auth': {
@@ -2667,7 +2670,7 @@ export class Engine {
     // Server errors and timeouts already pause the one model; only when they span several models is the account at fault.
     const perModel = recent.every((r) => r.errorKind === 'server' || r.errorKind === 'timeout');
     if (perModel && account.models.length > 1 && new Set(recent.map((r) => r.model)).size < 2) return;
-    this.restAccount(account.id, { state: 'offline', until: now + BREAKER_REST_MS, reason: `failed ${BREAKER_FAILS} times in a row; resting for 10 minutes`, measured: this.health[account.id]?.measured });
+    this.restAccount(account.id, { state: 'offline', until: now + BREAKER_REST_MS, reason: `failed ${BREAKER_FAILS} times in a row; resting for 10 minutes. Last error: ${clipQuoted(e.message, 120)}`, measured: this.health[account.id]?.measured });
   }
 }
 

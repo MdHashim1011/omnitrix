@@ -230,7 +230,7 @@ export function route(task: TaskSpec, ctx: RouteContext, fastest?: number): { ca
     const h = keyArrived(account, known) ? undefined : known;
     if (h && (h.state === 'auth_error' || h.state === 'disabled')) { reject(`${h.state}: ${h.reason ?? ''}`.trim()); continue; }
     if (h && (h.state === 'cooling' || h.state === 'exhausted' || h.state === 'offline') && (h.until ?? 0) > now) {
-      reject(`${h.state} until ${new Date(h.until!).toLocaleTimeString()}`, undefined, h.until);
+      reject(`${h.state} until ${new Date(h.until!).toLocaleTimeString()}${h.reason ? ` (${h.reason})` : ''}`, undefined, h.until);
       continue;
     }
 

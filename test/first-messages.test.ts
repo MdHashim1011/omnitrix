@@ -52,3 +52,31 @@ describe('an account that takes only public tasks', () => {
     expect(renderStatusLine('')).not.toContain('public');
   });
 });
+
+describe('an account that rests', () => {
+  async function ask(engine: Engine) {
+    const [job] = engine.dispatch([{ title: 't', type: 'writing', prompt: 'Say hi.' }]);
+    return (await engine.wait([job!.id], 20))[0]!;
+  }
+
+  it('keeps the reason in every later refusal', async () => {
+    writeConfig([account({ id: 'api', apiKey: 'env:FIRST_TEST_KEY' })]);
+    saveHealth({ api: { state: 'exhausted', until: Date.now() + 5 * 3600_000, reason: 'HTTP 429: try again in 5h' } });
+    const engine = new Engine();
+    cleanups.push(() => engine.close());
+    expect((await ask(engine)).error).toMatch(/api: exhausted until .* \(HTTP 429: try again in 5h\)/);
+  }, 30_000);
+
+  it.each([[402, 'Insufficient Balance', true], [400, 'Your credit balance is too low to access the API', true], [429, 'You exceeded your current quota, please check your plan and billing details', false]])('asks for credit only when it is used up (HTTP %i, %s)', async (status, message, credit) => {
+    const api = await mockProvider(() => ({ status, json: { error: { message } } }));
+    cleanups.push(() => api.close());
+    writeConfig([account({ id: 'api', baseUrl: api.url, apiKey: 'env:FIRST_TEST_KEY' })]);
+    const engine = new Engine();
+    cleanups.push(() => engine.close());
+    await ask(engine);
+    const { reason } = loadHealth().api!;
+    if (credit) expect(reason).toMatch(/^no credit left; add some at the provider, then run "omnitrix test api": /);
+    else expect(reason).not.toContain('no credit');
+    expect(reason).toContain(message.slice(0, 20));
+  }, 30_000);
+});
