@@ -679,6 +679,8 @@ function hideShapes(text: string): string {
     .replace(/\bAIza[0-9A-Za-z_-]{30,}/g, 'AIza***')
     .replace(/\bSG\.[\w-]{16,}\.[\w-]{16,}/g, 'SG.***')
     .replace(/\bfw_[A-Za-z0-9]{16,}/g, 'fw_***')
+    // a sign-in's refresh token; a digit and a capital tell it from a name in code
+    .replace(/\brt_(?=[\w-]{0,200}\d)(?=[\w-]{0,200}[A-Z])[\w.-]{32,}/g, 'rt_***')
     .replace(/\bglpat-[A-Za-z0-9_-]{16,}/g, 'glpat-***')
     .replace(/\bnpm_[A-Za-z0-9]{30,}/g, 'npm_***')
     .replace(/\b(sk|pk|rk|gsk|xai|nvapi|hf)[-_][A-Za-z0-9_\-]{12,}/g, '$1-***')

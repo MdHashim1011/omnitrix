@@ -2,6 +2,15 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { redact } from '../src/store.js';
 import { tempHome, writeConfig } from './helpers.js';
 
+describe('the refresh token of a sign-in', () => {
+  it('is hidden without its name too, and a long name in code is not', () => {
+    const token = `rt_${'Ab3dEf6h'.repeat(8)}`;
+    expect(redact(`found ${token} there`)).toBe('found rt_*** there');
+    expect(redact(`rt_${'x'.repeat(28)}-A1b`)).toBe('rt_***');
+    for (const name of ['rt_dynamic_symbol_table_size_of_section', 'rt_task_priority_queue_entry_number_32', 'start_Ab3dEf6hAb3dEf6hAb3dEf6hAb3dEf6hAb3dEf6h', 'rt_Ab3']) expect(redact(name)).toBe(name);
+  });
+});
+
 describe('secrets that only their name gives away', () => {
   beforeEach(() => {
     tempHome();
