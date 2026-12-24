@@ -232,6 +232,7 @@ it('cancels its running jobs when the user stops Claude, and then says nothing t
   await t.stop();
   await t.stop();
   expect(t.w.of('cancel_job').map((c) => c.args)).toEqual([{ job_id: 'j1' }]);
+  await new Promise((r) => setTimeout(r, 5));
   expect(t.w.logs).toEqual(['omnitrix: stopped "Review the cart"']);
   end();
   await new Promise((r) => setTimeout(r, 20));

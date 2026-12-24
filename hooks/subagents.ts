@@ -236,8 +236,9 @@ export const register: Register = on => {
     return { result: receipt(e, job) }
   })
 
-  on('session.stop', async ($, e, next) => {
-    await stopAll($, s)
+  on('session.stop', ($, e, next) => {
+    // the user should not have to wait for the server
+    void stopAll($, s)
     return next(e)
   })
 
