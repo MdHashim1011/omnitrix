@@ -229,7 +229,7 @@ describe('MCP server with a forecast', () => {
       const plan = windows.find((w: any) => w.unit === 'percent');
       expect(plan.runsOutAt).toBeGreaterThan(now + 75 * 60_000);
       expect(plan.runsOutAt).toBeLessThan(plan.resetsAt);
-      expect(windows.find((w: any) => w.unit === 'requests').runsOutAt).toBeNull();
+      expect(windows.find((w: any) => w.unit === 'requests').runsOutAt).toBeUndefined();
       expect(status.structuredContent.accounts[0].quota.join(' ')).toMatch(/runs out in about 1 h (19|20) min at this pace/);
       expect(status.content[0].text).toMatch(/runs out in about 1 h (19|20) min at this pace/);
     } finally {
