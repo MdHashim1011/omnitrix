@@ -84,6 +84,8 @@ describe('a task on the sign-in that the user already had', () => {
       expect(args).toContain('cli_auth_credentials_store=file');
       expect(args).toContain('features.memories=false');
       expect(args).toContain('features.plugins=false');
+      // Codex offers the agents in the folder's "agents" to a task, also without the user's settings
+      expect(args).toContain('features.multi_agent=false');
     }
   }, 60_000);
 
@@ -142,7 +144,7 @@ describe('a task on the sign-in that the user already had', () => {
     expect(codexModels(codex())).toEqual(['gpt-x']);
     expect(neverSignedIn(codex(), undefined)).toBe(false);
     await refreshQuotas([codex()]);
-    expect(calls().at(-1)).toMatchObject({ dir: user, args: ['app-server', '-c', 'cli_auth_credentials_store=file', '-c', 'features.memories=false', '-c', 'features.plugins=false'] });
+    expect(calls().at(-1)).toMatchObject({ dir: user, args: ['app-server', '-c', 'cli_auth_credentials_store=file', '-c', 'features.memories=false', '-c', 'features.plugins=false', '-c', 'features.multi_agent=false'] });
     const own = codex({ id: 'own', existingSignIn: undefined });
     fs.mkdirSync(own.profileDir!, { recursive: true });
     await refreshQuotas([own]);
