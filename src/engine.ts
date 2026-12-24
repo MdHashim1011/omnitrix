@@ -2132,8 +2132,9 @@ export class Engine {
       // started or ended a job still in this list
       if (job.status !== 'queued') continue;
       // A retired, overloaded or silent model is that model's problem, not the account's: the account may be
-      // tried again with another model, and the failing model is paused so it is not picked twice.
-      const tried = new Set(job.attempts.filter((a) => !MODEL_FAULTS.has(a.errorKind ?? 'unknown') && !REST_FAULTS.has(a.errorKind ?? 'unknown')).map((a) => a.accountId));
+      // tried again with another model, and the failing model is paused so it is not picked twice. After an answer
+      // that ran out of room, start() decides whether the model itself is avoided.
+      const tried = new Set(job.attempts.filter((a) => !a.noRoom && !MODEL_FAULTS.has(a.errorKind ?? 'unknown') && !REST_FAULTS.has(a.errorKind ?? 'unknown')).map((a) => a.accountId));
       const { candidates, rejected } = route(job.task, ctx!);
       // After a server error or a timeout, other accounts go first: when a whole provider is down, the
       // remaining attempts should not all be spent on that provider's other models.
@@ -2418,9 +2419,9 @@ export class Engine {
       // a blank answer is the model's failure, so another account gets the task
       if (!edit && !result.text.trim()) {
         // the provider charged for it all the same
-        this.record(account, { ts: Date.now(), accountId: account.id, model: cand.model, jobId: job.id, inputTokens: result.inputTokens, outputTokens: result.outputTokens, ok: false, errorKind: 'server', latencyMs: Date.now() - t0, ...cost }, cfg);
+        this.record(account, { ts: Date.now(), accountId: account.id, model: cand.model, jobId: job.id, inputTokens: result.inputTokens, outputTokens: result.outputTokens, ok: false, errorKind: result.cut ? 'unknown' : 'server', latencyMs: Date.now() - t0, ...cost }, cfg);
         recorded = true;
-        throw new DriverError('the model returned an empty answer', 'server');
+        throw result.cut ? DriverError.outOfRoom() : new DriverError('the model returned an empty answer', 'server');
       }
       // from here on the provider has answered and been paid; anything that goes wrong is ours
       calling = false;
@@ -2509,6 +2510,16 @@ export class Engine {
       if (MODEL_FAULTS.has(e.kind) && !learned) {
         const out = e.kind === 'timeout' && account.local ? avoidAfterTimeout(account.id, cand.model, this.localSizes) : [`${account.id}/${cand.model}`];
         job.task = { ...job.task, avoid: [...new Set([...(job.task.avoid ?? []), ...out])] };
+      }
+      // An answer that stopped at the limit before it began: the next attempt gets more room, and an escalating task
+      // goes to the stronger model now, as it does when only the end of the answer is missing. The model may try
+      // once more itself when it would really get more room this time.
+      if (e.noRoom) {
+        attempt.noRoom = true;
+        const { escalate, ...task } = job.task;
+        const more = !escalate && task.size !== 'large' && asked === answerTokens(task.size);
+        job.task = { ...task, size: 'large', ...(escalate ? { route: 'deep' } : {}) };
+        if (!more) job.task.avoid = escalate ? this.avoidFailed(job.task, job) : [...new Set([...(task.avoid ?? []), `${account.id}/${cand.model}`])];
       }
       // a model Ollama has not pulled comes back with one pull, so it stays in the account, paused (applyFailure)
       if (e.kind === 'model_gone' && !notPulled(e.message)) {

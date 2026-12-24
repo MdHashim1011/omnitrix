@@ -303,6 +303,8 @@ export interface Attempt {
   ok?: boolean;
   error?: string;
   errorKind?: ErrorKind;
+  /** the model spent its whole answer allowance before it wrote anything */
+  noRoom?: boolean;
   /** the shorter answer, in tokens, that the model's refusal leaves room for; the job's next attempt on it asks for that */
   fits?: number;
 }
@@ -418,6 +420,8 @@ export interface DriverResult {
 }
 
 export class DriverError extends Error {
+  /** the model spent its whole answer allowance, on thinking for one, and wrote no answer; more room may help */
+  noRoom?: boolean;
   constructor(
     message: string,
     public kind: ErrorKind,
@@ -432,5 +436,11 @@ export class DriverError extends Error {
   ) {
     super(message);
     this.name = 'DriverError';
+  }
+
+  static outOfRoom(): DriverError {
+    const err = new DriverError('the model used its whole answer allowance before it wrote any answer; a lower effort or a smaller task leaves it more room', 'unknown');
+    err.noRoom = true;
+    return err;
   }
 }

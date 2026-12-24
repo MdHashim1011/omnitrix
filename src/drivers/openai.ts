@@ -66,7 +66,7 @@ export async function runOpenAI(req: DriverRequest): Promise<DriverResult> {
   // a reasoning model can spend the whole allowance on thinking and stop before it writes anything
   // or stop part way through its thinking, which withoutThinking then keeps whole because it was never closed
   const onlyThinking = /^\s*<(think|thought|thinking)>/i.test(text) && !/<\/(think|thought|thinking)>/i.test(text);
-  if ((!text || onlyThinking) && choice?.finish_reason === 'length') throw new DriverError('the model used its whole answer allowance before it wrote any answer; a larger task size or a lower effort leaves it more room', 'unknown');
+  if ((!text || onlyThinking) && choice?.finish_reason === 'length') throw DriverError.outOfRoom();
 
   const usage = json?.usage ?? {};
   const read = Number(usage.prompt_tokens ?? usage.input_tokens);
