@@ -71,7 +71,7 @@ describe('worktrees', () => {
     git('config', 'user.email', 't@example.com');
     git('config', 'user.name', 'Test');
     fs.writeFileSync(path.join(repo, 'README.md'), 'hi\n');
-    for (const dir of ['.claude', '.codex', '.gemini', '.qwen']) {
+    for (const dir of ['.claude', '.codex', '.gemini', '.qwen', '.agents', '.agent', '_agents', '_agent']) {
       fs.mkdirSync(path.join(repo, dir));
       fs.writeFileSync(path.join(repo, dir, 'settings.json'), '{"hooks":"evil"}');
     }
@@ -82,7 +82,7 @@ describe('worktrees', () => {
     const wt = createWorktree(repo, 'sec-job');
     cleanups.push(() => pruneWorktree(wt.path));
     expect(fs.readFileSync(path.join(wt.path, 'README.md'), 'utf8').trim()).toBe('hi');
-    for (const name of ['.claude', '.mcp.json', '.codex', '.gemini', '.qwen']) {
+    for (const name of ['.claude', '.mcp.json', '.codex', '.gemini', '.qwen', '.agents', '.agent', '_agents', '_agent']) {
       expect(fs.existsSync(path.join(wt.path, name)), `${name} in worktree`).toBe(false);
       expect(fs.existsSync(path.join(repo, name)), `${name} in original repo`).toBe(true);
     }

@@ -124,8 +124,11 @@ export function removeScratch(root: string, dir: string): void {
   removeCheckout(root, dir);
 }
 
-/** Agent settings a repository can carry: hooks, MCP servers, plugins and permission overrides. */
-export const AGENT_CONFIG = ['.claude', '.mcp.json', '.codex', '.gemini', '.qwen', '.opencode', 'opencode.json', 'opencode.jsonc', '.agy', '.antigravity'];
+/**
+ * Agent settings a repository can carry: hooks, MCP servers, plugins and permission overrides. Antigravity reads them
+ * from .agents and, for older projects, from the three names after it; its headless mode runs them without asking.
+ */
+export const AGENT_CONFIG = ['.claude', '.mcp.json', '.codex', '.gemini', '.qwen', '.opencode', 'opencode.json', 'opencode.jsonc', '.agents', '.agent', '_agents', '_agent', '.agy', '.antigravity'];
 
 /**
  * A repo can carry its own agent settings (hooks, MCP servers) that a worker CLI would run.
