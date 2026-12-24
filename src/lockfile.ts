@@ -306,17 +306,28 @@ export function diffLock(file: string, before: string | undefined | null, after:
   return base;
 }
 
-/** The most entries of each list that a job record keeps; get_results shows fewer. */
+/** The most entries of each list, and characters of each text, that a job record keeps; get_results shows fewer. */
 const RECORDED = 100;
+const RECORDED_TEXT = 1000;
 
 /**
  * The comparison as a job record keeps it. A regenerated lockfile can change tens of thousands of packages, and
  * every look at the job list reads the whole record again, so long lists are cut and their lengths are kept.
+ * A name or version is the worker's text and can be of any length, so it is cut too.
  */
 export function forRecord(d: LockDiff): LockDiff {
   const total = { added: d.added.length, changed: d.changed.length, removed: d.removed.length };
-  if (Math.max(total.added, total.changed, total.removed) <= RECORDED) return d;
-  return { ...d, added: d.added.slice(0, RECORDED), changed: d.changed.slice(0, RECORDED), removed: d.removed.slice(0, RECORDED), total };
+  const long = (s: string) => s.length > RECORDED_TEXT;
+  const texts = [...d.added.slice(0, RECORDED), ...d.removed.slice(0, RECORDED), ...d.changed.slice(0, RECORDED).flatMap((c) => [c.name, c.from, c.to])];
+  if (Math.max(total.added, total.changed, total.removed) <= RECORDED && !texts.some(long)) return d;
+  const cut = (s: string) => (long(s) ? `${s.slice(0, RECORDED_TEXT)}...` : s);
+  return {
+    ...d,
+    added: d.added.slice(0, RECORDED).map(cut),
+    changed: d.changed.slice(0, RECORDED).map((c) => ({ name: cut(c.name), from: cut(c.from), to: cut(c.to) })),
+    removed: d.removed.slice(0, RECORDED).map(cut),
+    total,
+  };
 }
 
 /** How many packages were added, changed and removed, also when the lists were cut. */

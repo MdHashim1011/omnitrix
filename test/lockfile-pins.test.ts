@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { checkLockfiles, diffLock, MAX_LOCKFILE } from '../src/lockfile.js';
+import { checkLockfiles, describeLock, diffLock, forRecord, MAX_LOCKFILE } from '../src/lockfile.js';
 import { fileText } from '../src/worktree.js';
 import { tempHome } from './helpers.js';
 
@@ -351,4 +351,13 @@ it('takes the full path of a lockfile through a folder link, and still refuses o
   fs.mkdirSync(outside);
   fs.symlinkSync(outside, path.join(dir, 'out'), 'junction');
   for (const f of [path.join(outside, 'go.sum'), path.join(link, 'out', 'go.sum')]) expect(() => checkLockfiles(link, 'HEAD', [f]), f).toThrow(/outside/);
+});
+
+it('keeps a job record small when a worker writes a version of a million characters', () => {
+  const lock = (a: string, name = 'b') => npm({ 'node_modules/a': { version: a }, [`node_modules/${name}`]: { version: '1.0.0' } });
+  const d = diffLock('package-lock.json', lock('1.0.0'), lock('9'.repeat(1_000_000), 'c'.repeat(1_000_000)));
+  const kept = forRecord(d);
+  expect(JSON.stringify(kept).length).toBeLessThan(5000);
+  expect(kept).toMatchObject({ total: { added: 1, changed: 1, removed: 1 }, additiveOnly: false });
+  expect(describeLock(kept)).toBe(describeLock(d));
 });
