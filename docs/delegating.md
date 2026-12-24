@@ -18,7 +18,7 @@ Claude keeps small changes that take three requests or fewer, work that needs th
 
 In small trials, one small task alone in a session cost Claude more when it was handed over. See [When handing over pays](benchmarks.md#when-handing-over-pays).
 
-Claude Code keeps only the first 4,096 characters of the instructions of a server, so they are shorter than that. The details are in the [skill](#the-delegation-skill).
+Claude Code keeps only the first 4,096 characters of the instructions of a server, so they are shorter than that. They cover a plain hand-over, such as reading, a draft or a review. The details are in the [skill](#the-delegation-skill).
 
 ## Plugin commands
 
@@ -37,17 +37,17 @@ Without the plugin, you can ask Claude for the same things in your own words.
 
 The plugin brings the skill as `/omnitrix:delegation`. `omnitrix setup-claude` installs the same skill as `omnitrix-delegation`.
 
-Claude loads it by itself when a task involves reading many files or long logs, writing a first draft, making the same change in many places, reviewing code or getting a second opinion, and when its own usage is high. Until then, only its short description is in context.
+Claude loads it by itself when a task changes files, needs an option such as `check` or `to_file`, or went wrong, and when its own usage is high. A plain hand-over does not need it. Until then, only its short description is in context.
 
 The skill covers:
 
 - when to delegate and when not to
 - a lean mode for when Claude's 5-hour or weekly limit is above about 70% used
-- how to write a task that a worker completes the first time, and which options fit which situation
-- how to check and rate results and merge code jobs
+- the privacy levels
+- how to check and rate results
 - what to do when a task cannot run
 
-What to do with code jobs, failures and the pool is in a second file, which Claude reads only when it needs it. A third file holds task templates for summaries, log triage, tests, repeated changes, reviews, second opinions, structured data, web research and first drafts. Claude reads it only when it needs a template. A test checks the tools, task fields, types and routes that the skill names against the definitions in omnitrix, and checks that `dispatch` accepts every template.
+Three more files are read only when Claude needs them. One says which options fit which situation, and one what to do with code jobs, failures and the pool. The third holds task templates for summaries, log triage, tests, repeated changes, reviews, second opinions, structured data, web research and first drafts. A test checks the tools, task fields, types and routes that the skill names against the definitions in omnitrix, and checks that `dispatch` accepts every template.
 
 ## The reminder hook
 

@@ -85,7 +85,8 @@ The unit is weighted tokens: input, plus 1.25 times cache writes, 0.1 times cach
 
 What this suggests:
 
-- One small task alone in a session does not save any of Claude's limit. The first use costs about 17,500 weighted tokens, because Claude has to load the tools and the skill.
+- One small task alone in a session does not save any of Claude's limit. In these trials the first use cost about 17,500 weighted tokens, because Claude had to load the tools and the skill.
+- The tool descriptions and the skill have been shortened since, and a plain hand-over no longer needs the skill. I estimate the first use at about 10,500 weighted tokens now, and about 3,000 when Claude loads the tools in the same message as another step. No trial has measured this yet. The estimate counts the characters of the texts and uses 3 characters per token, the ratio in my own session files.
 - Large reading should save even as the first use, because the files stay out of Claude's conversation. Both references named all 58 functions. In the one that was handed over, Claude checked 15 entries against the source and found no error, but its sentences were long.
 - Several drafts in one session can save some.
 - A review buys quality rather than limit. Claude has to read the source again to check the findings. In this trial the two copies found ten different points in two files. Nine held up, and each copy missed two that the other one had.

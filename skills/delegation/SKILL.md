@@ -1,7 +1,7 @@
 ---
 name: delegation
 description: Hand work to the user's other AI accounts through the omnitrix MCP tools, so that Claude's own usage limit lasts longer. Adds what the tool descriptions leave out, such as when a hand-over pays, which options to set, how to check and rate results, how to merge code jobs, and what to do when Claude's limit runs low or a job fails.
-when_to_use: Use when omnitrix tools (dispatch, get_results) are available and the work changes files, needs options such as copies, check or to_file, or went wrong; and whenever Claude's 5-hour or weekly usage is high. Not needed for a plain hand-over (reading, a draft, a review), which the omnitrix instructions cover. Not for one small task, with no other in sight, in a session that has not used omnitrix yet.
+when_to_use: Use when omnitrix tools (dispatch, get_results) are available and the work changes files, needs options such as check, escalate or to_file, or went wrong; and whenever Claude's 5-hour or weekly usage is high. Not needed for a plain hand-over (reading, a draft, a review), which the omnitrix instructions cover. Not for one small task, with no other in sight, in a session that has not used omnitrix yet.
 ---
 
 # Delegating work through omnitrix
