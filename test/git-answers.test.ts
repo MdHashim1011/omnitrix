@@ -192,6 +192,15 @@ describe('the state of a checkout', () => {
     expect(headKept(repo, wt.branch, wt.path, wt.gitDir, facts)).toBe(false);
   }, 60_000);
 
+  it('is read without a comparison to an upstream branch, which can take long or fail', () => {
+    const { repo, wt, commit } = finished('jstate6');
+    const lost = spawnSync('git', ['hash-object', '-t', 'commit', '-w', '--stdin'], { cwd: repo, encoding: 'utf8', input: `tree ${gitIn(repo, 'rev-parse', 'HEAD^{tree}')}\nparent ${'1'.repeat(40)}\nauthor t <t@t> 1700000000 +0000\ncommitter t <t@t> 1700000000 +0000\n\nx\n` }).stdout.trim();
+    fs.writeFileSync(path.join(repo, '.git', 'refs', 'heads', 'far'), `${lost}\n`);
+    gitIn(repo, 'config', `branch.${wt.branch}.remote`, '.');
+    gitIn(repo, 'config', `branch.${wt.branch}.merge`, 'refs/heads/far');
+    expect(sinceCheck(repo, wt.branch, commit, wt.path, wt.gitDir)).toEqual({ branchMoved: false, uncommitted: [] });
+  }, 60_000);
+
   it('knows how far the repository moved, and nothing once the branch is merged', () => {
     const { repo, wt } = finished('jstate3');
     expect(behind(repo, wt.branch)).toEqual({ commits: 0, files: [] });

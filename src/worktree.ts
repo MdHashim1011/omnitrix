@@ -713,8 +713,9 @@ function changedName(line: string): string {
   return name;
 }
 
-// this format can name the commit the checkout is at too
-const statusArgs = (dir: string, gitDir: string) => ['--no-optional-locks', ...workerGit(dir, gitDir), 'status', '--porcelain=v2', '--branch', '-z', '--untracked-files=no', '--no-renames', '--ignore-submodules=dirty'];
+// This format can name the commit the checkout is at too. Without --no-ahead-behind it would also count the commits
+// between the branch and its upstream, which takes seconds when there are many.
+const statusArgs = (dir: string, gitDir: string) => ['--no-optional-locks', ...workerGit(dir, gitDir), 'status', '--porcelain=v2', '--branch', '--no-ahead-behind', '-z', '--untracked-files=no', '--no-renames', '--ignore-submodules=dirty'];
 
 /**
  * Reads the state of several checkouts for sinceCheck, a few at a time and without holding up this process:
