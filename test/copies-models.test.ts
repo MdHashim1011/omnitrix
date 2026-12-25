@@ -33,7 +33,7 @@ it('sends one job when every account offers the same model', () => {
 
 it('does not take the default models of two different agent programs for one model', () => {
   const agent = (id: string, provider: string) => account({ id, provider, driver: 'cli', baseUrl: undefined, models: [makeModel('default')] });
-  writeConfig([agent('cx', 'codex'), agent('gm', 'gemini-cli')]);
+  writeConfig([agent('cx', 'codex'), { ...agent('gm', 'gemini-cli'), saidNoTraining: true }]);
   expect(copies(2)).toHaveLength(2);
   writeConfig([agent('cx', 'codex'), agent('cx2', 'codex')]);
   expect(copies(2)).toHaveLength(1);
