@@ -1,6 +1,8 @@
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { homeDir, readJson, writeJson } from './store.js';
+import { compareRunning } from './git-watch.js';
+import { homeDir, readJson, withLock, writeJson } from './store.js';
 
 /**
  * What keeps git from starting a program that a worker named. The settings of a repository are one file for all its
@@ -25,15 +27,55 @@ export const canRun = (key: string): boolean => [OF_FILTER, OF_MERGE, OF_HOOK, O
 /** Whether the value from before is needed later. The others can hold a password, so theirs is never saved. */
 export const keepsValue = (key: string): boolean => OF_FILTER.test(key) || OF_MERGE.test(key);
 
-/** The settings held for one repository, each with the value omnitrix uses in its place, and the submodules with changed settings. */
-export type HeldSettings = { keys: Record<string, string | null>; modules: string[] };
+/**
+ * The settings held for one repository, each with the value omnitrix uses in its place, and the submodules with changed
+ * settings. `allowed` has marks of the values that the user allowed, and `restored` says that the list was taken away.
+ */
+export type HeldSettings = { keys: Record<string, string | null>; modules: string[]; salt?: string; allowed?: string[]; restored?: boolean };
 type HeldFile = Record<string, HeldSettings>;
 
+/** A mark of some text that does not show the text. */
+export const markOf = (salt: string, ...parts: (string | Buffer)[]): string => {
+  const hash = createHash('sha256').update(salt);
+  for (const part of parts) hash.update(`\0${part.length}\0`).update(part);
+  return hash.digest('base64url');
+};
+
 const heldFile = () => path.join(homeDir(), 'held-git-settings.json');
-const readHeld = (): HeldFile => (fs.existsSync(heldFile()) ? readJson<HeldFile>(heldFile(), {}) : {});
+/** What this process knows to be held, by the file it is in. Only `git-settings --allow` ends a hold, so it is put back when it goes in another way. */
+const known = new Map<string, HeldFile>();
+
+function readHeld(): HeldFile {
+  const file = heldFile();
+  const all: HeldFile = {};
+  const disk = fs.existsSync(file) ? readJson<HeldFile>(file, {}) : {};
+  for (const [name, h] of Object.entries(disk ?? {})) if (h && typeof h.keys === 'object' && Array.isArray(h.modules)) all[name] = h;
+  let lost = false;
+  for (const [name, h] of Object.entries(known.get(file) ?? {})) {
+    const now = all[name];
+    // an entry that the user allowed has another list of allowed values
+    if ((now?.allowed?.length ?? 0) > (h.allowed?.length ?? 0)) continue;
+    if (now && Object.keys(h.keys).every((k) => k in now.keys) && h.modules.every((m) => now.modules.includes(m))) continue;
+    if (!now && !Object.keys(h.keys).length && !h.modules.length) continue;
+    all[name] = { ...h, keys: { ...now?.keys, ...h.keys }, modules: [...new Set([...(now?.modules ?? []), ...h.modules])], restored: true };
+    lost = true;
+  }
+  known.set(file, all);
+  if (lost) save(all);
+  return all;
+}
+
+function save(all: HeldFile): void {
+  known.set(heldFile(), all);
+  try {
+    writeJson(heldFile(), all, 0o600);
+  } catch {
+    // this process still knows it
+  }
+}
 
 /** One name for a folder, however it is spelled. */
-function sameName(dir: string): string {
+export function sameName(dir: string): string {
   let real = path.resolve(dir);
   try {
     real = fs.realpathSync.native(real);
@@ -43,16 +85,44 @@ function sameName(dir: string): string {
   return process.platform === 'win32' ? real.toLowerCase() : real;
 }
 
-export const heldSettings = (common: string): HeldSettings | undefined => readHeld()[sameName(common)];
+const anyHeld = (h: HeldSettings | undefined) => !!h && (Object.keys(h.keys).length > 0 || h.modules.length > 0);
+export const heldSettings = (common: string): HeldSettings | undefined => {
+  const held = readHeld()[sameName(common)];
+  return anyHeld(held) ? held : undefined;
+};
 
-/** Saves what is held for a repository; nothing left to hold removes it. */
-export function saveHeld(common: string, held: HeldSettings | undefined): void {
-  const all = readHeld();
-  const name = sameName(common);
-  if (held && (Object.keys(held.keys).length || held.modules.length)) all[name] = held;
-  else if (all[name]) delete all[name];
-  else return;
-  writeJson(heldFile(), all, 0o600);
+/** Changes what is held for a repository, whatever another process does with the list meanwhile. */
+function change(common: string, to: (old: HeldSettings) => HeldSettings): void {
+  const run = () => {
+    const all = { ...readHeld() };
+    all[sameName(common)] = to(all[sameName(common)] ?? { keys: {}, modules: [] });
+    save(all);
+  };
+  try {
+    fs.mkdirSync(homeDir(), { recursive: true });
+    withLock(heldFile(), run);
+  } catch {
+    // a lock that somebody keeps must not let a changed setting through
+    run();
+  }
+}
+
+/** Holds more settings of a repository, each with the value to use in its place. */
+export function hold(common: string, keys: Record<string, string | null>, modules: string[]): void {
+  change(common, (old) => ({ ...old, keys: { ...keys, ...old.keys }, modules: [...new Set([...old.modules, ...modules])] }));
+}
+
+/** Ends the hold. `now` are the held settings with their values and the settings files of held submodules: a job that still runs does not make omnitrix hold these again. */
+export function allowHeld(common: string, now: [string, ...(string | Buffer)[]][]): void {
+  change(common, (old) => {
+    const salt = old.salt ?? randomUUID();
+    return { keys: {}, modules: [], salt, allowed: [...(old.allowed ?? []), ...now.map((n) => markOf(salt, ...n)), markOf(randomUUID())] };
+  });
+}
+
+export function isAllowed(common: string, ...setting: (string | Buffer)[]): boolean {
+  const { salt, allowed } = readHeld()[sameName(common)] ?? {};
+  return !!salt && !!allowed?.includes(markOf(salt, ...setting));
 }
 
 /** The git folder that all checkouts of a repository share, found from a folder in one of them, or from its git folder. */
@@ -109,6 +179,8 @@ function ownRepository(gitDir: string): void {
 export function guardEnv(args: string[], cwd: string | undefined): Record<string, string> {
   const set: [string, string][] = [['core.fsmonitor', 'false'], ['core.hooksPath', emptyHooks()], ...HOOKS.map((h): [string, string] => [`hook.${h}.enabled`, 'false'])];
   const env: Record<string, string> = {};
+  // it also puts right a checkout that names another repository, where it can
+  compareRunning(args, cwd);
   const at = args.indexOf('--git-dir');
   const gitDir = at < 0 ? undefined : args[at + 1];
   if (gitDir) ownRepository(gitDir);

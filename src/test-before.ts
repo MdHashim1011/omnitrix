@@ -94,6 +94,7 @@ export class TestsBefore {
       } finally {
         // this checkout has a git folder of its own that the test can point elsewhere, so git is asked nothing before
         ask.changed(gitChanges(before));
+        before.stop();
       }
       return { test, at: Date.now(), others: test.status === 'failed' ? extras(copy.path, gitDir) : [] };
     } finally {

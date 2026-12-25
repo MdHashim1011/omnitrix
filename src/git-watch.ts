@@ -1,0 +1,287 @@
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { canRun, heldSettings, hold, isAllowed, keepsValue, markOf, sameName, sharedFolder, type HeldSettings } from './git-guard.js';
+import { OWNER, ownerAlive, ownerMaybeAlive } from './owner.js';
+import { gitSync } from './programs.js';
+import { homeDir, readJson, writeJson } from './store.js';
+
+/**
+ * Watches the git settings of repositories in which jobs run. A worker can name a program there at any moment, and
+ * another job, `apply` or a rebase would start it while the worker still runs. So every git command of omnitrix first
+ * compares the settings with those from before each running job, and holds what changed (see git-guard.ts). It reads
+ * a few small files for that, and starts a git only when one of them changed.
+ */
+
+export type SettingsFile = { text: Buffer | undefined; file: string; module?: string };
+
+/** The settings of a repository before a job, as marks, since values can hold passwords. Filters and merge drivers are kept as they are, to go on with. */
+export type Noted = {
+  id: string;
+  owner: string;
+  salt: string;
+  common: string;
+  /** the one name of that folder, however it is spelled */
+  name: string;
+  gitDir: string;
+  /** what the checkout's git folder says about where the shared one is, and whether that had to be put back */
+  commonDir?: string;
+  relinked?: boolean;
+  files: Record<string, { mark: string; runs: Record<string, string>; values: Record<string, string> }>;
+};
+
+const MAX_FILES = 1000;
+const NONE = Buffer.alloc(0);
+
+export const read = (file: string): Buffer | undefined => {
+  try {
+    return fs.readFileSync(file);
+  } catch {
+    return undefined;
+  }
+};
+export const slashes = (file: string) => file.split(path.sep).join('/');
+
+/** The settings in a text, as git reads them, or undefined when git cannot. It starts a git, which runs nothing. */
+export function settingsIn(text: Buffer | undefined): Map<string, string[]> | undefined {
+  if (!text?.length) return new Map();
+  // asked before every git command while a job runs, and the text is nearly always the same
+  const id = createHash('sha256').update(text).digest('hex');
+  let found = parsed.get(id);
+  if (!found) {
+    found = parse(text);
+    if (found && parsed.size >= 50) parsed.clear();
+    if (found) parsed.set(id, found);
+  }
+  return found;
+}
+const parsed = new Map<string, Map<string, string[]>>();
+
+function parse(text: Buffer): Map<string, string[]> | undefined {
+  // away from any repository, whose own settings git would read first and might not be able to
+  const cwd = fs.existsSync(homeDir()) ? homeDir() : os.tmpdir();
+  return entriesOf(gitSync(['config', '--file', '-', '--list', '-z', '--no-includes'], { cwd, input: text, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 }));
+}
+
+function entriesOf(r: { status: number | null; error?: Error; stdout: string }, found = new Map<string, string[]>()): Map<string, string[]> | undefined {
+  if (r.status !== 0 || r.error) return undefined;
+  for (const entry of r.stdout.split('\0').filter(Boolean)) {
+    const end = entry.indexOf('\n');
+    const key = end < 0 ? entry : entry.slice(0, end);
+    // a name without a value counts as true
+    found.set(key, [...(found.get(key) ?? []), end < 0 ? 'true' : entry.slice(end + 1)]);
+  }
+  return found;
+}
+
+/** The git folders of the submodules, below `modules`, each with the name of the submodule. */
+export function moduleFolders(modules: string): [string, string][] {
+  const found: [string, string][] = [];
+  const left: { dir: string; name: string }[] = [{ dir: modules, name: '' }];
+  for (let looked = 0; left.length && looked < MAX_FILES; looked++) {
+    const { dir, name } = left.pop()!;
+    let entries: fs.Dirent[] = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      // most repositories have none
+    }
+    const isGit = !!name && entries.some((e) => e.name === 'HEAD') && entries.some((e) => e.name === 'objects');
+    if (isGit) found.push([name, dir]);
+    for (const e of entries) {
+      if (!e.isDirectory() || (isGit && e.name !== 'modules')) continue;
+      left.push({ dir: path.join(dir, e.name), name: name ? `${name}/${e.name}` : e.name });
+    }
+  }
+  return found;
+}
+
+/** Files that a settings file includes, and theirs. Conditions are not looked at, since they hold in some checkout or other. */
+function addIncluded(files: Map<string, SettingsFile>): void {
+  const left = [...files.values()];
+  while (left.length && files.size < MAX_FILES) {
+    const { text, file } = left.pop()!;
+    if (!text || !/\[\s*include/i.test(text.toString('latin1'))) continue;
+    for (const [key, values] of settingsIn(text) ?? []) {
+      if (!/^include(if\..*)?\.path$/s.test(key)) continue;
+      for (const value of values) {
+        const full = path.resolve(path.dirname(file), value.replace(/^~(?=[\\/])/, () => os.homedir()));
+        const name = `included file ${slashes(full)}`;
+        if (files.has(name) || [...files.values()].some((f) => f.file === full)) continue;
+        const next = { text: read(full), file: full };
+        files.set(name, next);
+        left.push(next);
+      }
+    }
+  }
+}
+
+/** The settings files of a repository, by the name that a warning gives them. `own` is the git folder of a job's checkout, `shared` what was read without one. */
+export function settingsFiles(common: string, own?: string, shared?: Map<string, SettingsFile>): Map<string, SettingsFile> {
+  const files = new Map(shared);
+  const add = (file: string, module?: string) => files.set(`.git/${slashes(path.relative(common, file))}`, { text: read(file), file, ...(module ? { module } : {}) });
+  if (own) add(path.join(own, 'config.worktree'));
+  if (!shared) {
+    add(path.join(common, 'config'));
+    add(path.join(common, 'config.worktree'));
+    for (const [name, dir] of moduleFolders(path.join(common, 'modules'))) add(path.join(dir, 'config'), name);
+  }
+  addIncluded(files);
+  return files;
+}
+
+/** The value the user's own settings give, outside any repository. */
+function usersOwn(): (key: string) => string | undefined {
+  let all: Map<string, string[]>[] | undefined;
+  return (key) => {
+    all ??= ['--global', ...(/^(1|true|yes|on)$/i.test(process.env.GIT_CONFIG_NOSYSTEM ?? '') ? [] : ['--system'])].map((where) => entriesOf(gitSync(['config', where, '--includes', '--list', '-z'], { cwd: homeDir(), encoding: 'utf8', windowsHide: true })) ?? new Map<string, string[]>());
+    return all.map((m) => m.get(key)?.at(-1)).find((v) => v !== undefined);
+  };
+}
+
+/** Notes the settings that a git of omnitrix would act on, as they are now. */
+export function noteSettings(common: string, gitDir: string, files: Map<string, SettingsFile>): Noted {
+  const salt = randomUUID();
+  const noted: Noted = { id: randomUUID(), owner: OWNER, salt, common, name: sameName(common), gitDir, commonDir: read(path.join(gitDir, 'commondir'))?.toString('utf8'), files: {} };
+  for (const [name, { text }] of files) {
+    const [runs, values]: Record<string, string>[] = [{}, {}];
+    for (const [key, all] of settingsIn(text) ?? []) {
+      if (!canRun(key)) continue;
+      runs![markOf(salt, key)] = markOf(salt, ...all);
+      if (keepsValue(key)) values![key] = all.at(-1)!;
+    }
+    noted.files[name] = { mark: markOf(salt, text ?? NONE), runs: runs!, values: values! };
+  }
+  return noted;
+}
+
+/** Holds the settings that changed since they were noted, apart from those the user allowed as they are now. */
+export function holdChanges(noted: Noted, shared?: Map<string, SettingsFile>): void {
+  const { salt, common } = noted;
+  const files = settingsFiles(common, noted.gitDir, shared);
+  const keys: Record<string, string | null> = {};
+  const modules: string[] = [];
+  let held: ReturnType<typeof heldSettings>;
+  let own: ReturnType<typeof usersOwn> | undefined;
+  for (const name of new Set([...Object.keys(noted.files), ...files.keys()])) {
+    const [was, is] = [noted.files[name], files.get(name)];
+    const text = is?.text ?? NONE;
+    if ((was?.mark ?? markOf(salt, NONE)) === markOf(salt, text)) continue;
+    held ??= heldSettings(common);
+    if (is?.module !== undefined) {
+      if (!held?.modules.includes(is.module) && !isAllowed(common, name, text)) modules.push(is.module);
+      continue;
+    }
+    // where git cannot read them, no git command runs
+    const fresh = settingsIn(is?.text) ?? new Map<string, string[]>();
+    for (const key of new Set([...fresh.keys(), ...Object.keys(was?.values ?? {})])) {
+      if (!canRun(key) || was?.runs[markOf(salt, key)] === (fresh.has(key) ? markOf(salt, ...fresh.get(key)!) : undefined)) continue;
+      if ((held && key in held.keys) || key in keys || isAllowed(common, key, ...(fresh.get(key) ?? []))) continue;
+      own ??= usersOwn();
+      keys[key] = keepsValue(key) ? was?.values[key] ?? own(key) ?? null : null;
+    }
+  }
+  if (Object.keys(keys).length || modules.length) hold(common, keys, modules);
+}
+
+/**
+ * Puts the link from a checkout's git folder to the shared one back, when it leads elsewhere now. omnitrix made it with
+ * the checkout, and through another one git would read other settings.
+ */
+export function relink(noted: Noted): boolean {
+  const link = path.join(noted.gitDir, 'commondir');
+  if (noted.commonDir === undefined || read(link)?.toString('utf8') === noted.commonDir || !fs.existsSync(noted.gitDir)) return !!noted.relinked;
+  try {
+    fs.rmSync(link, { recursive: true, force: true, maxRetries: 3 });
+    fs.writeFileSync(link, noted.commonDir);
+  } catch {
+    // held or locked; no git starts with this folder until it is right (see ownRepository in git-guard.ts)
+  }
+  return (noted.relinked = true);
+}
+
+/** The jobs that run in this process. A worker could change what is on disk, so the notes of the own jobs stay here. */
+const mine = new Map<string, Noted>();
+const folder = () => path.join(homeDir(), 'git-before');
+const noteFile = (id: string) => path.join(folder(), `${id}.json`);
+
+/** Compares before every git command from here on, in every process of omnitrix, until the function it gives is called. */
+export function watch(noted: Noted): () => void {
+  mine.set(noted.id, noted);
+  const file = noteFile(noted.id);
+  try {
+    writeJson(file, noted, 0o600);
+  } catch {
+    // the own process still compares
+  }
+  return () => {
+    mine.delete(noted.id);
+    fs.rmSync(file, { force: true });
+  };
+}
+
+const seen = new Map<string, { at: number; noted: Noted | undefined }>();
+/** The notes of jobs that other processes run. */
+function others(): Noted[] {
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(folder());
+  } catch {
+    // no job has run yet
+  }
+  const found: Noted[] = [];
+  for (const name of names) {
+    if (!name.endsWith('.json') || mine.has(name.slice(0, -5))) continue;
+    const file = path.join(folder(), name);
+    const at = fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs;
+    if (at === undefined) continue;
+    let kept = seen.get(file);
+    if (kept?.at !== at) {
+      const noted = readJson<Noted | undefined>(file, undefined);
+      kept = { at, noted: noted && typeof noted.common === 'string' && typeof noted.gitDir === 'string' && typeof noted.files === 'object' ? noted : undefined };
+      seen.set(file, kept);
+    }
+    const { noted } = kept;
+    // a process that was ended leaves its notes; a job of it has no comparison
+    if (!noted || !ownerMaybeAlive(noted.owner, undefined) || (!ownerAlive(noted.owner, undefined) && Date.now() - at > 24 * 3600_000)) {
+      fs.rmSync(file, { force: true });
+      seen.delete(file);
+    } else found.push(noted);
+  }
+  return found;
+}
+
+/** Whether omnitrix had to put the link of a checkout back while its job ran, in this process or in another one. */
+export const wasRelinked = (noted: Noted): boolean => !!noted.relinked || !!readJson<Partial<Noted>>(noteFile(noted.id), {}).relinked;
+
+/** Holds what the running jobs changed so far in the repository that a git command in `cwd` is for. */
+export function compareRunning(args: string[], cwd: string | undefined): void {
+  const theirs = others();
+  if (!mine.size && !theirs.length) return;
+  for (const noted of [...mine.values(), ...theirs]) {
+    const before = noted.relinked;
+    if (relink(noted) && !before && !mine.has(noted.id)) writeJson(noteFile(noted.id), noted, 0o600);
+  }
+  const at = args.indexOf('--git-dir');
+  const common = sharedFolder(cwd ?? process.cwd(), at < 0 ? undefined : args[at + 1]);
+  if (!common) return;
+  const name = sameName(common);
+  const here = [...mine.values(), ...theirs].filter((noted) => noted.name === name);
+  // one look for all of them
+  const shared = here.length ? settingsFiles(common) : undefined;
+  for (const noted of here) holdChanges(noted, shared);
+}
+
+/** Held settings with the values they have now, and the settings files of held submodules, for allowHeld. */
+export function asTheyAre(common: string, held: HeldSettings): [string, ...(string | Buffer)[]][] {
+  const out: [string, ...(string | Buffer)[]][] = Object.keys(held.keys).map((key) => [key]);
+  for (const [name, { text, module }] of settingsFiles(common)) {
+    if (module !== undefined) {
+      if (held.modules.includes(module)) out.push([name, text ?? NONE]);
+      continue;
+    }
+    for (const [key, all] of settingsIn(text) ?? []) if (key in held.keys) out.push([key, ...all]);
+  }
+  return out;
+}

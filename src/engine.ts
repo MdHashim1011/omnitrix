@@ -1367,7 +1367,12 @@ export class Engine {
       // get_results wait for the new result rather than show the old one, and cancel_job can stop the test.
       const save = (test: JobTest) => this.saveRebase(job, out, { ...verify, test: { ...test, runner: OWNER } });
       save({ command, status: 'running' });
-      verify.test = await this.runJobTest(job, { dir: out.path, gitDir: out.gitDir, start: out.onto, rebased: true }, verify, save, out.gitDir ? gitBefore(out.gitDir) : undefined);
+      const before = out.gitDir ? gitBefore(out.gitDir) : undefined;
+      try {
+        verify.test = await this.runJobTest(job, { dir: out.path, gitDir: out.gitDir, start: out.onto, rebased: true }, verify, save, before);
+      } finally {
+        before?.stop();
+      }
     }
     this.saveRebase(job, out, verify);
     // a cancel that came as the test ended; `omnitrix rebase` exits now and would not read it
@@ -1490,7 +1495,8 @@ export class Engine {
     const commit = job.verify!.commit!;
     // a job that changed no files has no commit of its own; with a damaged list nobody can tell
     const start = job.damaged?.includes('verify.files') ? undefined : job.verify!.files.length ? startOf(path.resolve(job.task.repo!), commit) : commit;
-    const test = await this.runJobTest(job, { dir: where, gitDir: job.worktree?.gitDir, start, rebased: !!job.rebased }, seen, save, job.worktree?.gitDir ? gitBefore(job.worktree.gitDir) : undefined);
+    const before = job.worktree?.gitDir ? gitBefore(job.worktree.gitDir) : undefined;
+    const test = await this.runJobTest(job, { dir: where, gitDir: job.worktree?.gitDir, start, rebased: !!job.rebased }, seen, save, before).finally(() => before?.stop());
     const verify = this.saveTest(job, own(test), seen.shared);
     fs.rmSync(this.cancelNote(job.id), { force: true });
     return { status: 'up_to_date', verify };
@@ -2854,16 +2860,17 @@ export class Engine {
       const t = job.verify.test;
       if (t && testEscalates(t)) this.escalate(job, failedTestNote(t));
     }
-    if (job.status !== 'queued') this.gitBefore.delete(job.id);
+    if (job.status !== 'queued') {
+      this.gitBefore.get(job.id)?.stop();
+      this.gitBefore.delete(job.id);
+    }
   }
 
   /** Keeps what the shared git folder holds before the first attempt at a job; one that failed can have written there too. */
   private lookBefore(job: Job, gitDir: string | undefined): void {
     if (!gitDir) return;
     const first = this.gitBefore.get(job.id);
-    const now = gitBefore(gitDir);
-    // the checkout is a new one for each attempt
-    this.gitBefore.set(job.id, first ? { ...first, gitDir, settings: { ...first.settings, gitDir: now.settings.gitDir, commonDir: now.settings.commonDir } } : now);
+    this.gitBefore.set(job.id, gitBefore(gitDir, first));
   }
 
   /** Puts on the job what changed in the shared git folder since the first attempt at it. */

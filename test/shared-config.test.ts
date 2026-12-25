@@ -7,7 +7,7 @@ import { applyJobs } from '../src/apply.js';
 import { cleanOld } from '../src/clean.js';
 import { recentJobs } from '../src/dashboard.js';
 import { Engine } from '../src/engine.js';
-import { heldSettings, saveHeld, sharedFolder } from '../src/git-guard.js';
+import { allowHeld, heldSettings, sharedFolder } from '../src/git-guard.js';
 import { gitSettings, settingsChanges } from '../src/git-settings.js';
 import { gitState } from '../src/handover.js';
 import { checkLockfiles } from '../src/lockfile.js';
@@ -243,7 +243,7 @@ describe('a program that a worker named in the settings of the repository', () =
     const common = sharedFolder(repo)!;
     expect(sharedFolder(wt.path)).toBe(path.resolve(common));
     expect(Object.keys(heldSettings(common)!.keys)).toEqual(['filter.x.clean']);
-    saveHeld(common, undefined);
+    allowHeld(common, []);
     const next = createWorktree(repo, 'jallowed');
     fs.writeFileSync(path.join(next.path, 'b.txt'), 'secret\n');
     finishWorktree(next.path, 'work', next.gitDir, next);
@@ -394,7 +394,7 @@ process.stdin.on('data',(d)=>{text+=d});process.stdin.on('end',()=>{
     expect(left.stderr).toMatch(/names another repository/);
     expect(started()).toEqual([]);
     // put right by hand, it works again
-    fs.writeFileSync(link, before.commonDir!);
+    fs.writeFileSync(link, before.noted.commonDir!);
     expect(gitSync(['--git-dir', wt.gitDir, 'add', '-A'], { cwd: wt.path, encoding: 'utf8' }).status).toBe(0);
   }, 120_000);
 

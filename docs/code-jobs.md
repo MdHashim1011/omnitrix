@@ -166,9 +166,15 @@ When something changed, `get_results`, the dashboard and the summary start with 
 2. open the named files in an editor and take out what you did not put there
 3. look at your own `~/.gitconfig` too, which omnitrix does not compare
 
-omnitrix never changes these files. Its own git commands run no hooks and no file monitor. They also do not use a filter, merge driver, signing program or network program that changed during a job, and go on with the filter or merge driver from before. This holds until you allow the new settings: `omnitrix git-settings` lists them, and `omnitrix git-settings --allow` lets omnitrix use them again.
+omnitrix never changes these files. Its own git commands run no hooks and no file monitor. While a job runs, omnitrix compares the settings again before each of its git commands in the same repository, so another job, `omnitrix apply` or a rebase does not start a program that the worker names meanwhile. They do not use a filter, merge driver, signing program or network program that changed during a job, and go on with the filter or merge driver from before. This holds until you allow the new settings: `omnitrix git-settings` lists them, and `omnitrix git-settings --allow` lets omnitrix use them again, also while the job still runs.
 
-Two things are not covered. A job whose omnitrix process was stopped has no comparison. With a git older than 2.31, omnitrix still warns, but its own commands use a changed filter.
+Not covered:
+
+- A setting that is written in the very moment a git command of omnitrix starts, after the look at the settings and before git reads them, counts for that one command. The next command leaves it out.
+- omnitrix compares settings, not the program behind one. When a setting that you had already names a script that the worker can write to, a change to that script is not noticed.
+- A job whose omnitrix process was stopped has no comparison.
+- With a git older than 2.31, omnitrix still warns, but its own commands use a changed filter.
+- A worker without a sandbox can do anything that you can, so it can also run `omnitrix git-settings --allow`. When the list of settings that are left out is deleted or shortened without this command while omnitrix runs, omnitrix puts it back and says so. After a restart it cannot notice that.
 
 If you use replacements or grafts yourself, they stay as they are. omnitrix then sees the real history and files instead, so a branch that is merged only through a replacement or graft counts as not merged. A job cannot start where the current commit needs a replacement because the real object is missing.
 
