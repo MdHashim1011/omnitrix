@@ -407,13 +407,14 @@ export function shareRecord(auditDir: string, user: string, rec: UsageRecord): v
   }
 }
 
-/** The last `bytes` bytes of a file. The line cut at the start fails to parse and is skipped like any damaged line. */
-function lastBytes(file: string, bytes: number): string {
+/** The bytes of a file from `start` up to `end`. */
+function bytesOf(file: string, start: number, end: number): Buffer {
   const fd = fs.openSync(file, 'r');
   try {
-    const buf = Buffer.alloc(bytes);
-    const n = fs.readSync(fd, buf, 0, bytes, Math.max(0, fs.fstatSync(fd).size - bytes));
-    return buf.subarray(0, n).toString('utf8');
+    const buf = Buffer.alloc(end - start);
+    let n = 0;
+    for (let got = -1; got !== 0 && n < buf.length; n += got) got = fs.readSync(fd, buf, n, buf.length - n, start + n);
+    return buf.subarray(0, n);
   } finally {
     fs.closeSync(fd);
   }
@@ -425,16 +426,62 @@ const int = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >=
  * A record from the shared folder that is well formed and belongs to the file it was found in. Windows and macOS keep
  * one file for "Ann" and "ann", under the name that came first, so upper and lower case count as the same there.
  */
-function trusted(r: unknown, owner: string, now: number): r is UsageRecord {
+function trusted(r: unknown, owner: string): r is UsageRecord {
   if (typeof r !== 'object' || r === null) return false;
   const x = r as Record<string, unknown>;
-  return typeof x.ts === 'number' && Number.isFinite(x.ts) && x.ts <= now + 5 * 60_000
+  return typeof x.ts === 'number' && Number.isFinite(x.ts)
     && typeof x.accountId === 'string' && ID.test(x.accountId)
     && typeof x.model === 'string' && MODEL.test(x.model)
     && typeof x.user === 'string' && USER.test(x.user) && personName(x.user).toLowerCase() === owner.toLowerCase()
     && typeof x.team === 'string' && TEXT.test(x.team)
     && int(x.inputTokens) && int(x.outputTokens) && typeof x.ok === 'boolean'
     && (x.costUsd === undefined || (typeof x.costUsd === 'number' && Number.isFinite(x.costUsd) && x.costUsd >= 0));
+}
+
+/** What was read of one person's file: its records up to `end`, the end of its last whole line. */
+interface SharedFile {
+  ino: number;
+  size: number;
+  mtimeMs: number;
+  end: number;
+  /** the bytes just before `end`, which tell a file that has grown from one that was replaced */
+  mark: Buffer;
+  /** the records from this time on */
+  from: number;
+  records: UsageRecord[];
+  /** a last line without its end yet, when it is a whole record all the same */
+  last: UsageRecord[];
+}
+
+const MARK_BYTES = 200;
+
+// Files here only grow, and ten of them at their full size take seconds to read. So a server that looks every minute
+// reads them once, and afterwards only what was added.
+let sharedFiles = new Map<string, SharedFile>();
+
+function readSharedFile(file: string, st: fs.Stats, owner: string, from: number, before?: SharedFile): SharedFile {
+  const same = before && before.ino === st.ino && before.from <= from ? before : undefined;
+  if (same && same.size === st.size && same.mtimeMs === st.mtimeMs) return same;
+  const grown = same && st.size > same.size && bytesOf(file, same.end - same.mark.length, same.end).equals(same.mark) ? same : undefined;
+  // Records are appended in time order, so a log past the cap is read from its end: skipping it whole would drop that
+  // person's current spending from every account limit. The line cut at the start is skipped like any damaged line.
+  const start = Math.max(grown?.end ?? 0, st.size - MAX_SHARED_BYTES);
+  const bytes = bytesOf(file, start, st.size);
+  const whole = bytes.lastIndexOf(10) + 1;
+  const read = (part: Buffer) => part.toString('utf8').split('\n').flatMap((line) => {
+    if (!line) return [];
+    try {
+      const r: unknown = JSON.parse(line);
+      return trusted(r, owner) && r.ts >= from ? [r] : [];
+    } catch {
+      // a half-written line from a machine that is still writing
+      return [];
+    }
+  });
+  const records = (grown?.records ?? []).concat(read(bytes.subarray(0, whole)));
+  // a copy, or the few bytes would keep the whole file in memory
+  const mark = whole ? Buffer.from(bytes.subarray(Math.max(0, whole - MARK_BYTES), whole)) : grown?.mark ?? Buffer.alloc(0);
+  return { ino: st.ino, size: st.size, mtimeMs: st.mtimeMs, end: start + whole, mark, from, records, last: read(bytes.subarray(whole)) };
 }
 
 /**
@@ -450,28 +497,20 @@ export function readShared(auditDir: string, from = 0): UsageRecord[] {
   } catch {
     return out;
   }
+  const kept = new Map<string, SharedFile>();
   for (const n of names) {
     const file = path.join(auditDir, n);
-    let raw = '';
     try {
       const st = fs.lstatSync(file);
       if (!st.isFile() || st.mtimeMs < from) continue;
-      // Records are appended in time order, so a log past the cap is read from its end: skipping it whole
-      // would drop that person's current spending from every account limit.
-      raw = st.size > MAX_SHARED_BYTES ? lastBytes(file, MAX_SHARED_BYTES) : fs.readFileSync(file, 'utf8');
+      const read = readSharedFile(file, st, n.slice(0, -'.jsonl'.length), from, sharedFiles.get(file));
+      kept.set(file, read);
+      // a time well ahead comes from a wrong clock, and counts once it is near
+      for (const list of [read.records, read.last]) for (const r of list) if (r.ts >= from && r.ts <= now + 5 * 60_000) out.push(r);
     } catch {
-      continue;
-    }
-    const owner = n.slice(0, -'.jsonl'.length);
-    for (const line of raw.split('\n')) {
-      if (!line) continue;
-      try {
-        const r: unknown = JSON.parse(line);
-        if (trusted(r, owner, now) && r.ts >= from) out.push(r);
-      } catch {
-        // a half-written line from a machine that is still writing
-      }
+      // gone, or held by another program; read again next time
     }
   }
+  sharedFiles = kept;
   return out;
 }
