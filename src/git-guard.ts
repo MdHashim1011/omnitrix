@@ -58,11 +58,33 @@ const heldFile = () => path.join(homeDir(), 'held-git-settings.json');
 /** What this process knows to be held, by the file it is in. Only `git-settings --allow` ends a hold, so it is put back when it goes in another way. */
 const known = new Map<string, HeldFile>();
 
+/**
+ * An entry as it is in the file, where anything can be wrong. What can be read stays held, a setting without a usable
+ * value has none, and the marks of a damaged entry do not count, so that nothing in it is taken as allowed or seen.
+ */
+function readEntry(h: unknown): HeldSettings | undefined {
+  if (!h || typeof h !== 'object' || Array.isArray(h)) return undefined;
+  const { keys, modules, salt, allowed, seen, restored } = h as Record<keyof HeldSettings, unknown>;
+  const texts = (v: unknown): v is string[] => Array.isArray(v) && v.every((t) => typeof t === 'string');
+  const values = keys && typeof keys === 'object' && !Array.isArray(keys) ? Object.entries(keys) : undefined;
+  const usable = (v: unknown): v is string | null => v === null || typeof v === 'string';
+  const entry: HeldSettings = {
+    keys: Object.fromEntries((values ?? []).map(([key, v]) => [key, usable(v) ? v : null])),
+    modules: Array.isArray(modules) ? modules.filter((m) => typeof m === 'string') : [],
+    ...(restored === true && { restored }),
+  };
+  const whole = values?.every(([, v]) => usable(v)) && texts(modules) && (allowed === undefined || texts(allowed)) && (seen === undefined || texts(seen));
+  return whole && salt && typeof salt === 'string' ? { ...entry, salt, ...(allowed && { allowed }), ...(seen && { seen }) } : entry;
+}
+
 function readHeld(): HeldFile {
   const file = heldFile();
   const all: HeldFile = {};
   const disk = fs.existsSync(file) ? readJson<HeldFile>(file, {}) : {};
-  for (const [name, h] of Object.entries(disk ?? {})) if (h && typeof h.keys === 'object' && Array.isArray(h.modules)) all[name] = h;
+  for (const [name, h] of Object.entries(disk ?? {})) {
+    const entry = readEntry(h);
+    if (entry) all[name] = entry;
+  }
   let lost = false;
   for (const [name, h] of Object.entries(known.get(file) ?? {})) {
     const now = all[name];

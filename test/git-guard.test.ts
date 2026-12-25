@@ -316,6 +316,36 @@ describe('settings that are held', () => {
     expect(git(repo, 'show', `${wt.branch}:p1.bin`)).toBe('pointer new');
   }, 90_000);
 
+  it('stay held when their entry in the list is damaged, and nothing fails', () => {
+    const repo = makeRepo();
+    const { before } = running(repo, 'jrun');
+    git(repo, 'config', 'filter.lfs.clean', run('clean'));
+    gitChanges(before);
+    before.stop();
+    const [[name, good]] = Object.entries(JSON.parse(fs.readFileSync(heldFile(), 'utf8'))) as [[string, object]];
+    const write = (entry: unknown) => fs.writeFileSync(heldFile(), JSON.stringify({ [name]: entry }));
+    const many = Array.from({ length: 9 }, (_, i) => `mark ${i}`);
+    for (const entry of [null, 5, [], { keys: null, modules: [] }, { keys: [], modules: [] }, { keys: {}, modules: null }, { keys: null, modules: [], salt: 's', allowed: many }, { keys: {}, modules: [], salt: 's', allowed: 'a long text' }, { keys: {}, modules: [], salt: 5, allowed: many }, { keys: {}, modules: [], salt: 's', allowed: [1, 2, 3] }]) {
+      write(entry);
+      expect(heldKeys(repo), JSON.stringify(entry)).toEqual(['filter.lfs.clean']);
+      expect(heldEverywhere()?.toLowerCase()).toContain(path.basename(repo).toLowerCase());
+      expect(heldNote(repo)).toContain('put it back');
+    }
+    // a process that starts now has only the file, and takes from it what it can
+    const cli = (...a: string[]) => {
+      const r = spawnSync(process.execPath, [path.resolve(__dirname, '..', 'dist', 'cli.js'), 'git-settings', ...a], { cwd: repo, encoding: 'utf8' });
+      return `${r.status} ${r.stdout}${r.stderr}`;
+    };
+    for (const wrong of [{ modules: null }, { modules: [5] }, { keys: { 'filter.lfs.clean': 5 } }, { salt: 5 }, { salt: 's', seen: 'x' }, { salt: 's', seen: [5] }, { salt: 's', allowed: {} }]) {
+      write({ ...good, ...wrong });
+      expect(cli(), JSON.stringify(wrong)).toMatch(/^0 these git settings changed[^]*filter\.lfs\.clean/);
+      write({ ...good, ...wrong });
+      expect(cli('--allow'), JSON.stringify(wrong)).toMatch(/^1 nothing was allowed[^]*filter\.lfs\.clean/);
+    }
+    write({ keys: null, modules: [] });
+    expect(cli()).toMatch(/^0 omnitrix uses all git settings/);
+  }, 120_000);
+
   it('stay held when the list is deleted or emptied without --allow, and the list says so', () => {
     const repo = makeRepo();
     const { before } = running(repo, 'jrun');
