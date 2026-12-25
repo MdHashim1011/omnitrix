@@ -35,6 +35,7 @@ omnitrix jobs                   the jobs that run or wait now, with the last ste
 omnitrix rate <job> yes|no [note]  accept or reject a finished job, as rate_result does; Claude can chain it after the test that decides
 omnitrix apply <jobs...>        stage the changes of finished code jobs in your checkout, all of them or none, without a commit (--dry-run, --json)
 omnitrix lockcheck [files]      show which packages a regenerated lockfile added, changed or removed (--base, --repo, --json)
+omnitrix git-settings [folder]  list the git settings of a repository that omnitrix does not use because they changed while a job ran (--allow)
 omnitrix overhead               Claude's own tokens spent on omnitrix tool calls, from Claude Code's session files, next to the workers' accepted tokens and all of Claude's work (--days, --json)
 omnitrix handover               when Claude's limit is used up, open Codex, Qwen, or a Gemini account marked as not training on prompts, in this terminal on a brief of the current Claude Code session (--print, --use, --session)
 omnitrix bench                  run 20 fixed tasks on routes or accounts and score each result by code; uses quota (--route, --use, --only, --list, --preview, --wait)

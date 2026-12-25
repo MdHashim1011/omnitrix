@@ -148,7 +148,27 @@ The checkout of a job shares the git folder of your repository, and some of what
 
 Your own git does use them. `get_results` therefore names what changed there while the job or its test ran: `refs/replace`, `info/grafts`, `shallow`, `info/attributes`, `info/exclude` and `info/sparse-checkout`. omnitrix does not say who changed it, since another program can write there too, and it removes nothing. Look at these before you read a diff or merge. `git replace -d <id>` removes a replacement. A file whose name is in `info/exclude` is not in the commit of the job.
 
-This list is not complete: a worker without a sandbox can also change `.git/config` or the hooks of your repository. In a repository that keeps its references in the reftable format, replaced objects are not named.
+In a repository that keeps its references in the reftable format, replaced objects are not named.
+
+### Git settings and hooks
+
+Git runs programs that the settings of a repository name, such as filters, hooks and merge drivers. All checkouts share these settings, so a worker without a sandbox can plant a program there, and your next git command would start it as you.
+
+omnitrix compares them before and after every job that runs in a checkout, whether the job is done, failed or cancelled, and also for jobs that only read:
+
+- `.git/config`, `config.worktree` and the files that they include
+- the hooks folder, and another folder inside `.git` that `core.hooksPath` names
+- the settings and hooks of submodules, in `.git/modules`
+
+When something changed, `get_results`, the dashboard and the summary start with a warning. It names the files, settings and hooks, and never a value, because a value can hold a password. The change may be your own, for example a `git config` you ran meanwhile, so the warning says only that it was made while the job ran. If you did not make it:
+
+1. use no git command in the repository yet
+2. open the named files in an editor and take out what you did not put there
+3. look at your own `~/.gitconfig` too, which omnitrix does not compare
+
+omnitrix never changes these files. Its own git commands run no hooks and no file monitor. They also do not use a filter, merge driver, signing program or network program that changed during a job, and go on with the filter or merge driver from before. This holds until you allow the new settings: `omnitrix git-settings` lists them, and `omnitrix git-settings --allow` lets omnitrix use them again.
+
+Two things are not covered. A job whose omnitrix process was stopped has no comparison. With a git older than 2.31, omnitrix still warns, but its own commands use a changed filter.
 
 If you use replacements or grafts yourself, they stay as they are. omnitrix then sees the real history and files instead, so a branch that is merged only through a replacement or graft counts as not merged. A job cannot start where the current commit needs a replacement because the real object is missing.
 
