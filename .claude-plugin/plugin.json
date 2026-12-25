@@ -1,6 +1,6 @@
 {
   "name": "omnitrix",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Hand tasks from Claude Code to your other AI accounts: ChatGPT through Codex, Gemini, DeepSeek, Groq, local models and most OpenAI- or Anthropic-compatible APIs. Claude plans the work and is asked to review each result. omnitrix chooses an account for each task and shows the quota that the provider reports, or its own count of requests.",
   "author": {
     "name": "Mohamed Hashim"
@@ -22,7 +22,7 @@
       "command": "node",
       "args": [
         "${CLAUDE_PLUGIN_ROOT}/hooks/start.mjs",
-        "omnitrix@0.9.0",
+        "omnitrix@0.10.0",
         "mcp"
       ]
     }

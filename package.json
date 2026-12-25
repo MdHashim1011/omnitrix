@@ -1,7 +1,7 @@
 {
   "name": "omnitrix",
   "mcpName": "io.github.MdHashim1011/omnitrix",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Hand tasks from Claude Code to your other AI accounts. Claude plans the work, and omnitrix sends each task to Codex, Gemini, DeepSeek, Kimi, GLM, a local model or most OpenAI- or Anthropic-compatible APIs, and keeps track of the usage it can see.",
   "main": "dist/index.js",
   "scripts": {
