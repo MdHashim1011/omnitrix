@@ -22,11 +22,12 @@ const QUESTION = 'Connect omnitrix to Claude Code? [y/N]';
 const SIGN_IN = 'Use that sign-in for omnitrix, without your Codex settings? [y/N]';
 
 /** Only the programs in `bin`, and every home folder a temporary one. With an answer, the terminal is pretended and each question gets it once it is shown. */
-function start(args: string[], answer?: string | { signIn: string; claude: string }, program = cli) {
+function start(args: string[], answer?: string | { signIn: string; claude: string; early?: string }, program = cli) {
   const env = { SystemRoot: process.env.SystemRoot, PATHEXT: process.env.PATHEXT, TEMP: os.tmpdir(), TMPDIR: os.tmpdir(), PATH: bin, OMNITRIX_HOME: home, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: path.join(home, 'codex'), OMNITRIX_NO_BROWSER: '1', NODE_OPTIONS: `--require "${path.join(bin, 'offline.cjs').replace(/\\/g, '/')}"`, ...(answer === undefined ? {} : { PRETEND_TTY: '1' }) };
-  const { signIn, claude: last } = typeof answer === 'object' ? answer : { signIn: 'n\n', claude: answer ?? '' };
+  const { signIn, claude: last, early } = typeof answer === 'object' ? answer : { signIn: 'n\n', claude: answer ?? '' };
   return new Promise<{ status: number | null; all: string }>((done) => {
     const child = spawn(process.execPath, [program, ...args], { env: env as NodeJS.ProcessEnv, timeout: 60_000 });
+    if (early) child.stdin.write(early);
     let all = '';
     const heard = (d: Buffer) => {
       const before = all;
@@ -92,6 +93,13 @@ describe('init --apply and Claude Code', () => {
     expect(r.all.split(QUESTION), r.all).toHaveLength(2);
     expect(fake.registered()).toBe(takes);
     expect(r.all.includes('codex uses the Codex sign-in that you already have')).toBe(!takes);
+  }, 120_000);
+
+  it('takes no answer that was typed before the question', async () => {
+    const fake = fakeClaude();
+    const r = await init({ signIn: 'n\n', claude: '\n', early: 'y\n' });
+    expect(r.all.split(QUESTION), r.all).toHaveLength(2);
+    expect(fake.registered()).toBe(false);
   }, 120_000);
 
   it('changes nothing where nobody can answer, and does it with the flag; --remove takes it all back', async () => {
