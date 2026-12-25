@@ -130,6 +130,7 @@ export function parseTeam(text: string): TeamFile {
     const a = v as Record<string, unknown>;
     for (const [k, val] of Object.entries(a)) if (SECRET_FIELD.test(k) && val !== undefined) fail(where, `"${k}": keys must never be in the team file; name the environment variable in "keyEnv" instead`);
     if (typeof a.id !== 'string' || !ID.test(a.id)) fail(where, 'id must be lower-case letters, digits and dashes');
+    if (a.id in {}) fail(where, `id "${a.id}" cannot be used; choose another`);
     if (seen.has(a.id)) fail(where, `id "${a.id}" is used twice`);
     seen.add(a.id);
     const spec = typeof a.provider === 'string' ? getProvider(a.provider) : undefined;

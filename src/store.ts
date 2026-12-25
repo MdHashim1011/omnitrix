@@ -320,6 +320,8 @@ function readConfig(): Config | null {
   // nothing can stand in for an id, and leaving the account out would lose it at the next save
   const nameless = accounts?.findIndex((a) => typeof a.id !== 'string' || !a.id) ?? -1;
   if (nameless >= 0) throw new Error(`account number ${nameless + 1} in the config file ${files.config()} has no id; give it one, as text of its own`);
+  const taken = accounts?.findIndex((a) => a.id in {}) ?? -1;
+  if (taken >= 0) throw new Error(`account number ${taken + 1} in the config file ${files.config()} has the id "${accounts![taken]!.id}", which cannot be used; give it another one`);
   return cfg as Config;
 }
 
@@ -554,7 +556,8 @@ export function uniqueAccountId(cfg: Config, base: string): string {
   const root = slug(base);
   let id = root;
   let n = 2;
-  while (findAccount(cfg, id)) id = `${root}-${n++}`;
+  // every object has a "constructor", so a list by id would find that one
+  while (findAccount(cfg, id) || id in {}) id = `${root}-${n++}`;
   return id;
 }
 

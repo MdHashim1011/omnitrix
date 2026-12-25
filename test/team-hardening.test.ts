@@ -142,7 +142,9 @@ describe('shared folder hardening', () => {
   });
 
   it('reads a reserved cost only when it is set for that account, so an id like "constructor" keeps its limit', () => {
-    const team = parseTeam(JSON.stringify({ ...base, accounts: [{ ...base.accounts[0], id: 'constructor', usdPerDay: 1 }] }));
+    // parseTeam refuses this id; the count must hold without it
+    const parsed = parseTeam(JSON.stringify({ ...base, accounts: [{ ...base.accounts[0], usdPerDay: 1 }] }));
+    const team = { ...parsed, accounts: [{ ...parsed.accounts[0]!, id: 'constructor' }] };
     const spentRecord = JSON.parse(good('me@acme.com', { accountId: 'constructor', costUsd: 2 }));
     expect(budgetBlocks(team, 'me@acme.com', [], [spentRecord])['constructor']).toMatch(/daily limit/);
   });
