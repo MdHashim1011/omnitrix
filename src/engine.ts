@@ -19,13 +19,13 @@ import { stepWriter, sweepSteps } from './live.js';
 import { OUTPUT_SAVE_MS } from './progress.js';
 import { fingerprint, type GivenFile } from './source-lines.js';
 import { workerSkill } from './worker-skill.js';
-import { MAY_TRAIN, route, splitUse, subscriptionClaude, routeDef, routeList, effectivePrivacy, fit, contextLimitKey, minuteLimitKey, modelHealthKey, answerRoom, answerTokens, loopback, type Candidate, type Rejected, type RouteContext } from './router.js';
+import { CANNOT_OPEN_REPO, leftToWorker, MAY_TRAIN, repoForSkill, route, splitUse, subscriptionClaude, routeDef, routeList, effectivePrivacy, fit, contextLimitKey, minuteLimitKey, modelHealthKey, answerRoom, answerTokens, loopback, type Candidate, type Rejected, type RouteContext } from './router.js';
 import { freeSeat, seatCosts, seatsTaken, takeSeat, withTeamSeats } from './seats.js';
 import { forFile, loadJob, loadUsableJob, replaced, unusable } from './job-file.js';
 import { loadStats, recordVerdict } from './stats.js';
 import { recordAccepted } from './setup-time.js';
 import { gitBefore, gitChanges, type GitBefore } from './git-before.js';
-import { dropModel, ensureHome, files, findAccount, homeDir, follower, inside, JOB_ID, loadConfig, networkPath, loadHealth, processAlive, redact, saveHealth, sayNames, updateHealth, withLock, writeJson } from './store.js';
+import { dropModel, ensureHome, files, findAccount, homeDir, follower, inside, JOB_ID, loadConfig, networkPath, loadHealth, processAlive, redact, saveHealth, sayName, sayNames, updateHealth, withLock, writeJson } from './store.js';
 import { DriverError, type Account, type AccountHealth, type Config, type Effort, type Job, type JobCheck, type JobVerify, type TaskSpec, type TaskType, type UsageRecord } from './types.js';
 import { statsKey } from './models.js';
 import { accountHold, amount, compactLedger, describeHold, forFamily, headroom, LedgerTail, modelFamily, recordUsage, reserveHold, reserveOf, summarize, typicalLatency, wasChecked, type UsageSummary } from './usage.js';
@@ -36,7 +36,7 @@ import { TestsBefore } from './test-before.js';
 import { interruptedTest, stoppedLooking, testEscalates } from './test-failures.js';
 import { answerFormat, completeJson, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
-import { behind, branchTip, FilterHeld, GitFacts, openRepo, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, filledSubmodules, finishWorktree, factsFor, headKept, oneCommit, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, startOf, type GitCache, type RebaseOutcome } from './worktree.js';
+import { behind, branchTip, FilterHeld, GitFacts, openRepo, sinceCheck, branchMerged, changedFiles, notCommitted, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, filledSubmodules, finishWorktree, factsFor, headKept, oneCommit, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, startOf, type GitCache, type RebaseOutcome } from './worktree.js';
 
 const MAX_ATTEMPTS = 3;
 // A model the provider no longer serves (or gives this plan no allowance for) is dropped from the account,
@@ -1066,6 +1066,22 @@ export class Engine {
     return false;
   }
 
+  /** What a task counts on and its files do not cover, in words for the worker and for Claude. */
+  private missingToo(task: TaskSpec, copy: { path: string; root: string } | undefined, agent: boolean): { worker: string; lead: string }[] {
+    const both = (text: string) => ({ worker: text, lead: text });
+    if (task.type === 'code') return copy ? behindFiles(task, copy).map(both) : [];
+    if (task.files?.length) return [];
+    const earlier = task.followUpOf ? this.getJob(task.followUpOf)?.task.files : undefined;
+    const out = earlier?.length ? [both(`the files of the earlier task (${sayNames(earlier)})`)] : [];
+    if (copy) {
+      const changed = notCommitted(copy.root);
+      const n = `${changed.length} file${changed.length === 1 ? '' : 's'}`;
+      // only the number for the worker: a name can say something that its owner did not mean to send
+      if (changed.length) out.push({ worker: `changes since the last commit, which your copy of the repository is made from: ${n}`, lead: `changes since the last commit in ${n}: ${sayNames(changed)}` });
+    } else if (!agent && repoForSkill(task)) out.push(both('the repository, except the skill'));
+    return out;
+  }
+
   /** Throws before anything is queued if a task can never run. */
   private validate(tasks: TaskSpec[], links: Pick<Job, 'checkOf' | 'retryOf' | 'escalatedFrom'>): void {
     const { settings } = this.config();
@@ -1074,12 +1090,13 @@ export class Engine {
     const fresh = !links.checkOf && !links.retryOf && !links.escalatedFrom;
     // one routing context for the batch, made only when a task asks for a check
     let check: { cfg: Config; ctx: RouteContext } | undefined;
+    const anyTime = () => {
+      const cfg = this.config();
+      return (check ??= { cfg, ctx: { ...this.routeContext(cfg), ...ANY_TIME } });
+    };
     const checkable = (t: TaskSpec) => {
-      if (!check) {
-        const cfg = this.config();
-        check = { cfg, ctx: { ...this.routeContext(cfg), ...ANY_TIME } };
-      }
-      return this.checkable(t.followUpOf ? this.followUp(t) : t, check.cfg, check.ctx);
+      const { cfg, ctx } = anyTime();
+      return this.checkable(t.followUpOf ? this.followUp(t) : t, cfg, ctx);
     };
     // each repository is asked about once
     const opened = new Set<string>();
@@ -1116,6 +1133,14 @@ export class Engine {
       const noRepo = fresh && t.repo && !opened.has(t.repo) ? repoProblem(t.repo) : undefined;
       if (t.repo) opened.add(t.repo);
       if (noRepo) throw new Error(`task "${t.title}": ${noRepo}`);
+      if (!fresh) continue;
+      // the worker would answer all the same, and the answer would look like any other
+      if (leftToWorker(t)) {
+        const { candidates, rejected } = route(t.followUpOf ? this.followUp(t) : t, anyTime().ctx);
+        if (!candidates.length && rejected.some((r) => r.reason === CANNOT_OPEN_REPO)) throw new Error(`task "${t.title}": no account that may take it can open "repo". Add "files" with the paths that the worker needs, and omnitrix copies them into its prompt, or put the text itself in the prompt`);
+      }
+      const unread = t.type === 'code' || !t.files?.length ? [] : unreadFiles(t);
+      if (unread.length && unread.length === t.files!.length) throw new Error(`task "${t.title}": the worker would get none of its "files": ${fewOf(unread)}`);
     }
   }
 
@@ -2635,7 +2660,12 @@ export class Engine {
       job.seen = this.showsLines(job.task, cfg) ? seenFiles(job.task, scratch) : undefined;
       // files come from the real repo, so a read-only task sees uncommitted work too
       const agent = runsAsAgent(account, edit);
-      const prompt = buildPrompt(job.task, account, cwd, scratch ? job.task.repo : cwd);
+      const notSeen: string[] = [];
+      let prompt = buildPrompt(job.task, account, cwd, scratch ? job.task.repo : cwd, notSeen);
+      const alsoMissing = this.missingToo(job.task, worktree ?? scratch, agent);
+      if (alsoMissing.length) prompt += `\n\n## What you do not have\n${alsoMissing.map((m) => `- ${m.worker}`).join('\n')}\nIf the task cannot be done without it, say so instead of guessing.`;
+      notSeen.push(...alsoMissing.map((m) => m.lead));
+      job.notSeen = notSeen.length ? notSeen : undefined;
       const room = answerRoom(this.health[minuteLimitKey(account.id, cand.model)], prompt.length + WORKER_SYSTEM.length, answerTokens(job.task.size));
       const fits = job.attempts.filter((a) => a.accountId === account.id && a.model === cand.model).map((a) => a.fits ?? Infinity);
       asked = agent ? undefined : Math.max(1, Math.min(room, ...fits));
@@ -3200,6 +3230,49 @@ function attachable(full: string, bounds: Bounds): boolean {
   return allowedAt(real, bounds);
 }
 
+/** Why a task cannot send this file, or undefined when it can. Of a file it may not send, nothing is said but that. */
+function notSent(task: TaskSpec, full: string, bounds: Bounds): string | undefined {
+  const no = 'not allowed: outside the repository or in a protected folder';
+  if (bounds.remote || networkPath(full) || !allowedAt(full, bounds)) return no;
+  try {
+    const real = fs.realpathSync.native(full);
+    if (!allowedAt(real, bounds)) return no;
+    const at = fs.statSync(real);
+    if (at.isDirectory()) return 'a folder, not sent: name the files in it';
+    if (!at.isFile()) return 'not allowed: not a regular file';
+    if (!imageType(full)) return undefined;
+    if (task.type !== 'vision') return 'image, not sent: only vision tasks send pictures';
+    return at.size > MAX_IMAGE_BYTES ? 'image, not sent: larger than 3.75 MB' : undefined;
+  } catch {
+    return 'could not read this file';
+  }
+}
+
+/** The files of a task that no worker would get, each with the reason. */
+function unreadFiles(task: TaskSpec): string[] {
+  const bounds = boundsOf(task.repo);
+  return task.files!.flatMap((f) => {
+    const why = notSent(task, task.repo && !path.isAbsolute(f) ? path.join(task.repo, f) : f, bounds);
+    return why ? [`${sayName(f)} (${why})`] : [];
+  });
+}
+
+/** The first few of a list of sentences. */
+export const fewOf = (list: string[], max = 8) => list.slice(0, max).join('; ') + (list.length > max ? `; and ${list.length - max} more` : '');
+
+/** The files of a code task that its checkout has in an older version or not at all, since it starts from the last commit. */
+function behindFiles(task: TaskSpec, copy: { path: string; root: string }): string[] {
+  const bounds = boundsOf(task.repo);
+  return (task.files ?? []).flatMap((f) => {
+    const full = fullPath(task, f);
+    if (!full || notSent({ ...task, type: 'vision' }, full, bounds)) return [];
+    const there = path.join(copy.path, path.relative(realOf(copy.root), realOf(full)));
+    if (!fs.existsSync(there)) return [`${sayName(f)} (not in the last commit, which the branch starts from)`];
+    const [now, then] = [givenText(full, bounds), plainText(there, copy.path)];
+    return now !== undefined && then !== undefined && now !== then ? [`${sayName(f)} (changed since the last commit, which the branch starts from)`] : [];
+  });
+}
+
 function allowedAt(file: string, { repo, closed, follow }: Omit<Bounds, 'remote'>): boolean {
   if (repo && !inside(file, repo, follow)) return false;
   if (CREDENTIAL_FILE.test(path.basename(file))) return false;
@@ -3283,9 +3356,9 @@ function numberLines(body: string): string {
 /**
  * The worker's prompt. `inlineFrom` names the folder whose files are copied in; a CLI working in `cwd`
  * reads them itself. Task files are untrusted input (Claude may have been talked into naming them), so
- * they stay inside the repository and out of key folders.
+ * they stay inside the repository and out of key folders. `missed` gets each file that the worker does not, with the reason.
  */
-export function buildPrompt(task: TaskSpec, account: Account, cwd: string | undefined, inlineFrom = cwd): string {
+export function buildPrompt(task: TaskSpec, account: Account, cwd: string | undefined, inlineFrom = cwd, missed: string[] = []): string {
   const parts: string[] = [`# Task: ${task.title}`, '', task.prompt.trim()];
   if (task.acceptance) parts.push('', '## Done means', task.acceptance.trim());
   if (task.skill) {
@@ -3304,10 +3377,15 @@ export function buildPrompt(task: TaskSpec, account: Account, cwd: string | unde
       const shown = (f: string) => (repo && path.isAbsolute(f) && inside(f, repo) ? path.relative(repo, f) || '.' : f);
       // the agent reads them itself, so it is pointed only at files it could have been sent; a refused one is not named
       const base = repo || cwd;
-      const allowed = (f: string) => {
+      const may = (f: string) => {
         const full = path.resolve(base, f);
         // without a repository a relative name points into the agent's own scratch folder, inside omnitrix's home
         return repo || path.isAbsolute(f) ? attachable(full, bounds) : allowedAt(full, { repo: base, closed: [], follow: bounds.follow });
+      };
+      const allowed = (f: string) => {
+        const ok = may(f);
+        if (!ok) missed.push(`${sayName(f)} (not allowed: outside the repository or in a protected folder, or not a file)`);
+        return ok;
       };
       parts.push('', '## Files to look at', ...task.files.map((f) => (allowed(f) ? `- ${shown(f)}` : "- (not allowed: a file outside the repository or in a protected folder, left unnamed so that the agent does not open it)")));
     } else {
@@ -3316,14 +3394,20 @@ export function buildPrompt(task: TaskSpec, account: Account, cwd: string | unde
       const numbered = NUMBERED_TYPES.has(task.type);
       parts.push('', '## Files');
       if (numbered) parts.push('Each line starts with its line number and "| ", which are not part of the file.');
+      const skip = (f: string, why: string) => {
+        parts.push(`### ${f}`, `(${why})`);
+        missed.push(`${sayName(f)} (${why})`);
+      };
+      let pictures = 0;
       for (const [i, f] of task.files.entries()) {
         const full = inlineFrom && !path.isAbsolute(f) ? path.join(inlineFrom, f) : f;
-        if (!attachable(full, bounds)) {
-          parts.push(`### ${f}`, '(not allowed: outside the repository or in a protected folder)');
+        const why = notSent(task, full, bounds) ?? (imageType(full) && ++pictures > MAX_IMAGES ? `image, not sent: at most ${MAX_IMAGES} go with a request` : undefined);
+        if (why) {
+          skip(f, why);
           continue;
         }
         if (imageType(full)) {
-          parts.push(`### ${f}`, task.type === 'vision' ? '(image, sent with the request)' : '(image, not sent: only vision tasks send pictures)');
+          parts.push(`### ${f}`, '(image, sent with the request)');
           continue;
         }
         let body: string;
@@ -3332,11 +3416,18 @@ export function buildPrompt(task: TaskSpec, account: Account, cwd: string | unde
           // goes 1000 characters past what the prompt keeps
           body = redact(readStart(full, (Math.max(0, budget) + 1000) * 4));
         } catch {
-          parts.push(`### ${f}`, '(could not read this file)');
+          skip(f, 'could not read this file');
+          continue;
+        }
+        if (body.includes('\0')) {
+          skip(f, 'not a text file');
           continue;
         }
         // half of a character outside the basic plane, such as an emoji, would be no valid text
-        if (body.length > budget) body = body.slice(0, Math.max(0, budget)).replace(/[\ud800-\udbff]$/, '') + '\n[...cut: file too long...]';
+        if (body.length > budget) {
+          body = body.slice(0, Math.max(0, budget)).replace(/[\ud800-\udbff]$/, '') + '\n[...cut: file too long...]';
+          missed.push(`the end of ${sayName(f)} (the attached files reached the size limit)`);
+        }
         budget -= body.length;
         if (numbered) body = numberLines(body);
         // a file with its own code fences, such as a README, must not close this block early
@@ -3347,7 +3438,7 @@ export function buildPrompt(task: TaskSpec, account: Account, cwd: string | unde
         parts.push(`### ${f}`, fence, body, fence);
         if (budget <= 0) {
           // the worker and Claude both need to know what it did not get
-          for (const left of task.files.slice(i + 1)) parts.push(`### ${left}`, '(left out: the attached files reached the size limit)');
+          for (const left of task.files.slice(i + 1)) skip(left, 'left out: the attached files reached the size limit');
           break;
         }
       }

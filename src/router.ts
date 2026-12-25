@@ -5,9 +5,28 @@ import { basisOf, statsKey } from './models.js';
 import { acceptanceFactor } from './stats.js';
 import { accountHold, describeHold, forFamily, headroom, modelFamily, opensAt, reserveHold, roughSpan, type UsageSummary } from './usage.js';
 import type { Account, AccountHealth, Config, ModelInfo, Privacy, RouteDef, Settings, Skills, TaskSpec, TaskType } from './types.js';
+import { workerSkill } from './worker-skill.js';
 
 /** Why a private task passes over an account; the job's error adds what the user can do about it. */
 export const MAY_TRAIN = 'private task: this provider may train on prompts';
+
+/** Why a task that leaves the look into its repository to the worker passes over an account. */
+export const CANNOT_OPEN_REPO = 'this account cannot open "repo", and the task names no "files"';
+
+/** Whether a task names its repository only for a skill that is kept there. */
+export function repoForSkill(task: TaskSpec): boolean {
+  return !!task.repo && !!task.skill && !task.files?.length && workerSkill(task.skill, undefined).error !== undefined;
+}
+
+/** Whether the worker has to look into the repository itself: it is named, and no files of it are. */
+export function leftToWorker(task: TaskSpec): boolean {
+  return !!task.repo && task.type !== 'code' && !task.files?.length && !repoForSkill(task);
+}
+
+/** Only an agent program gets a copy of the repository. Claude Code has no tool that reads files in a web task. */
+function opensRepo(account: Account, task: TaskSpec): boolean {
+  return account.driver === 'cli' && !(task.web && account.provider === 'claude-code');
+}
 
 /** How much each skill matters for each kind of task. Each row adds up to 1. */
 const WEIGHTS: Record<TaskType, Partial<Record<keyof Skills, number>>> = {
@@ -204,6 +223,7 @@ export function route(task: TaskSpec, ctx: RouteContext, fastest?: number): { ca
   // the engine starts a candidate through findAccount, which takes the first account with that id, so a
   // later one must not be judged on its own settings: its privacy could differ from the one that would run
   const seen = new Set<string>();
+  const mustOpen = leftToWorker(task);
 
   for (const account of ctx.config.accounts) {
     const reject = (reason: string, model?: string, until?: number) => rejected.push({ accountId: account.id, model, reason, ...(until ? { until } : {}) });
@@ -219,6 +239,7 @@ export function route(task: TaskSpec, ctx: RouteContext, fastest?: number): { ca
     if (task.textOnly && account.driver === 'cli') { reject('this task runs without tools, so agent CLIs are not used'); continue; }
     if (!account.enabled) { reject('disabled'); continue; }
     if (task.web && !opensPages(account)) { reject('this account cannot open web pages'); continue; }
+    if (mustOpen && !opensRepo(account, task)) { reject(CANNOT_OPEN_REPO); continue; }
     if (via?.use && !via.use.some((u) => u === account.id || u.startsWith(`${account.id}/`))) { reject(`not in route "${routeName}"`); continue; }
     if (via?.local && !(account.local && loopback(account.baseUrl))) { reject(`route "${routeName}": models on this computer only`); continue; }
     if (via?.claude && !subscriptionClaude(account)) { reject(`route "${routeName}": the Claude subscription account only`); continue; }

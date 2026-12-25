@@ -384,6 +384,8 @@ export interface Job {
   cut?: boolean;
   /** how many commands of the worker were refused, when not one ran, so that it saw only its prompt */
   refused?: number;
+  /** what the task named and its worker did not get, each with the reason */
+  notSeen?: string[];
   error?: string;
   /** while queued: every account that can take the job is resting, and it is tried again at this time */
   waitingUntil?: number;

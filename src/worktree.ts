@@ -628,6 +628,12 @@ function tryGit(cwd: string, args: string[], timeout = GIT_TIMEOUT_MS): { ok: bo
 
 type Moved = { commits: number; files: string[] };
 
+/** The files with changes that the last commit does not have, new ones included; none when git cannot answer. */
+export function notCommitted(root: string): string[] {
+  const { ok, out } = tryGit(root, ['--no-optional-locks', ...workerGit(root, undefined), 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=normal']);
+  return ok ? out.split('\0').filter(Boolean).map((line) => line.slice(3)).filter((f) => !isAgentConfig(f)) : [];
+}
+
 /**
  * What git answered about one repository, kept for one look at a group of jobs. The finished code jobs of one
  * get_results call mostly ask the same questions: where their branches point, which are merged, and what changed

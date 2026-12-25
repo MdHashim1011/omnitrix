@@ -52,7 +52,7 @@ const OPTIONAL: Record<string, (v: unknown) => boolean> = {
   owner: isText, accountId: isText, model: isText, modelKey: isText, outputFile: isText, preview: isText, error: isText,
   waitingFor: isText, verdictNote: isText, retryOf: isText, retriedAs: isText, escalatedFrom: isText, escalatedTo: isText, checkOf: isText,
   pid: isTime, lastOutputAt: isTime, outputChars: isTime, refused: isTime, waitingUntil: isTime, restWaitSince: isTime, restWaitedMs: isTime, verdictAt: isTime, reviewFit: isTime,
-  verdict: isOneOf('accepted', 'rejected'),
+  verdict: isOneOf('accepted', 'rejected'), notSeen: isTexts,
   usage: shape({ inputTokens: number, outputTokens: number, costUsd: number }),
   worktree: shape({ path: isText, branch: isText, diffStat: text, gitDir: text }),
   movedFrom: shape({ use: isText, reason: isText, attempts: number }),

@@ -5,7 +5,7 @@ import { CLIENT_INFO_META_KEY, McpServer, type ServerContext } from '@modelconte
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod';
 import { prepareContain } from './contain.js';
-import { Engine, type PoolAccountView } from './engine.js';
+import { Engine, fewOf, type PoolAccountView } from './engine.js';
 import type { GitCache } from './worktree.js';
 import { refreshQuotas } from './quota.js';
 import { refreshModelLists } from './refresh.js';
@@ -67,7 +67,7 @@ export const taskSchema = z.object({
   acceptance: z.string().max(ACCEPTANCE_MAX).optional().describe('one checkable line: what a correct result must contain or pass'),
   privacy: z.enum(['public', 'private', 'secret']).optional().describe('private (default): no accounts flagged as possibly training on prompts, unless the user turned that protection off; secret: local models only; public: only for material that is already public'),
   files: z.array(z.string().min(1).max(1000).refine((f) => !/[\u0000-\u001f\u007f]/.test(f), 'no control characters or line breaks')).max(50).optional().describe('paths the worker reads, absolute or relative to repo; not a permission to edit'),
-  repo: z.string().max(1000).optional().describe('absolute path of a git repo; needed for type code'),
+  repo: z.string().max(1000).optional().describe('absolute path of a git repo; needed for type code. In other types name "files" too: without them only agent programs can open it, at its last commit'),
   use: z.string().max(200).optional().describe('force "accountId" or "accountId/modelId"; a route usually fits better'),
   strict: z.boolean().optional().describe('with use: fail or wait instead of moving to another account'),
   size: z.enum(['small', 'medium', 'large']).optional(),
@@ -185,6 +185,7 @@ const jobOut = z.object({
   attempts: z.array(z.string()).optional(),
   structured: z.object({ status: z.enum(['valid', 'invalid', 'not_json']), errors: z.array(z.string()).optional(), value: z.unknown().optional(), note: z.string().optional() }).optional()
     .describe('whether the answer matched output_schema, checked by omnitrix; value is the parsed JSON when the answer is short enough or full is true'),
+  not_seen: z.string().optional().describe('what the task named and the worker did not get, so the answer may rest on guesses about it'),
   commands_refused: z.string().optional().describe('not one command of the worker was allowed to run, so it could not open or search files'),
   escalated_to: z.string().optional().describe('this cheap attempt failed its check or test, so omnitrix ran the task again as this job on a stronger model'),
   escalated_from: z.string().optional().describe('the cheap attempt that this job replaced after its check or test failed'),
@@ -459,6 +460,9 @@ function structuredView(j: Job, full: boolean, engine: Engine, room?: FullRoom):
   return { status: s.status, value: found.value };
 }
 
+/** Says what was missing in the worker's view, which its answer may not mention. */
+export const notSeenNote = (j: Job) => `the worker did not get: ${fewOf(j.notSeen!)}. If the answer needed it, ${j.task.type === 'code' ? 'commit it first' : 'name it in "files" as text files'} and send the task again`;
+
 /** For an answer that ended at a limit. Only some providers and programs report it. */
 /** The answer may not say it, and a review by a worker that could not open the code reads like any other. */
 export const refusedNote = (j: Job) => `the agent program refused every command of the worker (${j.refused}), so it could not open a file, search the repository or run anything. It knew only its prompt and the files named in "files". ${j.task.type === 'code' ? 'Check the changes and run the tests yourself' : 'If the answer needed more, name those files in "files" and send the task again, or use another account'}`;
@@ -509,6 +513,7 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, r
     if (full && room) room.left -= end;
     if (j.cut) out.cut = cutNote(j);
     if (j.refused) out.commands_refused = refusedNote(j);
+    if (j.notSeen?.length) out.not_seen = notSeenNote(j);
     // forward slashes work in every shell on Windows, where some take a backslash for an escape
     const file = j.task.toFile ? engine.outputFile(j.id)?.replaceAll(path.sep, '/') : undefined;
     if (file) {
