@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { canRun, heldSettings, hold, isAllowed, keepsValue, markOf, sameName, sharedFolder, type HeldSettings } from './git-guard.js';
+import { canRun, heldSettings, hold, isAllowed, keepsValue, markOf, sameName, sharedFolder, type AsTheyAre, type HeldSettings } from './git-guard.js';
 import { OWNER, ownerAlive, ownerMaybeAlive } from './owner.js';
 import { gitSync } from './programs.js';
 import { homeDir, readJson, writeJson } from './store.js';
@@ -273,9 +273,9 @@ export function compareRunning(args: string[], cwd: string | undefined): void {
   for (const noted of here) holdChanges(noted, shared);
 }
 
-/** Held settings with the values they have now, and the settings files of held submodules, for allowHeld. */
-export function asTheyAre(common: string, held: HeldSettings): [string, ...(string | Buffer)[]][] {
-  const out: [string, ...(string | Buffer)[]][] = Object.keys(held.keys).map((key) => [key]);
+/** Held settings with the values they have now, and the settings files of held submodules. */
+export function asTheyAre(common: string, held: HeldSettings): AsTheyAre {
+  const out: AsTheyAre = Object.keys(held.keys).map((key) => [key]);
   for (const [name, { text, module }] of settingsFiles(common)) {
     if (module !== undefined) {
       if (held.modules.includes(module)) out.push([name, text ?? NONE]);

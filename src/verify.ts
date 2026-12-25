@@ -164,7 +164,7 @@ export function testSeconds(ms: number): number {
 export function settingsWarning(shared: string[] | undefined): string | undefined {
   const names = shared?.filter((name) => isSetting(name) && isRisky(name)) ?? [];
   if (!names.length) return undefined;
-  return `WARNING: git settings or hooks of the user's repository changed while the job ran: ${sayNames(names, 10)}. They can make git run a program as the user, so open these files in an editor before any git command is used in the repository, and take out what the user did not put there. omnitrix looks at the settings before each of its git commands and starts no program that they name; it can only miss one that is written in the very moment such a command starts. If the user made the change, \`omnitrix git-settings --allow\` in the repository lets omnitrix use the settings again`;
+  return `WARNING: git settings or hooks of the user's repository changed while the job ran: ${sayNames(names, 10)}. They can make git run a program as the user, so open these files in an editor before any git command is used in the repository, and take out what the user did not put there. omnitrix looks at the settings before each of its git commands and starts no program that they name; it can only miss one that is written in the very moment such a command starts. If the user made the change, \`omnitrix git-settings\` in the repository lists the settings, and \`omnitrix git-settings --allow\` after that lets omnitrix use them again`;
 }
 
 /** One line for the settings that changed and name no program, or undefined. */

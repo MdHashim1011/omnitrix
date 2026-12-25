@@ -42,9 +42,9 @@ export const keepsValue = (key: string): boolean => OF_FILTER.test(key) || OF_ME
 
 /**
  * The settings held for one repository, each with the value omnitrix uses in its place, and the submodules with changed
- * settings. `allowed` has marks of the values that the user allowed, and `restored` says that the list was taken away.
+ * settings. `allowed` has marks of the values that the user allowed, `seen` of those that `git-settings` has listed, and `restored` says that the list was taken away.
  */
-export type HeldSettings = { keys: Record<string, string | null>; modules: string[]; salt?: string; allowed?: string[]; restored?: boolean };
+export type HeldSettings = { keys: Record<string, string | null>; modules: string[]; salt?: string; allowed?: string[]; seen?: string[]; restored?: boolean };
 type HeldFile = Record<string, HeldSettings>;
 
 /** A mark of some text that does not show the text. */
@@ -120,16 +120,34 @@ function change(common: string, to: (old: HeldSettings) => HeldSettings): void {
   }
 }
 
+/** Held settings with their values, and the settings files of held submodules. */
+export type AsTheyAre = [string, ...(string | Buffer)[]][];
+
 /** Holds more settings of a repository, each with the value to use in its place. */
 export function hold(common: string, keys: Record<string, string | null>, modules: string[]): void {
   change(common, (old) => ({ ...old, keys: { ...keys, ...old.keys }, modules: [...new Set([...old.modules, ...modules])] }));
 }
 
-/** Ends the hold. `now` are the held settings with their values and the settings files of held submodules: a job that still runs does not make omnitrix hold these again. */
-export function allowHeld(common: string, now: [string, ...(string | Buffer)[]][]): void {
+/** Notes that the user was shown these settings, so that --allow takes them as they are now. */
+export function showHeld(common: string, now: AsTheyAre): void {
   change(common, (old) => {
     const salt = old.salt ?? randomUUID();
-    return { keys: {}, modules: [], salt, allowed: [...(old.allowed ?? []), ...now.map((n) => markOf(salt, ...n)), markOf(randomUUID())] };
+    return { ...old, salt, seen: now.map((n) => markOf(salt, ...n)) };
+  });
+}
+
+/** The names of what no list has shown to the user as it is now. */
+export function notSeen({ salt, seen }: HeldSettings, now: AsTheyAre): string[] {
+  return now.filter((n) => !salt || !seen?.includes(markOf(salt, ...n))).map(([name]) => name);
+}
+
+/** Ends the hold of these settings. A job that still runs does not make omnitrix hold them again as long as they stay as they are in `now`. */
+export function allowHeld(common: string, now: AsTheyAre, held?: HeldSettings): void {
+  change(common, (old) => {
+    const salt = old.salt ?? randomUUID();
+    // what another process has held in this very moment stays
+    const keys = Object.fromEntries(Object.entries(old.keys).filter(([key]) => held && !(key in held.keys)));
+    return { keys, modules: old.modules.filter((m) => held && !held.modules.includes(m)), salt, allowed: [...(old.allowed ?? []), ...now.map((n) => markOf(salt, ...n)), markOf(randomUUID())] };
   });
 }
 

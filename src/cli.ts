@@ -7,9 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { allowHeld, heldSettings, sharedFolder } from './git-guard.js';
+import { allowHeld, heldSettings, notSeen, sharedFolder, showHeld } from './git-guard.js';
 import { settingName } from './git-settings.js';
-import { asTheyAre } from './git-watch.js';
+import { asTheyAre, compareRunning } from './git-watch.js';
 import { gitSync } from './programs.js';
 import { fileURLToPath } from 'node:url';
 import { serveDashboard } from './dashboard.js';
@@ -1837,14 +1837,24 @@ program
   .description('show which changed git settings of a repository omnitrix does not use, because they changed while a job ran')
   .option('--allow', 'use them again, once you have looked at them')
   .action((folder: string | undefined, o: { allow?: boolean }) => {
+    // a job that still runs may have changed one that no git command of omnitrix has met yet
+    compareRunning([], path.resolve(folder ?? '.'));
     const common = sharedFolder(path.resolve(folder ?? '.'));
     if (!common) return die(`${folder ?? 'this folder'} is not in a git repository`);
     const held = heldSettings(common);
-    const names = [...Object.keys(held?.keys ?? {}).map((key) => settingName(key)), ...(held?.modules ?? []).map((m) => `the settings of submodule ${m}`)];
-    if (!names.length) return console.log('omnitrix uses all git settings of this repository, apart from hooks and the file monitor, which it never runs');
-    if (o.allow && held) allowHeld(common, asTheyAre(common, held));
-    console.log(o.allow ? 'omnitrix uses these git settings again:' : `these git settings changed while a job ran, and omnitrix does not use them. Look at them in ${path.join(common, 'config')}, then run this again with --allow if they are yours:`);
-    for (const name of names) console.log(`  ${sayName(name)}`);
+    if (!held) return console.log('omnitrix uses all git settings of this repository, apart from hooks and the file monitor, which it never runs');
+    const now = asTheyAre(common, held);
+    // a worker can change one between the user's look and this command, so only what a list has shown is allowed
+    const unseen = notSeen(held, now);
+    const refused = !!o.allow && unseen.length > 0;
+    if (o.allow && !refused) allowHeld(common, now, held);
+    else showHeld(common, now);
+    if (refused) process.exitCode = 1;
+    const look = `Look at them in ${path.join(common, 'config')}, then run this again with --allow if they are yours:`;
+    console.log(refused ? `nothing was allowed, because some of these settings are new or changed since this command last listed them. ${look}` : o.allow ? 'omnitrix uses these git settings again:' : `these git settings changed while a job ran, and omnitrix does not use them. ${look}`);
+    const line = (name: string, key: string) => console.log(`  ${sayName(name)}${refused && unseen.includes(key) ? '  (new or changed)' : ''}`);
+    for (const key of Object.keys(held.keys)) line(settingName(key), key);
+    for (const m of held.modules) line(`the settings of submodule ${m}`, `.git/modules/${m}/config`);
   });
 
 program

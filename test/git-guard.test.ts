@@ -283,6 +283,39 @@ describe('settings that are held', () => {
     expect(heldKeys(repo)).toEqual(['filter.lfs.clean']);
   }, 60_000);
 
+  it('are found by omnitrix git-settings while the job still runs, and --allow takes none that the user could not look at', () => {
+    const repo = makeRepo();
+    const cli = (...a: string[]) => {
+      const r = spawnSync(process.execPath, [path.resolve(__dirname, '..', 'dist', 'cli.js'), 'git-settings', ...a], { cwd: repo, encoding: 'utf8' });
+      return `${r.status} ${r.stdout}${r.stderr}`;
+    };
+    const { wt, before } = running(repo, 'jrun');
+    expect(cli()).toMatch(/^0 omnitrix uses all git settings/);
+    git(repo, 'config', 'lfs.standalonetransferagent', 'x');
+    expect(cli()).toMatch(/^0 these git settings changed while a job ran, and omnitrix does not use them\.[^]*\n {2}"?lfs\.standalonetransferagent"?\n$/);
+    // one that no list has shown yet, then another value for one that the list has shown
+    const refused = (name: string) => {
+      const said = cli('--allow');
+      expect(said).toMatch(/^1 nothing was allowed/);
+      expect(said.split('\n').filter((l) => l.endsWith('(new or changed)'))).toEqual([expect.stringContaining(name)]);
+      expect(heldKeys(repo)).toEqual(['lfs.customtransfer.x.path', 'lfs.standalonetransferagent']);
+    };
+    git(repo, 'config', 'lfs.customtransfer.x.path', 'mine');
+    refused('lfs.customtransfer.x.path');
+    git(repo, 'config', 'lfs.standalonetransferagent', 'y');
+    refused('lfs.standalonetransferagent');
+    const allowed = cli('--allow');
+    expect(allowed).toMatch(/^0 omnitrix uses these git settings again:\n/);
+    expect(allowed).toContain('lfs.customtransfer.x.path');
+    expect(allowed).toContain('lfs.standalonetransferagent');
+    expect(cli()).toMatch(/^0 omnitrix uses all git settings/);
+    // and the job that still ran can store its work
+    gitChanges(before);
+    fs.writeFileSync(path.join(wt.path, 'p1.bin'), 'raw new\n');
+    expect(finishWorktree(wt.path, 'work', wt.gitDir, wt).made?.files).toEqual(['p1.bin']);
+    expect(git(repo, 'show', `${wt.branch}:p1.bin`)).toBe('pointer new');
+  }, 90_000);
+
   it('stay held when the list is deleted or emptied without --allow, and the list says so', () => {
     const repo = makeRepo();
     const { before } = running(repo, 'jrun');
