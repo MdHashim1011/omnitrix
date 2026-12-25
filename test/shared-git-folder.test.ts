@@ -105,6 +105,10 @@ describe('what changed in the shared git folder', () => {
     git(repo, 'replace', '-d', b);
     fs.writeFileSync(path.join(repo, '.git', 'shallow'), `${wt.base}\n`);
     expect(sharedChanges(before, wt.gitDir)).toEqual(['info/attributes', 'info/exclude', 'info/grafts', `refs/replace/${a}`, 'shallow']);
+    // taken away counts too: the user's own settings would then be missing
+    git(repo, 'replace', '-d', a);
+    fs.rmSync(infoOf(repo, 'attributes'));
+    expect(sharedChanges(before, wt.gitDir)).toEqual(['info/attributes', 'info/exclude', 'info/grafts', `refs/replace/${a}`, 'shallow']);
   }, 90_000);
 
   it('is told with the result', () => {
