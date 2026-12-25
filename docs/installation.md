@@ -50,12 +50,12 @@ On Windows, use Command Prompt, because PowerShell blocks `npm` and `omnitrix` w
 
 ```bash
 npm install -g omnitrix@latest
-omnitrix setup-claude
+omnitrix doctor
 ```
 
-Close Claude Code before the first command and start it again after the second. The second one matters: npm replaces omnitrix, but not the copy of the skill in Claude Code's folder. If you left out a part at the setup, such as `--no-hook`, leave it out again.
+Close Claude Code before the first command and start it again at the end. npm replaces omnitrix, but not the copy of the skill in Claude Code's folder. If doctor says that the skill is from another version, run the command that it prints. It leaves out the parts that you do not use.
 
-When you forget it, `omnitrix doctor` says that the skill is from another version, and Claude tells you once after each start of omnitrix. If you changed the skill yourself, `setup-claude` keeps your text beside the new file, as `SKILL.md.bak-omnitrix`.
+When you forget it, Claude tells you once after each start of omnitrix. If you changed the skill yourself, `setup-claude` keeps your text beside the new file, as `SKILL.md.bak-omnitrix`.
 
 The [plugin](#install-as-a-claude-code-plugin) brings its own skill and does not need this.
 

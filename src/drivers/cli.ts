@@ -216,8 +216,8 @@ export const CLI_TOOLS: Record<string, CliTool> = {
       // indexed rather than live: a page opens only when the search index knows its address, so text on a page
       // cannot make the worker send what it read to an address made up for that
       ...(web ? ['-c', 'web_search=indexed'] : []),
-      // plain workspace-write still refuses file writes on Windows; --approve-for-me keeps that
-      // sandbox but lets Codex's own reviewer approve the edits instead of a human
+      // plain workspace-write still refuses file writes on Windows; with --approve-for-me, Codex's own reviewer
+      // approves them instead of a human. On Windows, a command that it allows runs without a sandbox.
       ...(edit ? ['--approve-for-me'] : ['--sandbox', 'read-only']),
       // Without a sandbox on Windows, 0.167.1 refuses every command of a read-only task, even one that shows a file.
       // This one needs no setup; a Windows that lacks it, or a Codex that does not know the name, goes on as before.

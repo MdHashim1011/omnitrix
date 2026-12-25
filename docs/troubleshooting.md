@@ -81,9 +81,11 @@ The drivers for agent CLIs depend on the current flags of those tools. When one 
 
 ## Codex refuses every command
 
-On Windows, Codex 0.167.1 refuses every command of a read-only task, such as a review, when it has no sandbox to run it in. The worker then cannot open a file or search the repository, and the result says so under `commands_refused`.
+On Windows, Codex 0.167.1 refuses every command of a read-only task, such as a review, when it has no sandbox to run it in. The worker then cannot open a file or search the repository, and the result says so under `commands_refused`. omnitrix 0.9.0 and older did not ask for a sandbox that Codex can use there, so this happened unless the profile of Codex named one.
 
 omnitrix asks Codex to use the process isolation that is part of Windows. It needs no setup, but [the documentation of Codex](https://learn.chatgpt.com/docs/windows/windows-sandbox.md) names Windows 11 24H2 (build 26100.9278) or 25H2 (build 26200.9278) as the oldest versions that have it, so install the Windows updates first. Until then, name the files that the worker needs in the task, because omnitrix puts those into the prompt.
+
+Codex calls this feature under development. In trials, a command took between 3 and 11 seconds.
 
 ## A long prompt fails on a local model
 
