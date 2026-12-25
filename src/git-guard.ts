@@ -80,7 +80,7 @@ function without({ keys, modules }: HeldSettings): [string, string][] {
     const filter = OF_FILTER.exec(key);
     const hook = OF_HOOK.exec(key);
     if (filter) out.push([key, before ?? (filter[2] === 'required' ? 'false' : '')]);
-    // a driver that fails leaves a conflict, where an empty one would drop a side without a word
+    // a driver that fails leaves a conflict, so the user decides
     else if (OF_MERGE.test(key)) out.push([key, before ?? 'exit 1']);
     else if (hook) out.push([`hook.${hook[1]}.enabled`, 'false']);
     else if (OF_SIGNING.test(key)) out.push(['commit.gpgsign', 'false'], ['log.showsignature', 'false']);

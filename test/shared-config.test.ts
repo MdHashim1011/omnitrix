@@ -16,7 +16,7 @@ import { makeModel } from '../src/models.js';
 import { files, readJson, writeJson } from '../src/store.js';
 import type { Job } from '../src/types.js';
 import { verifySummary } from '../src/verify.js';
-import { branchTip, createWorktree, deleteBranch, discardWorktree, finishWorktree, headKept, pruneWorktree, rebaseBranch, sinceCheck, untrackedFiles, type GitCache } from '../src/worktree.js';
+import { branchTip, createWorktree, deleteBranch, discardWorktree, finishWorktree, headKept, objectIds, pruneWorktree, rebaseBranch, sinceCheck, untrackedFiles, type GitCache } from '../src/worktree.js';
 import { account, tempHome, writeConfig } from './helpers.js';
 
 // The settings and hooks of a repository count for all its checkouts, and git runs the programs they name. A worker
@@ -181,6 +181,8 @@ describe('a program that a worker named in the settings of the repository', () =
       checkLockfiles(repo);
       const job = { id, status: 'done', createdAt: 1, updatedAt: 1, attempts: [], task: { title: 't', type: 'code', prompt: 'x', repo }, worktree: { path: wt.path, branch: wt.branch }, verify: { files: ['a.txt'], commit } } as Job;
       expect(applyJobs([job], () => ({ branchMoved: false, uncommitted: [] }), true).status).toBe('would_apply');
+      // one that is not there, which git would fetch in a partial clone
+      objectIds(repo, ['1'.repeat(40)]);
       const next = createWorktree(repo, `${id}b`);
       discardWorktree(repo, next.path, next.branch);
       expect(started()).toEqual([]);
@@ -201,6 +203,29 @@ describe('a program that a worker named in the settings of the repository', () =
       expect(started()).toEqual([]);
     }, 180_000);
   }
+
+  it('is not started as a hook or file monitor even when nothing was compared, nor to check a signature', () => {
+    const repo = makeRepo();
+    const wt = createWorktree(repo, 'jnone');
+    for (const name of ['a hook from the settings', 'a hook in the hooks folder', 'a file monitor']) PLANTS[name]!.plant(repo, wt.gitDir);
+    fs.writeFileSync(path.join(wt.path, 'b.txt'), 'b');
+    finishWorktree(wt.path, 'work', wt.gitDir, wt);
+    gitState(repo);
+    pruneWorktree(wt.path, repo);
+    deleteBranch(repo, wt.branch);
+    expect(started()).toEqual([]);
+
+    const signed = makeRepo();
+    const commit = spawnSync('git', ['cat-file', 'commit', 'HEAD'], { cwd: signed, encoding: 'utf8' }).stdout.replace('\n\n', '\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\n');
+    const id = spawnSync('git', ['hash-object', '-t', 'commit', '-w', '--stdin'], { cwd: signed, input: commit, encoding: 'utf8' }).stdout.trim();
+    git(signed, 'update-ref', 'refs/heads/main', id);
+    const other = createWorktree(signed, 'jsigned');
+    const before = gitSettings(other.gitDir);
+    PLANTS['a signing program']!.plant(signed, other.gitDir);
+    settingsChanges(before);
+    gitState(signed);
+    expect(started()).toEqual([]);
+  }, 120_000);
 
   it('gives way to the one the user had, and is used once the user allows it', () => {
     const repo = makeRepo();
@@ -230,8 +255,11 @@ describe('a program that a worker named in the settings of the repository', () =
     git(repo, 'commit', '-q', '-m', 'lib');
     const wt = createWorktree(repo, 'jsub');
     const before = gitSettings(wt.gitDir);
-    git(repo, 'config', '--file', inGit(repo, 'modules', 'lib', 'config'), 'core.fsmonitor', run('monitor'));
-    expect(settingsChanges(before)).toEqual(['.git/modules/lib/config: core.fsmonitor']);
+    git(repo, 'config', '--file', inGit(repo, 'modules', 'lib', 'config'), 'filter.x.clean', run('clean'));
+    expect(settingsChanges(before)).toEqual(['.git/modules/lib/config: filter.x.clean']);
+    fs.mkdirSync(inGit(repo, 'modules', 'lib', 'info'), { recursive: true });
+    fs.writeFileSync(inGit(repo, 'modules', 'lib', 'info', 'attributes'), '* filter=x\n');
+    fs.utimesSync(path.join(repo, 'lib', 'a.txt'), 1e9, 1e9);
     checkLockfiles(repo);
     gitState(repo);
     expect(started()).toEqual([]);
@@ -247,6 +275,7 @@ describe('settings that changed while a job ran', () => {
     const before = gitSettings(wt.gitDir);
     const other = createWorktree(repo, 'jother', { root: repo, head: 'main' });
     expect(git(repo, 'config', '--get-regexp', '^branch.omnitrix')).toMatch(/jother/);
+    expect(settingsChanges(before)).toEqual([]);
     discardWorktree(repo, other.path, other.branch);
     expect(settingsChanges(before)).toEqual([]);
   }, 90_000);
