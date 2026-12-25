@@ -67,7 +67,7 @@ export const taskSchema = z.object({
   acceptance: z.string().max(ACCEPTANCE_MAX).optional().describe('one checkable line: what a correct result must contain or pass'),
   privacy: z.enum(['public', 'private', 'secret']).optional().describe('private (default): no accounts flagged as possibly training on prompts, unless the user turned that protection off; secret: local models only; public: only for material that is already public'),
   files: z.array(z.string().min(1).max(1000).refine((f) => !/[\u0000-\u001f\u007f]/.test(f), 'no control characters or line breaks')).max(50).optional().describe('paths the worker reads, absolute or relative to repo; not a permission to edit'),
-  repo: z.string().max(1000).optional().describe('absolute path of a git repo; needed for type code. In other types name "files" too: without them only agent programs can open it, at its last commit'),
+  repo: z.string().max(1000).optional().describe('absolute path of a git repo; needed for type code; for others name files too'),
   use: z.string().max(200).optional().describe('force "accountId" or "accountId/modelId"; a route usually fits better'),
   strict: z.boolean().optional().describe('with use: fail or wait instead of moving to another account'),
   size: z.enum(['small', 'medium', 'large']).optional(),
