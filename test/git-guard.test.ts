@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyJobs } from '../src/apply.js';
 import { Engine } from '../src/engine.js';
 import { gitBefore, gitChanges } from '../src/git-before.js';
-import { allowHeld, canRun, guardEnv, heldSettings, namesProgram, sharedFolder } from '../src/git-guard.js';
+import { allowHeld, canRun, guardEnv, heldSettings, namesProgram, notSeen, sharedFolder, showHeld } from '../src/git-guard.js';
 import { isRisky } from '../src/git-settings.js';
 import { asTheyAre } from '../src/git-watch.js';
 import { gitState } from '../src/handover.js';
@@ -236,6 +236,46 @@ describe('a program that a job plants while it still runs', () => {
     expect(started()).toEqual([]);
     expect(gitChanges(before)).toEqual(['.git/config: filter.lfs.clean', '.git/config: filter.lfs.smudge']);
   }, 240_000);
+
+  const OTHER_NAMES: Record<string, (repo: string) => string> = {
+    'a link to it': (repo) => {
+      fs.symlinkSync(repo, path.join(box, 'link'), 'junction');
+      return path.join(box, 'link');
+    },
+    'a link to a folder in it': (repo) => {
+      fs.mkdirSync(path.join(repo, 'folder'));
+      fs.symlinkSync(path.join(repo, 'folder'), path.join(box, 'link'), 'junction');
+      return path.join(box, 'link');
+    },
+    // the 8.3 name, or the same one again where the disk makes none
+    ...(process.platform === 'win32' && { 'its short name': (repo) => spawnSync('cmd.exe', ['/d', '/c', 'for %I in (.) do @echo %~sI'], { cwd: repo, encoding: 'utf8' }).stdout.trim() }),
+  };
+  it.each(Object.keys(OTHER_NAMES))('is not started when the repository is opened through %s, and one hold counts for both names', (kind) => {
+    const repo = makeRepo();
+    const other = OTHER_NAMES[kind]!(repo);
+    expect(fs.existsSync(path.resolve(other))).toBe(true);
+    // the job knows it by one name, and then by the other
+    for (const [id, one, two] of [['jone', repo, other], ['jtwo', other, repo]] as const) {
+      const { before } = running(one, id);
+      // another value each time, since the user allows the first
+      for (const k of ['clean', 'smudge']) git(repo, 'config', `filter.lfs.${k}`, run(`${k} ${id}`));
+      // no command has compared the settings yet
+      readAgain(repo);
+      expect(gitState(two)?.changes).toBeDefined();
+      expect(started()).toEqual([]);
+      for (const name of [repo, other]) expect(heldKeys(name), name).toEqual(['filter.lfs.clean', 'filter.lfs.smudge']);
+      const seen = (name: string) => asTheyAre(sharedFolder(name)!, heldSettings(sharedFolder(name)!)!);
+      expect(notSeen(heldSettings(sharedFolder(two)!)!, seen(two))).not.toEqual([]);
+      showHeld(sharedFolder(one)!, seen(one));
+      expect(notSeen(heldSettings(sharedFolder(two)!)!, seen(two))).toEqual([]);
+      allow(two);
+      for (const name of [repo, other]) expect(heldKeys(name), name).toEqual([]);
+      before.stop();
+      git(repo, 'config', 'filter.lfs.clean', POINTER);
+      git(repo, 'config', 'filter.lfs.smudge', CONTENT);
+    }
+    expect(sharedFolder(other)).toBe(sharedFolder(repo));
+  }, 120_000);
 
   it('is not started by another process of omnitrix either, which finds the notes of the first', async () => {
     const repo = makeRepo();

@@ -109,14 +109,20 @@ function save(all: HeldFile): void {
   }
 }
 
-/** One name for a folder, however it is spelled. */
-export function sameName(dir: string): string {
-  let real = path.resolve(dir);
+/** Where a folder really is, without links and short names. */
+function realPath(dir: string): string {
+  const full = path.resolve(dir);
   try {
-    real = fs.realpathSync.native(real);
+    return fs.realpathSync.native(full);
   } catch {
     // gone; its name as given
+    return full;
   }
+}
+
+/** One name for a folder, however it is spelled. */
+export function sameName(dir: string): string {
+  const real = realPath(dir);
   return process.platform === 'win32' ? real.toLowerCase() : real;
 }
 
@@ -181,10 +187,10 @@ export function isAllowed(common: string, ...setting: (string | Buffer)[]): bool
 /** Every repository in which something is held. */
 export const allHeld = (): [string, HeldSettings][] => Object.entries(readHeld()).filter(([, h]) => anyHeld(h));
 
-/** The git folder that all checkouts of a repository share, found from a folder in one of them, or from its git folder. */
+/** The git folder that all checkouts of a repository share, found from a folder in one of them, or from its git folder. Git goes up from where a folder really is, so a link to a folder in a repository counts as that folder. */
 export function sharedFolder(from: string, gitDir?: string): string | undefined {
   let dir = gitDir;
-  for (let at = path.resolve(from); !dir; at = path.dirname(at)) {
+  for (let at = dir ? '' : realPath(from); !dir; at = path.dirname(at)) {
     const dot = path.join(at, '.git');
     const s = fs.statSync(dot, { throwIfNoEntry: false });
     if (s?.isDirectory()) dir = dot;
@@ -192,8 +198,9 @@ export function sharedFolder(from: string, gitDir?: string): string | undefined 
     else if (fs.existsSync(path.join(at, 'HEAD')) && fs.existsSync(path.join(at, 'objects'))) dir = at;
     else if (path.dirname(at) === at) return undefined;
   }
+  dir = realPath(dir);
   try {
-    return path.resolve(dir, fs.readFileSync(path.join(dir, 'commondir'), 'utf8').trim());
+    return realPath(path.resolve(dir, fs.readFileSync(path.join(dir, 'commondir'), 'utf8').trim()));
   } catch {
     return dir;
   }

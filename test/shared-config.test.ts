@@ -257,7 +257,7 @@ describe('a program that a worker named in the settings of the repository', () =
     expect(git(repo, 'show', `${wt.branch}:b.txt`)).toBe('hidden');
     expect(started()).toEqual([]);
     const common = sharedFolder(repo)!;
-    expect(sharedFolder(wt.path)).toBe(path.resolve(common));
+    expect(sharedFolder(wt.path)).toBe(common);
     expect(Object.keys(heldSettings(common)!.keys)).toEqual(['filter.x.clean']);
     allowHeld(common, []);
     const next = createWorktree(repo, 'jallowed');
