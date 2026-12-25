@@ -461,7 +461,7 @@ function structuredView(j: Job, full: boolean, engine: Engine, room?: FullRoom):
 }
 
 /** Says what was missing in the worker's view, which its answer may not mention. */
-export const notSeenNote = (j: Job) => `the worker did not get: ${fewOf(j.notSeen!)}. If the answer needed it, ${j.task.type === 'code' ? 'commit it first' : 'name it in "files" as text files'} and send the task again`;
+export const notSeenNote = (j: Job) => `the worker did not get: ${fewOf(j.notSeen!)}. If the answer needed it, ${j.task.type === 'code' ? 'commit it first' : `name it in "files"${/\((a folder|not a text file)/.test(j.notSeen!.join()) ? ' (a folder as the files in it, and a file that is not text as a text version of it)' : ''}`} and send the task again`;
 
 /** For an answer that ended at a limit. Only some providers and programs report it. */
 /** The answer may not say it, and a review by a worker that could not open the code reads like any other. */

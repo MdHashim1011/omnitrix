@@ -111,8 +111,10 @@ describe('a task that names a repository and no files', () => {
     writeConfig([account({ id: 'api', local: true, baseUrl: api.url })]);
     const engine = new Engine();
     const send = (...over: Partial<TaskSpec>[]) => engine.dispatch(over.map((o, i) => review({ repo, title: `t${i}`, ...o })));
-    expect(() => send({}, { files: ['src'] }, {}, { files: ['src/price.js'] })).toThrow(
-      /^tasks "t0", "t2": no account that may take them can open "repo"\. Set "files" to the paths .*relative to "repo", such as \["src\/app\.ts".*no folders.*task "t1".*src \(a folder, not sent: name the files in it\)\. No task of this call was sent/);
+    expect(() => send({}, { files: ['src', 'gone.js'] }, { files: ['src'] }, { files: ['src/price.js'] })).toThrow(
+      /^tasks "t0", "t2": no account that may take them can open "repo"\. Set "files" to the paths .*relative to "repo", such as \["src\/app\.ts".*no folders.*If the prompt already holds everything, leave out "repo" instead\. task "t1".*src \(a folder, not sent: name the files in it\).*\. No task of this call was sent/);
+    // the other way out: a prompt that holds the diff itself
+    expect(engine.refusal(review({ prompt: 'Review this diff: -1 +2' }))).toBeUndefined();
     expect(fs.existsSync(files.jobs()) ? fs.readdirSync(files.jobs()) : []).toEqual([]);
     const jobs = await engine.wait(send({ files: ['src/price.js'] }, { files: [path.join(repo, 'src', 'price.js')] }).map((j) => j.id), 60);
     expect(jobs.map((j) => [j.status, j.notSeen])).toEqual([['done', undefined], ['done', undefined]]);
@@ -151,6 +153,24 @@ describe('a task that names a repository and no files', () => {
     expect(seen(0).prompt).not.toContain('tax');
     await done(engine, review({ repo, files: ['src/price.js'] }));
     expect(seen(1).prompt).toContain('1| const tax = 1.9;');
+  }, 120_000);
+
+  it('may be named by its folders, which an agent program opens', async () => {
+    const seen = standIns();
+    const api = await server();
+    const repo = repoWith({ ...PRICE, 'docs/a.md': 'a' });
+    const outside = tempDir('omnitrix-sees-outside-');
+    writeConfig([account({ id: 'api', local: true, baseUrl: api.url, models: [makeModel('gpt-6.3')] }), agent('codex')]);
+    const engine = new Engine();
+    const task = review({ repo, files: ['src', path.join(repo, 'docs')] });
+    expect(engine.preview(task).candidates.map((c) => c.accountId)).toEqual(['codex']);
+    const { job, notSeen } = await done(engine, task);
+    expect(job.accountId).toBe('codex');
+    expect(notSeen).toBeUndefined();
+    expect(seen()).toMatchObject({ price: PRICE['src/price.js'], prompt: expect.stringMatching(/Find the mistake\.\s+Look in these folders of the repository: src, docs$/) });
+    // a folder elsewhere is no part of the repository
+    expect(engine.refusal(review({ repo, files: ['src', outside] }))).toMatch(/not allowed/);
+    expect(engine.refusal(review({ files: [outside] }))).toMatch(/a folder/);
   }, 120_000);
 
   it('does not go to Claude Code with web, which then has no tool that reads files', () => {
@@ -248,7 +268,8 @@ describe('files that cannot be sent', () => {
   it('refuse the task when none is left, each with its reason', async () => {
     const { repo, engine } = await setUp();
     const why = (...names: string[]) => engine.refusal(review({ repo, files: names }));
-    expect(why('src')).toMatch(/src \(a folder/);
+    expect(why('src', 'gone')).toMatch(/src \(a folder/);
+    expect(why('src')).toMatch(/can open "repo"/);
     expect(why('src/prise.js')).toMatch(/src\/prise\.js \(could not read this file/);
     expect(why('logo.png', '../x.txt')).toMatch(/logo\.png \(image, not sent.*x\.txt \(not allowed/);
     expect(why('src', 'src/price.js')).toBeUndefined();
@@ -266,6 +287,7 @@ describe('files that cannot be sent', () => {
       expect(text).toMatch(/report\.pdf \(not a text file/);
     }
     expect(notSeen).not.toContain('price.js');
+    expect(notSeen).toMatch(/a folder as the files in it, and a file that is not text as a text version of it/);
     expect(sent).not.toContain('%PDF');
     expect((await done(engine, review({ repo, files: ['src/price.js'] }))).notSeen).toBeUndefined();
   }, 60_000);
@@ -275,6 +297,7 @@ describe('files that cannot be sent', () => {
     put(repo, 'big.log', 'x'.repeat(400_100));
     const { notSeen } = await done(engine, review({ repo, files: ['big.log', 'src/price.js'] }));
     expect(notSeen).toMatch(/the end of big\.log/);
+    expect(notSeen).not.toMatch(/text version/);
     expect(notSeen).toMatch(/src\/price\.js \(left out/);
   }, 60_000);
 

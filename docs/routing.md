@@ -23,7 +23,7 @@ It lists the top eight candidates with the reasons, and the accounts it skipped.
 - an agent CLI whose program is not installed
 - cooling down after a rate limit, offline, out of quota for the current window, or below the [reserve](quotas.md#keep-part-of-a-limit-for-yourself) that you set
 - not permitted to receive the task: private work never goes to an account that may train on prompts while private protection is on, and secret work goes only to local models at an address on this computer (`localhost`, `127.x.x.x` or `::1`), never to a model whose name ends in `-cloud` or `:cloud`
-- unable to do the task, such as a model that cannot read images
+- unable to do the task, such as a model that cannot read images, or an API account or local model when a task other than `code` names a repository but no files
 
 A single model that is resting after errors is skipped too, while the other models of its account stay available. [Quotas and waiting](quotas.md) explains the rests.
 

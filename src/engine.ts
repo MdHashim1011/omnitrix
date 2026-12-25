@@ -925,7 +925,7 @@ export class Engine {
   preview(task: TaskSpec): { candidates: Candidate[]; rejected: Rejected[] } {
     const cfg = this.config();
     knownRoute(task, cfg.settings);
-    return route(task, this.routeContext(cfg));
+    return route(foldersNamed(task), this.routeContext(cfg));
   }
 
   /**
@@ -988,7 +988,8 @@ export class Engine {
    * of the new prompt, so the worker continues instead of starting cold. Its privacy is never looser than
    * the earlier task's. A code job's work is on its branch, not in its answer, so code is left out.
    */
-  private followUp(t: TaskSpec): TaskSpec {
+  private followUp(given: TaskSpec): TaskSpec {
+    const t = foldersNamed(given);
     if (!t.followUpOf) return t;
     const prev = this.getJob(t.followUpOf);
     if (!prev || prev.status !== 'done' || !prev.accountId || !prev.model) throw new Error(`task "${t.title}": follow_up_of must name a job that has finished`);
@@ -1103,7 +1104,8 @@ export class Engine {
     // named together, so that Claude can put the whole call right at once
     const blind: string[] = [];
     const unread: string[] = [];
-    for (const t of tasks) {
+    for (const given of tasks) {
+      const t = foldersNamed(given);
       if (fresh) knownRoute(t, settings);
       // without a repo the agent would edit a temp folder that is deleted afterwards
       if (t.type === 'code' && !t.repo) throw new Error(`task "${t.title}": code tasks need "repo", the absolute path of a git repository`);
@@ -1147,7 +1149,7 @@ export class Engine {
       const lost = t.type === 'code' || !t.files?.length ? [] : unreadFiles(t);
       if (lost.length && lost.length === t.files!.length) unread.push(`task "${t.title}": the worker would get none of its "files": ${fewOf(lost)}`);
     }
-    if (blind.length) unread.unshift(`${blind.length > 1 ? 'tasks' : 'task'} ${blind.join(', ')}: no account that may take ${blind.length > 1 ? 'them' : 'it'} can open "repo". Set "files" to the paths of the files that the worker needs, absolute or relative to "repo", such as ["src/app.ts", "test/app.test.ts"]: up to 50, no folders. omnitrix copies their text into the prompt`);
+    if (blind.length) unread.unshift(`${blind.length > 1 ? 'tasks' : 'task'} ${blind.join(', ')}: no account that may take ${blind.length > 1 ? 'them' : 'it'} can open "repo". Set "files" to the paths of the files that the worker needs, absolute or relative to "repo", such as ["src/app.ts", "test/app.test.ts"]: up to 50, no folders. omnitrix copies their text into the prompt. If the prompt already holds everything, leave out "repo" instead`);
     if (unread.length) throw new Error(`${unread.join('. ')}. No task of this call was sent; send it again with this put right`);
   }
 
@@ -3237,6 +3239,8 @@ function attachable(full: string, bounds: Bounds): boolean {
   return allowedAt(real, bounds);
 }
 
+const FOLDER = 'a folder, not sent: name the files in it';
+
 /** Why a task cannot send this file, or undefined when it can. Of a file it may not send, nothing is said but that. */
 function notSent(task: TaskSpec, full: string, bounds: Bounds): string | undefined {
   const no = 'not allowed: outside the repository or in a protected folder';
@@ -3245,7 +3249,7 @@ function notSent(task: TaskSpec, full: string, bounds: Bounds): string | undefin
     const real = fs.realpathSync.native(full);
     if (!allowedAt(real, bounds)) return no;
     const at = fs.statSync(real);
-    if (at.isDirectory()) return 'a folder, not sent: name the files in it';
+    if (at.isDirectory()) return FOLDER;
     if (!at.isFile()) return 'not allowed: not a regular file';
     if (!imageType(full)) return undefined;
     if (task.type !== 'vision') return 'image, not sent: only vision tasks send pictures';
@@ -3262,6 +3266,17 @@ function unreadFiles(task: TaskSpec): string[] {
     const why = notSent(task, task.repo && !path.isAbsolute(f) ? path.join(task.repo, f) : f, bounds);
     return why ? [`${sayName(f)} (${why})`] : [];
   });
+}
+
+/** A task whose files are all folders of its repository leaves the look into them to the worker, with their names in the prompt. */
+function foldersNamed(task: TaskSpec): TaskSpec {
+  if (!task.repo || task.type === 'code' || !task.files?.length) return task;
+  const root = path.resolve(task.repo);
+  const bounds = boundsOf(task.repo);
+  const full = task.files.map((f) => path.resolve(root, f));
+  if (!full.every((f) => notSent(task, f, bounds) === FOLDER)) return task;
+  const names = full.map((f) => path.relative(root, f).replaceAll(path.sep, '/') || '.');
+  return { ...task, files: undefined, prompt: `${task.prompt}\n\nLook in these folders of the repository: ${sayNames(names, names.length)}` };
 }
 
 /** The first few of a list of sentences. */
