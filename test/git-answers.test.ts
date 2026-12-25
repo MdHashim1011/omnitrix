@@ -53,7 +53,7 @@ describe('the repository a task names', () => {
     const repo = makeRepo();
     gitIn(repo, 'config', 'worktree.useRelativePaths', 'true');
     const wt = createWorktree(repo, 'jrel1');
-    expect(fs.realpathSync(wt.gitDir)).toBe(fs.realpathSync(gitIn(wt.path, 'rev-parse', '--absolute-git-dir')));
+    expect(fs.realpathSync.native(wt.gitDir)).toBe(fs.realpathSync.native(gitIn(wt.path, 'rev-parse', '--absolute-git-dir')));
     expect(path.isAbsolute(wt.gitDir)).toBe(true);
     expect(wt.base).toBe(gitIn(wt.path, 'rev-parse', 'HEAD'));
   }, 60_000);
