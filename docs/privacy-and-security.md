@@ -18,7 +18,9 @@ omnitrix sends prompts from your computer straight to the providers that you con
 
 ## Providers that may train on prompts
 
-omnitrix flags Mistral, the Gemini API, the Gemini CLI and the Antigravity CLI by default. These accounts take only tasks marked public.
+omnitrix flags Mistral, the Gemini API, the Gemini CLI, the Antigravity CLI and OpenCode accounts by default. These accounts take only tasks marked public.
+
+An OpenCode account is flagged because you sign in to any provider or plan inside OpenCode, and omnitrix cannot see which. Some of them train on prompts. This does not concern API accounts that do their code tasks through OpenCode: for them the flag of their own provider counts.
 
 For the Antigravity CLI, the setting "Enable Telemetry" of your Google account decides whether prompts are used. omnitrix cannot see it and assumes that it is on. See [Accounts](accounts.md#your-google-plan-through-the-antigravity-cli).
 
@@ -27,7 +29,7 @@ For the Antigravity CLI, the setting "Enable Telemetry" of your Google account d
 
 The flags are fixed defaults that are not checked against the current terms of each provider. OpenRouter, NVIDIA and custom providers are not flagged, so flag them yourself when their terms allow training.
 
-A Gemini CLI account added before version 0.1.18, or an Antigravity account added before version 0.8.39, was saved as open to private tasks without asking you. Such an account now takes only public tasks until you answer once with one of the two commands above. If you opened an account of these two kinds yourself with an older version, give the command again: older versions did not note who decided. `omnitrix list` names the accounts that wait for your answer.
+A Gemini CLI account added before version 0.1.18, an Antigravity account added before version 0.8.39, or an OpenCode account added before this rule existed was saved as open to private tasks without asking you. Such an account now takes only public tasks until you answer once with one of the two commands above. If you opened an account of these kinds yourself with an older version, give the command again: older versions did not note who decided. `omnitrix list` names the accounts that wait for your answer.
 
 If one of these accounts is your only one, ordinary tasks have nowhere to go. See [Troubleshooting](troubleshooting.md#only-tasks-marked-public).
 

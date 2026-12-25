@@ -176,7 +176,7 @@ describe('omnitrix handover', () => {
   it('passes over a CLI account that cannot be opened with a first message, such as OpenCode', () => {
     realSession();
     fakeTool('opencode', 'HOME');
-    writeConfig([account({ id: 'oc', provider: 'opencode', driver: 'cli', baseUrl: undefined, profileDir: path.join(home, 'profiles', 'oc'), models: [makeModel('gpt-5.5')] }), weakGemini()]);
+    writeConfig([account({ id: 'oc', provider: 'opencode', saidNoTraining: true, driver: 'cli', baseUrl: undefined, profileDir: path.join(home, 'profiles', 'oc'), models: [makeModel('gpt-5.5')] }), weakGemini()]);
     const oldPath = process.env.PATH;
     process.env.PATH = [bin, oldPath].join(path.delimiter);
     cleanups.push(() => { process.env.PATH = oldPath; });
