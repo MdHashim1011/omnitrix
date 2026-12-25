@@ -1,11 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanOld } from '../src/clean.js';
 import { recentJobs } from '../src/dashboard.js';
 import { Engine } from '../src/engine.js';
+import { sameName } from '../src/git-guard.js';
 import { openJobs } from '../src/handover.js';
 import { forFile, loadJob, replaced } from '../src/job-file.js';
 import { buildServer } from '../src/mcp.js';
@@ -286,7 +288,7 @@ describe('any wrong value in any field of a record', () => {
   const now = Date.now();
   const full = (): Record<string, any> => sound(BAD, {
     task: { title: 't', type: 'code', prompt: 'p', repo: 'C:/none', files: ['a'], test: ['npm', 'test'], acceptance: 'a', copyGroup: 'g', outputSchema: { type: 'object' }, privacy: 'private' },
-    outputFile: 'x', outputChars: 5000, cut: true, refused: 2, usage: { inputTokens: 1, outputTokens: 2, costUsd: 0.1 },
+    outputFile: 'x', outputChars: 5000, cut: true, refused: 2, notSeen: ['a (a folder)'], usage: { inputTokens: 1, outputTokens: 2, costUsd: 0.1 },
     attempts: [{ accountId: 'a', model: 'm', startedAt: now, endedAt: now, ok: false, error: 'e', errorKind: 'server' }, { accountId: 'b', model: 'm', startedAt: now, endedAt: now, ok: true }],
     worktree: { path: 'x', branch: 'b', diffStat: '1 file', gitDir: 'g' }, movedFrom: { use: 'a', reason: 'busy', attempts: 0 }, rebased: { at: now, onto: 'c' },
     structured: { status: 'invalid', errors: ['e'] }, check: { status: 'pass', jobId: 'jcheck001', by: 'a/m', note: 'ok' }, escalatedTo: 'jmissing1', escalatedFrom: 'jmissing2',
@@ -319,7 +321,7 @@ describe('any wrong value in any field of a record', () => {
         for (const k of Object.keys(got.verify)) seen.verify.add(k);
       }
       // what is left comes from git, the outputs folder or the reader itself, not from a field of the record
-      expect(Object.keys(job.properties).filter((k) => !seen.job.has(k))).toEqual(['file', 'damaged']);
+      expect(Object.keys(job.properties).filter((k) => !seen.job.has(k))).toEqual(['held_git_settings', 'file', 'damaged']);
       expect(Object.keys(job.properties.verify.properties).filter((k) => !seen.verify.has(k)).sort()).toEqual(['also_changed', 'behind', 'changed_since_check', 'more']);
     } finally {
       await client.close();
@@ -346,6 +348,34 @@ describe('any wrong value in any field of a record', () => {
     }
     expect(lost).toEqual([]);
   }, 120_000);
+});
+
+describe('any wrong value in the list of git settings that are left out', () => {
+  const right = { keys: { 'core.sshcommand': null }, modules: ['m'] };
+  const wrong = [null, 5, 'x', [], {}, { keys: null, modules: [] }, { keys: 'x', modules: ['m'] }, { keys: {}, modules: {} }, { keys: {}, modules: [null, 5] }, { keys: { a: {} }, modules: [], allowed: 5 }];
+  it.each([right, ...wrong].map((v) => [JSON.stringify(v), v]))('never costs a result: %s', async (_text, value) => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-damaged-held-'));
+    try {
+      spawnSync('git', ['init', '-q'], { cwd: repo });
+      fs.writeFileSync(path.join(process.env.OMNITRIX_HOME!, 'held-git-settings.json'), JSON.stringify({ [sameName(path.join(repo, '.git'))]: value }));
+      put(BAD, sound(BAD, { task: { title: 't', type: 'review', prompt: 'p', repo } }));
+      put(GOOD, sound(GOOD));
+      const client = await connect();
+      try {
+        // twice, since the first look is kept in memory
+        for (let i = 0; i < 2; i++) {
+          const got: any = await client.callTool({ name: 'get_results', arguments: { job_ids: [BAD, GOOD], wait_seconds: 0 } });
+          expect(got.isError, got.content[0].text).toBeFalsy();
+          expect(got.structuredContent.jobs.map((j: any) => j.result)).toEqual([`answer of ${BAD}`, `answer of ${GOOD}`]);
+          if (value === right) expect(got.structuredContent.jobs[0].held_git_settings).toMatch(/leaves out 2 git settings/);
+        }
+      } finally {
+        await client.close();
+      }
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true, maxRetries: 3 });
+    }
+  });
 });
 
 describe('a record this version cannot judge', () => {

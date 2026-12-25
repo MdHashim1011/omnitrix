@@ -113,7 +113,7 @@ describe('the delegation skill as Claude Code loads it', () => {
       'claude_limit', 'reserved', 'lead', 'stale', 'next', 'dashboard_open', 'jobs', 'job_ids', 'pending', 'unknown',
       'status', 'error', 'attempts', 'branch', 'escalated_to', 'escalated_from', 'errors', 'value',
       'waiting', 'moved', 'verify', 'outside', 'also_changed', 'lockfiles', 'supported', 'unreadable', 'more',
-      'behind', 'changed_since_check', 'branch_moved', 'uncommitted', 'structured', 'file', 'cut', 'source', 'not_shown', 'agreement', 'omnitrix',
+      'behind', 'changed_since_check', 'branch_moved', 'uncommitted', 'structured', 'file', 'cut', 'not_seen', 'source', 'not_shown', 'agreement', 'omnitrix',
       'before', 'same_failure', 'compared',
     ]);
     for (const text of [skill, templates, special, options]) {
@@ -137,6 +137,8 @@ describe('the task templates', () => {
     expect(blocks.length).toBeGreaterThanOrEqual(8);
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-skill-repo-'));
     spawnSync('git', ['init', '-q'], { cwd: repo });
+    // a task whose files are all missing is refused
+    fs.writeFileSync(path.join(repo, 'a.ts'), 'export {};\n');
     spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: repo });
     writeConfig([account({ id: 'a', apiKey: 'env:OMNITRIX_SKILL_KEY' }), account({ id: 'b', apiKey: 'env:OMNITRIX_SKILL_KEY' }), account({ id: 'c', apiKey: 'env:OMNITRIX_SKILL_KEY' })]);
     const engine = new Engine();

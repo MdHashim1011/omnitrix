@@ -91,7 +91,9 @@ describe('a task that names a repository and no files', () => {
   it('is refused when every account that could take it gets only text', () => {
     const repo = repoWith(PRICE);
     const local = account({ id: 'ollama', provider: 'ollama', local: true });
-    writeConfig([account({ id: 'api' }), local]);
+    // able to read pictures, so that a vision task lacks only its files
+    const reads = makeModel('test-model');
+    writeConfig([account({ id: 'api', models: [{ ...reads, skills: { ...reads.skills, vision: 9 } }] }), local]);
     const engine = new Engine();
     for (const type of ['review', 'reasoning', 'long_context', 'writing', 'bulk', 'code_snippet', 'vision'] as const) {
       expect(() => engine.dispatch([review({ type, repo })]), type).toThrow(/can open "repo"\. Set "files"/);

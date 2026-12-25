@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { instructionsAbove, runCli } from '../src/drivers/cli.js';
+import { claudeRule, instructionsAbove, runCli } from '../src/drivers/cli.js';
 import { makeModel } from '../src/models.js';
 import { account, tempHome } from './helpers.js';
 
@@ -66,7 +66,9 @@ describe('a Claude Code worker', () => {
     else expect((await job).text).toBe('done');
     const call = JSON.parse(fs.readFileSync(path.join(bin, 'call.json'), 'utf8'));
     expect(call.args.join(' ')).toContain('--strict-mcp-config --setting-sources user,project --settings ');
-    expect(call.settings).toEqual({ claudeMdExcludes: instructionsAbove(cwd) });
+    // no account is saved here, so these are all: the keys of omnitrix, and the user's own sign-ins of Claude Code and Codex
+    const closed = [path.join(home, 'secrets.json'), path.join(os.homedir(), '.claude', '.credentials.json'), path.join(os.homedir(), '.codex', 'auth.json')];
+    expect(call.settings).toEqual({ claudeMdExcludes: instructionsAbove(cwd), permissions: { deny: closed.map(claudeRule) } });
     await expect.poll(() => fs.existsSync(call.file)).toBe(false);
   }, 30_000);
 });

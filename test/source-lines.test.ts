@@ -29,9 +29,12 @@ const numbered = (n: number) => Array.from({ length: n }, (_, i) => `text of ${i
 const write = (name: string, text: string) => fs.writeFileSync(path.join(repo, name), text);
 const lines = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `${from + i}| text of ${from + i}`).join('\n');
 
+/** What the last stand-in was sent. */
+let sent: unknown[] = [];
 async function connect(answer: string) {
   const p = await mockProvider(() => ({ json: chatReply(answer, { prompt_tokens: 600_000, completion_tokens: 5 }) }));
   cleanups.push(p.close);
+  sent = p.calls;
   writeConfig([account({ id: 'a', baseUrl: p.url, local: true })]);
   const [one, two] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'test', version: '1.0.0' });
@@ -138,8 +141,20 @@ describe('source lines beside a review', () => {
 
   it('never come from a credential file or a file outside the repository', async () => {
     write('.env', 'NAME=value\n');
-    fs.writeFileSync(path.join(path.dirname(repo), 'out.ts'), 'outside\n');
-    expect((await run('.env:1 and out.ts:1 and ../out.ts:1', { files: ['.env', '../out.ts'] })).source).toBeUndefined();
+    fs.writeFileSync(path.join(path.dirname(repo), 'out.ts'), 'from elsewhere\n');
+    const secret = /NAME=value|from elsewhere/;
+    // beside a file that may be sent, so that the worker runs
+    const { res, source } = await run('.env:1 and out.ts:1 and ../out.ts:1 and src/clean.ts:1', { files: ['.env', '../out.ts', 'src/clean.ts'] });
+    expect(source.files.map((f: { file: string }) => f.file)).toEqual(['src/clean.ts']);
+    expect(sent).toHaveLength(1);
+    expect(JSON.stringify(sent)).toContain('text of 1');
+    expect(JSON.stringify(sent)).not.toMatch(secret);
+    expect(JSON.stringify(res)).not.toMatch(secret);
+    // alone they stop the task, and the refusal does not hold their text either
+    const refused = await (await connect('x'))('dispatch', { wait: true, tasks: [review({ files: ['.env', '../out.ts'] })] });
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused)).not.toMatch(secret);
+    expect(sent).toEqual([]);
   });
 
   it.each([['data that is no text', 'a\0b\nc\n'], ['a very large file', 'x\n'.repeat(210_000)]])('never come from %s', async (_what, content) => {
