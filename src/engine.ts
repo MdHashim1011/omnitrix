@@ -2719,6 +2719,7 @@ export class Engine {
       job.error = undefined;
       if (job.task.outputSchema) job.structured = readStructured(text, job.task.outputSchema);
       // nothing is missing from an answer that is one whole value; with words around it, the model was not done
+      job.refused = result.refused;
       job.cut = (result.cut && !(job.structured?.status === 'valid' && completeJson(text))) || undefined;
       // an answer that goes to a stronger model for its missing end or its format needs no opinion of a second one first
       if (job.task.check && !unfitEscalates(job)) job.check = { status: 'pending' };

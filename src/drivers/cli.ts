@@ -36,6 +36,8 @@ export interface CliTool {
    * by the tools that say why the model stopped, Claude Code and OpenCode; Codex and Gemini CLI do not say it.
    */
   parse(stdout: string, outFile: string): { text: string; inputTokens: number; outputTokens: number; costUsd?: number; error?: string; failure?: string; cut?: boolean };
+  /** how many commands of the worker were refused, when not one ran; for a tool that says so */
+  refused?(stdout: string, stderr: string): number | undefined;
   loginArgs: string[];
   /** how to get the program, as the end of "to install it, ..." */
   install: string;
@@ -249,6 +251,7 @@ export const CLI_TOOLS: Record<string, CliTool> = {
       }
       return { text, inputTokens, outputTokens, error: text ? undefined : error, failure: error };
     },
+    refused: codexRefused,
     step: codexStep,
     loginArgs: ['login'],
     loginFile: 'auth.json',
@@ -392,6 +395,14 @@ export const CLI_TOOLS: Record<string, CliTool> = {
 const names = (list: unknown[]) => list.filter((n): n is string => typeof n === 'string' && n !== '').join(', ');
 const says = (what: string, value: unknown, id?: unknown): WorkerStep | undefined =>
   typeof value === 'string' && value.trim() ? { text: `${what}: ${value}`, ...(typeof id === 'string' ? { id } : {}) } : undefined;
+
+/** A command that Codex refuses by its policy is on standard error only; one that its reviewer refuses is an event. */
+export function codexRefused(stdout: string, stderr: string): number | undefined {
+  const commands = lines(stdout).filter((e) => e?.type === 'item.completed' && e.item?.type === 'command_execution').map((e) => e.item);
+  if (commands.some((c) => Number.isInteger(c.exit_code))) return undefined;
+  const refused = commands.filter((c) => c.status === 'declined').length + (stderr.match(/^\S+ ERROR codex_core::tools::.*\brejected: blocked by policy\b/gm)?.length ?? 0);
+  return refused || undefined;
+}
 
 /** A step of `codex exec --json`. What a command printed is never part of it. */
 export function codexStep(e: any): WorkerStep | undefined {
@@ -1207,7 +1218,7 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
         const editedQuietly = edit && code === 0 && !parsed.error;
         // text from a tool that then crashed may be cut off, so only a clean exit counts
         if ((parsed.text && !parsed.error && code === 0) || editedQuietly) {
-          resolve({ text: parsed.text || '(no summary from the agent; see the diff)', inputTokens: parsed.inputTokens, outputTokens: parsed.outputTokens, costUsd: parsed.costUsd, cut: parsed.cut });
+          resolve({ text: parsed.text || '(no summary from the agent; see the diff)', inputTokens: parsed.inputTokens, outputTokens: parsed.outputTokens, costUsd: parsed.costUsd, cut: parsed.cut, refused: tool.refused?.(stdout, stderr) });
           return;
         }
         const notStarted = couldNotStart(code, stderr, start.mark);

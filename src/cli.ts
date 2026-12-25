@@ -949,6 +949,7 @@ program
       fail(j.error ?? j.status);
       return;
     }
+    if (j.refused) process.stderr.write(`${(await import('./mcp.js')).refusedNote(j)}\n`);
     if (j.cut) process.stderr.write('the model stopped at its length limit, so the end of this answer is missing\n');
     if (!o.quiet) process.stderr.write(`(${j.accountId}/${j.model},${(j.usage?.inputTokens ?? 0) + (j.usage?.outputTokens ?? 0)} tokens)\n`);
     console.log(engine.readOutput(j.id) ?? j.preview);

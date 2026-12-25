@@ -286,7 +286,7 @@ describe('any wrong value in any field of a record', () => {
   const now = Date.now();
   const full = (): Record<string, any> => sound(BAD, {
     task: { title: 't', type: 'code', prompt: 'p', repo: 'C:/none', files: ['a'], test: ['npm', 'test'], acceptance: 'a', copyGroup: 'g', outputSchema: { type: 'object' }, privacy: 'private' },
-    outputFile: 'x', outputChars: 5000, cut: true, usage: { inputTokens: 1, outputTokens: 2, costUsd: 0.1 },
+    outputFile: 'x', outputChars: 5000, cut: true, refused: 2, usage: { inputTokens: 1, outputTokens: 2, costUsd: 0.1 },
     attempts: [{ accountId: 'a', model: 'm', startedAt: now, endedAt: now, ok: false, error: 'e', errorKind: 'server' }, { accountId: 'b', model: 'm', startedAt: now, endedAt: now, ok: true }],
     worktree: { path: 'x', branch: 'b', diffStat: '1 file', gitDir: 'g' }, movedFrom: { use: 'a', reason: 'busy', attempts: 0 }, rebased: { at: now, onto: 'c' },
     structured: { status: 'invalid', errors: ['e'] }, check: { status: 'pass', jobId: 'jcheck001', by: 'a/m', note: 'ok' }, escalatedTo: 'jmissing1', escalatedFrom: 'jmissing2',

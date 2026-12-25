@@ -380,6 +380,8 @@ export interface Job {
   preview?: string;
   /** the model stopped at a length limit, so the end of the answer is missing */
   cut?: boolean;
+  /** how many commands of the worker were refused, when not one ran, so that it saw only its prompt */
+  refused?: number;
   error?: string;
   /** while queued: every account that can take the job is resting, and it is tried again at this time */
   waitingUntil?: number;
@@ -466,6 +468,8 @@ export interface DriverResult {
   rate?: { remainingRequests?: number; remainingTokens?: number; resetAt?: number };
   /** the provider or the program said that the model stopped at a length limit, so the end of the text is missing */
   cut?: boolean;
+  /** as in Job */
+  refused?: number;
 }
 
 export class DriverError extends Error {

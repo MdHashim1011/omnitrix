@@ -186,6 +186,7 @@ A job that still runs shows under `progress` for how long, and when its worker l
 - For a review or a reading task, `get_results` adds the source lines around the places that the answer names, up to 4,000 characters, so that Claude can check them without opening the files. It does this only when the task gave those files and they have not changed since, and never for `secret` tasks.
 - Full outputs stay on disk until `omnitrix clean` deletes them.
 - When the model stopped at its length limit, the result says so under `cut`, because the end of the answer is missing. The job still counts as done. A retry or an escalation after such an answer asks for the size `large`, whatever the task said. omnitrix can see this for API accounts, Claude Code and OpenCode. The other agent programs do not report it.
+- When Codex refused every command of the worker, the result says so under `commands_refused`. The worker then saw only its prompt and the files that the task named, even if its answer reads like a full review. See [Codex refuses every command](troubleshooting.md#codex-refuses-every-command).
 
 While a finished job is not rated and its check and test have ended, the `next` field reminds Claude to rate it.
 

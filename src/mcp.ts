@@ -182,6 +182,7 @@ const jobOut = z.object({
   attempts: z.array(z.string()).optional(),
   structured: z.object({ status: z.enum(['valid', 'invalid', 'not_json']), errors: z.array(z.string()).optional(), value: z.unknown().optional(), note: z.string().optional() }).optional()
     .describe('whether the answer matched output_schema, checked by omnitrix; value is the parsed JSON when the answer is short enough or full is true'),
+  commands_refused: z.string().optional().describe('not one command of the worker was allowed to run, so it could not open or search files'),
   escalated_to: z.string().optional().describe('this cheap attempt failed its check or test, so omnitrix ran the task again as this job on a stronger model'),
   escalated_from: z.string().optional().describe('the cheap attempt that this job replaced after its check or test failed'),
   check: z.object({ status: z.enum(['pending', 'pass', 'fail', 'unclear', 'unavailable']), job_id: z.string().optional(), by: z.string().optional(), note: z.string().optional() }).optional()
@@ -459,6 +460,9 @@ function structuredView(j: Job, full: boolean, engine: Engine, room?: FullRoom):
 }
 
 /** For an answer that ended at a limit. Only some providers and programs report it. */
+/** The answer may not say it, and a review by a worker that could not open the code reads like any other. */
+export const refusedNote = (j: Job) => `the agent program refused every command of the worker (${j.refused}), so it could not open a file, search the repository or run anything. It knew only its prompt and the files named in "files". ${j.task.type === 'code' ? 'Check the changes and run the tests yourself' : 'If the answer needed more, name those files in "files" and send the task again, or use another account'}`;
+
 const cutNote = (j: Job) => `the model stopped at its length limit, so the end of this answer is missing. Do not use it as a complete one: ${j.task.size === 'large' ? 'its size was "large" already, so split the task into parts' : 'send the task again with "size" large, or split it into parts'}`;
 
 /** What happened to a task that left its forced account, said only from what the job did afterwards. */
@@ -501,6 +505,7 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, r
     }
     if (full && room) room.left -= end;
     if (j.cut) out.cut = cutNote(j);
+    if (j.refused) out.commands_refused = refusedNote(j);
     // forward slashes work in every shell on Windows, where some take a backslash for an escape
     const file = j.task.toFile ? engine.outputFile(j.id)?.replaceAll(path.sep, '/') : undefined;
     if (file) {
