@@ -95,7 +95,7 @@ program.hook('preAction', (_, cmd) => {
 /** For an id that does not exist, with the ones that do: the id is often not the name of the provider. */
 function noAccount(id: string): string {
   const ids = loadConfig().accounts.map((a) => a.id);
-  return `no account "${id}"${ids.length ? `; the accounts are: ${ids.slice(0, 20).join(', ')}${ids.length > 20 ? ` and ${ids.length - 20} more` : ''}` : `: ${NO_ACCOUNTS}`}`;
+  return `no account "${shortName(id)}"${ids.length ? `; the accounts are: ${ids.slice(0, 20).join(', ')}${ids.length > 20 ? ` and ${ids.length - 20} more` : ''}` : `: ${NO_ACCOUNTS}`}`;
 }
 
 /** Report a failure after network work without calling process.exit: exiting while a connection is still

@@ -8,7 +8,7 @@ import { BENCH_BASE_FILES, BENCH_FILES, BENCH_TASKS, type BenchKind, type BenchT
 import type { Engine } from './engine.js';
 import { gitSync } from './programs.js';
 import { extractJson, readStructured } from './schema.js';
-import { findAccount, homeDir, writeJson } from './store.js';
+import { findAccount, homeDir, writeJson, shortName } from './store.js';
 import { routeDef, type Rejected } from './router.js';
 import type { Config, Job, TaskSpec } from './types.js';
 import { VERSION } from './version.js';
@@ -241,7 +241,7 @@ export function laneProblem(lanes: string[], cfg: Config): string | undefined {
   for (const lane of lanes) {
     const forced = /^use (\S+)$/.exec(lane)?.[1];
     if (forced) {
-      if (!findAccount(cfg, forced.split('/')[0]!)) return `no account named ${forced.split('/')[0]}`;
+      if (!findAccount(cfg, forced.split('/')[0]!)) return `no account named ${shortName(forced.split('/')[0]!)}`;
     } else if (!routeDef(lane, cfg.settings)) return `no route named ${lane}; see omnitrix routes`;
   }
   return undefined;
