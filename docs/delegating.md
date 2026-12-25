@@ -186,6 +186,7 @@ A job that still runs shows under `progress` for how long, and when its worker l
 - For a review or a reading task, `get_results` adds the source lines around the places that the answer names, up to 4,000 characters, so that Claude can check them without opening the files. It does this only when the task gave those files and they have not changed since, and never for `secret` tasks.
 - Full outputs stay on disk until `omnitrix clean` deletes them.
 - When the model stopped at its length limit, the result says so under `cut`, because the end of the answer is missing. The job still counts as done. A retry or an escalation after such an answer asks for the size `large`, whatever the task said. omnitrix can see this for API accounts, Claude Code and OpenCode. The other agent programs do not report it.
+- When the worker did not get something that the task named, the result lists it under `not_seen`: a file that could not be read or did not fit, changes that are not committed, or the files of the earlier task in a follow-up.
 - When Codex refused every command of the worker, the result says so under `commands_refused`. The worker then saw only its prompt and the files that the task named, even if its answer reads like a full review. See [Codex refuses every command](troubleshooting.md#codex-refuses-every-command).
 
 While a finished job is not rated and its check and test have ended, the `next` field reminds Claude to rate it.
@@ -200,7 +201,7 @@ While a finished job is not rated and its check and test have ended, the `next` 
 | `acceptance` | One line that says what a correct result must contain or pass |
 | `privacy` | `public`, `private` (the default) or `secret`. See [Privacy](privacy-and-security.md) |
 | `files` | Up to 50 files that the worker needs |
-| `repo` | The git repository, required for `code` |
+| `repo` | The git repository, required for `code`. Other tasks should name `files` too. See [Files](#files) |
 | `size` | `small`, `medium` (the default) or `large`. See [time and size](quotas.md#time-limits) |
 | `use`, `strict` | Force an account or model, and keep the task there. See [Routing](routing.md#forcing-an-account) |
 | `route`, `fast`, `escalate` | See [Routing](routing.md#named-routes) |
@@ -215,6 +216,8 @@ While a finished job is not rated and its check and test have ended, the `next` 
 ### Files
 
 Text files that a task lists are copied into the prompt, up to 400,000 characters in total. For `review` and `reasoning` tasks each line starts with its line number, so that a finding can name the line. Other types get the text unchanged, so that numbers do not end up in a translation or in code.
+
+Name the files whenever you can. An API account or a local model sees nothing else of a repository. A task other than `code` that gives only `repo` therefore goes to an agent program, which can open files in its copy of the last commit. When no account that may take the task can do that, `dispatch` refuses it and asks for `files`. It also refuses a task when none of its files can be sent, for example because the path is wrong or names a folder. A code task may name files that do not exist yet.
 
 ## Have another model check a result
 

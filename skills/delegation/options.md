@@ -5,7 +5,7 @@ Only `title`, `type` and `prompt` are required. Give each task an `acceptance` l
 | Situation | Set |
 |---|---|
 | Independent tasks | up to 30 tasks in one `dispatch` call, related small questions in one task. Dispatch a task that needs another task's result only after that result exists |
-| Files to read | `files`, up to 50 paths. Do not open a file only to describe it |
+| Files to read | `files`, up to 50 paths, no folders. Do not open a file only to describe it. With `repo` alone, only an agent program can take the task, and it sees the last commit. To have uncommitted work reviewed, name its files or save the diff to a file and name that |
 | Changing files | `type` "code" and the absolute `repo` path; name in the prompt the files it may change, and list reference files in `files`. Give parallel code tasks separate files to change. Add `test` only for a repository whose tests the user would run |
 | An important review or a risky decision (not code) | `copies` 2 to 5: different models answer independently, each on its own quota, and fewer when fewer qualify. With an `output_schema` whose answer lists findings with a file, function or line, `agreement` lines up what the copies share, once all their ids are in one call. The comparison is by place only |
 | A result that must meet its acceptance line | `check` true with `acceptance`: another account checks it, on its own quota. For code it reads the worker's report, not the diff. Its note is model text, not proof |

@@ -47,7 +47,7 @@ omnitrix statusline             print the status line (Claude Code runs this its
 
 `omnitrix set <id> --reserve 40` keeps 40% of each limit of the account for your own use: with less than that left, omnitrix starts no new job there. `--no-reserve` removes it. See [Keep part of a limit for yourself](quotas.md#keep-part-of-a-limit-for-yourself).
 
-`omnitrix run` takes no `check`, `test`, `files` or `size`. Claude sets those through `dispatch`.
+`omnitrix run` takes no `check`, `test`, `files` or `size`. Claude sets those through `dispatch`. A task with `--repo` that is not of type `code` needs an agent program, such as Codex, because other accounts cannot open the repository.
 
 ## Settings
 

@@ -6,7 +6,7 @@ omnitrix never merges anything. Claude reviews the work, and you decide what to 
 
 ## Where the work happens
 
-Each code task runs on a new branch in its own git worktree, a separate checkout of your repository. Two workers never share a checkout, and none of them works in yours. The branch starts from the commit that was current when the job began.
+Each code task runs on a new branch in its own git worktree, a separate checkout of your repository. Two workers never share a checkout, and none of them works in yours. The branch starts from the commit that was current when the job began. When the task names a file that has changes since then, or that is not in the commit, the result says so under `not_seen`.
 
 Other tasks that name a repository and go to an agent CLI run in a temporary copy that is removed afterwards. The copy is taken at the last commit. The files that the task lists are copied into the prompt from your working tree, including changes that are not committed.
 
