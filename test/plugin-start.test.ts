@@ -192,7 +192,8 @@ describe.skipIf(!npx)('the starter of the plugin', () => {
   }, 60_000);
 
   it('starts the real server, which works in the project', async () => {
-    const s = await stand(`process.on('exit', () => require('node:fs').writeFileSync(process.env.OMNITRIX_HOME + '.cwd', process.cwd() + '|' + process.env.OMNITRIX_PROJECT_DIR)); process.argv[1] = ${JSON.stringify(path.join(root, 'dist', 'cli.js'))}; import(require('node:url').pathToFileURL(process.argv[1]).href);`);
+    const s = await stand(`process.on('exit', () => require('node:fs').writeFileSync(process.env.OMNITRIX_HOME + '.cwd', process.cwd() + '|' + process.env.OMNITRIX_PROJECT_DIR)); process.argv[1] = process.env.OMNITRIX_TEST_CLI; import(require('node:url').pathToFileURL(process.argv[1]).href);`);
+    s.env.OMNITRIX_TEST_CLI = path.join(root, 'dist', 'cli.js');
     const run = start(s);
     run.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } })}\n`);
     await until('the server', () => run.out.includes('\n'));
