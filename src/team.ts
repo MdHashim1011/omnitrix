@@ -85,9 +85,19 @@ function budget(where: string, v: unknown): Budget {
   return { usdPerDay: money(where, 'usdPerDay', b.usdPerDay), usdPerMonth: money(where, 'usdPerMonth', b.usdPerMonth) };
 }
 
+/** Names under which an address carries a key, as in "?api_key=...". */
+const KEY_NAME = /key|token|secret|passw|pwd|auth|credential|^sig/i;
+
+/** The parts of an address that hold a password or a key: what stands before the host, and each such parameter. */
+export function secretsInAddress(address: string): { login?: string; params: { name: string; value: string }[] } {
+  const login = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)@/i.exec(address)?.[1];
+  const params = [...address.matchAll(/[?&]([^=&#]+)=([^&#]+)/g)].map((m) => ({ name: m[1]!, value: m[2]! })).filter((p) => KEY_NAME.test(p.name));
+  return { ...(login ? { login } : {}), params };
+}
+
 /** Whether an address carries a password or a key, which would stay in the settings and be shown with it. */
 export function keyInAddress(u: URL): boolean {
-  return !!(u.username || u.password) || [...u.searchParams.keys()].some((k) => /key|token|secret|passw|pwd|auth|credential|^sig/i.test(k));
+  return !!(u.username || u.password) || [...u.searchParams.keys()].some((k) => KEY_NAME.test(k));
 }
 
 function httpsUrl(where: string, v: unknown): string {

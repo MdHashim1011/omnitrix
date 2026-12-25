@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { makeModel } from './models.js';
 import { getProvider } from './providers.js';
-import { loadTeam } from './team.js';
+import { loadTeam, secretsInAddress } from './team.js';
 import type { Account, AccountHealth, Config, ModelInfo, Settings } from './types.js';
 
 export function homeDir(): string {
@@ -597,6 +597,8 @@ export function sayNames(names: string[], max = 5): string {
 /** Hide anything that looks like a secret before it is shown or saved. */
 let learnedFrom = '';
 let keyEnvNames: string[] = [];
+/** The passwords and keys in saved addresses with the text around them, because a short one alone could be any word. */
+let inAddresses: [from: string, to: string][] = [];
 
 /**
  * Makes every configured account's key known to redact, not only those this process has used: a worker on one
@@ -618,6 +620,7 @@ function learnKeys(): void {
     try {
       const accounts = loadConfig().accounts;
       keyEnvNames = accounts.flatMap((a) => (a.apiKey?.startsWith('env:') ? [a.apiKey.slice(4)] : []));
+      inAddresses = accounts.flatMap((a) => addressSecrets(a.baseUrl));
       for (const a of accounts) {
         if (a.apiKey === 'secret') resolveKey(a);
         else if (keyAsName(a)) known(a.apiKey!.slice(4));
@@ -629,6 +632,18 @@ function learnKeys(): void {
     }
   }
   for (const name of keyEnvNames) known(process.env[name] || undefined);
+}
+
+/** What to hide of an address that an older version, or a person, saved with a password or a key in it. */
+function addressSecrets(address: unknown): [from: string, to: string][] {
+  if (typeof address !== 'string') return [];
+  // messages show it as it was saved or as a program wrote it anew
+  const forms = [address, ...(URL.canParse(address) ? [new URL(address).href] : [])];
+  return forms.flatMap((form) => {
+    const { login, params } = secretsInAddress(form);
+    for (const value of [login?.slice(login.indexOf(':') + 1), ...params.map((p) => p.value)]) known(value);
+    return [...(login ? [[`//${login}@`, '//***@']] : []), ...params.map((p) => [`${p.name}=${p.value}`, `${p.name}=***`])] as [string, string][];
+  });
 }
 
 /**
@@ -669,6 +684,7 @@ function hideTokens(text: string): string {
 export function redact(text: string): string {
   learnKeys();
   let out = text;
+  for (const [from, to] of inAddresses) out = out.split(from).join(to);
   for (const key of knownKeys) out = out.split(key).join('***');
   return hideShapes(out);
 }

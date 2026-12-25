@@ -550,7 +550,7 @@ export class Engine {
       const h = disk && (disk.at ?? 0) > (this.health[a.id]?.at ?? 0) ? disk : this.health[a.id];
       const ours = h?.state === 'offline' && h.reason?.startsWith(PROBE_REASON);
       const idle = !h || h.state === 'ready' || h.state === 'busy' || ((h.until ?? 0) <= Date.now() && h.state !== 'auth_error' && h.state !== 'disabled');
-      if (!up && (idle || ours)) this.setHealth(a.id, { state: 'offline', until: Date.now() + 60_000, reason: `${PROBE_REASON} ${a.baseUrl}`, measured: h?.measured }, save);
+      if (!up && (idle || ours)) this.setHealth(a.id, { state: 'offline', until: Date.now() + 60_000, reason: redact(`${PROBE_REASON} ${a.baseUrl}`), measured: h?.measured }, save);
       else if (up && ours) this.setHealth(a.id, { state: 'ready', measured: h?.measured }, save);
     }));
   }

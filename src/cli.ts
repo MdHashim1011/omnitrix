@@ -71,7 +71,7 @@ import { detect } from './init.js';
 import { describeSetup, readSetup, recordSetup } from './setup-time.js';
 import { benchFile, benchSpec, benchTable, benchTasks, laneProblem, runBench } from './bench.js';
 import type { BenchTask } from './bench-tasks.js';
-import { keyInAddress, budgetFor, estimateCost, fingerprint, loadTeam, officialHost, parseTeam, periodStart, personSpend, readShared, reviewCode, shareRecord, teamAccounts, unpricedModels, validUser, type TeamFile } from './team.js';
+import { keyInAddress, secretsInAddress, budgetFor, estimateCost, fingerprint, loadTeam, officialHost, parseTeam, periodStart, personSpend, readShared, reviewCode, shareRecord, teamAccounts, unpricedModels, validUser, type TeamFile } from './team.js';
 import { buildReport, dayCount, formatReport } from './report.js';
 import { driftHint } from './drift.js';
 import { rate, unratable } from './rate.js';
@@ -1945,6 +1945,8 @@ program
         if (name && !resolveKey(a)) console.log(`note  ${a.id}: ${name} is not set; this is fine if ${a.id} signs in instead`);
         else if (a.apiKey) keyCheck(a);
       } else keyCheck(a);
+      const inAddress = secretsInAddress(a.baseUrl ?? '');
+      if (inAddress.login || inAddress.params.length) console.log(`note  ${a.id}: its saved address holds a password or a key as plain text, so it is not shown here. If the service also takes the key by itself, run "omnitrix set ${a.id} --base-url <the address without it> --key-env NAME"`);
       ok(a.models.length > 0, `${a.id}: ${a.models.length} model${a.models.length === 1 ? '' : 's'}`);
       // A key and a model list do not prove that requests work, so the last real request counts too.
       // doctor itself sends nothing, so it never spends anyone's quota.
