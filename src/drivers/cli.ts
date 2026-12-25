@@ -150,6 +150,21 @@ export function instructionsAbove(cwd: string): string[] {
   });
 }
 
+/**
+ * OpenCode looks for settings, instructions and skills in the folders above its own too. For a task without a repository
+ * that went up to the user's home folder: their AGENTS.md and skills reached the worker, and the MCP servers in their
+ * opencode.json were started (seen with 1.19.6). In a git repository 1.19.6 stops at its top; the source of 2.6.7 goes on.
+ * The switch also leaves out the instructions of the repository, so those are named in the settings of the run.
+ */
+export function openCodeAlone(repo: string | undefined, content?: string): Record<string, string> {
+  const alone = { OPENCODE_DISABLE_PROJECT_CONFIG: '1' };
+  // its skills need a switch of their own in 1.19.6, but there those of a repository are found without looking higher
+  if (!repo) return { ...alone, OPENCODE_DISABLE_EXTERNAL_SKILLS: '1' };
+  const own = ['AGENTS.md', 'CLAUDE.md'].map((name) => path.join(repo, name)).find((file) => fs.existsSync(file));
+  if (!own) return alone;
+  return { ...alone, OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...(content ? JSON.parse(content) : {}), instructions: [own.replace(/\\/g, '/')] }) };
+}
+
 export const CLI_TOOLS: Record<string, CliTool> = {
   codex: {
     id: 'codex',
@@ -1042,6 +1057,7 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
   const env = childEnv(process.env, via ? { ...via.env, ...start.env } : { ...profile, ...(tool.env?.(account) ?? {}), ...advisorOff, ...start.env });
   // some tools (OpenCode among them) take their folder from PWD, which still names the parent's folder
   env.PWD = cwd;
+  if (tool.id === 'opencode') Object.assign(env, openCodeAlone(req.cwd, env.OPENCODE_CONFIG_CONTENT));
 
   const fullPrompt = req.system ? `${req.system}\n\n${req.prompt}` : req.prompt;
 
