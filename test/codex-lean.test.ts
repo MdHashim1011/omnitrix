@@ -49,7 +49,7 @@ describe('the features Codex lists', () => {
   it('go to Codex as config settings, which an unknown name cannot break', () => {
     const args = CLI_TOOLS.codex!.args({ model: 'default', edit: false, cwd: '.', outFile: 'o.txt', off: ['apps', 'computer_use'] });
     expect(args.join(' ')).toContain('-c features.apps=false -c features.computer_use=false');
-    expect(CLI_TOOLS.codex!.args({ model: 'default', edit: false, cwd: '.', outFile: 'o.txt' }).join(' ')).not.toContain('features.');
+    expect(CLI_TOOLS.codex!.args({ model: 'default', edit: false, cwd: '.', outFile: 'o.txt' }).join(' ')).not.toMatch(/features\.\w+=false/);
   });
 });
 
@@ -105,18 +105,18 @@ process.stdin.resume();process.stdin.on('end',()=>{
   it('keeps every tool when the owner turns this off, or when the list cannot be read', async () => {
     const log = fakeCodex();
     await one({ codexTools: 'all' });
-    expect(runs(log)[0]!.join(' ')).not.toContain('features.');
+    expect(runs(log)[0]!.join(' ')).not.toMatch(/features\.\w+=false/);
     forgetCodexFeatures();
     const broken = fakeCodex(1);
     await one();
-    expect(runs(broken)[0]!.join(' ')).not.toContain('features.');
+    expect(runs(broken)[0]!.join(' ')).not.toMatch(/features\.\w+=false/);
   }, 60_000);
 
   // On Windows the probe is stopped with taskkill /T; elsewhere it must lead its own process group to be stopped.
   it.skipIf(process.platform === 'win32')('stops a feature list that never ends, and still runs the job', async () => {
     const log = fakeCodex('hang');
     await one();
-    expect(runs(log)[0]!.join(' ')).not.toContain('features.');
+    expect(runs(log)[0]!.join(' ')).not.toMatch(/features\.\w+=false/);
     const pid = Number(fs.readFileSync(`${log}.pid`, 'utf8'));
     await new Promise((r) => setTimeout(r, 500));
     expect(() => process.kill(pid, 0)).toThrow();

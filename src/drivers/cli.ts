@@ -217,6 +217,9 @@ export const CLI_TOOLS: Record<string, CliTool> = {
       // plain workspace-write still refuses file writes on Windows; --approve-for-me keeps that
       // sandbox but lets Codex's own reviewer approve the edits instead of a human
       ...(edit ? ['--approve-for-me'] : ['--sandbox', 'read-only']),
+      // Without a sandbox on Windows, 0.167.1 refuses every command of a read-only task, even one that shows a file.
+      // This one needs no setup; a Windows that lacks it, or a Codex that does not know the name, goes on as before.
+      ...(!edit && process.platform === 'win32' ? ['-c', 'features.prefer_mxc=true'] : []),
       ...withoutUserSkills(shell, existing).args,
       '-C', cwd, '-o', outFile,
       ...(model && model !== 'default' ? ['-m', model] : []),
