@@ -586,11 +586,12 @@ export class Engine {
       // colleagues' records from the shared folder (up to a minute old) plus this person's own, which are current
       const shared = state.team.auditDir ? this.sharedRecords(state.team.auditDir) : [];
       // The same person on another computer writes to the same shared file. Those records are theirs too; the
-      // ones this computer wrote are already in its own ledger.
+      // ones this computer wrote are already in its own ledger, also those from before the person took another name.
       const key = (r: UsageRecord) => `${r.ts}|${r.accountId}|${r.model}|${r.jobId ?? ''}`;
       const here = new Set(local.map(key));
-      const own = [...local, ...shared.filter((r) => r.user === user && !here.has(key(r)))];
-      const everyone = [...shared.filter((r) => r.user !== user), ...own];
+      const elsewhere = shared.filter((r) => !here.has(key(r)));
+      const own = [...local, ...elsewhere.filter((r) => r.user === user)];
+      const everyone = [...local, ...elsewhere];
       // requests still running, in this process and in others, with what each may cost
       const reserved: Reserved = {};
       for (const a of state.team.accounts) {
