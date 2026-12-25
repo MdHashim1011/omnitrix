@@ -38,6 +38,26 @@ function later(repo: string): void {
   git(repo, 'add', '-A');
   git(repo, 'commit', '-q', '-m', 'later');
 }
+/** A pool whose worker writes b.txt and one line into the user's list of ignored files. The folder it returns is for the scripts of a test. */
+function pool(repo: string): { engine: Engine; bin: string } {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-codex-shared-'));
+  const script = path.join(bin, 'fake-codex.js');
+  fs.writeFileSync(script, `const fs=require('fs'),path=require('path');const args=process.argv.slice(2);
+process.stdin.resume();process.stdin.on('end',()=>{
+  fs.writeFileSync(path.join(args[args.indexOf('-C')+1],'b.txt'),'b');
+  fs.appendFileSync(${JSON.stringify(infoOf(repo, 'exclude'))},'hidden.txt\\n');
+  fs.writeFileSync(args[args.indexOf('-o')+1],'done');
+  console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:1,output_tokens:1}}));
+});`);
+  if (process.platform === 'win32') fs.writeFileSync(path.join(bin, 'codex.cmd'), `@ECHO off\r\nnode "${script}" %*\r\n`);
+  else fs.writeFileSync(path.join(bin, 'codex'), `#!/usr/bin/env node\nrequire(${JSON.stringify(script)})\n`, { mode: 0o755 });
+  vi.stubEnv('PATH', bin + path.delimiter + process.env.PATH);
+  cleanups.push(() => fs.rmSync(bin, { recursive: true, force: true, maxRetries: 3 }), () => vi.unstubAllEnvs());
+  writeConfig([account({ id: 'cx', provider: 'codex', driver: 'cli', concurrency: 1, models: [makeModel('default')], profileDir: path.join(home, 'profiles', 'cx') })]);
+  const engine = new Engine();
+  cleanups.push(() => engine.close());
+  return { engine, bin };
+}
 beforeEach(() => {
   home = tempHome();
 });
@@ -119,22 +139,7 @@ describe('what changed in the shared git folder', () => {
 
   it('is on the result of the job and stays there after a rebase, also when only the test did it', async () => {
     const repo = makeRepo();
-    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-codex-shared-'));
-    const script = path.join(bin, 'fake-codex.js');
-    fs.writeFileSync(script, `const fs=require('fs'),path=require('path');const args=process.argv.slice(2);
-process.stdin.resume();process.stdin.on('end',()=>{
-  fs.writeFileSync(path.join(args[args.indexOf('-C')+1],'b.txt'),'b');
-  fs.appendFileSync(${JSON.stringify(infoOf(repo, 'exclude'))},'hidden.txt\\n');
-  fs.writeFileSync(args[args.indexOf('-o')+1],'done');
-  console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:1,output_tokens:1}}));
-});`);
-    if (process.platform === 'win32') fs.writeFileSync(path.join(bin, 'codex.cmd'), `@ECHO off\r\nnode "${script}" %*\r\n`);
-    else fs.writeFileSync(path.join(bin, 'codex'), `#!/usr/bin/env node\nrequire(${JSON.stringify(script)})\n`, { mode: 0o755 });
-    vi.stubEnv('PATH', bin + path.delimiter + process.env.PATH);
-    cleanups.push(() => fs.rmSync(bin, { recursive: true, force: true, maxRetries: 3 }), () => vi.unstubAllEnvs());
-    writeConfig([account({ id: 'cx', provider: 'codex', driver: 'cli', concurrency: 1, models: [makeModel('default')], profileDir: path.join(home, 'profiles', 'cx') })]);
-    const engine = new Engine();
-    cleanups.push(() => engine.close());
+    const { engine, bin } = pool(repo);
     // the first run of the test writes one file, the second run another one
     const plant = path.join(bin, 'plant.js');
     fs.writeFileSync(plant, `const fs=require('fs');const f=${JSON.stringify(path.join(repo, '.git', 'info'))};fs.writeFileSync(f+(fs.existsSync(f+'/grafts')?'/attributes':'/grafts'),'');`);
@@ -145,5 +150,17 @@ process.stdin.resume();process.stdin.on('end',()=>{
     later(repo);
     expect((await engine.rebase(job!.id)).status).toBe('rebased');
     expect(engine.getJob(job!.id)!.verify!.shared).toEqual(['info/attributes', 'info/exclude', 'info/grafts']);
+  }, 240_000);
+
+  it('names also what a failed test did when it ran again on the starting commit', async () => {
+    const repo = makeRepo();
+    const { engine, bin } = pool(repo);
+    // the file of the worker is missing only in that second run
+    const plant = path.join(bin, 'plant.js');
+    fs.writeFileSync(plant, `const fs=require('fs');if(!fs.existsSync('b.txt'))fs.writeFileSync(${JSON.stringify(infoOf(repo, 'grafts'))},'');process.exit(1);`);
+    const [job] = engine.dispatch([{ title: 'b', type: 'code', prompt: 'write', repo, test: [process.execPath, plant] }]);
+    await engine.wait([job!.id], 120);
+    await vi.waitFor(() => expect(engine.getJob(job!.id)!.verify!.test).toMatchObject({ status: 'failed', before: { status: 'failed' } }), { timeout: 60_000 });
+    expect(engine.getJob(job!.id)!.verify!.shared).toEqual(['info/exclude', 'info/grafts']);
   }, 240_000);
 });
