@@ -449,8 +449,12 @@ export function stepReader(step: (event: any) => WorkerStep | undefined, found: 
     for (const part of parts) {
       if (!skip) {
         for (const event of lines(rest + part)) {
-          const s = step(event);
-          if (s) found(s);
+          try {
+            const s = step(event);
+            if (s) found(s);
+          } catch {
+            // only a view of the work, read in an event handler, where a throw would end the server
+          }
         }
       }
       rest = '';
@@ -1119,7 +1123,11 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
       clearTimeout(silentStart);
       req.signal?.removeEventListener('abort', onAbort);
       fs.rm(outFile, { force: true }, () => {});
-      if (settings) fs.rmSync(settings, { force: true });
+      try {
+        if (settings) fs.rmSync(settings, { force: true });
+      } catch {
+        // held by another program, such as a virus scanner; it holds no key, and the answer counts
+      }
       if (tempCwd) fs.rm(tempCwd, { recursive: true, force: true }, () => {});
       fn();
     };

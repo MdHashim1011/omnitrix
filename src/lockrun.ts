@@ -37,7 +37,14 @@ function run(task: { dir: string; gitDir?: string; files: string[] }, done: Lock
       const lines = (text + part).split('\n');
       text = lines.pop()!;
       if (!lines.length) return;
-      for (const line of lines) done.push(JSON.parse(line) as LockDiff);
+      for (const line of lines) {
+        try {
+          const diff = JSON.parse(line) as LockDiff | null;
+          if (typeof diff?.file === 'string') done.push(diff);
+        } catch {
+          // printed by something else, such as a program that NODE_OPTIONS loads
+        }
+      }
       clearTimeout(timer);
       timer = wait();
     });

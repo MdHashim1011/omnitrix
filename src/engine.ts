@@ -369,7 +369,17 @@ export class Engine {
     beat();
     sweepOwners();
     this.recoverJobs();
-    this.timer = setInterval(() => this.tick(), 1000);
+    let said = '';
+    this.timer = setInterval(() => {
+      // a throw in a timer ends the server; a file that another program holds, for one, is free again a moment later
+      try {
+        this.tick();
+      } catch (err) {
+        const why = err instanceof Error ? err.message : String(err);
+        if (why !== said) process.stderr.write(`omnitrix: ${why}; will retry\n`);
+        said = why;
+      }
+    }, 1000);
     this.timer.unref();
     Engine.open.add(this);
   }

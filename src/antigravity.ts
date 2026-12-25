@@ -24,7 +24,7 @@ export function parseAgyUsage(stdout: string, now = Date.now()): AccountQuota | 
     for (const bucket of Array.isArray(group?.buckets) ? group.buckets : []) {
       const length = Object.hasOwn(LENGTHS, bucket?.window) ? LENGTHS[bucket.window] : undefined;
       const left = bucket?.remaining_fraction;
-      const family = /^gemini-/.test(bucket.id) ? 'gemini' : /^3p-/.test(bucket.id) ? '3p' : undefined;
+      const family = /^gemini-/.test(bucket?.id) ? 'gemini' : /^3p-/.test(bucket?.id) ? '3p' : undefined;
       if (!length || bucket.disabled || !family) continue;
       const name = `${family === 'gemini' ? 'Gemini' : 'Claude and GPT'}, ${length.name}`;
       if (typeof left !== 'number' || !(left >= 0 && left <= 1)) {
@@ -65,6 +65,14 @@ function askAgy<T>(profileDir: string, args: string[], whole: (stdout: string, e
     // from the temp folder, so that a project's own settings do not count; no terminal, so agy never asks anything
     const child = spawn(start.file, start.args, { cwd: os.tmpdir(), env: env as NodeJS.ProcessEnv, windowsHide: true, windowsVerbatimArguments: start.verbatim, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'ignore'] });
     let out = '';
+    // these are handlers of events, where a throw over an answer that nobody expected would end the whole server
+    const read = (ended: boolean): T | undefined => {
+      try {
+        return whole(out, ended);
+      } catch {
+        return undefined;
+      }
+    };
     const timer = setTimeout(() => {
       stopTree(child);
       resolve(undefined);
@@ -72,7 +80,7 @@ function askAgy<T>(profileDir: string, args: string[], whole: (stdout: string, e
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (d: string) => {
       if (out.length < 256 * 1024) out += d;
-      const found = whole(out, false);
+      const found = read(false);
       // agy may take some seconds to exit after its answer; it is stopped only when the time is up
       if (found !== undefined) resolve(found);
     });
@@ -82,7 +90,7 @@ function askAgy<T>(profileDir: string, args: string[], whole: (stdout: string, e
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      resolve(code === 0 ? whole(out, true) : undefined);
+      resolve(code === 0 ? read(true) : undefined);
     });
   });
 }
