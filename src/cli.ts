@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { heldSettings, saveHeld, sharedFolder } from './git-guard.js';
+import { settingName } from './git-settings.js';
 import { gitSync } from './programs.js';
 import { fileURLToPath } from 'node:url';
 import { serveDashboard } from './dashboard.js';
@@ -25,7 +27,7 @@ import { loadStats } from './stats.js';
 import { PROVIDERS, getProvider } from './providers.js';
 import { renderStatusLine } from './statusline.js';
 import { routeDef, routeList, subscriptionClaude } from './router.js';
-import { deleteSecret, dropHealth, dropModel, ensureHome, files, findAccount, homeDir, homeMayBeShared, inside, JOB_ID, loadConfig, loadHealth, updateConfig, redact, readSecrets, resolveKey, sayNames, shortName, saveConfig, saveHealth, setSecret, uniqueAccountId, updateHealth, keyAsName, looksLikeKey } from './store.js';
+import { deleteSecret, dropHealth, dropModel, ensureHome, files, findAccount, homeDir, homeMayBeShared, inside, JOB_ID, loadConfig, loadHealth, updateConfig, redact, readSecrets, resolveKey, sayName, sayNames, shortName, saveConfig, saveHealth, setSecret, uniqueAccountId, updateHealth, keyAsName, looksLikeKey } from './store.js';
 import { applyJobs, describeApply } from './apply.js';
 import { cleanOld } from './clean.js';
 import { loadJob } from './job-file.js';
@@ -1835,6 +1837,21 @@ program
     else for (const r of results) console.log(describeLock(r));
     // exit code 1 when anything needs a person's review: a changed or removed package, or a file that could not be checked
     if (results.some((r) => r.additiveOnly !== true)) process.exitCode = 1;
+  });
+
+program
+  .command('git-settings [folder]')
+  .description('show which changed git settings of a repository omnitrix does not use, because they changed while a job ran')
+  .option('--allow', 'use them again, once you have looked at them')
+  .action((folder: string | undefined, o: { allow?: boolean }) => {
+    const common = sharedFolder(path.resolve(folder ?? '.'));
+    if (!common) return die(`${folder ?? 'this folder'} is not in a git repository`);
+    const held = heldSettings(common);
+    const names = [...Object.keys(held?.keys ?? {}).map((key) => settingName(key)), ...(held?.modules ?? []).map((m) => `the settings of submodule ${m}`)];
+    if (!names.length) return console.log('omnitrix uses all git settings of this repository, apart from hooks and the file monitor, which it never runs');
+    if (o.allow) saveHeld(common, undefined);
+    console.log(o.allow ? 'omnitrix uses these git settings again:' : `these git settings changed while a job ran, and omnitrix does not use them. Look at them in ${path.join(common, 'config')}, then run this again with --allow if they are yours:`);
+    for (const name of names) console.log(`  ${sayName(name)}`);
   });
 
 program

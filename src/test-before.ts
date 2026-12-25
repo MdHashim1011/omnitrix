@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { sayName, sayNames } from './store.js';
+import { gitBefore, gitChanges } from './git-before.js';
 import { compare, type TestRun } from './test-failures.js';
 import type { TestBefore } from './types.js';
 import { runTest } from './verify.js';
@@ -29,6 +30,8 @@ export interface BeforeAsk {
   dir: string;
   gitDir: string | undefined;
   signal: AbortSignal;
+  /** gets the names of what changed in the shared git folder while the test ran on the starting commit */
+  changed: (names: string[]) => void;
 }
 
 export class TestsBefore {
@@ -83,8 +86,15 @@ export class TestsBefore {
     const copy = createScratch(ask.repo, ask.jobId, undefined, ask.commit, ask.rebased);
     try {
       // read before the test's code can change it
-      const gitDir = gitDirOf(copy.path);
-      const test = await runTest(ask.command, copy.path, ask.limitMs, ask.signal);
+      const gitDir = copy.gitDir ?? gitDirOf(copy.path);
+      const before = gitBefore(gitDir);
+      let test: TestRun;
+      try {
+        test = await runTest(ask.command, copy.path, ask.limitMs, ask.signal);
+      } finally {
+        // this checkout has a git folder of its own that the test can point elsewhere, so git is asked nothing before
+        ask.changed(gitChanges(before));
+      }
       return { test, at: Date.now(), others: test.status === 'failed' ? extras(copy.path, gitDir) : [] };
     } finally {
       try {

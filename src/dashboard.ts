@@ -12,7 +12,7 @@ import type { Job } from './types.js';
 import type { PoolAccountView } from './engine.js';
 import { damageNote, unusable } from './job-file.js';
 import { readSteps, stepsHidden } from './live.js';
-import { verifySummary } from './verify.js';
+import { settingsWarning, sharedNote, verifySummary } from './verify.js';
 import { ICON_SVG } from './icon.js';
 import { leadOut, loadLeadQuota } from './lead.js';
 import { claudeProjectsDir, measureOverhead, resultTokens, type Overhead } from './overhead.js';
@@ -132,7 +132,9 @@ export function recentJobs(engine: Engine, limit = 30, behindOf?: GitReader<Behi
     usage: j.usage,
     task: { title: j.task.title, type: j.task.type } as Job['task'],
     // omnitrix's own check of a code job, as one line; a failed test or files outside the task stand out
-    verify: j.verify ? { summary: verifySummary(j.verify, j.damaged?.includes('verify.files')), warn: !!j.verify.outside?.length || !!j.verify.shared?.length || (!!j.verify.test && j.verify.test.status !== 'passed' && j.verify.test.status !== 'running') } : undefined,
+    warning: settingsWarning(j.verify?.shared ?? j.shared),
+    shared: j.verify ? undefined : sharedNote(j.shared),
+    verify: j.verify ? { summary: verifySummary(j.verify, j.damaged?.includes('verify.files'), true), warn: !!j.verify.outside?.length || !!sharedNote(j.verify.shared) || (!!j.verify.test && j.verify.test.status !== 'passed' && j.verify.test.status !== 'running') } : undefined,
     check: j.check ? { status: j.check.status, by: j.check.by, note: j.check.note?.slice(0, 400) } : undefined,
     behind: moved(known(behindOf?.(j, git))),
     sinceCheck: changed(known(sinceOf?.(j, git))),
@@ -831,10 +833,11 @@ function jobHtml(j,open){
   var tokens=own?'<span title="All attempts of this job, failed ones included'+(sp&&sp.check?', and the second model&#39;s check':'')+'">'+fmt(own+(sp?sp.check:0))+' tokens'+(sp&&sp.check?' (check: '+fmt(sp.check)+')':'')+'</span>':'';
   var verdict=j.verdict?(j.verdict==='accepted'?'Accepted by Claude':'Rejected by Claude'):'';
   var err=j.error&&j.status!=='done'?'<details data-key="e-'+esc(j.id)+'"'+(open['e-'+j.id]?' open':'')+'><summary>Why it '+(j.status==='failed'?'failed':'stopped')+'</summary><div class="err">'+esc(j.error)+(j.stays?'. omnitrix leaves this file as it is. Delete it to remove the job from this list.':'')+'</div></details>':'';
-  return '<li class="job"><span class="state '+st[1]+'"><i aria-hidden="true"></i>'+st[0]+'</span>'
+  return '<li class="job">'+(j.warning?'<div class="vf warn"><strong>'+esc(j.warning)+'.</strong></div>':'')+'<span class="state '+st[1]+'"><i aria-hidden="true"></i>'+st[0]+'</span>'
     +'<div><div class="t">'+esc(j.task.title)+'</div><div class="m">'+esc(j.task.type)+(j.accountId?' · '+esc(j.accountId)+(j.model?' / '+esc(j.model):''):'')+(j.effort?' · <span'+(j.effortAuto?' title="omnitrix chose this effort from the kind of task"':'')+'>'+esc(j.effort)+' effort'+(j.effortAuto?' (auto)':'')+'</span>':'')+(j.escalatedTo?' · sent on to a stronger model':'')+'</div></div>'
     +'<div class="r">'+[tokens,ago(j.createdAt)].filter(Boolean).join(' · ')+(verdict?'<div>'+verdict+'</div>':'')+(!j.stays&&(j.status==='done'||j.status==='failed'||j.status==='cancelled')?'<div><button type="button" class="hide" data-hide="'+esc(j.id)+'" aria-label="Remove '+esc(j.task.title)+' from this list">Remove</button></div>':'')+'</div>'+err+workingHtml(j.working)
     +(j.damaged?'<div class="vf warn">'+esc(j.damaged.charAt(0).toUpperCase()+j.damaged.slice(1))+'.</div>':'')
+    +(j.shared?'<div class="vf warn">'+esc(j.shared.charAt(0).toUpperCase()+j.shared.slice(1))+'.</div>':'')
     +(j.verify?'<div class="vf'+(j.verify.warn?' warn':'')+'">Checked by omnitrix'+(j.rebased?' after a rebase':'')+': '+esc(j.verify.summary)+'</div>':'')+sinceHtml(j)+behindHtml(j)+(j.gitUnread?'<div class="vf warn">Git could not be asked about this branch, so newer commits and edits made after the check are not known.</div>':'')+checkHtml(j.check)+'</li>';
 }
 // when a running job last printed something, so that one at work can be told from one that hangs

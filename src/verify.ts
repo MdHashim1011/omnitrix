@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { childEnv, launch, resolveCommand, stopTree, stripTerminalCodes, type Resolved } from './drivers/cli.js';
+import { isSetting } from './git-settings.js';
 import { redact, sayName, sayNames } from './store.js';
 import { describeBefore, failingTests, type TestRun } from './test-failures.js';
 import { describeLock } from './lockfile.js';
@@ -154,9 +155,27 @@ export function testSeconds(ms: number): number {
   return Math.max(1, Math.round(ms / 1000));
 }
 
+/**
+ * The warning for settings and hooks of the repository that changed while a job ran, which comes before everything
+ * else, or undefined. It is not said to be the worker's doing: the user or any program can have changed them.
+ */
+export function settingsWarning(shared: string[] | undefined): string | undefined {
+  const names = shared?.filter(isSetting) ?? [];
+  if (!names.length) return undefined;
+  return `WARNING: git settings or hooks of the user's repository changed while the job ran: ${sayNames(names, 10)}. They can make git run a program as the user, so open these files in an editor before any git command is used in the repository, and take out what the user did not put there. omnitrix itself starts no program that they name. If the user made the change, \`omnitrix git-settings --allow\` in the repository lets omnitrix use the settings again`;
+}
+
+/** The note for the other things in the shared git folder, or undefined. */
+export function sharedNote(shared: string[] | undefined): string | undefined {
+  const names = shared?.filter((name) => !isSetting(name)) ?? [];
+  // not said to be the worker's doing: the user, another job or any program can have written there meanwhile
+  return names.length ? `${sayNames(names)} changed in the git folder of the repository while the job ran; git can now show, ignore or leave out something there, so look at it before you trust a diff or merge (omnitrix itself passes over replacements and grafts; git replace -d <id> removes a replacement)` : undefined;
+}
+
 /** One line for Claude and the dashboard, such as "changed 2 files, all named in the task; tests passed (npm test, 4 s)".
- * `lost` says that the list of changed files was damaged in the job's record. */
-export function verifySummary(v: JobVerify, lost = false): string {
+ * `lost` says that the list of changed files was damaged in the job's record, `warned` that the reader has the warning
+ * about settings already. */
+export function verifySummary(v: JobVerify, lost = false, warned = false): string {
   const n = v.files.length;
   const parts = [lost ? 'the changed files are not known' : n ? `changed ${n} file${n === 1 ? '' : 's'}` : 'changed no files'];
   if (v.outside) parts[0] += v.outside.length ? `; ${v.outside.length} not named in the task: ${v.outside.slice(0, 5).map(sayName).join(', ')}${v.outside.length > 5 ? ', ...' : ''}` : n ? ', all named in the task' : '';
@@ -165,8 +184,8 @@ export function verifySummary(v: JobVerify, lost = false): string {
   if (locks.length > 5) parts.push(`${locks.length - 5} more lockfiles changed`);
   // the branch's commit could not be read then, and changedSinceCheck has nothing to compare with
   if (n && !v.commit) parts.push('omnitrix has no record of which commit it checked, so commits or edits made since are not reported; compare the branch yourself before merging');
-  // not said to be the worker's doing: the user, another job or any program can have written there meanwhile
-  if (v.shared?.length) parts.push(`${sayNames(v.shared)} changed in the git folder of the repository while the job ran; git can now show, ignore or leave out something there, so look at it before you trust a diff or merge (omnitrix itself passes over replacements and grafts; git replace -d <id> removes a replacement)`);
+  const note = sharedNote(v.shared);
+  if (note) parts.push(note);
   const t = v.test;
   if (t) {
     const took = t.durationMs !== undefined ? `, ${testSeconds(t.durationMs)} s` : '';
@@ -180,5 +199,6 @@ export function verifySummary(v: JobVerify, lost = false): string {
         : `tests could not run (${t.command})`,
     );
   }
-  return parts.join('; ');
+  const warning = warned ? undefined : settingsWarning(v.shared);
+  return (warning ? `${warning}. ` : '') + parts.join('; ');
 }

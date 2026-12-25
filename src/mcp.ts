@@ -18,7 +18,7 @@ import { EFFORTS, TASK_TYPES, type Job, type TaskSpec, type TestBefore } from '.
 import { amount, formatTokens, roughSpan, type WindowUse } from './usage.js';
 import { damageNote, unusable } from './job-file.js';
 import { failedBefore } from './test-failures.js';
-import { testSeconds, verifySummary } from './verify.js';
+import { settingsWarning, sharedNote, testSeconds, verifySummary } from './verify.js';
 import { describeDelegated } from './value.js';
 import { VERSION } from './version.js';
 import { DEFAULT_PORT, ensureDashboard, ping, runningDashboard, refreshDashboards } from './dashboard-launch.js';
@@ -474,10 +474,15 @@ function movedLine(j: Job): string {
 
 export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, room?: FullRoom) {
   if (room) room.waiting--;
+  const warning = settingsWarning(j.verify?.shared ?? j.shared);
+  const other = j.verify ? undefined : sharedNote(j.shared);
   const out: Record<string, unknown> = {
+    // first, since the next git command in the repository could already run what it names
+    ...(warning ? { warning } : {}),
     job_id: j.id,
     title: j.task.title,
     status: j.status,
+    ...(other ? { shared_git_folder: other } : {}),
     account: j.accountId,
     model: j.model,
   };
@@ -551,7 +556,7 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, r
     const outside = j.verify.outside ? few(j.verify.outside) : undefined;
     const left = changed.left + (outside?.left ?? 0);
     out.verify = {
-      summary: verifySummary(j.verify, j.damaged?.includes('verify.files')) + (clash ? `; ${clash}` : '') + (late ? `; ${late}` : '') + (after ? `; ${after}` : '') + (unasked ? '; git could not be asked about this branch, so other jobs changing the same files, new commits in the repository and edits made after the check are not known; ask again before merging' : ''),
+      summary: verifySummary(j.verify, j.damaged?.includes('verify.files'), true) + (clash ? `; ${clash}` : '') + (late ? `; ${late}` : '') + (after ? `; ${after}` : '') + (unasked ? '; git could not be asked about this branch, so other jobs changing the same files, new commits in the repository and edits made after the check are not known; ask again before merging' : ''),
       ...(after ? { changed_since_check: { branch_moved: since!.branchMoved, ...listed('uncommitted', since!.uncommitted) } } : {}),
       ...(moved?.commits ? { behind: { commits: moved.commits, ...listed('files', moved.files) } } : {}),
       ...(j.rebased ? { rebased_onto: j.rebased.onto } : {}),

@@ -389,6 +389,8 @@ export interface Job {
   restWaitedMs?: number;
   /** while queued: the account the job waits for, and why, such as every account being busy or held back by its reserve */
   waitingFor?: string;
+  /** what verify.shared says, for a job that has no verify: one that failed, was cancelled or only reads */
+  shared?: string[];
   /** the task forced an account or model that could not serve, so it went to another one */
   /** attempts: how many attempts the job had made when it moved */
   movedFrom?: { use: string; reason: string; attempts: number };
