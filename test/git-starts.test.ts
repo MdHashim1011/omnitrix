@@ -165,6 +165,7 @@ describe('the number of times git is started', () => {
 
   it('stays small for several jobs, in get_results and on the dashboard', async () => {
     const engine = new Engine();
+    taken('setup');
     const jobs = await finished(engine, ['one.txt', 'two.txt', 'three.txt', 'four.txt']);
     commit('five.txt', 'the repository moved on');
     // the repository once for all of them, then ten for each
