@@ -13,6 +13,7 @@ import { gitState } from '../src/handover.js';
 import { checkLockfiles } from '../src/lockfile.js';
 import { jobView } from '../src/mcp.js';
 import { makeModel } from '../src/models.js';
+import { gitSync } from '../src/programs.js';
 import { files, readJson, writeJson } from '../src/store.js';
 import type { Job } from '../src/types.js';
 import { verifySummary } from '../src/verify.js';
@@ -364,6 +365,38 @@ process.stdin.on('data',(d)=>{text+=d});process.stdin.on('end',()=>{
       expect(started()).toEqual([]);
     }, 180_000);
   }
+
+  it('is not started through another repository when the file that names it cannot be put right', () => {
+    const repo = makeRepo();
+    const wt = createWorktree(repo, 'jheld');
+    const other = makeRepo();
+    git(other, 'config', 'filter.x.clean', run('clean'));
+    fs.writeFileSync(inGit(other, 'info', 'attributes'), '* filter=x\n');
+    const before = gitSettings(wt.gitDir);
+    const link = path.join(wt.gitDir, 'commondir');
+    fs.writeFileSync(link, `${slash(inGit(other))}\n`);
+    git(repo, 'config', 'filter.y.clean', run('clean'));
+    const real = fs.rmSync;
+    fs.rmSync = (file, options) => {
+      if (file === link) throw Object.assign(new Error('resource busy or locked'), { code: 'EBUSY' });
+      real(file, options);
+    };
+    try {
+      const names = settingsChanges(before);
+      expect(names).toContain('.git/config: filter.y.clean');
+      expect(names.join()).toMatch(/commondir/);
+    } finally {
+      fs.rmSync = real;
+    }
+    fs.writeFileSync(path.join(wt.path, 'b.txt'), 'b');
+    const left = gitSync(['--git-dir', wt.gitDir, 'add', '-A'], { cwd: wt.path, encoding: 'utf8' });
+    expect(left.status).toBeNull();
+    expect(left.stderr).toMatch(/names another repository/);
+    expect(started()).toEqual([]);
+    // put right by hand, it works again
+    fs.writeFileSync(link, before.commonDir!);
+    expect(gitSync(['--git-dir', wt.gitDir, 'add', '-A'], { cwd: wt.path, encoding: 'utf8' }).status).toBe(0);
+  }, 120_000);
 
   it('names what its failed test changed when it ran again on the starting commit, in the checkout made for that', async () => {
     const repo = makeRepo();

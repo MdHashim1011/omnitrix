@@ -179,8 +179,12 @@ export function settingsChanges(before: GitSettings): string[] {
   // the file is omnitrix's own, made with the checkout, and through another one git would read other settings
   const link = path.join(before.gitDir, 'commondir');
   if (before.commonDir !== undefined && fs.existsSync(before.gitDir) && read(link)?.toString('utf8') !== before.commonDir) {
-    fs.rmSync(link, { recursive: true, force: true });
-    fs.writeFileSync(link, before.commonDir);
+    try {
+      fs.rmSync(link, { recursive: true, force: true, maxRetries: 3 });
+      fs.writeFileSync(link, before.commonDir);
+    } catch {
+      // held or locked; the rest is still compared, and no git starts with this folder (see ownRepository)
+    }
     risky.push(`.git/${slashes(path.relative(before.common, link))}`);
   }
   const now = gitSettings(before.gitDir, before.hookFolders);

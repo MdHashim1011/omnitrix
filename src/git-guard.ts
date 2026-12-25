@@ -93,16 +93,28 @@ function without({ keys, modules }: HeldSettings): [string, string][] {
 }
 
 /**
+ * Git finds the settings of a checkout through a file named commondir in its git folder. When a worker made it name
+ * another repository, and omnitrix could not put it right, git would follow the settings there, which nobody compared.
+ */
+function ownRepository(gitDir: string): void {
+  const own = path.resolve(gitDir);
+  if (path.basename(path.dirname(own)) !== 'worktrees' || !fs.existsSync(path.join(own, 'commondir'))) return;
+  if (sameName(sharedFolder(own, own)!) !== sameName(path.dirname(path.dirname(own)))) throw new Error('the git folder of this checkout names another repository');
+}
+
+/**
  * The variables that keep a git command in `cwd` from starting what a worker named. They count as `-c` does, but come
  * before it, and take names with "=" in them. `args` are the arguments of the command, for the git folder they name.
  */
 export function guardEnv(args: string[], cwd: string | undefined): Record<string, string> {
   const set: [string, string][] = [['core.fsmonitor', 'false'], ['core.hooksPath', emptyHooks()], ...HOOKS.map((h): [string, string] => [`hook.${h}.enabled`, 'false'])];
   const env: Record<string, string> = {};
+  const at = args.indexOf('--git-dir');
+  const gitDir = at < 0 ? undefined : args[at + 1];
+  if (gitDir) ownRepository(gitDir);
   const all = readHeld();
   if (Object.keys(all).length) {
-    const at = args.indexOf('--git-dir');
-    const common = sharedFolder(cwd ?? process.cwd(), at < 0 ? undefined : args[at + 1]);
+    const common = sharedFolder(cwd ?? process.cwd(), gitDir);
     const held = common && all[sameName(common)];
     if (held) {
       set.push(...without(held));

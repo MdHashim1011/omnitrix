@@ -1077,8 +1077,17 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
   const folder = codexFolder(account);
   const profile = folder ? profileEnv(tool, folder) : {};
   const off = tool.id === 'codex' && !via && req.lean ? leanFeatures(await codexFeatures(resolved, childEnv(process.env, profile))) : [];
+  const removeTemporary = (settings?: string) => {
+    for (const left of [settings, tempCwd]) {
+      try {
+        if (left) fs.rmSync(left, { recursive: true, force: true });
+      } catch {
+        // held by another program; the reason why the tool did not start counts more
+      }
+    }
+  };
   if (req.signal?.aborted) {
-    if (tempCwd) fs.rmSync(tempCwd, { recursive: true, force: true });
+    removeTemporary();
     throw new DriverError('cancelled', 'cancelled');
   }
   const settings = tool.settings && settingsFile(outFile);
@@ -1086,8 +1095,7 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
   // on Windows through the helper that stops what the tool leaves running (see contain.ts)
   const start = contained(launch(resolved, tool.args({ model: req.model, edit, cwd, outFile, effort: req.effort, off, advisor: req.advisor, web: req.web, existing: via ? undefined : account.existingSignIn, shell: resolved.shell })));
   if (start.error) {
-    if (settings) fs.rmSync(settings, { force: true });
-    if (tempCwd) fs.rmSync(tempCwd, { recursive: true, force: true });
+    removeTemporary(settings);
     throw new DriverError(`cannot start ${tool.command} safely: ${start.error}`, 'bad_request');
   }
 

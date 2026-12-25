@@ -146,7 +146,10 @@ function gitEnv(env: NodeJS.ProcessEnv, args: string[], cwd: string | undefined)
   };
 }
 
-/** spawnSync for git. Without a trusted git it fails the way a missing program does, instead of searching. */
+/**
+ * spawnSync for git. Without a trusted git it fails the way a missing program does, instead of searching. When the
+ * guard cannot be set up, git is not started, and that is a failed call too: most callers go on without an answer.
+ */
 /** `index` names the index file that git uses in place of the repository's own. */
 type GitIndex = { index?: string };
 
@@ -157,12 +160,19 @@ export function gitSync(args: string[], { index, ...options }: SpawnSyncOptions 
   // with the user's login hash. git is never started there.
   const remote = options.cwd !== undefined && networkPath(String(options.cwd));
   const git = remote ? undefined : gitProgram();
-  if (git) return spawnSync(git, args, { ...options, env: { ...gitEnv(options.env ?? process.env, args, options.cwd === undefined ? undefined : String(options.cwd)), ...(index ? { GIT_INDEX_FILE: index } : {}) } });
-  const message = remote ? 'git is not run in a network folder' : 'git was not found in any trusted PATH folder';
+  let error = Object.assign(new Error(remote ? 'git is not run in a network folder' : 'git was not found in any trusted PATH folder'), { code: 'ENOENT' });
+  if (git) {
+    let env: NodeJS.ProcessEnv | undefined;
+    try {
+      env = gitEnv(options.env ?? process.env, args, options.cwd === undefined ? undefined : String(options.cwd));
+    } catch (err) {
+      error = Object.assign(new Error(`git was not started: ${err instanceof Error ? err.message : String(err)}`), { code: 'EGUARD' });
+    }
+    if (env) return spawnSync(git, args, { ...options, env: { ...env, ...(index ? { GIT_INDEX_FILE: index } : {}) } });
+  }
   const text = !!options.encoding && options.encoding !== 'buffer';
   const stdout = text ? '' : Buffer.alloc(0);
-  const stderr = text ? message : Buffer.from(message);
-  const error = Object.assign(new Error(message), { code: 'ENOENT' });
+  const stderr = text ? error.message : Buffer.from(error.message);
   return { pid: 0, output: [null, stdout, stderr], stdout, stderr, status: null, signal: null, error };
 }
 
