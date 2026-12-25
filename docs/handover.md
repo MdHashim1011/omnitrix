@@ -40,7 +40,7 @@ The worker runs under the profile of that account, as it does for a job. Gemini 
 - Claude's last message, and its latest plan or task list
 - the notice that Claude Code showed when it stopped Claude
 - the names of the files that Claude edited or tried to edit
-- the current branch, the five latest commits, and the uncommitted files with a summary of the changes
+- the current branch, the five latest commits, and the uncommitted files with a summary of the changes (for a submodule only a new commit, not edits inside it)
 - the omnitrix jobs of this project that are still running, or that finished in the last day without being checked
 
 It contains no tool output and no file contents. Each list holds at most 40 entries. The brief marks the repository and job sections as reference data, and asks the worker not to commit, push, publish or delete anything unless you ask.

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { namesProgram } from './git-guard.js';
-import { holdChanges, moduleFolders, noteSettings, read, relink, settingsFiles, settingsIn, slashes, wasRelinked, type Noted, type SettingsFile } from './git-watch.js';
+import { namesProgram, realPath } from './git-guard.js';
+import { holdChanges, isGone, moduleFolders, noteSettings, read, relink, settingsFiles, settingsIn, slashes, wasRelinked, type Noted, type SettingsFile } from './git-watch.js';
 import { redact } from './store.js';
 
 /**
@@ -56,9 +56,10 @@ function readHooks(folder: string, into: Map<string, string>): void {
 
 /** Reads the settings and hooks of a repository. `gitDir` is the git folder of a job's checkout. */
 export function gitSettings(gitDir: string, folders: string[] = []): GitSettings {
-  const own = path.resolve(gitDir);
+  // by its real name, as for every git command later
+  const own = realPath(gitDir);
   const common = path.dirname(path.dirname(own));
-  const files = settingsFiles(common, own);
+  const files = settingsFiles(common);
   const hookFolders = new Set([...folders, path.join(common, 'hooks'), ...moduleFolders(path.join(common, 'modules')).map(([, dir]) => path.join(dir, 'hooks'))]);
   for (const { text } of files.values()) {
     for (const [, set] of (text?.toString('utf8') ?? '').matchAll(/hookspath\s*=\s*([^\r\n]+)/gi)) {
@@ -89,14 +90,17 @@ export function settingsChanges(before: GitSettings): string[] {
   const now = gitSettings(gitDir, before.hookFolders);
   for (const name of new Set([...before.files.keys(), ...now.files.keys()])) {
     const [was, is] = [before.files.get(name), now.files.get(name)];
-    if ((was?.text ?? Buffer.alloc(0)).equals(is?.text ?? Buffer.alloc(0))) continue;
+    if ((was?.text ?? Buffer.alloc(0)).equals(is?.text ?? Buffer.alloc(0)) || isGone(name, is)) continue;
     const [old, fresh] = [settingsIn(was?.text), settingsIn(is?.text)];
     if (!old || !fresh) {
       risky.push(`${name} (git cannot read it)`);
       continue;
     }
     for (const key of new Set([...old.keys(), ...fresh.keys()])) {
-      if (old.get(key)?.join('\0') === fresh.get(key)?.join('\0')) continue;
+      const value = fresh.get(key)?.join('\0');
+      if (old.get(key)?.join('\0') === value) continue;
+      // git copies the settings of a checkout into a new one
+      if (!was && [...before.files.values()].some((f) => settingsIn(f.text)?.get(key)?.join('\0') === value)) continue;
       // git keeps these for the branches omnitrix makes and deletes
       if (/^branch\.omnitrix\//.test(key)) continue;
       (namesProgram(key) ? risky : others).push(`${name}: ${settingName(key)}`);

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { canRun, heldSettings, hold, isAllowed, keepsValue, markOf, sameName, sharedFolder, type AsTheyAre, type HeldSettings } from './git-guard.js';
+import { canRun, heldSettings, hold, isAllowed, isGitFolder, keepsValue, markOf, sameName, sharedFolder, type AsTheyAre, type HeldSettings } from './git-guard.js';
 import { OWNER, ownerAlive, ownerMaybeAlive } from './owner.js';
 import { gitSync } from './programs.js';
 import { homeDir, readJson, writeJson } from './store.js';
@@ -14,7 +14,8 @@ import { homeDir, readJson, writeJson } from './store.js';
  * a few small files for that, and starts a git only when one of them changed.
  */
 
-export type SettingsFile = { text: Buffer | undefined; file: string; module?: string };
+/** A settings file, with the git folders whose repositories read it. A submodule has a git folder of its own. */
+export type SettingsFile = { text: Buffer | undefined; file: string; of: Set<string>; module?: string };
 
 /** The settings of a repository before a job, as marks, since values can hold passwords. Filters and merge drivers are kept as they are, to go on with. */
 export type Noted = {
@@ -32,6 +33,8 @@ export type Noted = {
 };
 
 const MAX_FILES = 1000;
+/** What git keeps in every git folder, next to those of submodules. */
+const NO_MODULES = new Set(['objects', 'refs', 'logs', 'hooks', 'info', 'lfs', 'branches', 'worktrees']);
 const NONE = Buffer.alloc(0);
 
 export const read = (file: string): Buffer | undefined => {
@@ -87,10 +90,11 @@ export function moduleFolders(modules: string): [string, string][] {
     } catch {
       // most repositories have none
     }
-    const isGit = !!name && entries.some((e) => e.name === 'HEAD') && entries.some((e) => e.name === 'objects');
+    const isGit = !!name && isGitFolder(dir);
     if (isGit) found.push([name, dir]);
     for (const e of entries) {
-      if (!e.isDirectory() || (isGit && e.name !== 'modules')) continue;
+      // the folder of "libs/a" is in that of "libs", also when that is a submodule too
+      if (!e.isDirectory() || (isGit && NO_MODULES.has(e.name))) continue;
       left.push({ dir: path.join(dir, e.name), name: name ? `${name}/${e.name}` : e.name });
     }
   }
@@ -101,32 +105,49 @@ export function moduleFolders(modules: string): [string, string][] {
 function addIncluded(files: Map<string, SettingsFile>): void {
   const left = [...files.values()];
   while (left.length && files.size < MAX_FILES) {
-    const { text, file } = left.pop()!;
+    const { text, file, of } = left.pop()!;
     if (!text || !/\[\s*include/i.test(text.toString('latin1'))) continue;
     for (const [key, values] of settingsIn(text) ?? []) {
       if (!/^include(if\..*)?\.path$/s.test(key)) continue;
       for (const value of values) {
         const full = path.resolve(path.dirname(file), value.replace(/^~(?=[\\/])/, () => os.homedir()));
         const name = `included file ${slashes(full)}`;
-        if (files.has(name) || [...files.values()].some((f) => f.file === full)) continue;
-        const next = { text: read(full), file: full };
-        files.set(name, next);
+        const known = files.get(name) ?? [...files.values()].find((f) => f.file === full);
+        if (known && [...of].every((dir) => known.of.has(dir))) continue;
+        const next = known ?? { text: read(full), file: full, of: new Set<string>() };
+        for (const dir of of) next.of.add(dir);
+        if (!known) files.set(name, next);
         left.push(next);
       }
     }
   }
 }
 
-/** The settings files of a repository, by the name that a warning gives them. `own` is the git folder of a job's checkout, `shared` what was read without one. */
-export function settingsFiles(common: string, own?: string, shared?: Map<string, SettingsFile>): Map<string, SettingsFile> {
-  const files = new Map(shared);
-  const add = (file: string, module?: string) => files.set(`.git/${slashes(path.relative(common, file))}`, { text: read(file), file, ...(module ? { module } : {}) });
-  if (own) add(path.join(own, 'config.worktree'));
-  if (!shared) {
-    add(path.join(common, 'config'));
-    add(path.join(common, 'config.worktree'));
-    for (const [name, dir] of moduleFolders(path.join(common, 'modules'))) add(path.join(dir, 'config'), name);
+const foldersIn = (dir: string): string[] => {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
   }
+};
+
+/**
+ * The settings files of a repository, of all its checkouts and of the submodules in them, by the name that a warning
+ * gives them. `asked` is the git folder that a command is for, which counts even where no submodule is expected.
+ */
+export function settingsFiles(common: string, asked?: string): Map<string, SettingsFile> {
+  const files = new Map<string, SettingsFile>();
+  const add = (file: string, of: string, module?: string) => files.set(`.git/${slashes(path.relative(common, file))}`, { text: read(file), file, of: new Set([of]), ...(module ? { module } : {}) });
+  const addFolder = (dir: string, module?: string) => {
+    add(path.join(dir, 'config'), dir, module);
+    for (const at of [dir, ...foldersIn(path.join(dir, 'worktrees')).map((name) => path.join(dir, 'worktrees', name))]) {
+      add(path.join(at, 'config.worktree'), dir);
+      // those in a submodule of this checkout come with it
+      if (at !== dir || dir === common) for (const [name, sub] of moduleFolders(path.join(at, 'modules'))) addFolder(sub, at === common ? name : undefined);
+    }
+  };
+  addFolder(common);
+  if (asked && !files.has(`.git/${slashes(path.relative(common, path.join(asked, 'config')))}`)) addFolder(asked);
   addIncluded(files);
   return files;
 }
@@ -156,34 +177,39 @@ export function noteSettings(common: string, gitDir: string, files: Map<string, 
   return noted;
 }
 
-/** Holds the settings that changed since they were noted, apart from those the user allowed as they are now. */
-export function holdChanges(noted: Noted, shared?: Map<string, SettingsFile>): void {
+/** Holds the settings that changed since they were noted, apart from those the user allowed as they are now. Each is held for the repositories that read it. */
+export function holdChanges(noted: Noted, files = settingsFiles(noted.common)): void {
   const { salt, common } = noted;
-  const files = settingsFiles(common, noted.gitDir, shared);
-  const keys: Record<string, string | null> = {};
   const modules: string[] = [];
-  let held: ReturnType<typeof heldSettings>;
+  const found = new Map<string, Record<string, string | null>>();
   let own: ReturnType<typeof usersOwn> | undefined;
   for (const name of new Set([...Object.keys(noted.files), ...files.keys()])) {
     const [was, is] = [noted.files[name], files.get(name)];
     const text = is?.text ?? NONE;
-    if ((was?.mark ?? markOf(salt, NONE)) === markOf(salt, text)) continue;
-    held ??= heldSettings(common);
-    if (is?.module !== undefined) {
-      if (!held?.modules.includes(is.module) && !isAllowed(common, name, text)) modules.push(is.module);
-      continue;
-    }
+    if ((was?.mark ?? markOf(salt, NONE)) === markOf(salt, text) || isGone(name, is)) continue;
+    if (is?.module !== undefined && !heldSettings(common)?.modules.includes(is.module) && !isAllowed(common, name, text)) modules.push(is.module);
     // where git cannot read them, no git command runs
     const fresh = settingsIn(is?.text) ?? new Map<string, string[]>();
     for (const key of new Set([...fresh.keys(), ...Object.keys(was?.values ?? {})])) {
-      if (!canRun(key) || was?.runs[markOf(salt, key)] === (fresh.has(key) ? markOf(salt, ...fresh.get(key)!) : undefined)) continue;
-      if ((held && key in held.keys) || key in keys || isAllowed(common, key, ...(fresh.get(key) ?? []))) continue;
-      own ??= usersOwn();
-      keys[key] = keepsValue(key) ? was?.values[key] ?? own(key) ?? null : null;
+      const mark = fresh.has(key) ? markOf(salt, ...fresh.get(key)!) : undefined;
+      if (!canRun(key) || was?.runs[markOf(salt, key)] === mark) continue;
+      // git copies the settings of a checkout into a new one
+      if (!was && is?.of.has(common) && Object.values(noted.files).some((f) => f.runs[markOf(salt, key)] === mark)) continue;
+      for (const dir of is?.of ?? [common]) {
+        const keys = found.get(dir) ?? {};
+        if (key in keys || key in (heldSettings(dir)?.keys ?? {}) || isAllowed(dir, key, ...(fresh.get(key) ?? []))) continue;
+        own ??= usersOwn();
+        keys[key] = keepsValue(key) ? was?.values[key] ?? own(key) ?? null : null;
+        found.set(dir, keys);
+      }
     }
   }
-  if (Object.keys(keys).length || modules.length) hold(common, keys, modules);
+  if (modules.length) hold(common, {}, modules);
+  for (const [dir, keys] of found) hold(dir, keys, []);
 }
+
+/** Whether a settings file went with its checkout or submodule. */
+export const isGone = (name: string, is: SettingsFile | undefined): boolean => !is && /^\.git\/(worktrees|modules)\//.test(name);
 
 /**
  * Puts the link from a checkout's git folder to the shared one back, when it leads elsewhere now. omnitrix made it with
@@ -267,20 +293,23 @@ export function compareRunning(args: string[], cwd: string | undefined): void {
   const common = sharedFolder(cwd ?? process.cwd(), at < 0 ? undefined : args[at + 1]);
   if (!common) return;
   const name = sameName(common);
-  const here = [...mine.values(), ...theirs].filter((noted) => noted.name === name);
-  // one look for all of them
-  const shared = here.length ? settingsFiles(common) : undefined;
-  for (const noted of here) holdChanges(noted, shared);
+  // one look for all jobs in a repository
+  const looks = new Map<string, Map<string, SettingsFile>>();
+  for (const noted of [...mine.values(), ...theirs]) {
+    // a job in the outer repository can change a submodule too
+    if (noted.name !== name && !name.startsWith(noted.name + path.sep)) continue;
+    const files = looks.get(noted.name) ?? settingsFiles(noted.common, common);
+    looks.set(noted.name, files);
+    holdChanges(noted, files);
+  }
 }
 
 /** Held settings with the values they have now, and the settings files of held submodules. */
 export function asTheyAre(common: string, held: HeldSettings): AsTheyAre {
   const out: AsTheyAre = Object.keys(held.keys).map((key) => [key]);
-  for (const [name, { text, module }] of settingsFiles(common)) {
-    if (module !== undefined) {
-      if (held.modules.includes(module)) out.push([name, text ?? NONE]);
-      continue;
-    }
+  for (const [name, { text, module, of }] of settingsFiles(common)) {
+    if (module !== undefined && held.modules.includes(module)) out.push([name, text ?? NONE]);
+    if (!of.has(common)) continue;
     for (const [key, all] of settingsIn(text) ?? []) if (key in held.keys) out.push([key, ...all]);
   }
   return out;

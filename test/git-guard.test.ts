@@ -10,6 +10,7 @@ import { allowHeld, canRun, guardEnv, heldSettings, namesProgram, notSeen, share
 import { isRisky } from '../src/git-settings.js';
 import { asTheyAre } from '../src/git-watch.js';
 import { gitState } from '../src/handover.js';
+import { checkLockfiles } from '../src/lockfile.js';
 import { jobView } from '../src/mcp.js';
 import type { Job } from '../src/types.js';
 import { heldEverywhere, heldNote, settingsNote, settingsWarning, sharedNote, verifySummary } from '../src/verify.js';
@@ -190,10 +191,7 @@ describe('a program that a job plants while it still runs', () => {
 
   /** Makes every index older than the files in it. Git then reads the files again and runs the filter, as it also does when both were written in the same moment. */
   const readAgain = (repo: string) => {
-    const checkouts = path.join(repo, '.git', 'worktrees');
-    for (const dir of [path.join(repo, '.git'), ...(fs.existsSync(checkouts) ? fs.readdirSync(checkouts).map((d) => path.join(checkouts, d)) : [])]) {
-      if (fs.existsSync(path.join(dir, 'index'))) fs.utimesSync(path.join(dir, 'index'), 5e8, 5e8);
-    }
+    for (const name of fs.readdirSync(path.join(repo, '.git'), { recursive: true, encoding: 'utf8' })) if (path.basename(name) === 'index') fs.utimesSync(path.join(repo, '.git', name), 5e8, 5e8);
   };
   /** A git of the test itself, which omnitrix does not guard: with the filter from before. */
   const own = (repo: string, ...a: string[]) => git(repo, '-c', `filter.lfs.clean=${POINTER}`, '-c', `filter.lfs.smudge=${CONTENT}`, ...a);
@@ -275,6 +273,164 @@ describe('a program that a job plants while it still runs', () => {
       git(repo, 'config', 'filter.lfs.smudge', CONTENT);
     }
     expect(sharedFolder(other)).toBe(sharedFolder(repo));
+  }, 120_000);
+
+  const ME = ['-c', 'user.name=t', '-c', 'user.email=t@t'];
+  const addModule = (repo: string, name: string) => {
+    git(repo, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', slash(makeRepo()), name);
+    git(repo, ...ME, 'commit', '-q', '-m', name);
+    for (const [k, v] of [['clean', POINTER], ['smudge', CONTENT]]) git(path.join(repo, name), 'config', `filter.lfs.${k}`, v!);
+  };
+  /** A repository with the submodule "mod", which has the submodule "inner". */
+  const withModules = () => {
+    const repo = makeRepo();
+    addModule(repo, 'mod');
+    addModule(path.join(repo, 'mod'), 'inner');
+    git(repo, 'commit', '-q', '-a', '-m', 'inner');
+    return { outer: repo, mod: path.join(repo, 'mod'), inner: path.join(repo, 'mod', 'inner') };
+  };
+  /** What omnitrix does in a repository: a handover, a look at the lockfiles, a job with its result, and apply. */
+  const useAll = (dir: string, id: string) => {
+    expect(gitState(dir)?.changes).toBeDefined();
+    checkLockfiles(dir);
+    const job = finished(dir, id);
+    applyJobs([job], () => ({ branchMoved: false, uncommitted: [] }), true);
+  };
+
+  it.each([['outer', 'mod'], ['mod', 'mod'], ['outer', 'inner'], ['mod', 'inner'], ['inner', 'inner']] as const)('is not started in a repository, its submodule or one in that when a job in "%s" plants it in "%s"', (jobIn, plantIn) => {
+    const all = withModules();
+    const { before } = running(all[jobIn], 'jplant');
+    plant(all[plantIn]);
+    for (const [n, dir] of Object.values(all).entries()) {
+      readAgain(all.outer);
+      useAll(dir, `jduring${n}`);
+      expect(started(), dir).toEqual([]);
+    }
+    expect(gitChanges(before)).toHaveLength(2);
+    before.stop();
+    for (const [n, dir] of Object.values(all).entries()) {
+      readAgain(all.outer);
+      useAll(dir, `jafter${n}`);
+      expect(started(), dir).toEqual([]);
+    }
+    expect(heldKeys(all[plantIn])).toEqual(['filter.lfs.clean', 'filter.lfs.smudge']);
+  }, 240_000);
+
+  it('is not started in a submodule that came while the job ran, or in one of another checkout', () => {
+    const repo = makeRepo();
+    git(repo, 'worktree', 'add', '-q', '--detach', path.join(box, 'second'));
+    const second = path.join(box, 'second');
+    addModule(second, 'there');
+    const { before } = running(repo, 'jplant');
+    addModule(repo, 'new');
+    const dirs = [path.join(repo, 'new'), path.join(second, 'there'), repo, second];
+    for (const dir of dirs.slice(0, 2)) plant(dir);
+    for (const [n, dir] of dirs.entries()) {
+      readAgain(repo);
+      // what the filter of the new one was before is not known, so nothing is stored there
+      if (n === 0) expect(() => useAll(dir, 'jnew')).toThrow(FilterHeld);
+      else useAll(dir, `jnext${n}`);
+      expect(started(), dir).toEqual([]);
+    }
+    gitChanges(before);
+    before.stop();
+    readAgain(repo);
+    for (const dir of dirs) gitState(dir);
+    expect(started()).toEqual([]);
+  }, 240_000);
+
+  it('is not started from the settings of another checkout, and those that git copies into a new one are not held', () => {
+    const repo = makeRepo();
+    git(repo, 'config', 'extensions.worktreeConfig', 'true');
+    git(repo, 'config', '--worktree', 'filter.y.clean', 'cat');
+    const second = path.join(box, 'second');
+    git(repo, 'worktree', 'add', '-q', '--detach', second);
+    const { before } = running(repo, 'jplant');
+    const next = createWorktree(repo, 'jnext');
+    gitState(next.path);
+    expect(heldKeys(repo)).toEqual([]);
+    discardWorktree(repo, next.path, next.branch);
+    expect(gitChanges(before)).toEqual([]);
+    expect(heldKeys(repo)).toEqual([]);
+    for (const k of ['clean', 'smudge']) git(second, 'config', '--worktree', `filter.lfs.${k}`, run(k));
+    readAgain(repo);
+    gitState(second);
+    expect(started()).toEqual([]);
+    expect(heldKeys(repo)).toEqual(['filter.lfs.clean', 'filter.lfs.smudge']);
+    expect(gitChanges(before)).toHaveLength(2);
+  }, 120_000);
+
+  it('is not started by a repository in the folder of a submodule that omnitrix knows nothing about', () => {
+    const repo = makeRepo();
+    // a repository of its own, which git counts as a submodule
+    const own = path.join(repo, 'own');
+    fs.renameSync(makeRepo(), own);
+    git(repo, 'add', 'own');
+    git(repo, 'commit', '-q', '-m', 'own');
+    git(repo, 'config', '-f', '.gitmodules', 'submodule.own.path', 'own');
+    git(repo, 'config', '-f', '.gitmodules', 'submodule.own.ignore', 'none');
+    plant(own);
+    fs.utimesSync(path.join(own, '.git', 'index'), 5e8, 5e8);
+    useAll(repo, 'jown');
+    expect(started()).toEqual([]);
+    // a new commit in it still counts
+    git(own, 'commit', '-q', '--allow-empty', '-m', 'new');
+    expect(gitState(repo)?.changes).toContain(' M own');
+  }, 120_000);
+
+  it.each([
+    ['an empty .git folder', (dir: string) => fs.mkdirSync(path.join(dir, '.git'))],
+    ['a .git folder without a branch', (dir: string) => ['objects', 'refs'].forEach((d) => fs.mkdirSync(path.join(dir, '.git', d), { recursive: true }))],
+    ['HEAD and objects but no refs', (dir: string) => (fs.writeFileSync(path.join(dir, 'HEAD'), 'ref: refs/heads/main\n'), fs.mkdirSync(path.join(dir, 'objects')))],
+    ['a HEAD that names nothing', (dir: string) => (fs.writeFileSync(path.join(dir, 'HEAD'), 'x\n'), ['objects', 'refs'].forEach((d) => fs.mkdirSync(path.join(dir, d))))],
+  ])('is not started from a folder with %s, which git passes over', (_what, make) => {
+    const repo = makeRepo();
+    const dir = path.join(repo, 'folder');
+    fs.mkdirSync(dir);
+    make(dir);
+    expect(slash(git(dir, 'rev-parse', '--show-toplevel'))).toBe(slash(fs.realpathSync.native(repo)));
+    expect(sharedFolder(dir)).toBe(sharedFolder(repo));
+    running(repo, 'jplant');
+    plant(repo);
+    readAgain(repo);
+    gitState(dir);
+    expect(started()).toEqual([]);
+  }, 60_000);
+
+  it('stops at a repository without a commit and at one without a checkout, as git does', () => {
+    const repo = makeRepo();
+    const at = (dir: string, ...init: string[]) => {
+      git(repo, 'init', '-q', ...init, dir);
+      return git(path.join(repo, dir), 'rev-parse', '--absolute-git-dir');
+    };
+    expect(slash(sharedFolder(path.join(repo, 'empty')) ?? '')).toBe(slash(sharedFolder(repo)!));
+    expect(slash(at('new'))).toBe(slash(sharedFolder(path.join(repo, 'new'))!));
+    expect(slash(at('bare', '--bare'))).toBe(slash(sharedFolder(path.join(repo, 'bare', 'refs'))!));
+  }, 60_000);
+
+  it('is used again in a submodule once the user allows it in the outer repository', () => {
+    const { outer, mod } = withModules();
+    const included = path.join(box, 'more');
+    fs.writeFileSync(included, '');
+    git(mod, 'config', 'include.path', slash(included));
+    const { before } = running(outer, 'jplant');
+    plant(mod);
+    fs.writeFileSync(included, '[merge "m"]\n\tdriver = one\n');
+    gitChanges(before);
+    before.stop();
+    const cli = (...a: string[]) => {
+      const r = spawnSync(process.execPath, [path.resolve(__dirname, '..', 'dist', 'cli.js'), 'git-settings', ...a], { cwd: outer, encoding: 'utf8' });
+      return `${r.status} ${r.stdout}${r.stderr}`;
+    };
+    expect(cli()).toMatch(/^0 [^]*the settings of submodule "?mod/);
+    // in the file of the submodule, and in one that it includes
+    git(mod, 'config', 'filter.lfs.process', 'other');
+    expect(cli('--allow')).toMatch(/^1 nothing was allowed[^]*mod"? {2}\(new or changed\)/);
+    fs.writeFileSync(included, '[merge "m"]\n\tdriver = two\n');
+    expect(cli('--allow')).toMatch(/^1 nothing was allowed[^]*mod"? {2}\(new or changed\)/);
+    expect(cli('--allow')).toMatch(/^0 omnitrix uses/);
+    expect(cli()).toMatch(/^0 omnitrix uses all git settings/);
+    expect(JSON.stringify(Object.values(JSON.parse(fs.readFileSync(heldFile(), 'utf8'))).map((h: any) => h.keys))).toBe('[{},{}]');
   }, 120_000);
 
   it('is not started by another process of omnitrix either, which finds the notes of the first', async () => {

@@ -110,7 +110,7 @@ function save(all: HeldFile): void {
 }
 
 /** Where a folder really is, without links and short names. */
-function realPath(dir: string): string {
+export function realPath(dir: string): string {
   const full = path.resolve(dir);
   try {
     return fs.realpathSync.native(full);
@@ -187,15 +187,29 @@ export function isAllowed(common: string, ...setting: (string | Buffer)[]): bool
 /** Every repository in which something is held. */
 export const allHeld = (): [string, HeldSettings][] => Object.entries(readHeld()).filter(([, h]) => anyHeld(h));
 
+/** Whether git takes a folder for the git folder of a repository. It passes over one that lacks any of this, and goes on up. */
+export function isGitFolder(dir: string): boolean {
+  try {
+    const head = path.join(dir, 'HEAD');
+    if (!(fs.lstatSync(head).isSymbolicLink() ? /^refs\//.test(fs.readlinkSync(head)) : /^(ref:\s*refs\/|[0-9a-f]{40})/i.test(fs.readFileSync(head, 'latin1')))) return false;
+    const link = path.join(dir, 'commondir');
+    const common = fs.existsSync(link) ? path.resolve(dir, fs.readFileSync(link, 'utf8').trim()) : dir;
+    for (const name of ['objects', 'refs']) fs.accessSync(path.join(common, name), fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The git folder that all checkouts of a repository share, found from a folder in one of them, or from its git folder. Git goes up from where a folder really is, so a link to a folder in a repository counts as that folder. */
 export function sharedFolder(from: string, gitDir?: string): string | undefined {
   let dir = gitDir;
   for (let at = dir ? '' : realPath(from); !dir; at = path.dirname(at)) {
     const dot = path.join(at, '.git');
     const s = fs.statSync(dot, { throwIfNoEntry: false });
-    if (s?.isDirectory()) dir = dot;
-    else if (s) dir = path.resolve(at, /^gitdir: ([^\r\n]+)/.exec(fs.readFileSync(dot, 'utf8'))?.[1] ?? '.git');
-    else if (fs.existsSync(path.join(at, 'HEAD')) && fs.existsSync(path.join(at, 'objects'))) dir = at;
+    if (s?.isFile()) dir = path.resolve(at, /^gitdir: ([^\r\n]+)/.exec(fs.readFileSync(dot, 'utf8'))?.[1] ?? '.git');
+    else if (s && isGitFolder(dot)) dir = dot;
+    else if (isGitFolder(at)) dir = at;
     else if (path.dirname(at) === at) return undefined;
   }
   dir = realPath(dir);

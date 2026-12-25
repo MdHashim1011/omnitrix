@@ -1843,12 +1843,19 @@ program
     if (!common) return die(`${folder ?? 'this folder'} is not in a git repository`);
     const held = heldSettings(common);
     if (!held) return console.log('omnitrix uses all git settings of this repository, apart from hooks and the file monitor, which it never runs');
-    const now = asTheyAre(common, held);
+    // a submodule has a hold of its own, which goes with that of the repository around it
+    const own = held.modules.map((m) => [path.join(common, 'modules', m), `.git/modules/${m}/config`] as const);
+    const all = [[common, ''] as const, ...own].flatMap(([dir, as]) => {
+      const its = as ? heldSettings(dir) : held;
+      return its ? [{ dir, as, its, now: asTheyAre(dir, its) }] : [];
+    });
     // a worker can change one between the user's look and this command, so only what a list has shown is allowed
-    const unseen = notSeen(held, now);
+    const unseen = all.flatMap(({ as, its, now }) => notSeen(its, now).map((name) => as || name));
     const refused = !!o.allow && unseen.length > 0;
-    if (o.allow && !refused) allowHeld(common, now, held);
-    else showHeld(common, now);
+    for (const { dir, its, now } of all) {
+      if (o.allow && !refused) allowHeld(dir, now, its);
+      else showHeld(dir, now);
+    }
     if (refused) process.exitCode = 1;
     const look = `Look at them in ${path.join(common, 'config')}, then run this again with --allow if they are yours:`;
     console.log(refused ? `nothing was allowed, because some of these settings are new or changed since this command last listed them. ${look}` : o.allow ? 'omnitrix uses these git settings again:' : `these git settings changed while a job ran, and omnitrix does not use them. ${look}`);

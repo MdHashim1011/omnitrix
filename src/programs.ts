@@ -147,6 +147,17 @@ function gitEnv(env: NodeJS.ProcessEnv, args: string[], cwd: string | undefined)
 }
 
 /**
+ * To look for edits in a submodule, git starts a git of its own there, which reads the settings of the submodule. A worker
+ * can put a repository in any folder and name a program in it, so omnitrix never has git look; a new commit still counts.
+ */
+function notInside(args: string[]): string[] {
+  let at = 0;
+  while (args[at]?.startsWith('-')) at += ['-c', '--git-dir', '--work-tree', '-C'].includes(args[at]!) ? 2 : 1;
+  if (!['status', 'diff', 'diff-files'].includes(args[at]!) || args.some((a) => a.startsWith('--ignore-submodules'))) return args;
+  return [...args.slice(0, at + 1), '--ignore-submodules=dirty', ...args.slice(at + 1)];
+}
+
+/**
  * spawnSync for git. Without a trusted git it fails the way a missing program does, instead of searching. When the
  * guard cannot be set up, git is not started, and that is a failed call too: most callers go on without an answer.
  */
@@ -168,7 +179,7 @@ export function gitSync(args: string[], { index, ...options }: SpawnSyncOptions 
     } catch (err) {
       error = Object.assign(new Error(`git was not started: ${err instanceof Error ? err.message : String(err)}`), { code: 'EGUARD' });
     }
-    if (env) return spawnSync(git, args, { ...options, env: { ...env, ...(index ? { GIT_INDEX_FILE: index } : {}) } });
+    if (env) return spawnSync(git, notInside(args), { ...options, env: { ...env, ...(index ? { GIT_INDEX_FILE: index } : {}) } });
   }
   const text = !!options.encoding && options.encoding !== 'buffer';
   const stdout = text ? '' : Buffer.alloc(0);
@@ -185,7 +196,7 @@ export function gitAsync(args: string[], options: { cwd: string; timeout: number
   if (!git) return Promise.resolve(undefined);
   return new Promise((resolve) => {
     try {
-      execFile(git, args, { ...options, encoding: 'utf8', windowsHide: true, env: gitEnv(process.env, args, options.cwd) }, (err, stdout) => resolve(err ? undefined : stdout));
+      execFile(git, notInside(args), { ...options, encoding: 'utf8', windowsHide: true, env: gitEnv(process.env, args, options.cwd) }, (err, stdout) => resolve(err ? undefined : stdout));
     } catch {
       resolve(undefined);
     }
