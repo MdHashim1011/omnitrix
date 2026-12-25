@@ -6,7 +6,7 @@ All figures on this page come from one person's accounts and are small samples. 
 
 ## One recorded run
 
-The recording in the [README](../README.md#a-real-run) replays one real run in Claude Code, with the waiting shown six times faster.
+The recording in the [README](../README.md#see-it-run) replays one real run in Claude Code, with the waiting shown six times faster.
 
 1. Claude splits a request into three tasks.
 2. Codex writes the code on its own git branch, and omnitrix runs the tests of the project on it.
