@@ -43,6 +43,8 @@ export interface CliTool {
   install: string;
   /** the file in the profile folder that a sign-in leaves; only its name is ever looked for, the file is not opened */
   loginFile?: string;
+  /** the file in the profile folder that holds the tokens; a tool that keeps them in the system's own store has none */
+  tokenFile?: string;
   /** extra env for a run */
   env?(account: Account): Record<string, string | undefined>;
   /** prepare a fresh profile folder */
@@ -255,6 +257,7 @@ export const CLI_TOOLS: Record<string, CliTool> = {
     step: codexStep,
     loginArgs: ['login'],
     loginFile: 'auth.json',
+    tokenFile: 'auth.json',
     initProfile(dir) {
       // keep the login inside this folder instead of the shared OS keychain
       const file = path.join(dir, 'config.toml');
@@ -267,7 +270,8 @@ export const CLI_TOOLS: Record<string, CliTool> = {
     install: 'run "npm install -g @anthropic-ai/claude-code"',
     command: 'claude',
     profileEnv: 'CLAUDE_CONFIG_DIR',
-    settings: ({ cwd }) => ({ claudeMdExcludes: instructionsAbove(cwd) }),
+    // the tools that are allowed read any file on the computer; with 2.1.353 the rules stop Read and Grep on these
+    settings: ({ cwd }) => ({ claudeMdExcludes: instructionsAbove(cwd), permissions: { deny: secretPaths().map(claudeRule) } }),
     args: ({ model, edit, outFile, advisor, web }) => [
       // documented as `cat file | claude -p '...'`: the short prompt here, the task on standard input
       '-p', 'Follow the instructions given on standard input.',
@@ -301,6 +305,7 @@ export const CLI_TOOLS: Record<string, CliTool> = {
       };
     },
     loginArgs: ['auth', 'login'],
+    tokenFile: '.credentials.json',
     env(account) {
       // Without a key the subscription login in the profile folder is used.
       // With a key and base URL this drives a coding plan (GLM, Kimi, MiniMax...) through Claude Code.
@@ -326,6 +331,7 @@ export const CLI_TOOLS: Record<string, CliTool> = {
     ],
     parse: parseGeminiStyle,
     loginArgs: [],
+    tokenFile: '.gemini/oauth_creds.json',
     env: (account) => ({ GEMINI_API_KEY: resolveKey(account) }),
   },
 
@@ -343,6 +349,7 @@ export const CLI_TOOLS: Record<string, CliTool> = {
     ],
     parse: parseGeminiStyle,
     loginArgs: [],
+    tokenFile: '.qwen/oauth_creds.json',
     env: (account) => ({ OPENAI_API_KEY: resolveKey(account), OPENAI_BASE_URL: account.baseUrl }),
   },
 
@@ -389,6 +396,7 @@ export const CLI_TOOLS: Record<string, CliTool> = {
     parse: (stdout) => parseOpenCode(stdout),
     step: openCodeStep,
     loginArgs: ['auth', 'login'],
+    tokenFile: '.local/share/opencode/auth.json',
   },
 };
 
@@ -1067,6 +1075,27 @@ export function cliStartLimitMs(tool: CliTool): number | undefined {
 const MAX_TIMER = 2_147_483_647;
 // how long output may still arrive after a tool has exited
 const EXIT_GRACE_MS = 3000;
+
+// kept for a config that is damaged while the server runs, as keyNamesSeen
+const tokenFilesSeen = new Set<string>();
+
+/** Files with keys or tokens that no task needs: those of every account, omnitrix's own, and the user's own of Claude Code and Codex. */
+function secretPaths(): string[] {
+  try {
+    for (const a of loadConfig().accounts) {
+      const file = a.driver === 'cli' && CLI_TOOLS[providerTool(a.provider)]?.tokenFile;
+      const folder = codexFolder(a);
+      if (file && folder) tokenFilesSeen.add(path.join(folder, file));
+    }
+  } catch {
+    // a damaged config must not stop the workers
+  }
+  const own = [path.join(os.homedir(), '.claude', '.credentials.json'), path.join(userCodexFolder(), 'auth.json')];
+  return [...new Set([files.secrets(), ...own, ...tokenFilesSeen].map((f) => path.resolve(f)))];
+}
+
+/** A deny rule of Claude Code for one file: // begins a full path, with the drive as its first folder, and * ? [ ] are signs of a pattern. */
+export const claudeRule = (file: string) => `Read(/${file.replace(/\\/g, '/').replace(/^([a-z]):/i, (_, drive: string) => `/${drive.toLowerCase()}`).replace(/[*[\]]/g, '?')})`;
 
 export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: CliTool; env: Record<string, string> }): Promise<DriverResult> {
   const { account } = req;
