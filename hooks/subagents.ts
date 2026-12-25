@@ -92,11 +92,19 @@ async function instructionsFor($: EngineInterface, e: Call): Promise<string | un
 async function filesFor($: EngineInterface, e: Call): Promise<string[] | undefined> {
   const cwd = (await $.session.cwd()).replace(/\\/g, '/')
   const named = namedFiles(e.prompt, cwd)
-  if (named.outside) return undefined
+  // the description goes along as the title
+  if (named.outside || namedFiles(e.description, cwd).outside) return undefined
+  // where a name leads once every link is followed; a name that is not there throws, and the work stays with Claude
+  const look = async (path: string) => {
+    const { kind, realPath } = await $.fs.stat(path, { resolve: true })
+    return { kind, real: realPath?.replace(/\\/g, '/') }
+  }
+  const root = (await look(cwd)).real
   const files: string[] = []
   let size = 0
   for (const name of named.inside) {
-    if (!(await $.fs.exists(`${cwd}/${name}`))) continue
+    const { kind, real } = await look(`${cwd}/${name}`)
+    if (kind !== 'file' || !real?.startsWith(`${root}/`)) return undefined
     const content = String(await $.fs.read(`${cwd}/${name}`))
     size += content.length
     // a picture or a program has null characters, and a worker would not see it

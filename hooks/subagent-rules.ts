@@ -40,21 +40,47 @@ export function suits(e: Call, isReader = false): boolean {
   return !ACTS.test(asked) && !WEB.test(asked) && READS.test(`${e.description} ${asked}`);
 }
 
-/** The files a prompt names, relative to the project, and whether it names any outside it. */
+/**
+ * What can lead out of the project, wherever it stands in the text: a home folder, a drive, a path from the root or of
+ * another computer, an address, a variable and a step up. It is looked for before the names are, so that a space, a
+ * quote or a name without an ending cannot hide it.
+ */
+const OUTSIDE = [
+  /~([\w.-]*\/|[A-Za-z]|(?!\w))/,
+  /(?<![A-Za-z])[A-Za-z]:\/|(?<![\w./-])[A-Za-z]:[\w.]/,
+  /(?<![\w.*@\])])\/(?=\S)/,
+  /\bfile:(?=\S)/i,
+  /\$[A-Za-z_{(]|%\w/,
+  /(?<![\w.])\.\.(?![\w.])/,
+];
+/** Files that have no ending. A name with a slash or an ending is recognised without this list. */
+const NO_ENDING = /^((docker|container|make|gem|rake|proc|jenkins|vagrant|just|brew|pod|fast|pip|caddy|guard|cmake)file|gradlew|mvnw|README|LICEN[SC]E|CHANGELOG|CONTRIBUTING|CODEOWNERS|COPYING|NOTICE|AUTHORS|VERSION|BUILD|WORKSPACE)$/;
+/** Words that look like names of files, and versions. */
+const WORDS = /^(and\/or|either\/or|read\/write|yes\/no|true\/false|pass\/fail|on\/off|n\/a|w\/o|i\/o|tcp\/ip|ci\/cd|e\.g|i\.e|(node|next|nuxt|vue|express)\.js|v?\d+(\.(\d+|x))*[\w-]*)$/i;
+
+const isName = (word: string) => !WORDS.test(word) && (/[^/]\/|\.\w+$/.test(word) || NO_ENDING.test(word) || NO_ENDING.test(word.toLowerCase()));
+/** A word without the marks around it: an @ before a name, a full stop, stars, and the line it speaks of. */
+const bare = (word: string) => word.replace(/^[*:]+/, '').replace(/^@(?=\w)/, '').replace(/[*.:!?]+$/, '').replace(/(:\d+(-\d+)?)+$|#L?\d+(-L?\d+)?$/, '').replace(/^(\.\/)+/, '');
+
+/**
+ * The files a prompt names, relative to the project, and whether anything in it leads outside. What only may be the
+ * name of a file is in the list as well: it is not found then, and the work stays with Claude.
+ */
 export function namedFiles(prompt: string, project: string): { inside: string[]; outside: boolean } {
   const slashes = (s: string) => s.replace(/\\/g, '/');
+  const root = `${slashes(project).replace(/\/$/, '')}/`;
   // names of files under the project become relative, also when a folder on the way has a space in its name
-  const text = slashes(prompt).split(`${slashes(project).replace(/\/$/, '')}/`).join('');
-  const quoted = [...text.matchAll(/["'`]([^"'`\n]{1,300}\.\w{1,5})["'`]/g)].map((m) => m[1]!);
-  const plain = text.replace(/["'`][^"'`\n]{1,300}\.\w{1,5}["'`]/g, ' ').match(/(?:[A-Za-z]:|~)?[\w./@-]*[\w-]+\.[A-Za-z]\w{0,5}\b/g) ?? [];
-  const all = [...new Set([...quoted, ...plain].map((f) => f.replace(/^(\.\/)+/, '')))];
-  const isOutside = (f: string) => /^([A-Za-z]:|~|\/)/.test(f) || f.split('/').includes('..');
-  return { inside: all.filter((f) => !isOutside(f)), outside: all.some(isOutside) };
+  const text = slashes(prompt).split(root).reduce((before, after) => `${before}${/[\w./~:$%@-]$/.test(before) ? root : './'}${after}`);
+  const words = (s: string) => s.split(/[\s,;()[\]{}<>|="'`“”‘’«»…–—]+/);
+  const names = [...text.matchAll(/(?<!\w)["'`“‘«]([^"'`“”‘’«»\n]{1,300})["'`”’»]|[^"'`“”‘’«»]+|["'`“”‘’«»]/g)]
+    // a name in quotes can have a space or a bracket in it
+    .flatMap(([all, quoted]) => (quoted && /\.\w+$/.test(quoted) ? [quoted] : words(quoted ?? all)));
+  return { inside: [...new Set(names.map(bare).filter(isName))], outside: OUTSIDE.some((r) => r.test(text)) };
 }
 
 const KEY = /-----BEGIN [A-Z ]*PRIVATE KEY|\bsk-[\w-]{16,}|\bAKIA[A-Z0-9]{16}\b|\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\bxox[abprs]-[\w-]{10,}|\bAIza[\w-]{30,}/;
 const MARKED = /\bconfidential\b|\bunder nda\b|\binternal use only\b|\bdo not (share|distribute)\b/i;
-const SECRET = /(?<![a-z])(secrets?|credentials?|passwords?|passwd|passphrase|nda|(api|private|access|auth)[ _-]?(keys?|tokens?))(?![a-z])|\.env\b|\.(pem|key|pfx|p12|kdbx)\b|\bid_(rsa|dsa|ecdsa|ed25519)\b/i;
+const SECRET = /(?<![a-z])(secrets?|credentials?|passwords?|passwd|passphrase|nda|(api|private|access|auth)[ _-]?(keys?|tokens?))(?![a-z])|\.env\b|\.(pem|key|pfx|p12|kdbx)\b|\.(npmrc|yarnrc|netrc|pypirc|pgpass|htpasswd|git-credentials|dockercfg)\b|\.(ssh|aws|gnupg|kube|docker)[\\/]|\bid_(rsa|dsa|ecdsa|ed25519)\b/i;
 
 /** Whether a request speaks of secrets or confidential work, so that it stays with Claude. */
 export const isConfidential = (request: string): boolean => KEY.test(request) || MARKED.test(request) || SECRET.test(request);

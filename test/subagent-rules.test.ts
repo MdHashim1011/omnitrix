@@ -62,17 +62,43 @@ describe('an agent of the project that can only look at files', () => {
 describe('the files a prompt names', () => {
   it('finds plain, quoted and absolute names, and makes them relative to the project', () => {
     const p = 'Read src/a.ts, "docs/my notes.md" and C:\\My Work\\shop & co\\src\\b.test.ts. Then src/a.ts again.';
-    expect(namedFiles(p, 'C:\\My Work\\shop & co')).toEqual({ inside: ['docs/my notes.md', 'src/a.ts', 'src/b.test.ts'], outside: false });
+    expect(namedFiles(p, 'C:\\My Work\\shop & co')).toEqual({ inside: ['src/a.ts', 'docs/my notes.md', 'src/b.test.ts'], outside: false });
     expect(namedFiles('Read ./lib/x.py', '/home/u/p')).toEqual({ inside: ['lib/x.py'], outside: false });
   });
 
-  it.each(['../other/a.ts', 'src/../../a.ts', 'D:/else/a.ts', '/etc/app.conf', '~/notes.md', '\\\\server\\share\\a.ts', '"C:/Other Place/a.ts"'])('says it when one is outside the project: %s', (f) => {
+  it.each([
+    '../other/a.ts', 'src/../../a.ts', 'D:/else/a.ts', '/etc/app.conf', '~/notes.md', '\\\\server\\share\\a.ts', '"C:/Other Place/a.ts"',
+    '~/.npmrc', '~/.ssh/config', '~bob/x', '`~`', '/etc/nginx/sites-enabled/default', 'C:/work/other/app.properties', 'C:notes.md',
+    '"C:\\other client\\notes.markdown"', "'/srv/my files/README'", '../other/README', '..\\x', '"../my other/a.ts"', '..', '(/etc/hosts)', 'see:/etc/hosts',
+    '$HOME/x/y.js', '${HOME}/y.js', '$env:USERPROFILE\\y.js', '%USERPROFILE%\\x\\y.js', '%2e%2e/a.ts',
+    'file:///C:/p/a.ts', '[it](file:///etc/hosts)', 'file:notes.md', '/mnt/C:/p/a.ts', '//server/share',
+  ])('says it when one is outside the project: %s', (f) => {
     expect(namedFiles(`Read src/a.ts and ${f} please`, 'C:/p').outside).toBe(true);
+  });
+
+  it.each([
+    ['schema.graphql, app.properties and notes.markdown', ['schema.graphql', 'app.properties', 'notes.markdown']],
+    ['Dockerfile, the makefile, LICENSE and docker/Dockerfile.', ['Dockerfile', 'makefile', 'LICENSE', 'docker/Dockerfile']],
+    ['.gitignore and deploy/nginx/default', ['.gitignore', 'deploy/nginx/default']],
+    ['docs/überblick.md (and **b.ts**)', ['docs/überblick.md', 'b.ts']],
+    ['a.c:12, b.ts:3:5, c.ts:1-9, d.ts#L4-L9 and @e.ts', ['a.c', 'b.ts', 'c.ts', 'd.ts', 'e.ts']],
+    ['“docs/my notes.md” and "app/[id]/page.tsx"', ['docs/my notes.md', 'app/[id]/page.tsx']],
+    ["the user's list in x.ts's head", ['x.ts']],
+    ['C:\\p\\bin\\start', ['bin/start']],
+    ['src/*.ts', ['src/*.ts']],
+    ['data.2024', ['data.2024']],
+  ])('sees every name in: %s', (prompt, names) => {
+    expect(namedFiles(`Read ${prompt}`, 'C:/p')).toEqual({ inside: names, outside: false });
+  });
+
+  it('does not take ordinary words for names', () => {
+    const p = 'Explain in ~20 lines, e.g. with 3.5 or v1.2.3 and/or Node.js 20, how 50% of the read / write calls end... Is it a TCP/IP fault? Say yes/no. In this file: a.ts';
+    expect(namedFiles(p, 'C:/p')).toEqual({ inside: ['a.ts'], outside: false });
   });
 });
 
 describe('what is never sent', () => {
-  it.each(['Read .env.local', 'Check the password rules in a.ts', 'Read MISTRAL_API_KEY use in a.ts', 'This is confidential: a.ts', 'Review certs/server.pem', 'Is the client secret in a.ts?', 'Read ~/.ssh/id_rsa', 'Under NDA: a.ts', 'Internal use only: a.ts', `use ${'sk-'}${'a1'.repeat(12)}`])('a request such as %s', (p) => {
+  it.each(['Read .env.local', 'Check the password rules in a.ts', 'Read MISTRAL_API_KEY use in a.ts', 'This is confidential: a.ts', 'Review certs/server.pem', 'Is the client secret in a.ts?', 'Read ~/.ssh/id_rsa', 'Compare .npmrc with a.ts', 'Read .aws/config', 'Read .git-credentials', 'Under NDA: a.ts', 'Internal use only: a.ts', `use ${'sk-'}${'a1'.repeat(12)}`])('a request such as %s', (p) => {
     expect(isConfidential(p)).toBe(true);
   });
 

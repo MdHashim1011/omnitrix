@@ -127,7 +127,8 @@ Work stays with Claude when the prompt
 
 - asks for a search through the project
 - refers to your conversation
-- names a file outside the project
+- names anything outside the project, such as `~/.bashrc`, `/etc/hosts`, `C:/other/notes.md`, `../shop` or `$HOME`, or a link in the project that leads out of it
+- names a file or folder that omnitrix does not find, or only something that looks like a file, such as `cart.total`
 - speaks of passwords, keys, secrets or confidential work
 
 It also stays with Claude when one of the files holds a key of a known form or is marked as confidential, or when the files are longer than 350,000 characters together.

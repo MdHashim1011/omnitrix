@@ -12,6 +12,7 @@ function world() {
   const w = {
     app: 'claude-desktop' as string | undefined, env: undefined as string | undefined, cwd: 'C:/p', store: new Map<string, unknown>(),
     files: { 'C:/p/src/a.ts': 'export const a = 1;' } as Record<string, string>,
+    folders: [] as string[], links: {} as Record<string, string | undefined>,
     used: 60 as number | undefined, pick: YES, questions: [] as string[], options: [] as string[], names: 'DeepSeek; Groq' as string | undefined,
     connected: true, calls: [] as { server: string; tool: string; args: any }[], fail: '' as string, refuse: '',
     results: [{ jobs: [{ status: 'done', result: 'NO BUGS' }], pending: 0 }] as any[], hold: undefined as Promise<void> | undefined,
@@ -22,7 +23,13 @@ function world() {
     store: { get: async (k: string) => w.store.get(k), set: async (k: string, v: unknown) => void w.store.set(k, v), delete: async (k: string) => void w.store.delete(k) },
     env: { get: async () => w.app, set: async (_: string, v?: string) => { w.env = v; return {}; } },
     session: { cwd: async () => w.cwd, usage: async () => ({ rateLimits: w.used === undefined ? [] : [{ kind: 'five_hour', percentUsed: w.used }, { kind: 'seven_day', percentUsed: 10 }, { kind: 'other', percentUsed: 99 }] }) },
-    fs: { exists: async (f: string) => f in w.files, read: async (f: string) => w.files[f] },
+    fs: { exists: async (f: string) => f in w.files, read: async (f: string) => w.files[f],
+      stat: async (f: string, o?: { resolve: boolean }) => {
+        const kind = f in w.files ? 'file' : f === w.cwd || w.folders.includes(f) ? 'directory' : undefined;
+        if (!kind) throw new Error('fs.stat failed: ENOENT');
+        const to = f in w.links ? w.links[f] : f;
+        return { kind, ...(o?.resolve && to ? { realPath: to.replaceAll('/', '\\') } : {}) };
+      } },
     clock: { now: async () => 1000, sleep: async () => {}, after: () => ({ cancel() {} }) },
     command: { register: async () => {} },
     ui: { log: (t: string, o?: { to: string }) => void (o?.to === 'debug' || w.logs.push(t)), invalidate: () => {}, ask: async (q: string, o: { options: string[] }) => { w.questions.push(q); w.options = o.options; if (w.pick === 'dismiss') throw new Error('dismissed'); return w.pick; } },
@@ -116,6 +123,11 @@ it('stays silent for work that a worker should not get', async () => {
   await quiet({ prompt: 'Fix src/a.ts' });
   await quiet({ prompt: 'Review the design' });
   await quiet({ prompt: 'Review src/missing.ts' });
+  await quiet({ prompt: 'Review src/a.ts and src/missing.ts' });
+  await quiet({ prompt: 'Review src/a.ts and Dockerfile' });
+  t.w.folders = ['C:/p/src/lib'];
+  await quiet({ prompt: 'Review src/a.ts and src/lib' });
+  await quiet({ description: 'Review a.ts and ~/.bashrc' });
   await quiet({ prompt: 'Review src/a.ts and ../b.ts' });
   await quiet({ prompt: 'Review the password check in src/a.ts' });
   await quiet({ description: 'Confidential review' });
@@ -128,6 +140,18 @@ it('stays silent for work that a worker should not get', async () => {
   t.w.files = Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`C:/p/f${i}.ts`, '']));
   await quiet({ prompt: `Review ${Array.from({ length: 21 }, (_, i) => `f${i}.ts`).join(' ')}` });
   expect(t.w.calls).toEqual([]);
+});
+
+it.each(['C:/else/a.ts', 'C:/p2/a.ts', undefined])('leaves a link that leads out of the project to Claude (%s)', async (to) => {
+  t.w.links['C:/p/src/a.ts'] = to;
+  await quiet();
+  expect(t.w.calls).toEqual([]);
+});
+
+it('sends a file behind a link when it stays inside, also in a project that is reached through a link', async () => {
+  t.w.links = { 'C:/p': 'D:/real', 'C:/p/src/a.ts': 'D:/real/lib/a.ts' };
+  await t.agent();
+  expect(t.w.of('dispatch')[0]!.args.tasks[0].files).toEqual(['C:/p/src/a.ts']);
 });
 
 it.each([NO, 'dismiss', 'something typed'])('takes "%s" as no for the session, until the limit is low', async (pick) => {
