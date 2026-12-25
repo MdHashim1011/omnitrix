@@ -105,6 +105,12 @@ On 27 December 2026 Claude Code 2.1.358 with Opus 5.6 did two reading tasks thre
 
 The figure for the source files is not certain: the worst run with omnitrix used more than the best run without it. The other accounts used 118,000 and 52,000 tokens. Both tasks were small enough for Claude to read at once, and larger ones have not been repeated in this way. Three runs by one person on one computer do not say how much longer your limit lasts.
 
+### Repeat the comparison with your own accounts
+
+Three trials with one run each cannot show how much omnitrix saves. The repository therefore holds a script that gives Claude Code six fixed tasks in three ways: alone, with its own subagents, and with omnitrix. Answers are compared with a key and code runs against hidden tests, so no model judges the result. The script stops at a budget that you set, goes on after an interruption, and shows every run with the spread, failed ones included.
+
+No real run has been made with it yet. [How to start it, what it costs and what its result would change](../bench/compare/README.md)
+
 ## The benchmark
 
 Reports and ratings depend on the tasks that one person happened to send. `omnitrix bench` runs the same 20 tasks on each route or account that you name, so results can be compared between models and between releases.
