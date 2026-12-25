@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,14 +18,30 @@ beforeEach(() => {
   fs.writeFileSync(path.join(bin, 'offline.cjs'), `const fail=(h,o,cb)=>process.nextTick(typeof o==='function'?o:cb,Object.assign(new Error('getaddrinfo ENOTFOUND '+h),{code:'ENOTFOUND'}));require('node:dns').lookup=fail;require('node:module').syncBuiltinESMExports();
 if(process.env.PRETEND_TTY)process.stdin.isTTY=process.stdout.isTTY=true;`);
 });
-/** Only the programs in `bin`, and every home folder a temporary one. */
-function start(args: string[], answer?: string, program = cli) {
+const QUESTION = 'Connect omnitrix to Claude Code? [y/N]';
+const SIGN_IN = 'Use that sign-in for omnitrix, without your Codex settings? [y/N]';
+
+/** Only the programs in `bin`, and every home folder a temporary one. With an answer, the terminal is pretended and each question gets it once it is shown. */
+function start(args: string[], answer?: string | { signIn: string; claude: string }, program = cli) {
   const env = { SystemRoot: process.env.SystemRoot, PATHEXT: process.env.PATHEXT, TEMP: os.tmpdir(), TMPDIR: os.tmpdir(), PATH: bin, OMNITRIX_HOME: home, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: path.join(home, 'codex'), OMNITRIX_NO_BROWSER: '1', NODE_OPTIONS: `--require "${path.join(bin, 'offline.cjs').replace(/\\/g, '/')}"`, ...(answer === undefined ? {} : { PRETEND_TTY: '1' }) };
-  const r = spawnSync(process.execPath, [program, ...args], { env: env as NodeJS.ProcessEnv, encoding: 'utf8', timeout: 60_000, input: answer ?? '' });
-  return { status: r.status, all: r.stdout + r.stderr };
+  const { signIn, claude: last } = typeof answer === 'object' ? answer : { signIn: 'n\n', claude: answer ?? '' };
+  return new Promise<{ status: number | null; all: string }>((done) => {
+    const child = spawn(process.execPath, [program, ...args], { env: env as NodeJS.ProcessEnv, timeout: 60_000 });
+    let all = '';
+    const heard = (d: Buffer) => {
+      const before = all;
+      all += d;
+      const asks = (question: string) => !before.includes(question) && all.includes(question);
+      if (asks(SIGN_IN)) child.stdin.write(signIn);
+      if (asks(QUESTION)) child.stdin.end(last);
+    };
+    child.stdout.on('data', heard);
+    child.stderr.on('data', heard);
+    child.on('close', (status) => done({ status, all }));
+    if (answer === undefined) child.stdin.end();
+  });
 }
-const init = (answer: string | undefined, ...flags: string[]) => start(['init', '--apply', '--no-open', ...flags], answer);
-const QUESTION = 'Connect omnitrix to Claude Code? [Y/n]';
+const init = (answer: Parameters<typeof start>[1], ...flags: string[]) => start(['init', '--apply', '--no-open', ...flags], answer);
 const BY_HAND = 'run "omnitrix setup-claude" once';
 
 /**
@@ -48,9 +64,9 @@ else if(a[1]==='remove'){if(!has)process.exit(1);fs.rmSync(reg);}`);
 const files = () => fs.readdirSync(claude);
 
 describe('init --apply and Claude Code', () => {
-  it.each([['\n', true], ['y\n', true], ['n\n', false], ['', false]])('asks once in a terminal: the answer %j', (answer, takes) => {
+  it.each([['y\n', true], ['\n', false], ['n\n', false], ['', false]])('asks once in a terminal: the answer %j', async (answer, takes) => {
     const fake = fakeClaude();
-    const r = init(answer);
+    const r = await init(answer);
     expect(r.status, r.all).toBe(0);
     expect(r.all.split(QUESTION)).toHaveLength(2);
     expect(r.all).toContain('"omnitrix setup-claude --remove" takes all of it out again');
@@ -60,65 +76,79 @@ describe('init --apply and Claude Code', () => {
     if (!takes) return;
     // once is enough: the next init neither asks nor changes anything
     const before = fake.calls().length;
-    expect(init('\n').all).not.toContain(QUESTION);
+    expect((await init('y\n')).all).not.toContain(QUESTION);
     expect(fake.calls()).toHaveLength(before);
   }, 120_000);
 
-  it('changes nothing where nobody can answer, and does it with the flag; --remove takes it all back', () => {
+  it.each([['y\ny\n', '\n', false], ['\n', 'y\n', true]])('asks after the question about the Codex sign-in, and takes no answer from there: %j, then %j', async (signIn, last, takes) => {
     const fake = fakeClaude();
-    const silent = init(undefined);
+    // the kind of sign-in, and the flags that omnitrix asks for
+    if (process.platform === 'win32') fs.writeFileSync(path.join(bin, 'codex.cmd'), '@echo Logged in using ChatGPT 1>&2\r\n@echo --ignore-user-config --ignore-rules\r\n');
+    else fs.writeFileSync(path.join(bin, 'codex'), '#!/bin/sh\necho Logged in using ChatGPT >&2\necho --ignore-user-config --ignore-rules\n', { mode: 0o755 });
+    fs.mkdirSync(path.join(home, 'codex'));
+    fs.writeFileSync(path.join(home, 'codex', 'auth.json'), 'x');
+    const r = await init({ signIn, claude: last });
+    expect(r.all.split(SIGN_IN), r.all).toHaveLength(2);
+    expect(r.all.split(QUESTION), r.all).toHaveLength(2);
+    expect(fake.registered()).toBe(takes);
+    expect(r.all.includes('codex uses the Codex sign-in that you already have')).toBe(!takes);
+  }, 120_000);
+
+  it('changes nothing where nobody can answer, and does it with the flag; --remove takes it all back', async () => {
+    const fake = fakeClaude();
+    const silent = await init(undefined);
     expect(silent.all).toContain(BY_HAND);
     expect(silent.all).not.toContain(QUESTION);
-    expect(init('\n', '--no-setup-claude').all).not.toContain(QUESTION);
-    expect(start(['init', '--setup-claude'], '\n').all).not.toContain(QUESTION);
+    expect((await init('\n', '--no-setup-claude')).all).not.toContain(QUESTION);
+    expect((await start(['init', '--setup-claude'], '\n')).all).not.toContain(QUESTION);
     expect(fake.calls()).toEqual([]);
     expect(files()).toEqual([]);
 
     fs.writeFileSync(path.join(claude, 'settings.json'), JSON.stringify({ theme: 'mine' }));
-    expect(init(undefined, '--setup-claude').status).toBe(0);
+    expect((await init(undefined, '--setup-claude')).status).toBe(0);
     expect(fake.registered()).toBe(true);
     const now = JSON.parse(fs.readFileSync(path.join(claude, 'settings.json'), 'utf8'));
     expect(Object.keys(now).sort()).toEqual(['hooks', 'statusLine', 'theme']);
-    expect(start(['setup-claude', '--remove']).status).toBe(0);
+    expect((await start(['setup-claude', '--remove'])).status).toBe(0);
     expect(fake.registered()).toBe(false);
     expect(JSON.parse(fs.readFileSync(path.join(claude, 'settings.json'), 'utf8'))).toEqual({ theme: 'mine' });
     expect(fs.existsSync(path.join(claude, 'skills', 'omnitrix-delegation'))).toBe(false);
   }, 120_000);
 
-  it('does not ask when Claude Code has the plugin, or when there is no claude command', () => {
+  it('does not ask when Claude Code has the plugin, or when there is no claude command', async () => {
     // something to find, or init ends before it comes to Claude Code
     if (process.platform === 'win32') fs.writeFileSync(path.join(bin, 'gemini.cmd'), '@exit /b 1\r\n');
     else fs.writeFileSync(path.join(bin, 'gemini'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-    const none = init('\n');
+    const none = await init('\n');
     expect(none.all).toContain(BY_HAND);
     expect(none.all).not.toContain(QUESTION);
     expect(files()).toEqual([]);
     const fake = fakeClaude();
     fs.writeFileSync(path.join(claude, 'settings.json'), JSON.stringify({ enabledPlugins: { 'omnitrix@omnitrix': true } }));
-    for (const r of [init('\n'), init(undefined, '--setup-claude')]) {
+    for (const r of [await init('\n'), await init(undefined, '--setup-claude')]) {
       expect(r.all).toContain('Claude Code has the omnitrix plugin');
       expect(r.all).not.toContain(QUESTION);
     }
     expect(fake.calls()).toEqual([]);
     // one that is turned off brings nothing
     fs.writeFileSync(path.join(claude, 'settings.json'), JSON.stringify({ enabledPlugins: { 'omnitrix@omnitrix': false } }));
-    expect(init('n\n').all).toContain(QUESTION);
+    expect((await init('n\n')).all).toContain(QUESTION);
   }, 120_000);
 
-  it('never sends Claude Code to the folder of npx, which does not stay', () => {
+  it('never sends Claude Code to the folder of npx, which does not stay', async () => {
     const fake = fakeClaude();
     fs.mkdirSync(path.join(home, '_npx'));
     fs.symlinkSync(path.dirname(cli), path.join(home, '_npx', 'dist'), 'junction');
-    const r = start(['init', '--apply', '--no-open', '--setup-claude'], '\n', path.join(home, '_npx', 'dist', 'cli.js'));
+    const r = await start(['init', '--apply', '--no-open', '--setup-claude'], '\n', path.join(home, '_npx', 'dist', 'cli.js'));
     expect(r.all).toContain('run "npm install -g omnitrix" and then "omnitrix setup-claude"');
     expect(fake.calls()).toEqual([]);
     expect(files()).toEqual([]);
   }, 60_000);
 
-  it('goes on to the sign-ins when the settings of Claude Code cannot be changed', () => {
+  it('goes on to the sign-ins when the settings of Claude Code cannot be changed', async () => {
     fakeClaude();
     fs.writeFileSync(path.join(claude, 'settings.json'), '[]');
-    const r = init(undefined, '--setup-claude');
+    const r = await init(undefined, '--setup-claude');
     expect(r.status).toBe(1);
     expect(r.all).toContain('is not valid JSON');
     // the dashboard comes after it

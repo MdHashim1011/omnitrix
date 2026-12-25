@@ -20,7 +20,7 @@ omnitrix init --apply
 
 1. `npm install -g omnitrix` installs the command.
 2. `omnitrix init --apply` connects the AI tools, API keys and local models that it finds. If your own Codex is signed in already, it asks whether omnitrix may use that sign-in. Its last lines name each account that still needs a sign-in, such as `omnitrix login codex`.
-   At the end it asks whether to connect omnitrix to Claude Code too. Enter or `y` does what `omnitrix setup-claude` does.
+   At the end it asks whether to connect omnitrix to Claude Code too. `y` does what `omnitrix setup-claude` does.
 
 Run the sign-in commands too, if it names any. omnitrix keeps a separate profile for each account. Until then, `pool_status`, `omnitrix list`, the dashboard and the status line show the account as not signed in.
 
@@ -32,7 +32,7 @@ On Windows, use Command Prompt, because PowerShell blocks `npm` and `omnitrix` w
 
 `init --apply` changes your Claude Code settings only when you say so:
 
-- In a terminal it asks once: `Connect omnitrix to Claude Code? [Y/n]`. It does not ask again when that is done, when Claude Code has the omnitrix plugin, or when there is no `claude` command.
+- In a terminal it asks once: `Connect omnitrix to Claude Code? [y/N]`. Only `y` or `yes` means yes. It does not ask again when that is done, when Claude Code has the omnitrix plugin, or when there is no `claude` command.
 - `omnitrix init --apply --setup-claude` does it without the question, for example in a script. `--no-setup-claude` leaves it out.
 - Where nobody can answer, it changes nothing and names the command: `omnitrix setup-claude`.
 - When you start omnitrix with `npx`, it does not connect it, because the folder that `npx` uses may be deleted.

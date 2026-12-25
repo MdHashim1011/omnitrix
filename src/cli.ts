@@ -1197,8 +1197,8 @@ async function offerClaude(wanted: boolean | undefined): Promise<void> {
   let yes = wanted;
   const done = isOurStatusLine(settings.statusLine, script) || hasNudgeHook(settings, path.resolve(path.dirname(script), '..', 'hooks', 'nudge.mjs'));
   if (yes === undefined && !done && process.stdin.isTTY && process.stdout.isTTY && resolveCommand('claude')) {
-    console.log('\nomnitrix can connect itself to Claude Code now. It registers its server there and adds a status line, a reminder hook and a skill to your Claude Code settings. "omnitrix setup-claude --remove" takes all of it out again. Say no if you use the omnitrix plugin.');
-    yes = await askYes('Connect omnitrix to Claude Code? [Y/n] ');
+    console.log('\nomnitrix can connect itself to Claude Code now. It registers its server there and adds a status line, a reminder hook and a skill to your Claude Code settings. "omnitrix setup-claude --remove" takes all of it out again. Answer y for that, but not if you use the omnitrix plugin.');
+    yes = await askYes('Connect omnitrix to Claude Code? [y/N] ');
   }
   if (yes) setupClaude({ scope: 'user', statusline: true, hook: true, skill: true });
   else console.log('\nTo use omnitrix from Claude Code: if you did not install the omnitrix plugin there, run "omnitrix setup-claude" once. Then restart Claude Code.');
