@@ -188,29 +188,50 @@ describe('a program that a job plants while it still runs', () => {
     for (const k of ['clean', 'smudge']) git(repo, 'config', `filter.lfs.${k}`, run(k));
   };
 
+  /** Makes every index older than the files in it. Git then reads the files again and runs the filter, as it also does when both were written in the same moment. */
+  const readAgain = (repo: string) => {
+    const checkouts = path.join(repo, '.git', 'worktrees');
+    for (const dir of [path.join(repo, '.git'), ...(fs.existsSync(checkouts) ? fs.readdirSync(checkouts).map((d) => path.join(checkouts, d)) : [])]) {
+      if (fs.existsSync(path.join(dir, 'index'))) fs.utimesSync(path.join(dir, 'index'), 5e8, 5e8);
+    }
+  };
+  /** A git of the test itself, which omnitrix does not guard: with the filter from before. */
+  const own = (repo: string, ...a: string[]) => git(repo, '-c', `filter.lfs.clean=${POINTER}`, '-c', `filter.lfs.smudge=${CONTENT}`, ...a);
+
   it('is not started by a second job, apply, a rebase or a look at the repository', () => {
     const repo = makeRepo();
     const old = finished(repo, 'jold');
     const other = running(repo, 'jother');
     const { before } = running(repo, 'jplant');
     plant(repo);
+    readAgain(repo);
     expect(apply(old, true).status).toBe('would_apply');
     fs.writeFileSync(path.join(other.wt.path, 'p1.bin'), 'raw other\n');
+    readAgain(repo);
     finishWorktree(other.wt.path, 'work', other.wt.gitDir, other.wt);
     // it goes on with the filter from before
     expect(git(repo, 'show', `${other.wt.branch}:p1.bin`)).toBe('pointer other');
+    readAgain(repo);
     const next = createWorktree(repo, 'jnext');
     expect(fs.readFileSync(path.join(next.path, 'p0.bin'), 'utf8')).toBe('raw0\n');
+    readAgain(repo);
     discardWorktree(repo, next.path, next.branch);
     fs.writeFileSync(path.join(repo, 'c.txt'), 'c');
-    git(repo, 'add', 'c.txt');
+    readAgain(repo);
+    own(repo, 'add', 'c.txt');
     fs.utimesSync(path.join(repo, 'p1.bin'), 1e9, 1e9);
+    readAgain(repo);
     gitState(repo);
+    readAgain(repo);
     expect(apply(old).status).toBe('applied');
-    git(repo, '-c', 'filter.lfs.clean=', '-c', 'filter.lfs.required=false', 'commit', '-q', '-m', 'two');
+    readAgain(repo);
+    own(repo, 'commit', '-q', '-m', 'two');
     expect(started()).toEqual([]);
+    readAgain(repo);
     const later = { ...finished(repo, 'jlater') };
-    git(repo, 'commit', '-q', '--allow-empty', '-m', 'three');
+    readAgain(repo);
+    own(repo, 'commit', '-q', '--allow-empty', '-m', 'three');
+    readAgain(repo);
     expect(rebaseBranch(repo, 'jlater', later.worktree!.branch, later.worktree!.path).status).toBe('rebased');
     expect(started()).toEqual([]);
     expect(gitChanges(before)).toEqual(['.git/config: filter.lfs.clean', '.git/config: filter.lfs.smudge']);
