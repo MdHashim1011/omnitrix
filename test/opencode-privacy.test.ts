@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { OPENCODE_READ_ONLY, runCli } from '../src/drivers/cli.js';
 import { Engine } from '../src/engine.js';
 import { describeAccount } from '../src/mcp.js';
 import { makeModel } from '../src/models.js';
@@ -92,5 +93,24 @@ describe('an OpenCode account', () => {
   it('does not change the mark of API accounts that do code tasks through OpenCode', () => {
     writeConfig([account({ id: 'ds', provider: 'deepseek', trainsOnData: false }), account({ id: 'mi', provider: 'mistral', trainsOnData: true })]);
     expect(loadConfig().accounts.map((a) => [a.trainsOnData, a.askTraining])).toEqual([[false, undefined], [true, undefined]]);
+  });
+});
+
+// What the real OpenCode 1.19.6 does with these settings was checked by hand: only read, grep and glob are offered.
+describe('the rights of an OpenCode run', () => {
+  it('are to read only, unless the task edits code', async () => {
+    const seen = fakeOpenCode();
+    process.env.OPENCODE_PERMISSION = '{"*":"allow"}';
+    for (const edit of [false, true]) await runCli({ account: oc(), model: 'default', prompt: 'x', timeoutMs: 60_000 }, edit);
+    expect(seen()).toEqual([{ config: OPENCODE_READ_ONLY, permission: null }, { config: null, permission: null }]);
+  }, 60_000);
+
+  it('come from an agent of its own that allows nothing but reading', () => {
+    const { permission } = OPENCODE_READ_ONLY.agent[OPENCODE_READ_ONLY.default_agent as 'omnitrix-read-only'];
+    // the last rule that fits counts, so the general refusal has to come first
+    expect(Object.keys(permission)[0]).toBe('*');
+    expect(permission['*']).toBe('deny');
+    expect(Object.entries(permission).filter(([, v]) => v !== 'deny').map(([k]) => k)).toEqual(['read', 'grep', 'glob', 'list']);
+    expect(permission.read).toMatchObject({ '*.env': 'deny' });
   });
 });

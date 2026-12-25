@@ -165,6 +165,22 @@ export function openCodeAlone(repo: string | undefined, content?: string): Recor
   return { ...alone, OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...(content ? JSON.parse(content) : {}), instructions: [own.replace(/\\/g, '/')] }) };
 }
 
+// The last rule that fits counts. The tools after "*" are named so that no other settings file can add a rule for them
+// behind it. Files with secrets stay closed, as in OpenCode's own rules.
+const OPENCODE_READS = {
+  '*': 'deny', edit: 'deny', bash: 'deny', task: 'deny', skill: 'deny', webfetch: 'deny', websearch: 'deny', codesearch: 'deny', external_directory: 'deny',
+  read: { '*': 'allow', '*.env': 'deny', '*.env.*': 'deny', '*.env.example': 'allow' }, grep: 'allow', glob: 'allow', list: 'allow',
+};
+/**
+ * The settings of an OpenCode run that may only read: no change to a file, command, web page, sub-agent or MCP tool, and
+ * nothing outside the folder. They are an agent of their own, because OpenCode puts the rules of an agent after those of
+ * the user, so permissions that the user saved for the agent "build" do not count here.
+ */
+export const OPENCODE_READ_ONLY = {
+  default_agent: 'omnitrix-read-only',
+  agent: { 'omnitrix-read-only': { mode: 'primary', permission: OPENCODE_READS } },
+};
+
 export const CLI_TOOLS: Record<string, CliTool> = {
   codex: {
     id: 'codex',
@@ -682,9 +698,10 @@ const SECRET_NAME = /(KEY|TOKEN|SECRET|PASSW|CREDENTIAL|_AUTH|AUTH_|COOKIE|SESSI
 // Headers set in a variable (ANTHROPIC_CUSTOM_HEADERS, OTEL_EXPORTER_OTLP_HEADERS) carry "Authorization: Bearer ...".
 const SECRET_FIELD = /(?:^|[;?&,\s"'{])[\w.-]*?(?:password|passwd|pwd|secret|token|api_?key|access_?key|account_?key|authorization)["']?\s*[=:]/i;
 // Settings that would point a CLI at the parent's provider or session instead of the account's own login.
-// OPENCODE_CONFIG, OPENCODE_CONFIG_DIR and OPENCODE_CONFIG_CONTENT name settings, with MCP servers and plugins.
+// OPENCODE_CONFIG, OPENCODE_CONFIG_DIR and OPENCODE_CONFIG_CONTENT name settings, with MCP servers and plugins;
+// OPENCODE_PERMISSION allows tools over what those settings say.
 // Qwen Code reads QWEN_HOME (and QWEN_RUNTIME_DIR, which follows it) before the home folder its profile sets.
-const PARENT_SETTING = /^(.*_BASE_URL|CLAUDECODE|CLAUDE_CODE_.*|GOOGLE_GENAI_USE_VERTEXAI|GOOGLE_CLOUD_PROJECT|GOOGLE_CLOUD_LOCATION|CODEX_HOME|GEMINI_CLI_.*|OPENCODE_CONFIG.*|QWEN_HOME|QWEN_RUNTIME_DIR)$/i;
+const PARENT_SETTING = /^(.*_BASE_URL|CLAUDECODE|CLAUDE_CODE_.*|GOOGLE_GENAI_USE_VERTEXAI|GOOGLE_CLOUD_PROJECT|GOOGLE_CLOUD_LOCATION|CODEX_HOME|GEMINI_CLI_.*|OPENCODE_CONFIG.*|OPENCODE_PERMISSION|QWEN_HOME|QWEN_RUNTIME_DIR)$/i;
 
 // Names are kept for the life of the process, so a config file that cannot be read for a moment never lets one through.
 const keyNamesSeen = new Set<string>();
@@ -1057,6 +1074,7 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
   // an advisor saved in the profile with /advisor would otherwise run on every task; omnitrix decides per task
   const advisorOff = tool.id === 'claude' && !req.advisor ? { CLAUDE_CODE_DISABLE_ADVISOR_TOOL: '1' } : {};
   const env = childEnv(process.env, via ? { ...via.env, ...start.env } : { ...profile, ...(tool.env?.(account) ?? {}), ...advisorOff, ...start.env });
+  if (tool.id === 'opencode' && !edit) env.OPENCODE_CONFIG_CONTENT = JSON.stringify(OPENCODE_READ_ONLY);
   // some tools (OpenCode among them) take their folder from PWD, which still names the parent's folder
   env.PWD = cwd;
   if (tool.id === 'opencode') Object.assign(env, openCodeAlone(req.cwd, env.OPENCODE_CONFIG_CONTENT));
