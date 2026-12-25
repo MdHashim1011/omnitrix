@@ -464,6 +464,12 @@ export function keyAsName(account: Account): boolean {
   return !!account.apiKey?.startsWith('env:') && looksLikeKey(account.apiKey.slice(4));
 }
 
+/** The name of the variable that an account's key is read from. Never the key: a name that may be one counts as none. */
+export function keyVariable(account: Account): string | undefined {
+  const name = account.apiKey?.startsWith('env:') ? account.apiKey.slice(4) : '';
+  return name && !looksLikeKey(name) ? name : undefined;
+}
+
 /** The start of the refusal that omnitrix writes itself when it has no key to send. */
 export const NO_KEY = 'no API key for ';
 

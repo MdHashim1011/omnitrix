@@ -27,7 +27,7 @@ import { loadStats } from './stats.js';
 import { PROVIDERS, getProvider } from './providers.js';
 import { renderStatusLine } from './statusline.js';
 import { routeDef, routeList, subscriptionClaude } from './router.js';
-import { deleteSecret, dropHealth, dropModel, ensureHome, files, findAccount, homeDir, homeMayBeShared, inside, JOB_ID, loadConfig, loadHealth, updateConfig, redact, readSecrets, resolveKey, sayName, sayNames, shortName, saveConfig, saveHealth, setSecret, uniqueAccountId, updateHealth, keyAsName, looksLikeKey } from './store.js';
+import { deleteSecret, dropHealth, dropModel, ensureHome, files, findAccount, homeDir, homeMayBeShared, inside, JOB_ID, loadConfig, loadHealth, updateConfig, redact, readSecrets, resolveKey, sayName, sayNames, shortName, saveConfig, saveHealth, setSecret, uniqueAccountId, updateHealth, keyAsName, keyVariable, looksLikeKey } from './store.js';
 import { applyJobs, describeApply } from './apply.js';
 import { cleanOld } from './clean.js';
 import { loadJob } from './job-file.js';
@@ -1905,9 +1905,10 @@ program
     // computer, or a damaged one, still leaves apiKey "secret". The key is never printed.
     const keyCheck = (a: Account) => {
       const found = !!resolveKey(a);
+      const name = keyVariable(a);
       // the key itself, saved by an earlier version, is never shown here
       if (keyAsName(a)) ok(false, `${a.id}: what was saved as the name of its key variable may be the key itself, so it is not shown here. Save the key in a variable, then run "omnitrix set ${a.id} --key-env NAME" with the name of that variable; this also takes the old text out of config.json. If it was the key, make a new one at the provider, because this one was saved and shown as plain text`);
-      else if (a.apiKey?.startsWith('env:')) ok(found, `${a.id}: API key from ${a.apiKey.slice(4)}${found ? '' : `, which is not set in this terminal. Run: ${setKeyCommand(a.apiKey.slice(4))}. Then open a new terminal and restart Claude Code`}`);
+      else if (name) ok(found, `${a.id}: API key from ${name}${found ? '' : `, which is not set in this terminal. Run: ${setKeyCommand(name)}. Then open a new terminal and restart Claude Code`}`);
       else if (a.apiKey === 'secret') ok(found, found ? `${a.id}: API key saved` : `${a.id}: no key saved for ${a.id} in secrets.json`);
       else ok(a.local, `${a.id}: API key ${a.local ? 'not needed' : 'missing'}`);
     };
@@ -1940,7 +1941,8 @@ program
         const absent = missingProgram(a);
         ok(!!tool && !absent, `${a.id}: ${absent ?? `${tool?.command ?? a.provider} installed`}`);
         // add records a key variable that happened to be set, but most agent CLIs can sign in instead, so a missing one is a note
-        if (a.apiKey?.startsWith('env:') && !keyAsName(a) && !resolveKey(a)) console.log(`note  ${a.id}: ${a.apiKey.slice(4)} is not set; this is fine if ${a.id} signs in instead`);
+        const name = keyVariable(a);
+        if (name && !resolveKey(a)) console.log(`note  ${a.id}: ${name} is not set; this is fine if ${a.id} signs in instead`);
         else if (a.apiKey) keyCheck(a);
       } else keyCheck(a);
       ok(a.models.length > 0, `${a.id}: ${a.models.length} model${a.models.length === 1 ? '' : 's'}`);
