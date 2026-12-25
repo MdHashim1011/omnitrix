@@ -51,7 +51,7 @@ You need [Node.js](https://nodejs.org) 20 or later, Claude Code with its `claude
 Good to know:
 
 - An API key must be in its usual environment variable, such as `DEEPSEEK_API_KEY`. See [how to set it](https://github.com/MdHashim1011/omnitrix/blob/main/docs/installation.md#setting-an-api-key).
-- A Gemini or Mistral account takes only tasks marked public, because those providers may train on prompts. If it is your only account, read [this](https://github.com/MdHashim1011/omnitrix/blob/main/docs/troubleshooting.md#only-tasks-marked-public) first.
+- A Gemini, Mistral, Antigravity or OpenCode account takes only tasks marked public, because the provider may train on prompts. If it is your only account, read [this](https://github.com/MdHashim1011/omnitrix/blob/main/docs/troubleshooting.md#only-tasks-marked-public) first.
 - Something fails? Run `omnitrix doctor`, or see [Troubleshooting](https://github.com/MdHashim1011/omnitrix/blob/main/docs/troubleshooting.md).
 
 You can also install omnitrix as a [Claude Code plugin](https://github.com/MdHashim1011/omnitrix/blob/main/docs/installation.md#install-as-a-claude-code-plugin). Use either the plugin or `setup-claude`, not both. To take omnitrix out again, see [Remove omnitrix](https://github.com/MdHashim1011/omnitrix/blob/main/docs/installation.md#remove-omnitrix).

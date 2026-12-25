@@ -56,7 +56,7 @@ omnitrix reads the key from the environment variable each time, and Claude Code 
 
 ## Only tasks marked public
 
-A Gemini or Mistral account takes only tasks marked public, because those providers may train on prompts, and every task is private unless it says otherwise. If it is your only account, you have three choices:
+A Gemini, Mistral, Antigravity or OpenCode account takes only tasks marked public, because the provider may train on prompts, and every task is private unless it says otherwise. After an update from 0.9.0 or older, `omnitrix list` names the accounts that wait for your answer. If it is your only account, you have three choices:
 
 - Tell Claude that the task may be public, if nothing in it is confidential.
 - Run `omnitrix set <id> --no-trains-on-data`, if your terms with the provider rule out training on your prompts.
