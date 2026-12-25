@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { runApiAgent, runCli } from '../src/drivers/cli.js';
+import { OPENCODE_READ_ONLY, runApiAgent, runCli } from '../src/drivers/cli.js';
 import { makeModel } from '../src/models.js';
 import type { Account } from '../src/types.js';
 import { account, tempHome } from './helpers.js';
@@ -40,20 +40,22 @@ const inRepo = (name: string) => path.join(repo, name).replace(/\\/g, '/');
 describe('an OpenCode worker', () => {
   it('finds nothing above its folder in a task without a repository', async () => {
     expect((await runCli(req(cli()), false)).text).toBe('done');
-    expect(env()).toEqual({ project: '1', skills: '1' });
+    expect(env()).toEqual({ project: '1', skills: '1', config: OPENCODE_READ_ONLY });
   }, 30_000);
 
   it.each([true, false])('keeps the instructions of the repository (code task: %s)', async (edit) => {
     await runCli(req(cli(), repo), edit);
+    // a task that only reads has the settings for that as well
+    const reads = edit ? {} : OPENCODE_READ_ONLY;
     // its skills are found without looking above, so they stay on
-    expect(env()).toEqual({ project: '1' });
+    expect(env()).toEqual(edit ? { project: '1' } : { project: '1', config: reads });
     fs.writeFileSync(path.join(repo, 'CLAUDE.md'), 'x');
     await runCli(req(cli(), repo), edit);
-    expect(env()).toEqual({ project: '1', config: { instructions: [inRepo('CLAUDE.md')] } });
+    expect(env()).toEqual({ project: '1', config: { ...reads, instructions: [inRepo('CLAUDE.md')] } });
     // OpenCode takes only the first of the two
     fs.writeFileSync(path.join(repo, 'AGENTS.md'), 'x');
     await runCli(req(cli(), repo), edit);
-    expect(env().config).toEqual({ instructions: [inRepo('AGENTS.md')] });
+    expect(env().config).toEqual({ ...reads, instructions: [inRepo('AGENTS.md')] });
   }, 60_000);
 
   it('does the same for the code task of an API account, whose settings stay', async () => {
