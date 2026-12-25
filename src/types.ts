@@ -180,6 +180,8 @@ export interface AccountHealth {
   unchecked?: boolean;
   until?: number;
   reason?: string;
+  /** the folder whose sign-in was refused; an omnitrix up to 0.9.0 does not say */
+  signIn?: string;
   /** latest rate-limit numbers the provider told us */
   measured?: { remainingRequests?: number; remainingTokens?: number; resetAt?: number; at: number; source: string };
   /** how many prompt tokens this model really reads, learned when it cut a longer prompt (key from contextLimitKey) */

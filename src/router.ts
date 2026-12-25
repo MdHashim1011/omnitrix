@@ -1,6 +1,6 @@
 // Picks the account and model for a task. Hard rules go first (privacy, health, quota, what the driver
 // can do); whatever is left gets a score, and the highest score gets the task.
-import { keyArrived, MIN_ANSWER } from './drivers/http.js';
+import { refusalIsOver, MIN_ANSWER } from './drivers/http.js';
 import { basisOf, statsKey } from './models.js';
 import { acceptanceFactor } from './stats.js';
 import { accountHold, describeHold, forFamily, headroom, modelFamily, opensAt, reserveHold, roughSpan, type UsageSummary } from './usage.js';
@@ -229,7 +229,7 @@ export function route(task: TaskSpec, ctx: RouteContext, fastest?: number): { ca
     if (absent) { reject(absent); continue; }
 
     const known = ctx.health[account.id];
-    const h = keyArrived(account, known) ? undefined : known;
+    const h = refusalIsOver(account, known) ? undefined : known;
     if (h && (h.state === 'auth_error' || h.state === 'disabled')) { reject(`${h.state}: ${h.reason ?? ''}`.trim()); continue; }
     if (h && (h.state === 'cooling' || h.state === 'exhausted' || h.state === 'offline') && (h.until ?? 0) > now) {
       reject(`${h.state} until ${new Date(h.until!).toLocaleTimeString()}${h.reason ? ` (${h.reason})` : ''}`, undefined, h.until);

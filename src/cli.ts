@@ -13,11 +13,11 @@ import { gitSync } from './programs.js';
 import { fileURLToPath } from 'node:url';
 import { serveDashboard } from './dashboard.js';
 import { DEFAULT_PORT, dashboardOpening, ensureDashboard, paneHint, stopDashboard } from './dashboard-launch.js';
-import { accessHelp, keyArrived, lacksKey, missingKey, notPulled, setKeyCommand } from './drivers/http.js';
+import { accessHelp, lacksKey, missingKey, notPulled, refusalIsOver, setKeyCommand } from './drivers/http.js';
 import { discoverModels, runDriver, upgradeCodexModels } from './drivers/index.js';
 import { ADVISOR_NAME, CLI_TOOLS, findExistingSignIn, launch, loginCli, missingProgram, neverSignedIn, providerTool, resolveCommand } from './drivers/cli.js';
 import { Engine } from './engine.js';
-import { saysYes } from './existing-signin.js';
+import { codexFolder, saysYes, signInCommand } from './existing-signin.js';
 import { freeSeat, takeSeat } from './seats.js';
 import { verifySummary } from './verify.js';
 import { checkLabel, cleanName } from './label.js';
@@ -372,7 +372,7 @@ async function chooseExistingSignIn(cfg: Config, o: Record<string, any>): Promis
 /** Agent CLIs that sign in with a plan and, as far as omnitrix knows, have not done so: each has its own empty profile. */
 function needSignIn(): Account[] {
   const health = loadHealth();
-  return loadConfig().accounts.filter((a) => a.enabled && a.driver === 'cli' && !a.apiKey && !missingProgram(a) && (neverSignedIn(a, health[a.id]) || health[a.id]?.state === 'auth_error'));
+  return loadConfig().accounts.filter((a) => a.enabled && a.driver === 'cli' && !a.apiKey && !missingProgram(a) && (refusalIsOver(a, health[a.id]) ? neverSignedIn(a, undefined) : neverSignedIn(a, health[a.id]) || health[a.id]?.state === 'auth_error'));
 }
 
 // OpenAI: do not share one sign-in file between concurrent jobs (https://learn.chatgpt.com/docs/auth/ci-cd-auth)
@@ -893,7 +893,7 @@ async function askAccount(id: string, o: { model?: string }): Promise<boolean> {
       }
       const refused = err instanceof DriverError && err.kind === 'auth';
       const help = refused ? accessHelp(acc, msg) : undefined;
-      if (refused) saveHealth({ [id]: { state: 'auth_error', reason: `${help ? `${help}: ` : ''}${msg.slice(0, 160)}` } });
+      if (refused) saveHealth({ [id]: { state: 'auth_error', reason: `${help ? `${help}: ` : ''}${msg.slice(0, 160)}`, signIn: codexFolder(acc) } });
       fail(`${redact(msg)}${help ? `\n${help}` : ''}`);
       return false;
     }
@@ -1260,7 +1260,7 @@ program
     const unsigned = o.apply ? needSignIn() : [];
     if (unsigned.length) {
       console.log(`\nStill to do before the first task, unless you did it before: sign in to ${unsigned.length === 1 ? 'this account' : 'these accounts'} for omnitrix, which keeps its own sign-in even if you already use the tool:`);
-      for (const a of unsigned) console.log(`  omnitrix login ${a.id}`);
+      for (const a of unsigned) console.log(`  ${signInCommand(a)}`);
       const own = o.existingSignin !== false && unsigned.find((a) => a.provider === 'codex');
       const there = own && !loadConfig().accounts.some((a) => a.existingSignIn) ? findExistingSignIn() : undefined;
       if (own && there) console.log('folder' in there ? `  (your own Codex is signed in already; to use that sign-in instead, run: omnitrix login ${own.id} --existing-signin)` : `  (omnitrix cannot use the sign-in of your own Codex: ${there.why})`);
@@ -1941,7 +1941,7 @@ program
       ok(a.models.length > 0, `${a.id}: ${a.models.length} model${a.models.length === 1 ? '' : 's'}`);
       // A key and a model list do not prove that requests work, so the last real request counts too.
       // doctor itself sends nothing, so it never spends anyone's quota.
-      const h = keyArrived(a, health[a.id]) ? undefined : health[a.id];
+      const h = refusalIsOver(a, health[a.id]) ? undefined : health[a.id];
       // A used-up quota, a rate limit or a short network rest ends by itself, so it is a note and leaves the exit code alone;
       // a rest with no end needs a person, like a refused sign-in.
       const resting = h && (h.state === 'offline' || h.state === 'exhausted' || h.state === 'cooling') && h.until !== undefined && h.until > Date.now();
@@ -1950,8 +1950,8 @@ program
       if (resting) console.log(`note  ${a.id}: resting until ${new Date(h.until!).toLocaleString()}: ${why}`);
       else if (broken) ok(false, `${a.id}: last request failed: ${why}`);
       // the same test as in the list of accounts; a sign-in that omnitrix knows nothing of is recorded by the test
-      if (!missingProgram(a) && neverSignedIn(a, health[a.id])) {
-        ok(false, `${a.id}: not signed in yet; run "omnitrix login ${a.id}", or "omnitrix test ${a.id}" if it is signed in already`);
+      if (!missingProgram(a) && neverSignedIn(a, h)) {
+        ok(false, `${a.id}: not signed in yet; run "${signInCommand(a)}", or "omnitrix test ${a.id}" if it is signed in already`);
         continue;
       }
       const drift = driftHint(a.id, ledger.filter((r) => r.accountId === a.id));

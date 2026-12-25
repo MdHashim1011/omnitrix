@@ -4,9 +4,9 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { existingSignInBlocked } from './existing-signin.js';
+import { codexFolder, existingSignInBlocked, signInCommand } from './existing-signin.js';
 import { apiAgentInstalled, clipQuoted, missingProgram, neverSignedIn, runsAsAgent } from './drivers/cli.js';
-import { accessHelp, keyArrived, lacksKey, missingKey, notPulled } from './drivers/http.js';
+import { accessHelp, lacksKey, missingKey, notPulled, refusalIsOver } from './drivers/http.js';
 import { runDriver, upgradeCodexModels } from './drivers/index.js';
 import { gpuMemoryBytes, modelSizes } from './drivers/ollama.js';
 import { beat, isMine, OWNER, ownerAlive, ownerMaybeAlive, STALE_MS, sweepOwners } from './owner.js';
@@ -818,11 +818,11 @@ export class Engine {
     const ctx = this.routeContext(cfg);
     const now = Date.now();
     return cfg.accounts.map((a) => {
-      const h = this.health[a.id];
+      const h = refusalIsOver(a, this.health[a.id]) ? undefined : this.health[a.id];
       let state: PoolAccountView['state'] = a.enabled ? 'ready' : 'disabled';
       if (a.enabled && h && h.state !== 'ready' && h.state !== 'busy') {
         const expired = (h.state === 'cooling' || h.state === 'exhausted' || h.state === 'offline') && (h.until ?? 0) <= now;
-        if (!expired && !keyArrived(a, h)) state = h.state;
+        if (!expired) state = h.state;
       }
       // the same tests the router makes, so the pool never shows as ready an account the router skips
       let note: string | undefined;
@@ -866,7 +866,7 @@ export class Engine {
       }
       if (state === 'ready' && neverSignedIn(a, h)) {
         state = 'auth_error';
-        note = `not signed in yet: run "omnitrix login ${a.id}" in a terminal, or "omnitrix test ${a.id}" if it is signed in already`;
+        note = `not signed in yet: run "${signInCommand(a)}" in a terminal${a.existingSignIn ? ' to sign your own Codex in' : ''}, or "omnitrix test ${a.id}" if it is signed in already`;
       }
       return {
         id: a.id,
@@ -2946,7 +2946,7 @@ export class Engine {
       case 'auth': {
         // the command comes first, so a long message of the provider never cuts it off
         const help = accessHelp(account, e.message);
-        this.restAccount(account.id, { state: 'auth_error', reason: help ? `${help}: ${clipQuoted(e.message, Math.max(40, 158 - help.length))}` : clipQuoted(e.message, 400) });
+        this.restAccount(account.id, { state: 'auth_error', reason: help ? `${help}: ${clipQuoted(e.message, Math.max(40, 158 - help.length))}` : clipQuoted(e.message, 400), signIn: codexFolder(account) });
         break;
       }
       case 'network':

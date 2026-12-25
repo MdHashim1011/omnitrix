@@ -757,12 +757,12 @@ function cardHtml(a,open,movable){
     // messages pass through untouched, since they may begin with a name like "openai".
     var why=String(a.reason||DEFAULT[a.state]||'').replace(/[.]+$/,'');
     // a refusal starts with the command that ends it, for Claude; the card gives that command itself, after the message
-    if(a.state==='auth_error')why=why.replace(/^(run|check its API key, then run) "omnitrix (login|test) [^"]+"( in a terminal to sign in)?: /,'');
+    if(a.state==='auth_error')why=why.replace(/^(run|check its API key, then run) "omnitrix (login|test) [^"]+"( in a terminal to sign in)?: /,'').replace(/^run "codex login" in a terminal to sign your own Codex in again, then "omnitrix test [^"]+": /,'');
     if(/^(only |rate limited|provider error|no answer|every model is paused)/.test(why))why=why.charAt(0).toUpperCase()+why.slice(1);
     // the reason of a reserve gives the day and the time itself
     var back=a.until&&a.state!=='reserved'?' Back in '+esc(span(a.until-Date.now()))+', '+esc(clock(a.until))+'.':'';
-    var fix=a.state==='auth_error'&&a.keyed?' Check its API key, then run <code>omnitrix test '+esc(a.id)+'</code> to use it again.':a.state==='auth_error'?' Run <code>omnitrix login '+esc(a.id)+'</code> to sign in again.':a.state==='disabled'?' Run <code>omnitrix enable '+esc(a.id)+'</code> to turn it on.':'';
-    if(/^not signed in yet: /.test(why)){why='Not signed in yet';fix=' Run <code>omnitrix login '+esc(a.id)+'</code>, or <code>omnitrix test '+esc(a.id)+'</code> if it is signed in already.'}
+    var fix=a.state==='auth_error'&&a.keyed?' Check its API key, then run <code>omnitrix test '+esc(a.id)+'</code> to use it again.':a.state==='auth_error'&&a.existingSignIn?' Run <code>codex login</code>, then <code>omnitrix test '+esc(a.id)+'</code>.':a.state==='auth_error'?' Run <code>omnitrix login '+esc(a.id)+'</code> to sign in again.':a.state==='disabled'?' Run <code>omnitrix enable '+esc(a.id)+'</code> to turn it on.':'';
+    if(/^not signed in yet: /.test(why)){why='Not signed in yet';if(!a.existingSignIn)fix=' Run <code>omnitrix login '+esc(a.id)+'</code>, or <code>omnitrix test '+esc(a.id)+'</code> if it is signed in already.'}
     // there is no key to check; the reason already says how to give it one, and the account then works again by itself
     if(/^set its API key/.test(why)){why='S'+why.slice(1);fix=''}
     else if(a.state==='auth_error'&&/^no API key for /.test(why))fix='';

@@ -46,6 +46,8 @@ Connect one of these first, then run `omnitrix init --apply` again in a new term
 
 Run `omnitrix login <id>`, even if you already use that tool. omnitrix keeps a separate profile for each account. For Codex, `omnitrix login codex --existing-signin` can use [the sign-in you already have](accounts.md#use-the-codex-sign-in-you-already-have) instead.
 
+An account that already uses that sign-in is different: `omnitrix login` would give it a sign-in of its own. Run `codex login` to sign your own Codex in again, then `omnitrix test codex`. If Claude names `omnitrix login codex` right after an update, restart Claude Code first: an older omnitrix can still run in it, and it does not know about your sign-in.
+
 ## An account is shown as not checked yet
 
 omnitrix has no answer from this account on record yet, so it does not call it ready. Run `omnitrix test <id>`, or give it a task. After an update from an older version, accounts can show this until their next answer.

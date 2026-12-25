@@ -1,5 +1,5 @@
 import { missingProgram, neverSignedIn } from './drivers/cli.js';
-import { keyArrived, lacksKey } from './drivers/http.js';
+import { lacksKey, refusalIsOver } from './drivers/http.js';
 import { existingSignInBlocked } from './existing-signin.js';
 import { readLeadInput, saveLeadQuota } from './lead.js';
 import { loadQuotas } from './quota.js';
@@ -30,7 +30,7 @@ export function renderStatusLine(stdinJson: string, now = Date.now()): string {
       let ready = 0;
       const shown: string[] = [];
       for (const a of accounts) {
-        const h = keyArrived(a, health[a.id]) ? undefined : health[a.id];
+        const h = refusalIsOver(a, health[a.id]) ? undefined : health[a.id];
         const unsigned = h?.state === 'auth_error' || neverSignedIn(a, h);
         const absent = !!missingProgram(a);
         const keyless = lacksKey(a);

@@ -39,10 +39,13 @@ const isMissing = (err: unknown) => (err as NodeJS.ErrnoException)?.code === 'EN
 /** Why such an account may not work now, or undefined. */
 export function existingSignInBlocked(account: Account, shell = false): string | undefined {
   const name = account.existingSignIn && settingsInTheWay(account.existingSignIn, shell);
-  return name ? `${account.id} uses your own Codex sign-in, and your Codex folder now holds ${inTheWay(name)}. To go on, sign in for omnitrix alone: omnitrix login ${account.id}` : undefined;
+  return name ? `${account.id} uses your own Codex sign-in, and your Codex folder now holds ${inTheWay(name)}. To go on, move ${name === 'skills' ? 'them' : 'it'} out of that folder, or sign in for omnitrix alone: omnitrix login ${account.id}` : undefined;
 }
 
 export const inTheWay = (name: string) => `${name === 'skills' ? 'skills of your own' : name}, which omnitrix cannot keep out of a task`;
+
+/** The command that signs an account in. "omnitrix login" would give up the sign-in of the user's own Codex. */
+export const signInCommand = (account: Account) => (account.existingSignIn ? 'codex login' : `omnitrix login ${account.id}`);
 
 /** The answer to a question where only a written yes is one. */
 export const saysYes = (answer: string) => /^(y|yes)$/i.test(answer.trim());

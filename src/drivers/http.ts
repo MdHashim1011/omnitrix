@@ -3,6 +3,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import zlib from 'node:zlib';
+import { codexFolder } from '../existing-signin.js';
 import { keyAsName, NO_KEY, redact, resolveKey } from '../store.js';
 import { DriverError, type Account, type AccountHealth, type ErrorKind } from '../types.js';
 
@@ -13,6 +14,7 @@ import { DriverError, type Account, type AccountHealth, type ErrorKind } from '.
  */
 export function accessHelp(account: Account, message: string): string | undefined {
   if (message.startsWith(NO_KEY)) return undefined;
+  if (account.existingSignIn) return `run "codex login" in a terminal to sign your own Codex in again, then "omnitrix test ${account.id}"`;
   if (account.driver === 'cli' && !account.apiKey) return `run "omnitrix login ${account.id}" in a terminal to sign in`;
   if (!account.apiKey) return `set its API key with "omnitrix set ${account.id} --key-env NAME"`;
   // the program or the provider refused because no key was sent, which its message rarely says
@@ -41,11 +43,15 @@ function keyMissing(account: Account): boolean {
 }
 
 /**
- * Whether an account was refused only because its key variable was not set, and it is set now, as after a restart
- * of Claude Code. The refusal has no end time, but it no longer holds: the account may be tried again.
+ * Whether a refusal, which has no end time, no longer holds, so that the account may be tried again: its key variable
+ * was not set and is set now, as after a restart of Claude Code, or another sign-in was refused than the one it uses.
+ * An omnitrix up to 0.9.0 that still runs in an open Claude does not know of an existing sign-in: it starts Codex in
+ * the empty profile and saves a refusal, without a folder.
  */
-export function keyArrived(account: Account, h: AccountHealth | undefined): boolean {
-  return h?.state === 'auth_error' && !!h.reason?.startsWith(NO_KEY) && !!account.apiKey?.startsWith('env:') && !keyMissing(account);
+export function refusalIsOver(account: Account, h: AccountHealth | undefined): boolean {
+  if (h?.state !== 'auth_error') return false;
+  if (h.signIn === undefined ? account.existingSignIn : h.signIn !== codexFolder(account)) return true;
+  return !!h.reason?.startsWith(NO_KEY) && !!account.apiKey?.startsWith('env:') && !keyMissing(account);
 }
 
 /**

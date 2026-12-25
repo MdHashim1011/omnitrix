@@ -83,7 +83,7 @@ Codex has no safe switch for some files. If your Codex folder holds one of these
 - `hooks.json` or `managed_config.toml`
 - skills of your own in the `skills` folder, but only when omnitrix cannot turn them off: when they are too many for one command line, or when Codex starts through a batch file that omnitrix cannot bypass
 
-omnitrix looks again before every task. If you add such a file later, the account stops until you run `omnitrix login codex` or remove the file.
+omnitrix looks again before every task. If you add such a file later, the account stops until you remove the file or run `omnitrix login codex`.
 
 It also cannot use a Codex that is signed in with an API key, that keeps its sign-in in the keychain of the operating system, or that is too old to know the two flags. In each case, `omnitrix login codex` works as before.
 

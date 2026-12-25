@@ -49,6 +49,11 @@ describe('an account that the provider refuses', () => {
     const told = page.cardHtml(acc({ driver: 'cli', state: 'auth_error', reason: 'run "omnitrix login my-gemini" in a terminal to sign in: not logged in' }), {}, true);
     expect(told).toContain('not logged in. Run <code>omnitrix login my-gemini</code> to sign in again.');
     expect(told.match(/omnitrix login/g)).toHaveLength(1);
+    // the sign-in that the user's own Codex has: "omnitrix login" would give it up
+    const theirs = acc({ driver: 'cli', state: 'auth_error', existingSignIn: true, reason: 'run "codex login" in a terminal to sign your own Codex in again, then "omnitrix test my-gemini": 401' });
+    expect(page.cardHtml(theirs, {}, true)).toContain('401. Run <code>codex login</code>, then <code>omnitrix test my-gemini</code>.');
+    expect(page.cardHtml(theirs, {}, true)).not.toContain('your own Codex');
+    expect(page.cardHtml({ ...theirs, reason: 'not signed in yet: run' }, {}, true)).toContain('Not signed in yet. Run <code>codex login</code>, then <code>omnitrix test my-gemini</code>.');
     const refused = page.cardHtml(acc({ state: 'auth_error', keyed: true, reason: 'check its API key, then run "omnitrix test my-gemini": HTTP 401' }), {}, true);
     expect(refused).toContain('HTTP 401. Check its API key, then run <code>omnitrix test my-gemini</code> to use it again.');
     expect(refused.match(/omnitrix test/g)).toHaveLength(1);

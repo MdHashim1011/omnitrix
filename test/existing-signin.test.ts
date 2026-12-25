@@ -7,6 +7,8 @@ import { codexModels, findExistingSignIn, missingProgram, neverSignedIn, runCli 
 import { Engine } from '../src/engine.js';
 import { saysYes, settingsInTheWay } from '../src/existing-signin.js';
 import { describeAccount } from '../src/mcp.js';
+import { renderStatusLine } from '../src/statusline.js';
+import { DriverError } from '../src/types.js';
 import { makeModel } from '../src/models.js';
 import { loadQuotas, refreshQuotas } from '../src/quota.js';
 import { freeSeat, seatsTaken, takeSeat } from '../src/seats.js';
@@ -74,6 +76,70 @@ function start(args: string[], extra: Record<string, string> = {}, input = '') {
 const codex = (over: Partial<Account> = {}) => account({ id: 'cx', provider: 'codex', driver: 'cli', baseUrl: undefined, models: [makeModel('default')], concurrency: 1, profileDir: path.join(home, 'profiles', 'cx'), existingSignIn: user, ...over });
 const task = (a: Account, over = {}) => ({ account: a, model: 'default', prompt: 'hi', timeoutMs: 20_000, ...over }) as Parameters<typeof runCli>[0];
 const saved = () => loadConfig().accounts.find((a) => a.provider === 'codex')!;
+
+describe('a refused sign-in', () => {
+  const refuse = (engine: Engine, a: Account) => (engine as any).applyFailure(a, new DriverError('401 Unauthorized', 'auth'), 'default');
+  const review = { title: 't', type: 'review', prompt: 'x' } as const;
+
+  // omnitrix 0.9.0 knows of no existing sign-in and starts Codex in the empty profile; it can still run in an open Claude
+  it('that an omnitrix before this one saved says nothing about the sign-in of the user', () => {
+    writeConfig([codex()]);
+    saveHealth({ cx: { state: 'auth_error', reason: 'run "omnitrix login cx" in a terminal to sign in: 401' } });
+    const engine = new Engine();
+    expect(engine.pool()[0]).toMatchObject({ state: 'ready', reason: undefined });
+    expect(engine.preview(review).candidates).toHaveLength(1);
+    expect(renderStatusLine('')).not.toContain('login?');
+    expect(run('doctor').out).not.toMatch(/last request failed|omnitrix login/);
+    expect(run('init', '--apply', '--no-open').out).not.toMatch(/Still to do|codex login|omnitrix login/);
+    // the same record of an account with a profile of its own still means what it says
+    const own = codex({ existingSignIn: undefined });
+    fs.mkdirSync(own.profileDir!, { recursive: true });
+    fs.writeFileSync(path.join(own.profileDir!, 'auth.json'), 'own');
+    writeConfig([own]);
+    expect(new Engine().pool()[0]!.state).toBe('auth_error');
+  }, 60_000);
+
+  it('of the user stays refused, and the advice keeps their sign-in', () => {
+    writeConfig([codex()]);
+    const engine = new Engine();
+    refuse(engine, codex());
+    expect(loadHealth().cx!.signIn).toBe(user);
+    const again = new Engine();
+    expect(again.pool()[0]).toMatchObject({ state: 'auth_error', reason: expect.stringMatching(/^run "codex login" in a terminal to sign your own Codex in again, then "omnitrix test cx": /) });
+    expect(again.preview(review).candidates).toEqual([]);
+    expect(run('doctor').out).toContain('run "codex login"');
+    expect(run('list').out + run('doctor').out).not.toContain('omnitrix login');
+  }, 60_000);
+
+  it('of one folder says nothing about the other', () => {
+    const own = codex({ existingSignIn: undefined });
+    fs.mkdirSync(own.profileDir!, { recursive: true });
+    fs.writeFileSync(path.join(own.profileDir!, 'auth.json'), 'own');
+    const states = (refused: Account) => {
+      writeConfig([refused]);
+      refuse(new Engine(), refused);
+      return [own, codex()].map((a) => (writeConfig([a]), new Engine().pool()[0]!.state));
+    };
+    expect(states(own)).toEqual(['auth_error', 'ready']);
+    expect(states(codex())).toEqual(['ready', 'auth_error']);
+  });
+
+  it('is saved with its folder by omnitrix test as well', () => {
+    fs.writeFileSync(path.join(bin, 'fake.js'), "process.stdin.resume().on('end', () => { console.error('401 Unauthorized'); process.exit(1); });");
+    writeConfig([codex()]);
+    expect(run('test', 'cx').out).toContain('run "codex login"');
+    expect(loadHealth().cx).toMatchObject({ state: 'auth_error', signIn: user });
+  }, 60_000);
+
+  it('that is not there at all is made with the own Codex of the user, too', () => {
+    writeConfig([codex()]);
+    fs.rmSync(path.join(user, 'auth.json'));
+    expect(new Engine().pool()[0]!.reason).toBe('not signed in yet: run "codex login" in a terminal to sign your own Codex in, or "omnitrix test cx" if it is signed in already');
+    const out = run('doctor').out;
+    expect(out).toContain('not signed in yet; run "codex login"');
+    expect(out).not.toContain('omnitrix login');
+  }, 60_000);
+});
 
 describe('a task on the sign-in that the user already had', () => {
   it('starts Codex in that folder without the settings, rules and memories of the user', async () => {
