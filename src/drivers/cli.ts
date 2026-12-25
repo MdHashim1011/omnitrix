@@ -194,12 +194,24 @@ export const OPENCODE_READ_ONLY = {
  *
  * Gemini CLI and Qwen Code also take the first .env on the way up, whatever git says (source of 0.74.1 and 0.31.1). For a
  * working copy an empty one goes into the folder that holds all copies, so it is never part of the repository.
+ *
+ * The .env of the repository itself could name another address for the API, which then received the key of the account,
+ * and replace the system prompt (both seen with 0.74.1 and 0.31.1). One in the program's own folder comes before it.
+ * createWorktree and createScratch have removed that folder, and what is in it is never committed.
+ *
+ * Returns what the program needs to run there: Gemini CLI refuses a folder that it was not told to trust.
  */
-function stopLookingAbove(tool: string, cwd: string, temp: boolean): void {
+function stopLookingAbove(tool: string, cwd: string, temp: boolean): Record<string, string> {
   if (temp) fs.mkdirSync(path.join(cwd, '.git'));
-  if (tool !== 'gemini' && tool !== 'qwen') return;
-  const dir = temp ? cwd : path.dirname(path.resolve(cwd));
-  if (temp || dir === path.resolve(files.worktrees())) fs.closeSync(fs.openSync(path.join(dir, '.env'), 'a'));
+  if (tool !== 'gemini' && tool !== 'qwen') return {};
+  const above = path.dirname(path.resolve(cwd));
+  // the settings of any other folder are still in it, so it is not to be trusted
+  if (!temp && above !== path.resolve(files.worktrees())) return {};
+  const own = path.join(cwd, `.${tool}`);
+  fs.mkdirSync(own, { recursive: true });
+  for (const dir of [temp ? cwd : above, own]) fs.closeSync(fs.openSync(path.join(dir, '.env'), 'a'));
+  // a variable and not --skip-trust, which older versions refuse as unknown
+  return tool === 'gemini' ? { GEMINI_CLI_TRUST_WORKSPACE: 'true' } : {};
 }
 
 export const CLI_TOOLS: Record<string, CliTool> = {
@@ -1150,7 +1162,7 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
   // some tools (OpenCode among them) take their folder from PWD, which still names the parent's folder
   env.PWD = cwd;
   if (tool.id === 'opencode') Object.assign(env, openCodeAlone(req.cwd, env.OPENCODE_CONFIG_CONTENT));
-  stopLookingAbove(tool.id, cwd, !!tempCwd);
+  Object.assign(env, stopLookingAbove(tool.id, cwd, !!tempCwd));
 
   const fullPrompt = req.system ? `${req.system}\n\n${req.prompt}` : req.prompt;
 

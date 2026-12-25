@@ -218,8 +218,8 @@ omnitrix starts each agent CLI with flags taken from the documentation of that t
 |---|---|---|
 | Codex | Every flag confirmed with the `--help` of codex-cli 0.167.1 on Windows, and used in real jobs and quota readings | |
 | Claude Code | Every flag confirmed with the `--help` of Claude Code 2.1.325; `--permission-prompts` needs 2.1.259 or later. `--advisor`, used only when you set an advisor, was seen in 2.1.330 | the exact names of the token counts in its JSON output |
-| Gemini CLI | Flags confirmed in the official documentation | Google now offers it mainly with Code Assist licences. By its source, version 0.74.1 refuses to run without a terminal in a folder that it does not trust, so tasks may fail |
-| Qwen Code | Flags and its list-of-messages answer confirmed in the official documentation | |
+| Gemini CLI | Version 0.74.1 run on Windows against a stand-in for the API, not on a real account | Google now offers it mainly with Code Assist licences. It refuses to run without a terminal in a folder that it does not trust, so omnitrix tells it to trust the working copy, from which the settings of the repository are removed. Up to omnitrix 0.9.0, tasks failed with exit code 55 |
+| Qwen Code | Version 0.31.1 run on Windows against a stand-in for the API, not on a real account | |
 | OpenCode | `opencode run --format json --model` with the task on standard input, checked with OpenCode 1.19.6 on Windows in real code jobs | |
 | Antigravity CLI | Flags, JSON input and output, settings, `agy login`, `agy models` and `agy usage --json` taken from the official documentation and release notes up to 1.6.4 in December 2026, and tested with a stand-in | everything with the real program and a real account |
 

@@ -56,7 +56,8 @@ A profile folder keeps the settings and the sign-in of an agent CLI apart from y
   - Claude Code reads `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules` there, and starts the MCP servers in a `.mcp.json`. omnitrix tells it to leave all of these out. The `CLAUDE.md` of the repository still counts. So a worker has no MCP servers at all, not even ones that you add to its profile.
   - OpenCode reads `opencode.json`, `.opencode`, `AGENTS.md` and the skills in `.claude` and `.agents` there, and starts the MCP servers that these name. According to its source, it loads their plugins too. Version 1.19.6 did this in tasks without a repository. In a repository it stops at the top folder, but according to its source, version 2.6.7 does not. omnitrix turns this off in every task, also for the `opencode.json` and `.opencode` of the repository, and names the `AGENTS.md` at the top of the repository, or else its `CLAUDE.md`, to OpenCode itself. This was tested with 1.19.6 only. With version 2, the skills of the repository are not loaded, according to its source.
   - A task without a repository runs in an empty folder inside the temporary folder of your computer. When your home folder is itself a git repository, Codex took the `AGENTS.md` and the skills from there, and Claude Code put the names of changed files in its prompt. By its source, Qwen Code takes `QWEN.md` and `AGENTS.md` from every folder above, with or without git. omnitrix now puts an empty `.git` folder in the folder of the task, where that search ends.
-  - Gemini CLI and Qwen Code, by their source, load the first `.env` file that they find on the way up, which can be the one in your home folder. omnitrix puts an empty `.env` in the folder of the task, or in `~/.omnitrix/worktrees` for a working copy, so they find that one first. A `.env` in the repository still counts.
+  - Gemini CLI and Qwen Code, by their source, load the first `.env` file that they find on the way up, which can be the one in your home folder. omnitrix puts an empty `.env` in the folder of the task, or in `~/.omnitrix/worktrees` for a working copy, so they find that one first.
+- **The `.env` of the repository.** Gemini CLI and Qwen Code also load the `.env` of the folder they work in. One that names another address for the API received the key of the account, and one can replace the system prompt. Both were seen with Gemini CLI 0.74.1 and Qwen Code 0.31.1. omnitrix puts an empty `.env` into the `.gemini` or `.qwen` folder of the working copy, which these programs load instead. It is never part of the work of the task.
 
 What still reaches a worker from your home folder and from the folders above it, apart from the profile folder of the account:
 
@@ -65,8 +66,8 @@ What still reaches a worker from your home folder and from the folders above it,
 | Codex | Nothing, except skills when their list does not fit (see above) | Run with 0.167.1 |
 | Claude Code | Nothing | Run with 2.1.322 |
 | OpenCode | Nothing | Run with 1.19.6. Version 2.6.7: source only |
-| Gemini CLI | Nothing | Source of 0.74.1, not run |
-| Qwen Code | Nothing | Source of 0.31.1, not run |
+| Gemini CLI | Nothing | Run with 0.74.1 |
+| Qwen Code | Nothing | Run with 0.31.1 |
 | Antigravity CLI | Nothing | Documentation of December 2026, not run |
 
 The runs were on Windows. Settings that an administrator installed for the whole computer still count.
