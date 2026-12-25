@@ -1,5 +1,9 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { fromNpx } from './installed.js';
 
 /** The reminder hook runs after every tool call: reading steps count, and any other step ends a run of them. */
 export const NUDGE_MATCHER = '*';
@@ -70,38 +74,145 @@ export function addNudgeHook(settings: Record<string, any>, node: string, script
   return { ...settings, hooks: { ...hooks, PostToolUse: kept } };
 }
 
+/** Claude Code's own settings folder. */
+export const claudeDir = () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+
+/** Claude Code's settings, or undefined when the file does not hold any that can be changed. PowerShell can put a mark before the text. */
+export function readClaudeSettings(file: string): Record<string, any> | undefined {
+  try {
+    const all = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    return isRecord(all) ? all : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether Claude Code has the omnitrix plugin, which brings the server, the skill and the hook itself. */
+export const hasPlugin = (settings: Record<string, any>): boolean => Object.entries(settings.enabledPlugins ?? {}).some(([name, on]) => name.startsWith('omnitrix@') && !!on);
+
+const inPackage = (...parts: string[]) => path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', ...parts);
+const copyDir = (configDir: string) => path.join(configDir, 'skills', 'omnitrix-delegation');
+const OUR_COPY = /^name: omnitrix-delegation\s*$/m;
+
+/** Beside the copied files: what omnitrix wrote there, so that a later version can tell an old file from one the user changed. */
+const NOTES = '.omnitrix-installed.json';
+
+/** The files of the skill in versions up to 0.9.0, which left no notes: as `git rev-parse v0.9.0:skills/delegation/SKILL.md` gives them. */
+const WITHOUT_NOTES = new Set([
+  '19a38baef590df3f916d2581313446a9fc481c44', '5c5aa219a02aaf4ed2cce0527b4b06995e8487bd', '863ae2ea987d0f86be94aadb3637c5594384455e',
+  'bf9e45f2599e7a78ecfe169437356358ce86e013', 'ccff0d2902c40a77d94b3b2b7771e676b36112b3', 'ceb1788744618c7c654c3f75c1e44ccb0d05702b',
+]);
+
+/** Git's name for a text, whatever its line ends, and for SKILL.md the same under both names of the skill. */
+function textId(text: string): string {
+  const plain = Buffer.from(text.replace(/\r\n/g, '\n').replace(/^name: omnitrix-delegation$/m, 'name: delegation'));
+  return createHash('sha1').update(`blob ${plain.length}\0`).update(plain).digest('hex');
+}
+
+const readText = (file: string): string | undefined => {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return undefined;
+  }
+};
+
+/** The files of the installed copy that are not as in the package: old ones of omnitrix, and ones the user changed. */
+function compareSkill(configDir: string, source: string): { old: string[]; edited: string[]; current: string[] } {
+  const dir = copyDir(configDir);
+  const notes = readClaudeSettings(path.join(dir, NOTES)) ?? {};
+  const found = { old: [] as string[], edited: [] as string[], current: [] as string[] };
+  for (const name of fs.readdirSync(source)) {
+    const now = textId(fs.readFileSync(path.join(source, name), 'utf8'));
+    const text = readText(path.join(dir, name));
+    const have = text === undefined ? undefined : textId(text);
+    if (have === now) continue;
+    if (have === undefined || have === notes[name] || WITHOUT_NOTES.has(have)) found.old.push(name);
+    // the user's changes to this very version are up to date
+    else if (notes[name] === now) found.current.push(name);
+    else found.edited.push(name);
+  }
+  return found;
+}
+
+/**
+ * One line when the skill that setup-claude copied is not the one of this omnitrix, since only setup-claude replaces it.
+ * Nothing without such a copy, and nothing with the plugin, which brings its own.
+ */
+export function oldSkillNote(configDir = claudeDir(), source = inPackage('skills', 'delegation')): string | undefined {
+  if (fromNpx()) return undefined;
+  try {
+    if (!OUR_COPY.test(readText(path.join(copyDir(configDir), 'SKILL.md')) ?? '')) return undefined;
+    const settings = readClaudeSettings(path.join(configDir, 'settings.json')) ?? {};
+    if (hasPlugin(settings)) return undefined;
+    const { old, edited } = compareSkill(configDir, source);
+    if (!old.length && !edited.length) return undefined;
+    // a part that the user left out or took out does not come back
+    const command = `omnitrix setup-claude${settings.statusLine ? '' : ' --no-statusline'}${hasNudgeHook(settings, inPackage('hooks', 'nudge.mjs')) ? '' : ' --no-hook'}`;
+    if (!edited.length) return `the delegation skill in Claude Code is from another version of omnitrix; to replace it, run "${command}"`;
+    return `the delegation skill in Claude Code is from another version of omnitrix, and ${edited.join(', ')} there ${edited.length === 1 ? 'was' : 'were'} changed by hand; "${command}" installs the skill of this version and keeps the changed text beside it, with ${COPY} in the name`;
+  } catch {
+    return undefined;
+  }
+}
+
+const COPY = '.bak-omnitrix';
+
+/** Copies a file to a name beside it that is still free, and gives that name. */
+function keepCopy(file: string): string {
+  for (let n = 1; ; n++) {
+    const copy = `${file}${COPY}${n === 1 ? '' : `-${n}`}`;
+    try {
+      fs.copyFileSync(file, copy, fs.constants.COPYFILE_EXCL);
+      return path.basename(copy);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    }
+  }
+}
+
 /**
  * Copies the skill that teaches Claude when and how to delegate into Claude Code's personal skills folder, for
  * users who installed omnitrix from npm rather than as a plugin, which brings the skill with it. The copy is
  * named omnitrix-delegation there, since a personal skill called "delegation" could clash with another one, and
- * it is replaced on every run, so an update to omnitrix updates the skill as well.
+ * it is replaced on every run, so an update to omnitrix updates the skill as well. A file that the user changed is
+ * copied first; `kept` names those copies, or on a dry run the files.
  */
-export function installSkill(configDir: string, source: string, dryRun: boolean): string {
-  const dir = path.join(configDir, 'skills', 'omnitrix-delegation');
-  if (dryRun) return dir;
+export function installSkill(configDir: string, source: string, dryRun: boolean): { dir: string; kept: string[] } {
+  const dir = copyDir(configDir);
   if (!fs.existsSync(path.join(source, 'SKILL.md'))) throw new Error(`the skill files are missing from ${source}; reinstall omnitrix`);
+  const { edited, current } = compareSkill(configDir, source);
+  const changed = [...edited, ...current];
+  if (dryRun) return { dir, kept: changed };
   fs.mkdirSync(dir, { recursive: true });
+  const kept = changed.map((name) => keepCopy(path.join(dir, name)));
+  const notes: Record<string, string> = {};
   for (const name of fs.readdirSync(source)) {
     const text = fs.readFileSync(path.join(source, name), 'utf8');
     fs.writeFileSync(path.join(dir, name), name === 'SKILL.md' ? text.replace(/^name: delegation$/m, 'name: omnitrix-delegation') : text);
+    notes[name] = textId(text);
   }
-  return dir;
+  fs.writeFileSync(path.join(dir, NOTES), JSON.stringify(notes));
+  return { dir, kept };
 }
 
 /**
  * Deletes the skill that installSkill copied: the files omnitrix wrote, and the folder once it is empty. Files that the
- * user put beside them stay and are returned. Undefined when there is no skill of omnitrix there.
+ * user put beside them stay, and so does a copy of each file that the user changed; both are returned. Undefined when there is no skill of omnitrix there.
  */
 export function removeSkill(configDir: string, source: string, dryRun: boolean): { dir: string; kept: string[] } | undefined {
-  const dir = path.join(configDir, 'skills', 'omnitrix-delegation');
+  const dir = copyDir(configDir);
   try {
     // a link leads to a folder of the user's own
-    if (fs.lstatSync(dir).isSymbolicLink() || !/^name: omnitrix-delegation\s*$/m.test(fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8'))) return undefined;
+    if (fs.lstatSync(dir).isSymbolicLink() || !OUR_COPY.test(fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8'))) return undefined;
   } catch {
     return undefined;
   }
-  const ours = new Set(['SKILL.md', ...fs.readdirSync(source)]);
-  const kept = fs.readdirSync(dir).filter((name) => !ours.has(name));
+  const ours = new Set(['SKILL.md', NOTES, ...fs.readdirSync(source)]);
+  const { edited, current } = compareSkill(configDir, source);
+  const changed = [...edited, ...current];
+  const others = fs.readdirSync(dir).filter((name) => !ours.has(name));
+  const kept = [...others, ...(dryRun ? changed : changed.map((name) => keepCopy(path.join(dir, name))))];
   if (dryRun) return { dir, kept };
   for (const name of ours) fs.rmSync(path.join(dir, name), { force: true });
   if (!kept.length) fs.rmdirSync(dir);

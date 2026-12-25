@@ -22,7 +22,8 @@ import { settingsWarning, sharedNote, testSeconds, verifySummary } from './verif
 import { describeDelegated } from './value.js';
 import { VERSION } from './version.js';
 import { DEFAULT_PORT, ensureDashboard, ping, runningDashboard, refreshDashboards } from './dashboard-launch.js';
-import { installedVersion, updateNote } from './installed.js';
+import { fromNpx, installedVersion, updateNote } from './installed.js';
+import { oldSkillNote } from './skill.js';
 import { JOB_ID, sayNames, shortName } from './store.js';
 import { describeLead, leadOut, loadLeadQuota, saveLeadQuota } from './lead.js';
 import { isLockfile, lockTotals } from './lockfile.js';
@@ -354,9 +355,6 @@ export function describeWindow(w: WindowUse, now = Date.now()): string {
   return `${w.name}: ${n(w.remaining)}/${n(w.limit)} ${w.unit} left${pace}`;
 }
 
-/** Whether npx started this omnitrix, as the plugin does: there is no "omnitrix" command in a terminal then. */
-export const fromNpx = (script = process.argv[1] ?? '') => /[\\/]_npx[\\/]/.test(script);
-
 /** How many accounts can take tasks, and how many of them nothing has shown to work yet. */
 export function availableLine(pool: PoolAccountView[]): string {
   const ready = pool.filter((a) => a.state === 'ready' || a.state === 'busy').length;
@@ -608,6 +606,8 @@ function linesFor(engine: Engine, jobs: Job[], views: Map<string, Record<string,
 export interface ServerHooks {
   /** runs at each dispatch and get_results; a request it returns, such as to open the dashboard, is added to the answer */
   dashboardNote?: () => Promise<string | undefined>;
+  /** what the user should do about this installation; asked for once, at the first answer that can carry it */
+  setupNote?: () => string | undefined;
   /** added to the description of dispatch: what Claude can do beforehand, so that its first dispatch need not ask */
   firstDispatch?: string;
 }
@@ -625,6 +625,11 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
     } catch {
       return undefined;
     }
+  };
+
+  const setupNote = (): string | undefined => {
+    const note = hooks.setupNote?.();
+    return note && `Tell the user once: ${note}.`;
   };
 
   /** what a tool call says about its client */
@@ -718,7 +723,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       lines.push(`routes: ${routes.map((r) => `${r.name} (${r.description})`).join('; ')}`);
       // In the Claude app omnitrix cannot open the browser pane itself, so the first look at the pool asks Claude to.
       // Elsewhere the dashboard still opens at the first dispatch, as before.
-      const next = process.env.CLAUDE_CODE_ENTRYPOINT === 'claude-desktop' ? await askNote() : undefined;
+      const next = [process.env.CLAUDE_CODE_ENTRYPOINT === 'claude-desktop' ? await askNote() : undefined, setupNote()].filter(Boolean).join(' ');
       if (next) lines.unshift(next);
       return text(lines.join('\n'), { ready, total: pool.length, accounts, ...(team ? { team } : {}), dashboard, ...(dashboard ? { dashboard_open: pages > 0 } : {}), ...(update ? { update } : {}), delegated, lead, ...(unsaved ? { lead_unsaved: true } : {}), routes, ...(next ? { next } : {}) });
     },
@@ -809,8 +814,9 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       const lines = jobs.map((j) => `${j.id}  ${j.task.title}  -> ${j.status === 'failed' ? `FAILED: ${j.error}` : j.accountId ? `${j.accountId}/${j.model}` : 'queued'}`);
       const brief = jobs.map((j) => ({ job_id: j.id, title: j.task.title, status: j.status, account: j.accountId, model: j.model, error: j.status === 'failed' ? j.error : undefined }));
       const then = 'Call get_results with these job ids.';
-      const next = [note, wait ? then : ''].filter(Boolean).join(' ');
-      return text(lines.join('\n') + `\n\n${then}` + (note ? `\n\n${note}` : ''), { job_ids: ids, jobs: brief, ...(next ? { next } : {}) });
+      const setup = setupNote();
+      const next = [note, wait ? then : '', setup].filter(Boolean).join(' ');
+      return text(lines.join('\n') + `\n\n${then}` + [note, setup].map((n) => (n ? `\n\n${n}` : '')).join(''), { job_ids: ids, jobs: brief, ...(next ? { next } : {}) });
     },
   );
 
@@ -861,7 +867,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
           : '') +
         (unrated ? `When you have checked ${unrated === 1 ? 'this result' : `these ${unrated} results`}, rate ${unrated === 1 ? 'it' : 'each one'} with rate_result; the router learns only from rated jobs.\n\n` : '');
       const miss = missing.length ? `\nunknown job ids: ${missing.join(', ')}` : '';
-      const ask = await askNote();
+      const ask = [await askNote(), setupNote()].filter(Boolean).join(' ');
       const next = ((ask ? ask + ' ' : '') + head + agreeNote).replace(/\s+/g, ' ').trim();
       // not indented: with a line for each number of a nested value, the text would be many times the size counted above
       const source = linesFor(engine, jobs, viewed);
@@ -1079,8 +1085,14 @@ export function enterProject(env: NodeJS.ProcessEnv = process.env): void {
 export function startMcp(): void {
   enterProject();
   const engine = new Engine();
+  let looked = false;
+  const setupNote = () => {
+    if (looked) return undefined;
+    looked = true;
+    return oldSkillNote();
+  };
   const dashboardNote = dashboardUntilOpen(engine, () => showDashboard(engine));
-  serveStdio(() => buildServer(engine, { dashboardNote, firstDispatch: openFirstHint(engine) }), { onerror: (err) => process.stderr.write(`omnitrix: ${err.message}\n`) });
+  serveStdio(() => buildServer(engine, { dashboardNote, setupNote, firstDispatch: openFirstHint(engine) }), { onerror: (err) => process.stderr.write(`omnitrix: ${err.message}\n`) });
   // an update leaves the old background dashboard running; Claude Code restarting omnitrix is the moment to replace it
   void refreshDashboards();
   void prepareContain();

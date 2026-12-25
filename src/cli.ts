@@ -38,7 +38,8 @@ import { readsQuota, dropQuota, refreshQuotas } from './quota.js';
 import { amount, formatTokens, MAX_RESERVE, readLedger, recordUsage, typicalLatency, wasChecked } from './usage.js';
 import { describeDelegated } from './value.js';
 import { checkLockfiles, describeLock } from './lockfile.js';
-import { addNudgeHook, hasNudgeHook, installSkill, isOurStatusLine, removeNudgeHook, removeSkill } from './skill.js';
+import { fromNpx } from './installed.js';
+import { addNudgeHook, claudeDir, hasNudgeHook, hasPlugin, installSkill, isOurStatusLine, oldSkillNote, readClaudeSettings, removeNudgeHook, removeSkill } from './skill.js';
 import { claudeProjectsDir, countNudges, formatOverhead, measureOverhead, resultTokens } from './overhead.js';
 import { canTakeOver, findSessions, gitState, installed, interactiveArgs, openJobs, readSession, saveBrief, startWorker, writeBrief, type SessionBrief } from './handover.js';
 
@@ -1188,12 +1189,12 @@ async function offerClaude(wanted: boolean | undefined): Promise<void> {
   const settings = readClaudeSettings(path.join(claudeDir(), 'settings.json')) ?? {};
   const script = fileURLToPath(import.meta.url);
   // the plugin brings the same server, skill and hook, so setup-claude next to it would add each a second time
-  if (Object.entries(settings.enabledPlugins ?? {}).some(([name, on]) => name.startsWith('omnitrix@') && on)) {
+  if (hasPlugin(settings)) {
     console.log('\nClaude Code has the omnitrix plugin, so it is connected already. Restart Claude Code if it is open.');
     return;
   }
   // the folder npx runs from does not stay, and Claude Code would be sent there at every start
-  if ((await import('./mcp.js')).fromNpx()) {
+  if (fromNpx()) {
     console.log('\nTo use omnitrix from Claude Code: if you did not install the omnitrix plugin there, run "npm install -g omnitrix" and then "omnitrix setup-claude". Then restart Claude Code.');
     return;
   }
@@ -1631,18 +1632,6 @@ program
     console.log(JSON.stringify({ mcpServers: { omnitrix: entry } }, null, 2));
   });
 
-const claudeDir = () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
-
-/** Claude Code's settings, or undefined when the file does not hold any that can be changed. PowerShell can put a mark before the text. */
-function readClaudeSettings(file: string): Record<string, any> | undefined {
-  try {
-    const all = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-    return all && typeof all === 'object' && !Array.isArray(all) ? all : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * Takes the server out of Claude Code with its own command, from every scope it is in, and says what happened. False
  * when it may still be there. An entry of that name that does not start omnitrix's cli.js was not made by setup-claude.
@@ -1796,13 +1785,14 @@ function setupClaude(o: SetupClaude): void {
     console.log(`   settings saved${fs.existsSync(before) ? `; a copy from before the first setup is in ${before}` : ''}. To take this out again, run "omnitrix setup-claude --remove".`);
   }
   if (o.skill) {
-    let dir = '';
+    let put: ReturnType<typeof installSkill>;
     try {
-      dir = installSkill(claudeDir(), path.resolve(path.dirname(script), '..', 'skills', 'delegation'), !!o.dryRun);
+      put = installSkill(claudeDir(), path.resolve(path.dirname(script), '..', 'skills', 'delegation'), !!o.dryRun);
     } catch (e) {
       return fail((e as Error).message);
     }
-    console.log(`4. the delegation skill in ${dir}${o.dryRun ? '' : ': done'}`);
+    console.log(`4. the delegation skill in ${put.dir}${o.dryRun ? '' : ': done'}`);
+    if (put.kept.length) console.log(o.dryRun ? `   you changed ${sayNames(put.kept)} there; a copy of your text would be kept beside it` : `   you had changed it; your text is kept beside it as ${sayNames(put.kept)}`);
   }
   if (registered) console.log('Restart Claude Code, then ask it to "use omnitrix" for big jobs.');
   else fail('omnitrix is not registered in Claude Code yet, so Claude has no omnitrix tools: run the line of step 1 in a terminal where the "claude" command works, then restart Claude Code. For another app, "omnitrix mcp-config" prints the entry to put into its settings.');
@@ -1970,6 +1960,8 @@ program
     }
     const setup = describeSetup(readSetup());
     if (setup) console.log(`note  ${setup}`);
+    const oldSkill = oldSkillNote();
+    if (oldSkill) console.log(`note  ${oldSkill}`);
     if (cfg.accounts.some((a) => a.apiKey?.startsWith('env:'))) {
       console.log('note  Claude Code passes on only the key variables that existed when it started; restart it after setting one');
     }

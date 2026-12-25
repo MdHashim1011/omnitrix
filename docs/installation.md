@@ -42,9 +42,22 @@ On Windows, use Command Prompt, because PowerShell blocks `npm` and `omnitrix` w
 - It registers omnitrix with Claude Code as an MCP server. MCP is the way in which Claude Code talks to other programs.
 - It adds a status line. If you already have one of your own, it leaves that alone.
 - It adds the [reminder hook](delegating.md#the-reminder-hook).
-- It installs the [delegation skill](delegating.md#the-delegation-skill) as `omnitrix-delegation` in Claude Code's personal skills folder. Every run replaces that copy, so it follows updates.
+- It installs the [delegation skill](delegating.md#the-delegation-skill) as `omnitrix-delegation` in Claude Code's personal skills folder. Every run replaces that copy, so run it again [after an update](#update).
 
 `--no-statusline`, `--no-hook` and `--no-skill` skip a step. `--scope user|project|local` chooses where the server is registered. `--dry-run` only prints what would be done. If you already had a settings file for Claude Code, the first run keeps a copy of it next to it, as `settings.json.bak-omnitrix`. `--remove` takes everything out again: see [Remove omnitrix](#remove-omnitrix).
+
+### Update
+
+```bash
+npm install -g omnitrix@latest
+omnitrix setup-claude
+```
+
+Close Claude Code before the first command and start it again after the second. The second one matters: npm replaces omnitrix, but not the copy of the skill in Claude Code's folder. If you left out a part at the setup, such as `--no-hook`, leave it out again.
+
+When you forget it, `omnitrix doctor` says that the skill is from another version, and Claude tells you once after each start of omnitrix. If you changed the skill yourself, `setup-claude` keeps your text beside the new file, as `SKILL.md.bak-omnitrix`.
+
+The [plugin](#install-as-a-claude-code-plugin) brings its own skill and does not need this.
 
 ## Install as a Claude Code plugin
 

@@ -175,11 +175,11 @@ describe('installing the skill for an npm install of omnitrix', () => {
     const config = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-claude-config-'));
     try {
       const target = path.join(config, 'skills', 'omnitrix-delegation');
-      expect(installSkill(config, dir, true)).toBe(target);
+      expect(installSkill(config, dir, true).dir).toBe(target);
       expect(fs.existsSync(target)).toBe(false);
       fs.mkdirSync(target, { recursive: true });
       fs.writeFileSync(path.join(target, 'SKILL.md'), 'old');
-      expect(installSkill(config, dir, false)).toBe(target);
+      expect(installSkill(config, dir, false).dir).toBe(target);
       const copied = fs.readFileSync(path.join(target, 'SKILL.md'), 'utf8');
       expect(frontmatter(copied).name).toBe('omnitrix-delegation');
       expect(copied.replace('name: omnitrix-delegation', 'name: delegation')).toBe(skill);

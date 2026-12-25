@@ -20,3 +20,6 @@ export function updateNote(running: string, installed: string | undefined): stri
   if (!installed || !olderVersion(running, installed)) return undefined;
   return `omnitrix ${installed} is installed, but this omnitrix still runs ${running}. Ask the user to restart the app that runs it, such as Claude, to load the new version.`;
 }
+
+/** Whether npx started this omnitrix, as the plugin does: there is no "omnitrix" command in a terminal then. */
+export const fromNpx = (script = process.argv[1] ?? '') => /[\\/]_npx[\\/]/.test(script);
