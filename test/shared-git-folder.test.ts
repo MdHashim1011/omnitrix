@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Engine } from '../src/engine.js';
 import { makeModel } from '../src/models.js';
 import { gitAsync } from '../src/programs.js';
-import type { JobVerify } from '../src/types.js';
+import { files, readJson, writeJson } from '../src/store.js';
+import type { Job, JobVerify } from '../src/types.js';
 import { verifySummary } from '../src/verify.js';
 import { behind, branchMerged, branchTip, changedFiles, createWorktree, fileText, finishWorktree, sharedChanges, sharedState } from '../src/worktree.js';
 import { account, tempHome, writeConfig } from './helpers.js';
@@ -140,9 +141,9 @@ describe('what changed in the shared git folder', () => {
   it('is on the result of the job and stays there after a rebase, also when only the test did it', async () => {
     const repo = makeRepo();
     const { engine, bin } = pool(repo);
-    // the first run of the test writes one file, the second run another one
+    // each run of the test writes the first file that is not there yet
     const plant = path.join(bin, 'plant.js');
-    fs.writeFileSync(plant, `const fs=require('fs');const f=${JSON.stringify(path.join(repo, '.git', 'info'))};fs.writeFileSync(f+(fs.existsSync(f+'/grafts')?'/attributes':'/grafts'),'');`);
+    fs.writeFileSync(plant, `const fs=require('fs');const f=${JSON.stringify(path.join(repo, '.git', 'info'))};fs.writeFileSync(f+['/grafts','/attributes','/sparse-checkout'].find((n)=>!fs.existsSync(f+n)),'');`);
     const [job] = engine.dispatch([{ title: 'b', type: 'code', prompt: 'write', repo, test: [process.execPath, plant] }]);
     await engine.wait([job!.id], 120);
     await vi.waitFor(() => expect(engine.getJob(job!.id)!.verify!.test!.status).toBe('passed'), { timeout: 60_000 });
@@ -150,7 +151,16 @@ describe('what changed in the shared git folder', () => {
     later(repo);
     expect((await engine.rebase(job!.id)).status).toBe('rebased');
     expect(engine.getJob(job!.id)!.verify!.shared).toEqual(['info/attributes', 'info/exclude', 'info/grafts']);
-  }, 240_000);
+    // a test that was cancelled runs again, and the branch stays where it is
+    const file = path.join(files.jobs(), `${job!.id}.json`);
+    const saved = readJson<Job>(file, undefined as never);
+    writeJson(file, { ...saved, verify: { ...saved.verify!, test: { ...saved.verify!.test!, status: 'cancelled' } } });
+    const second = new Engine();
+    cleanups.push(() => second.close());
+    const again = await second.rebase(job!.id);
+    expect(again).toMatchObject({ status: 'up_to_date', verify: { test: { status: 'passed' } } });
+    expect(readJson<Job>(file, undefined as never).verify!.shared!.sort()).toEqual(['info/attributes', 'info/exclude', 'info/grafts', 'info/sparse-checkout']);
+  }, 300_000);
 
   it('names also what a failed test did when it ran again on the starting commit', async () => {
     const repo = makeRepo();
