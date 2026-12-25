@@ -1,7 +1,8 @@
+import { emptyHooks } from './git-guard.js';
 import { gitAsync, gitProgram, gitSync } from './programs.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { files, homeDir, redact, sayName } from './store.js';
+import { files, redact, sayName } from './store.js';
 
 // a worker can change tens of thousands of files; a list cut short by the default 1 MiB buffer would read as no list
 const MAX_GIT_OUTPUT = 256 * 1024 * 1024;
@@ -136,42 +137,20 @@ export function workerGit(dir: string, gitDir: string | undefined): string[] {
 }
 
 /**
- * The empty folder git is pointed at for hooks. It lives in omnitrix's own folder, not beside the checkouts,
- * where a worker could reach it as "../" and plant a post-commit hook that omnitrix would then run as the user.
- * It is checked before every use and made empty again if anything was put in it or put in its place.
- */
-function emptyHooks(): string {
-  const dir = path.join(homeDir(), 'no-hooks');
-  let fine = false;
-  try {
-    fine = fs.lstatSync(dir).isDirectory() && fs.readdirSync(dir).length === 0;
-  } catch {
-    // not there yet
-  }
-  if (!fine) {
-    // rmSync removes a link itself, never what it points to
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.mkdirSync(dir, { recursive: true });
-    // mkdir accepts a link someone put back in the moment between
-    if (!fs.lstatSync(dir).isDirectory() || fs.readdirSync(dir).length) throw new Error(`omnitrix could not make an empty folder for git hooks at ${dir}`);
-  }
-  return dir;
-}
-
-/**
  * A throwaway copy of the repo at its HEAD, on no branch, with agent settings removed. Read-only tasks for
  * agent CLIs run here, so a worker can neither change the real repo nor load the repo's own hooks. A job's test
  * runs in one at the commit the job started from; fetchNothing makes it as rebaseBranch makes its checkouts.
  */
-export function createScratch(repo: string, jobId: string, { root } = mustOpen(repo), commit = 'HEAD', fetchNothing = false): { path: string; root: string } {
+export function createScratch(repo: string, jobId: string, { root } = mustOpen(repo), commit = 'HEAD', fetchNothing = false): { path: string; root: string; gitDir?: string } {
   // a new name for each attempt, so a copy that Windows would not let go of never blocks the next one
   const dir = path.join(files.worktrees(), `${jobId}-ro-${Date.now().toString(36)}`);
   fs.mkdirSync(path.dirname(dir), { recursive: true });
   const add = gitSync([...(fetchNothing ? NO_FETCH : []), ...workerGit(root, undefined), 'worktree', 'add', '--detach', dir, commit], { cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT, ...(fetchNothing ? { env: noFetchEnv() } : {}) });
   try {
     if (add.status !== 0) throw gitFailed('make a copy of the repository', add);
+    const gitDir = newGitDir(dir);
     stripAgentConfig(dir);
-    return { path: dir, root };
+    return { path: dir, root, gitDir };
   } catch (err) {
     removeScratch(root, dir);
     throw err;

@@ -1,6 +1,7 @@
 import { execFile, spawnSync, type SpawnSyncOptions, type SpawnSyncOptionsWithStringEncoding, type SpawnSyncReturns } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { guardEnv } from './git-guard.js';
 import { networkPath } from './netpath.js';
 
 /**
@@ -136,8 +137,13 @@ export const GIT_LOCATION = /^GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALT
  */
 const REAL_OBJECTS = { GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null' };
 
-function gitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return { ...Object.fromEntries(Object.entries(env).filter(([k]) => !GIT_LOCATION.test(k))), ...REAL_OBJECTS };
+function gitEnv(env: NodeJS.ProcessEnv, args: string[], cwd: string | undefined): NodeJS.ProcessEnv {
+  return {
+    ...Object.fromEntries(Object.entries(env).filter(([k]) => !GIT_LOCATION.test(k))),
+    ...REAL_OBJECTS,
+    // `git config` runs nothing, and is asked for what the user has set
+    ...(args[0] === 'config' ? {} : guardEnv(args, cwd)),
+  };
 }
 
 /** spawnSync for git. Without a trusted git it fails the way a missing program does, instead of searching. */
@@ -151,7 +157,7 @@ export function gitSync(args: string[], { index, ...options }: SpawnSyncOptions 
   // with the user's login hash. git is never started there.
   const remote = options.cwd !== undefined && networkPath(String(options.cwd));
   const git = remote ? undefined : gitProgram();
-  if (git) return spawnSync(git, args, { ...options, env: { ...gitEnv(options.env ?? process.env), ...(index ? { GIT_INDEX_FILE: index } : {}) } });
+  if (git) return spawnSync(git, args, { ...options, env: { ...gitEnv(options.env ?? process.env, args, options.cwd === undefined ? undefined : String(options.cwd)), ...(index ? { GIT_INDEX_FILE: index } : {}) } });
   const message = remote ? 'git is not run in a network folder' : 'git was not found in any trusted PATH folder';
   const text = !!options.encoding && options.encoding !== 'buffer';
   const stdout = text ? '' : Buffer.alloc(0);
@@ -169,7 +175,7 @@ export function gitAsync(args: string[], options: { cwd: string; timeout: number
   if (!git) return Promise.resolve(undefined);
   return new Promise((resolve) => {
     try {
-      execFile(git, args, { ...options, encoding: 'utf8', windowsHide: true, env: gitEnv(process.env) }, (err, stdout) => resolve(err ? undefined : stdout));
+      execFile(git, args, { ...options, encoding: 'utf8', windowsHide: true, env: gitEnv(process.env, args, options.cwd) }, (err, stdout) => resolve(err ? undefined : stdout));
     } catch {
       resolve(undefined);
     }
