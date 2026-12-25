@@ -8,7 +8,7 @@ import { gitSync } from './programs.js';
 import { inside, processAlive, sayName, sayNames } from './store.js';
 import { describeBefore, failedBefore } from './test-failures.js';
 import type { Job } from './types.js';
-import { AGENT_FOLDERS, AGENT_FOLDER_SETTINGS, AGENT_SETTINGS, gitFailed, objectIds, rawAndStat, workerGit } from './worktree.js';
+import { AGENT_FOLDERS, AGENT_FOLDER_SETTINGS, AGENT_SETTINGS, gitFailed, heldFilter, objectIds, rawAndStat, workerGit } from './worktree.js';
 
 export type ApplyOutcome =
   | { status: 'applied' | 'would_apply'; root: string; files: string[]; diffStat: string; notes: string[]; undo?: string }
@@ -130,6 +130,9 @@ function combine(jobs: Job[], since: Since, dryRun: boolean): ApplyOutcome {
   if (!found) return no('no job was named');
   if (found.busy.some((p) => fs.existsSync(p))) return no(`a merge, rebase, cherry-pick or revert is under way in ${sayName(root)}; finish it first`);
 
+  const missing = heldFilter(root);
+  if (missing) return no(`${missing}. Nothing was changed`);
+
   // From here to the end no other git command, nor a second apply, may write here: a file put back after a failure
   // could otherwise be one that the other has just written.
   const real = found.index;
@@ -188,6 +191,8 @@ function combine(jobs: Job[], since: Since, dryRun: boolean): ApplyOutcome {
     const refOf = (job: Job) => `refs/heads/${job.worktree!.branch}`;
     const tips = objectIds(root, jobs.map(refOf));
     for (const job of jobs) if (tips.get(refOf(job)) !== job.verify!.commit) return no(`job ${job.id}: its branch changed just now. Nothing was changed`);
+    const late = heldFilter(root);
+    if (late) return no(`${late}. Nothing was changed`);
     const putBack = keep(root, changed, before, tree, held, run);
     const done = run([...move, before, tree]);
     if (done.status !== 0 || done.error || !held.publish()) {

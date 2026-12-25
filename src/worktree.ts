@@ -1,8 +1,9 @@
-import { emptyHooks } from './git-guard.js';
+import { emptyHooks, filtersOff, heldSettings, sharedFolder } from './git-guard.js';
+import { compareRunning } from './git-watch.js';
 import { gitAsync, gitProgram, gitSync } from './programs.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { files, redact, sayName } from './store.js';
+import { files, redact, sayName, sayNames } from './store.js';
 
 // a worker can change tens of thousands of files; a list cut short by the default 1 MiB buffer would read as no list
 const MAX_GIT_OUTPUT = 256 * 1024 * 1024;
@@ -20,6 +21,43 @@ function git(cwd: string, args: string[]) {
   const r = gitSync(args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT });
   if (r.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${quoted(r.stderr || r.stdout || '')}`);
   return r.stdout.trim();
+}
+
+/** Files need a filter that omnitrix does not run now, so git would store or write them as they must not be. */
+export class FilterHeld extends Error {}
+
+/**
+ * Why no change can go into git from this checkout, or be written into it, or undefined: a filter that its files ask for
+ * is held, as Git LFS is after a setting that names a program changed. Raw content would then take the place of the
+ * filtered one, also in files that nobody touched. A filter that no setting names is not looked at, as git does.
+ */
+export function heldFilter(dir: string, gitDir?: string): string | undefined {
+  const where = gitDir ? ['--git-dir', gitDir, '--work-tree', dir] : [];
+  compareRunning(where, dir);
+  const common = sharedFolder(dir, gitDir);
+  const held = common && heldSettings(common);
+  if (!held) return undefined;
+  const ask = (args: string[], input?: Buffer) => {
+    const r = gitSync(args, { cwd: dir, input, encoding: 'latin1', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT });
+    // 1 is git's answer for a setting that is not there
+    if (r.error || (r.status !== 0 && !(args[0] === 'config' && r.status === 1))) throw gitFailed('look up the filters of the files', r);
+    return r.stdout;
+  };
+  const off = filtersOff(held, (key) => ask(['config', '--get', key]).trim() || undefined);
+  if (!off.length) return undefined;
+  const safe = workerGit(dir, gitDir);
+  const names = ask([...safe, 'ls-files', '-z', '-c', '-o', '--exclude-standard']);
+  // name, "filter" and its value, in turn
+  const found = ask([...safe, 'check-attr', '-z', '--stdin', 'filter'], Buffer.from(names, 'latin1')).split('\0');
+  const files = new Set<string>();
+  for (let i = 0; i + 2 < found.length; i += 3) if (off.includes(Buffer.from(found[i + 2]!, 'latin1').toString())) files.add(Buffer.from(found[i]!, 'latin1').toString());
+  if (!files.size) return undefined;
+  return `git settings of the repository changed while a job ran, so omnitrix does not run the filter ${sayNames(off, 3)}, and ${files.size === 1 ? 'a file needs' : `${files.size} files need`} it (${sayNames([...files], 2)}). Without it, git would store or write their raw content. "omnitrix git-settings" in the repository lists the settings. If they are yours, run "omnitrix git-settings --allow" there and try again; if not, take them out of .git/config first`;
+}
+
+function mustHaveFilters(dir: string, gitDir?: string): void {
+  const why = heldFilter(dir, gitDir);
+  if (why) throw new FilterHeld(why);
 }
 
 /** The top folder of a repository's checkout and the commit it is at, which a repository without commits has not. */
@@ -75,6 +113,8 @@ export function createWorktree(repo: string, jobId: string, opened = mustOpen(re
     const gitDir = gitDirOf(dir);
     // the branch was made from this very commit
     const base = head ?? git(dir, ['rev-parse', 'HEAD']);
+    // a job whose work could not be stored in the end is not started
+    mustHaveFilters(dir, gitDir);
     stripAgentConfig(dir);
     return { path: dir, branch, root, gitDir, base };
   } catch (err) {
@@ -393,8 +433,18 @@ export function finishWorktree(dir: string, message: string, gitDir?: string, st
       entries = undefined;
     }
   }
+  mustHaveFilters(dir, gitDir);
   if (gitDir) stageAll(dir, gitDir, safe, entries);
   else git(dir, [...safe, 'add', '-A']);
+  try {
+    // another job may have changed a setting since the look above
+    mustHaveFilters(dir, gitDir);
+  } catch (err) {
+    // without the times of the files in it, a later "git add" reads them all again, through the filter
+    git(dir, [...safe, 'read-tree', '--empty']);
+    git(dir, [...safe, 'read-tree', 'HEAD']);
+    throw err;
+  }
   // no rename detection, so a file moved out of an agent's folder shows there as deleted
   const staged = gitSync([...safe, 'diff', '--cached', '--name-only', '--no-renames', '--ignore-submodules=none', '-z'], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT });
   if (staged.status !== 0 || staged.error) throw gitFailed('list what is to be committed', staged);
@@ -888,6 +938,8 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
   const [root, onto, tip, base, extra] = git(repo, ['rev-parse', '--show-toplevel', 'HEAD', `refs/heads/${branch}`, `refs/heads/${branch}~1`]).split(/\r?\n/);
   if (!root || !onto || !tip || !base || extra !== undefined) throw new Error(`git rev-parse gave an unexpected answer for ${branch}`);
   if (base === onto) return { status: 'up_to_date' };
+  const missing = heldFilter(root);
+  if (missing) return { status: 'not_possible', reason: missing };
   // a new name for each run, so two runs never share a checkout and a checkout that could not be moved
   // back (and so became the job's own) is never removed by the next run as if it were left over
   const tmp = path.join(files.worktrees(), `${jobId}.rebase-${Date.now().toString(36)}`);
@@ -925,7 +977,8 @@ export function rebaseBranch(repo: string, jobId: string, branch: string, oldPat
     dropCheckout(root, tmp);
     return { status: 'not_possible', reason: "its change is already in the repository's HEAD" };
   }
-  const reason = keep?.();
+  // asked again, since the rebase takes a while in which another job can change a setting
+  const reason = heldFilter(tmp) ?? keep?.();
   if (reason) {
     dropCheckout(root, tmp);
     return { status: 'not_possible', reason };

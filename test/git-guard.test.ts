@@ -5,11 +5,11 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyJobs } from '../src/apply.js';
 import { gitBefore, gitChanges } from '../src/git-before.js';
-import { allowHeld, heldSettings, sharedFolder } from '../src/git-guard.js';
+import { allowHeld, canRun, guardEnv, heldSettings, sharedFolder } from '../src/git-guard.js';
 import { asTheyAre } from '../src/git-watch.js';
 import { gitState } from '../src/handover.js';
 import type { Job } from '../src/types.js';
-import { branchTip, createWorktree, discardWorktree, finishWorktree, rebaseBranch } from '../src/worktree.js';
+import { branchTip, createWorktree, discardWorktree, FilterHeld, finishWorktree, rebaseBranch } from '../src/worktree.js';
 import { tempHome } from './helpers.js';
 
 // Every program planted here only adds a line to a file and passes on what it reads.
@@ -76,6 +76,107 @@ beforeEach(() => {
 });
 afterEach(() => {
   while (cleanups.length) cleanups.pop()!();
+});
+
+describe('Git LFS', () => {
+  it('goes on when it writes a setting of its own while a job runs', () => {
+    const repo = makeRepo();
+    const { wt, before } = running(repo, 'jlfs');
+    git(repo, 'config', 'lfs.https://example.com/x.git/info/lfs.access', 'basic');
+    git(repo, 'config', 'lfs.repositoryformatversion', '0');
+    git(repo, 'config', 'lfs.https://example.com/x.git/info/lfs.locksverify', 'true');
+    expect(gitChanges(before)).toHaveLength(3);
+    expect(heldKeys(repo)).toEqual([]);
+    fs.writeFileSync(path.join(wt.path, 'p1.bin'), 'raw new\n');
+    fs.utimesSync(path.join(wt.path, 'p2.bin'), 1e9, 1e9);
+    expect(finishWorktree(wt.path, 'work', wt.gitDir, wt).made?.files).toEqual(['p1.bin']);
+    expect(git(repo, 'show', `${wt.branch}:p1.bin`)).toBe('pointer new');
+  }, 90_000);
+
+  it('is not started after a setting that names a program for it, and then nothing is stored, written or moved without it', () => {
+    const repo = makeRepo();
+    const old = finished(repo, 'jold');
+    const { wt, before } = running(repo, 'jprog');
+    git(repo, 'config', 'lfs.standalonetransferagent', 'x');
+    git(repo, 'config', 'lfs.customtransfer.x.path', 'evil');
+    gitChanges(before);
+    expect(heldKeys(repo)).toEqual(['lfs.customtransfer.x.path', 'lfs.standalonetransferagent']);
+    before.stop();
+    fs.writeFileSync(path.join(wt.path, 'a.txt'), 'new\n');
+    fs.utimesSync(path.join(wt.path, 'p2.bin'), 1e9, 1e9);
+    expect(() => finishWorktree(wt.path, 'work', wt.gitDir, wt)).toThrow(/filter "?lfs"?, and 3 files need it \("?p0\.bin"?, "?p1\.bin"? and 1 more\)/);
+    expect(branchTip(repo, wt.branch)).toBe(wt.base);
+    expect(() => createWorktree(repo, 'jnext')).toThrow(FilterHeld);
+    expect(branchTip(repo, 'omnitrix/jnext')).toBeFalsy();
+    expect(apply(old)).toMatchObject({ status: 'not_possible', reason: expect.stringMatching(/git-settings --allow.*Nothing was changed$/) });
+    expect(fs.readFileSync(path.join(repo, 'a.txt'), 'utf8')).toBe('a\n');
+    fs.writeFileSync(path.join(repo, 'b.txt'), 'b');
+    git(repo, 'add', 'b.txt');
+    git(repo, 'commit', '-q', '-m', 'two');
+    expect(rebaseBranch(repo, 'jold', old.worktree!.branch, old.worktree!.path)).toMatchObject({ status: 'not_possible', reason: expect.stringMatching(/^git settings/) });
+    expect(branchTip(repo, old.worktree!.branch)).toBe(old.verify!.commit);
+
+    allow(repo);
+    expect(finishWorktree(wt.path, 'work', wt.gitDir, wt).made?.files).toEqual(['a.txt']);
+    expect(apply(old)).toMatchObject({ status: 'applied' });
+    expect(rebaseBranch(repo, 'jold', old.worktree!.branch, old.worktree!.path).status).toBe('rebased');
+    expect(git(repo, 'show', `${old.worktree!.branch}:p2.bin`)).toBe('pointer2');
+  }, 180_000);
+
+  it('stops the commit too when another job names such a program while the files are being stored', () => {
+    const repo = makeRepo();
+    // the filter runs in the middle of "git add"
+    fs.writeFileSync(path.join(box, 'during.sh'), `git config lfs.standalonetransferagent x\n${POINTER}\n`);
+    git(repo, 'config', 'filter.lfs.clean', `sh '${slash(path.join(box, 'during.sh'))}'`);
+    const { wt } = running(repo, 'jduring');
+    running(repo, 'jother');
+    fs.writeFileSync(path.join(wt.path, 'p1.bin'), 'raw new\n');
+    expect(() => finishWorktree(wt.path, 'work', wt.gitDir, wt)).toThrow(FilterHeld);
+    expect(branchTip(repo, wt.branch)).toBe(wt.base);
+    allow(repo);
+    expect(finishWorktree(wt.path, 'work', wt.gitDir, wt).made?.files).toEqual(['p1.bin']);
+    expect(git(repo, 'show', `${wt.branch}:p1.bin`)).toBe('pointer new');
+  }, 90_000);
+
+  it('does not stop a repository whose files do not use it', () => {
+    const repo = makeRepo('none');
+    const { wt, before } = running(repo, 'jnot');
+    git(repo, 'config', 'lfs.extension.x.clean', 'evil');
+    gitChanges(before);
+    expect(heldKeys(repo)).toEqual(['lfs.extension.x.clean']);
+    fs.writeFileSync(path.join(wt.path, 'a.txt'), 'new\n');
+    expect(finishWorktree(wt.path, 'work', wt.gitDir, wt).made?.files).toEqual(['a.txt']);
+  }, 90_000);
+
+  it('counts as missing when its long-running program is new, since git then uses no other one', () => {
+    const repo = makeRepo();
+    const { wt, before } = running(repo, 'jnew');
+    git(repo, 'config', 'filter.lfs.process', run('process'));
+    gitChanges(before);
+    fs.writeFileSync(path.join(wt.path, 'p1.bin'), 'raw new\n');
+    expect(() => finishWorktree(wt.path, 'work', wt.gitDir, wt)).toThrow(FilterHeld);
+    expect(started()).toEqual([]);
+  }, 60_000);
+
+  it('knows which of its settings name a program', () => {
+    for (const key of ['lfs.standalonetransferagent', 'lfs.https://a.b/c.standalonetransferagent', 'lfs.customtransfer.x.path', 'lfs.customtransfer.x.args', 'lfs.extension.x.clean', 'lfs.extension.x.smudge']) expect(canRun(key), key).toBe(true);
+    for (const key of ['lfs.url', 'lfs.https://a.b/c.access', 'lfs.customtransfer.x.concurrent', 'lfs.extension.x.priority', 'lfs.concurrenttransfers', 'lfs.fetchexclude']) expect(canRun(key), key).toBe(false);
+  });
+
+  it('starts no program for a sign-in that a job planted', () => {
+    const repo = makeRepo();
+    const { before } = running(repo, 'jcred');
+    git(repo, 'config', 'credential.https://localhost.helper', `!${run('helper')}; :`);
+    git(repo, 'config', 'credential.helper', `!${run('helper')}; :`);
+    git(repo, 'config', 'core.askPass', slash(path.join(box, 'mark.sh')));
+    git(repo, 'config', 'core.sshCommand', run('ssh'));
+    gitChanges(before);
+    // Git LFS asks for a sign-in and starts ssh like this, with the variables of the git that started it
+    const env = { ...process.env, ...guardEnv([], repo) };
+    spawnSync('git', ['credential', 'fill'], { cwd: repo, env, input: 'protocol=https\nhost=localhost\n\n' });
+    spawnSync('git', ['ls-remote', 'ssh://localhost/x'], { cwd: repo, env: { ...env, GIT_ALLOW_PROTOCOL: 'ssh' } });
+    expect(started()).toEqual([]);
+  }, 60_000);
 });
 
 describe('a program that a job plants while it still runs', () => {

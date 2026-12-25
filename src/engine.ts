@@ -36,7 +36,7 @@ import { TestsBefore } from './test-before.js';
 import { interruptedTest, stoppedLooking, testEscalates } from './test-failures.js';
 import { answerFormat, completeJson, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
-import { behind, branchTip, GitFacts, openRepo, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, filledSubmodules, finishWorktree, factsFor, headKept, oneCommit, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, startOf, type GitCache, type RebaseOutcome } from './worktree.js';
+import { behind, branchTip, FilterHeld, GitFacts, openRepo, sinceCheck, branchMerged, changedFiles, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, filledSubmodules, finishWorktree, factsFor, headKept, oneCommit, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, startOf, type GitCache, type RebaseOutcome } from './worktree.js';
 
 const MAX_ATTEMPTS = 3;
 // A model the provider no longer serves (or gives this plan no allowance for) is dropped from the account,
@@ -2740,7 +2740,7 @@ export class Engine {
       if (job.task.check && !unfitEscalates(job)) job.check = { status: 'pending' };
       attempt.ok = true;
     } catch (err) {
-      const e = err instanceof DriverError ? err : new DriverError(err instanceof Error ? err.message : String(err), 'unknown');
+      const e = err instanceof DriverError ? err : err instanceof FilterHeld ? new DriverError(`${err.message}${answered && worktree ? `. The work stays in ${worktree.path}` : ''}`, 'bad_request') : new DriverError(err instanceof Error ? err.message : String(err), 'unknown');
       this.noteShared(job);
       attempt.ok = false;
       attempt.error = redact(e.message).slice(0, 600);

@@ -18,7 +18,9 @@ const OF_FILTER = /^filter\.(.+)\.(clean|smudge|process|required)$/s;
 const OF_MERGE = /^merge\.(.+)\.driver$/s;
 const OF_HOOK = /^hook\.(.+)\.[^.]+$/s;
 const OF_SIGNING = /^(gpg\.|commit\.gpgsign$|tag\.gpgsign$|log\.showsignature$)/;
-const OF_LFS = /^lfs\./;
+// Git LFS writes other settings itself, such as lfs.<address>.access after a sign-in; only these name a program
+const OF_LFS = /^lfs\.(customtransfer\..+\.(path|args)|extension\..+\.(clean|smudge)|(.+\.)?standalonetransferagent)$/s;
+const OF_SIGN_IN = /^(core\.(sshcommand|askpass)$|credential\.)/;
 const OF_NETWORK = /^(core\.(sshcommand|gitproxy|askpass)$|(credential|remote|url|https?|protocol)\.|extensions\.partialclone$)/;
 
 /** Whether a git command of omnitrix could start a program, or reach a server, because of this setting. */
@@ -143,6 +145,23 @@ export function sharedFolder(from: string, gitDir?: string): string | undefined 
   }
 }
 
+/**
+ * The filters that do not run because of a held setting although the settings now name them. `get` gives the value of a
+ * setting. What a filter was before the change counts: one that already had a program goes on with it.
+ */
+export function filtersOff({ keys }: HeldSettings, get: (key: string) => string | undefined): string[] {
+  const off = new Set<string>();
+  for (const [key, before] of Object.entries(keys)) {
+    if (OF_LFS.test(key)) off.add('lfs');
+    const filter = OF_FILTER.exec(key);
+    if (!filter || before !== null || !get(key)) continue;
+    const process = `filter.${filter[1]}.process`;
+    // git takes an empty "process" for one that is there, and then starts no "clean" either
+    if (filter[2] === 'process' || (filter[2] === 'clean' && !(process in keys ? keys[process] : get(process)))) off.add(filter[1]!);
+  }
+  return [...off];
+}
+
 /** Settings that put the held ones out of use, each with its value. */
 function without({ keys, modules }: HeldSettings): [string, string][] {
   const out: [string, string][] = [];
@@ -157,6 +176,8 @@ function without({ keys, modules }: HeldSettings): [string, string][] {
   }
   // Git LFS reads settings of its own, some of which name programs, so it is not started at all
   if (Object.keys(keys).some((key) => OF_LFS.test(key))) out.push(['filter.lfs.clean', ''], ['filter.lfs.smudge', ''], ['filter.lfs.process', ''], ['filter.lfs.required', 'false']);
+  // Git LFS asks for a sign-in itself, and for that git starts these; an empty helper takes back all that are named
+  if (Object.keys(keys).some((key) => OF_SIGN_IN.test(key))) out.push(['credential.helper', ''], ['core.askpass', '']);
   // git looks for edits in a submodule with a git of its own, which reads the settings of the submodule
   if (modules.length) out.push(['diff.ignoresubmodules', 'dirty'], ...modules.map((m): [string, string] => [`submodule.${m}.ignore`, 'dirty']));
   return out;
@@ -192,6 +213,7 @@ export function guardEnv(args: string[], cwd: string | undefined): Record<string
       set.push(...without(held));
       // a name that is no protocol, so none is allowed
       if (Object.keys(held.keys).some((k) => OF_NETWORK.test(k))) Object.assign(env, { GIT_ALLOW_PROTOCOL: 'none', GIT_NO_LAZY_FETCH: '1' });
+      if (Object.keys(held.keys).some((k) => OF_SIGN_IN.test(k))) Object.assign(env, { GIT_SSH_COMMAND: 'false', GIT_ASKPASS: '', GIT_TERMINAL_PROMPT: '0' });
     }
   }
   set.forEach(([key, value], n) => Object.assign(env, { [`GIT_CONFIG_KEY_${n}`]: key, [`GIT_CONFIG_VALUE_${n}`]: value }));

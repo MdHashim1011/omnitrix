@@ -17,7 +17,7 @@ import { gitSync } from '../src/programs.js';
 import { files, readJson, writeJson } from '../src/store.js';
 import type { Job } from '../src/types.js';
 import { verifySummary } from '../src/verify.js';
-import { branchTip, createWorktree, deleteBranch, discardWorktree, finishWorktree, headKept, objectIds, pruneWorktree, rebaseBranch, sinceCheck, untrackedFiles, type GitCache } from '../src/worktree.js';
+import { branchTip, createWorktree, deleteBranch, discardWorktree, FilterHeld, finishWorktree, headKept, objectIds, pruneWorktree, rebaseBranch, sinceCheck, untrackedFiles, type GitCache } from '../src/worktree.js';
 import { account, tempHome, writeConfig } from './helpers.js';
 
 // The settings and hooks of a repository count for all its checkouts, and git runs the programs they name. A worker
@@ -168,8 +168,17 @@ describe('a program that a worker named in the settings of the repository', () =
       expect(names.join('\n')).not.toContain('mark.sh');
 
       fs.writeFileSync(path.join(wt.path, 'a.txt'), 'A\nb\nc\nd\ne\nf\n');
+      // a filter that files ask for and that does not run stops everything that would store or write them
+      const attributes = inGit(repo, 'info', 'attributes');
+      const asked = ['a filter', 'a filter in an included file', 'a filter in the settings of the checkout'].includes(what) ? fs.readFileSync(attributes) : undefined;
+      if (asked) {
+        expect(() => finishWorktree(wt.path, 'work', wt.gitDir, wt)).toThrow(FilterHeld);
+        expect(branchTip(repo, wt.branch)).toBe(wt.base);
+        fs.rmSync(attributes);
+      }
       const fin = finishWorktree(wt.path, 'work', wt.gitDir, wt);
       expect(fin.made?.files).toEqual(['a.txt']);
+      if (asked) fs.writeFileSync(attributes, asked);
       const commit = branchTip(repo, wt.branch)!;
       // another time than git wrote down, so that it reads the file again
       fs.utimesSync(path.join(wt.path, 'a.txt'), 1e9, 1e9);
@@ -181,7 +190,15 @@ describe('a program that a worker named in the settings of the repository', () =
       fs.utimesSync(path.join(repo, 'package-lock.json'), 1e9, 1e9);
       checkLockfiles(repo);
       const job = { id, status: 'done', createdAt: 1, updatedAt: 1, attempts: [], task: { title: 't', type: 'code', prompt: 'x', repo }, worktree: { path: wt.path, branch: wt.branch }, verify: { files: ['a.txt'], commit } } as Job;
-      expect(applyJobs([job], () => ({ branchMoved: false, uncommitted: [] }), true).status).toBe('would_apply');
+      const apply = () => applyJobs([job], () => ({ branchMoved: false, uncommitted: [] }), true);
+      // the settings of the job's checkout do not count in the user's own
+      const everywhere = asked && what !== 'a filter in the settings of the checkout';
+      if (everywhere) {
+        expect(apply()).toMatchObject({ status: 'not_possible', reason: expect.stringMatching(/omnitrix git-settings --allow/) });
+        expect(() => createWorktree(repo, `${id}c`)).toThrow(FilterHeld);
+        fs.rmSync(attributes);
+      }
+      expect(apply().status).toBe('would_apply');
       // one that is not there, which git would fetch in a partial clone
       objectIds(repo, ['1'.repeat(40)]);
       const next = createWorktree(repo, `${id}b`);
@@ -189,7 +206,6 @@ describe('a program that a worker named in the settings of the repository', () =
       expect(started()).toEqual([]);
 
       // the user's own commit, without what was planted
-      const attributes = inGit(repo, 'info', 'attributes');
       const kept = fs.existsSync(attributes) ? fs.readFileSync(attributes) : undefined;
       fs.rmSync(attributes, { force: true });
       fs.writeFileSync(path.join(repo, 'a.txt'), 'a\nb\nc\nd\ne\nF\n');
@@ -324,7 +340,7 @@ describe('a job during which a setting changed', () => {
     fs.writeFileSync(js, `const fs=require('fs'),path=require('path');const args=process.argv.slice(2);let text='';
 process.stdin.on('data',(d)=>{text+=d});process.stdin.on('end',()=>{
   fs.appendFileSync(${JSON.stringify(inGit(repo, 'config'))},${JSON.stringify(`[filter "x"]\n\tclean = ${run('clean')}\n\tsmudge = ${run('smudge')}\n`)});
-  fs.writeFileSync(${JSON.stringify(inGit(repo, 'info', 'attributes'))},'* filter=x\\n');
+  fs.writeFileSync(${JSON.stringify(inGit(repo, 'info', 'attributes'))},text.includes('FILTER')?'* filter=x\\n':'* merge=x\\n');
   fs.writeFileSync(${JSON.stringify(path.join(box, 'planted'))},'');
   if(text.includes('BREAK')){console.error('it broke');process.exit(1)}
   if(text.includes('HANG'))return setInterval(()=>{},1000);
@@ -398,6 +414,22 @@ process.stdin.on('data',(d)=>{text+=d});process.stdin.on('end',()=>{
     expect(gitSync(['--git-dir', wt.gitDir, 'add', '-A'], { cwd: wt.path, encoding: 'utf8' }).status).toBe(0);
   }, 120_000);
 
+  it('fails with the way out, keeps its checkout and goes to no other account when a file needs the filter', async () => {
+    const repo = makeRepo();
+    const engine = fakeCodex(repo);
+    const [job] = engine.dispatch([{ title: 'b', type: 'code', prompt: 'FILTER', repo }]);
+    await engine.wait([job!.id], 120);
+    const now = engine.getJob(job!.id)!;
+    expect(now).toMatchObject({ status: 'failed', error: expect.stringMatching(/filter "?x"?, and 3 files need it.*git-settings --allow.*\.git\/config first/) });
+    expect(now.attempts).toHaveLength(1);
+    expect(fs.existsSync(path.join(now.worktree!.path, 'b.txt'))).toBe(true);
+    // a later one is not even started
+    const [later] = engine.dispatch([{ title: 'c', type: 'code', prompt: 'write', repo }]);
+    await engine.wait([later!.id], 120);
+    expect(engine.getJob(later!.id)).toMatchObject({ status: 'failed', error: expect.stringMatching(/^git settings of the repository changed/) });
+    expect(started()).toEqual([]);
+  }, 180_000);
+
   it('names what its failed test changed when it ran again on the starting commit, in the checkout made for that', async () => {
     const repo = makeRepo();
     const other = makeRepo();
@@ -426,7 +458,7 @@ process.stdin.on('data',(d)=>{text+=d});process.stdin.on('end',()=>{
     fs.writeFileSync(js, `const fs=require('fs');const git=${JSON.stringify(slash(inGit(repo)))};const planted=git+'/hooks/post-commit';
 if(!fs.existsSync(planted)){
   fs.appendFileSync(git+'/config',${JSON.stringify(settings)});
-  fs.writeFileSync(git+'/info/attributes','* filter=x merge=x\\n');
+  fs.writeFileSync(git+'/info/attributes','* merge=x\\n');
   for(const e of ${JSON.stringify(events)})fs.writeFileSync(git+'/hooks/'+e,${JSON.stringify(`#!/bin/sh\n${run('hookfile')}\n`)},{mode:0o755});
 }
 process.exit(1)`);
