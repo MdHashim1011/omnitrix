@@ -10,9 +10,6 @@ import { workerSkill } from './worker-skill.js';
 /** Why a private task passes over an account; the job's error adds what the user can do about it. */
 export const MAY_TRAIN = 'private task: this provider may train on prompts';
 
-/** Why a task that leaves the look into its repository to the worker passes over an account. */
-export const CANNOT_OPEN_REPO = 'this account cannot open "repo", and the task names no "files"';
-
 /** Whether a task names its repository only for a skill that is kept there. */
 export function repoForSkill(task: TaskSpec): boolean {
   return !!task.repo && !!task.skill && !task.files?.length && workerSkill(task.skill, undefined).error !== undefined;
@@ -239,7 +236,6 @@ export function route(task: TaskSpec, ctx: RouteContext, fastest?: number): { ca
     if (task.textOnly && account.driver === 'cli') { reject('this task runs without tools, so agent CLIs are not used'); continue; }
     if (!account.enabled) { reject('disabled'); continue; }
     if (task.web && !opensPages(account)) { reject('this account cannot open web pages'); continue; }
-    if (mustOpen && !opensRepo(account, task)) { reject(CANNOT_OPEN_REPO); continue; }
     if (via?.use && !via.use.some((u) => u === account.id || u.startsWith(`${account.id}/`))) { reject(`not in route "${routeName}"`); continue; }
     if (via?.local && !(account.local && loopback(account.baseUrl))) { reject(`route "${routeName}": models on this computer only`); continue; }
     if (via?.claude && !subscriptionClaude(account)) { reject(`route "${routeName}": the Claude subscription account only`); continue; }
@@ -265,6 +261,8 @@ export function route(task: TaskSpec, ctx: RouteContext, fastest?: number): { ca
     }
     if (privacy === 'secret' && !(account.local && loopback(account.baseUrl))) { reject('secret task: local models only'); continue; }
     if (privacy === 'private' && settings.protectPrivate && account.trainsOnData) { reject(MAY_TRAIN); continue; }
+    // after the rules that no "files" would change
+    if (mustOpen && !opensRepo(account, task)) { reject('this account cannot open "repo", and the task names no "files"'); continue; }
 
     const whole = ctx.usage[account.id];
     // A full window names the time it has room again, so a job waits for it rather than fail when no other account

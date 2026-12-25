@@ -94,13 +94,36 @@ describe('a task that names a repository and no files', () => {
     writeConfig([account({ id: 'api' }), local]);
     const engine = new Engine();
     for (const type of ['review', 'reasoning', 'long_context', 'writing', 'bulk', 'code_snippet', 'vision'] as const) {
-      expect(() => engine.dispatch([review({ type, repo })]), type).toThrow(/can open "repo"\. Add "files"/);
+      expect(() => engine.dispatch([review({ type, repo })]), type).toThrow(/can open "repo"\. Set "files"/);
     }
-    expect(engine.refusal(review({ repo, privacy: 'secret' }))).toMatch(/Add "files"/);
-    expect(engine.refusal(review({ repo, use: 'api' }))).toMatch(/Add "files"/);
+    expect(engine.refusal(review({ repo, privacy: 'secret' }))).toMatch(/Set "files"/);
+    expect(engine.refusal(review({ repo, use: 'api' }))).toMatch(/Set "files"/);
     expect(fs.existsSync(files.jobs()) ? fs.readdirSync(files.jobs()) : []).toEqual([]);
     expect(engine.refusal(review({ repo, files: ['src/price.js'] }))).toBeUndefined();
     expect(engine.refusal(review())).toBeUndefined();
+  }, 60_000);
+
+  it('is refused with all that Claude needs, so that the second call works', async () => {
+    const api = await server();
+    const repo = repoWith(PRICE);
+    writeConfig([account({ id: 'api', local: true, baseUrl: api.url })]);
+    const engine = new Engine();
+    const send = (...over: Partial<TaskSpec>[]) => engine.dispatch(over.map((o, i) => review({ repo, title: `t${i}`, ...o })));
+    expect(() => send({}, { files: ['src'] }, {}, { files: ['src/price.js'] })).toThrow(
+      /^tasks "t0", "t2": no account that may take them can open "repo"\. Set "files" to the paths .*relative to "repo", such as \["src\/app\.ts".*no folders.*task "t1".*src \(a folder, not sent: name the files in it\)\. No task of this call was sent/);
+    expect(fs.existsSync(files.jobs()) ? fs.readdirSync(files.jobs()) : []).toEqual([]);
+    const jobs = await engine.wait(send({ files: ['src/price.js'] }, { files: [path.join(repo, 'src', 'price.js')] }).map((j) => j.id), 60);
+    expect(jobs.map((j) => [j.status, j.notSeen])).toEqual([['done', undefined], ['done', undefined]]);
+    for (const c of api.calls) expect(c.body.messages.at(-1).content).toContain('1| const tax = 1.9;');
+  }, 60_000);
+
+  it('is not promised to work with files when they would not help', async () => {
+    writeConfig([account({ id: 'api', trainsOnData: true })]);
+    const engine = new Engine();
+    const [j] = engine.dispatch([review({ repo: repoWith(PRICE), privacy: 'private' })]);
+    const [failed] = await engine.wait([j!.id], 30);
+    expect(failed!.error).toMatch(/may train on prompts/);
+    expect(failed!.error).not.toMatch(/"files"/);
   }, 60_000);
 
   it('goes to an agent program, also when an API account is stronger', async () => {
@@ -133,7 +156,7 @@ describe('a task that names a repository and no files', () => {
     standIns();
     writeConfig([agent('claude-code')]);
     const engine = new Engine();
-    expect(engine.refusal(review({ repo, web: true }))).toMatch(/Add "files"/);
+    expect(engine.refusal(review({ repo, web: true }))).toMatch(/Set "files"/);
     expect(engine.refusal(review({ repo, web: true, files: ['src/price.js'] }))).toBeUndefined();
     expect(engine.refusal(review({ repo }))).toBeUndefined();
     writeConfig([agent('claude-code'), agent('codex')]);
@@ -151,7 +174,7 @@ describe('a task that names a repository and no files', () => {
     const { notSeen } = await done(engine, review({ repo, skill: 'house' }));
     expect(JSON.stringify(api.calls[0]!.body)).toContain('Be short.');
     expect(notSeen).toMatch(/the repository, except the skill/);
-    expect(engine.refusal(review({ repo, skill: 'own' }))).toMatch(/Add "files"/);
+    expect(engine.refusal(review({ repo, skill: 'own' }))).toMatch(/Set "files"/);
   }, 60_000);
 
   it('is not refused again as a retry, whose error then gives the reason', async () => {

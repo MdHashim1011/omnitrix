@@ -217,7 +217,7 @@ While a finished job is not rated and its check and test have ended, the `next` 
 
 Text files that a task lists are copied into the prompt, up to 400,000 characters in total. For `review` and `reasoning` tasks each line starts with its line number, so that a finding can name the line. Other types get the text unchanged, so that numbers do not end up in a translation or in code.
 
-Name the files whenever you can. An API account or a local model sees nothing else of a repository. A task other than `code` that gives only `repo` therefore goes to an agent program, which can open files in its copy of the last commit. When no account that may take the task can do that, `dispatch` refuses it and asks for `files`. It also refuses a task when none of its files can be sent, for example because the path is wrong or names a folder. A code task may name files that do not exist yet.
+Name the files whenever you can. An API account or a local model sees nothing else of a repository. A task other than `code` that gives only `repo` therefore goes to an agent program, which can open files in its copy of the last commit. When no account that may take the task can do that, `dispatch` refuses it and tells Claude to send it again with `files`, which needs nothing from you. It also refuses a task when none of its files can be sent, for example because the path is wrong or names a folder. A code task may name files that do not exist yet.
 
 ## Have another model check a result
 

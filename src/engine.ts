@@ -19,7 +19,7 @@ import { stepWriter, sweepSteps } from './live.js';
 import { OUTPUT_SAVE_MS } from './progress.js';
 import { fingerprint, type GivenFile } from './source-lines.js';
 import { workerSkill } from './worker-skill.js';
-import { CANNOT_OPEN_REPO, leftToWorker, MAY_TRAIN, repoForSkill, route, splitUse, subscriptionClaude, routeDef, routeList, effectivePrivacy, fit, contextLimitKey, minuteLimitKey, modelHealthKey, answerRoom, answerTokens, loopback, type Candidate, type Rejected, type RouteContext } from './router.js';
+import { leftToWorker, MAY_TRAIN, repoForSkill, route, splitUse, subscriptionClaude, routeDef, routeList, effectivePrivacy, fit, contextLimitKey, minuteLimitKey, modelHealthKey, answerRoom, answerTokens, loopback, type Candidate, type Rejected, type RouteContext } from './router.js';
 import { freeSeat, seatCosts, seatsTaken, takeSeat, withTeamSeats } from './seats.js';
 import { forFile, loadJob, loadUsableJob, replaced, unusable } from './job-file.js';
 import { loadStats, recordVerdict } from './stats.js';
@@ -1100,6 +1100,9 @@ export class Engine {
     };
     // each repository is asked about once
     const opened = new Set<string>();
+    // named together, so that Claude can put the whole call right at once
+    const blind: string[] = [];
+    const unread: string[] = [];
     for (const t of tasks) {
       if (fresh) knownRoute(t, settings);
       // without a repo the agent would edit a temp folder that is deleted afterwards
@@ -1136,12 +1139,16 @@ export class Engine {
       if (!fresh) continue;
       // the worker would answer all the same, and the answer would look like any other
       if (leftToWorker(t)) {
-        const { candidates, rejected } = route(t.followUpOf ? this.followUp(t) : t, anyTime().ctx);
-        if (!candidates.length && rejected.some((r) => r.reason === CANNOT_OPEN_REPO)) throw new Error(`task "${t.title}": no account that may take it can open "repo". Add "files" with the paths that the worker needs, and omnitrix copies them into its prompt, or put the text itself in the prompt`);
+        const asked = t.followUpOf ? this.followUp(t) : t;
+        const takers = (task: TaskSpec) => route(task, anyTime().ctx).candidates.length;
+        // only when files would help; otherwise the job itself says why no account takes it
+        if (!takers(asked) && takers({ ...asked, files: ['.'] })) blind.push(`"${t.title}"`);
       }
-      const unread = t.type === 'code' || !t.files?.length ? [] : unreadFiles(t);
-      if (unread.length && unread.length === t.files!.length) throw new Error(`task "${t.title}": the worker would get none of its "files": ${fewOf(unread)}`);
+      const lost = t.type === 'code' || !t.files?.length ? [] : unreadFiles(t);
+      if (lost.length && lost.length === t.files!.length) unread.push(`task "${t.title}": the worker would get none of its "files": ${fewOf(lost)}`);
     }
+    if (blind.length) unread.unshift(`${blind.length > 1 ? 'tasks' : 'task'} ${blind.join(', ')}: no account that may take ${blind.length > 1 ? 'them' : 'it'} can open "repo". Set "files" to the paths of the files that the worker needs, absolute or relative to "repo", such as ["src/app.ts", "test/app.test.ts"]: up to 50, no folders. omnitrix copies their text into the prompt`);
+    if (unread.length) throw new Error(`${unread.join('. ')}. No task of this call was sent; send it again with this put right`);
   }
 
   dispatch(tasks: TaskSpec[], links: Pick<Job, 'checkOf' | 'retryOf' | 'escalatedFrom'> = {}): Job[] {
