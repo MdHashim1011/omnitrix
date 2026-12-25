@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { clipQuoted, runCli } from '../src/drivers/cli.js';
 import { Engine } from '../src/engine.js';
 import { makeModel } from '../src/models.js';
-import { files, readJson } from '../src/store.js';
+import { files, readJson, setSecret } from '../src/store.js';
 import { account, tempHome, writeConfig } from './helpers.js';
 
 // What an agent program prints when it fails can hold text its worker wrote. The error that reaches Claude puts it
@@ -111,4 +111,27 @@ describe('the reason an account is taken out for', () => {
     expect(health.reason!.length).toBeLessThanOrEqual(160);
     expect(typeof JSON.parse(health.reason!.slice(health.reason!.indexOf(': "') + 2))).toBe('string');
   }, 30_000);
+});
+
+describe('a key where the output of a program is cut', () => {
+  const KEY = 'planted-key-0123456789-abcdefghijklmnopqrstuvwxyz-0123456789';
+  const fail = async (out: string, err: string) => {
+    fakeCodex(out, err);
+    const acc = account({ id: 'cx', provider: 'codex', driver: 'cli', apiKey: 'secret', models: [makeModel('default')], profileDir: path.join(home, 'profiles', 'cx') });
+    writeConfig([acc]);
+    setSecret('cx', KEY);
+    return String(await runCli({ account: acc, model: 'default', prompt: 'p', timeoutMs: 20_000 }, false).catch((e: Error) => e.message));
+  };
+
+  it('is hidden whole in the errors', async () => {
+    const message = await fail('', `it says ${KEY}${' x'.repeat(740)} end`);
+    expect(message).toContain('x x x');
+    expect(message).not.toContain('0123456789');
+  }, 60_000);
+
+  it('is hidden whole in plain output', async () => {
+    const message = await fail(`it says ${KEY}${' x'.repeat(240)} end`, '');
+    expect(message).toContain('x x x');
+    expect(message).not.toContain('0123456789');
+  }, 60_000);
 });

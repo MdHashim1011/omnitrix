@@ -1233,9 +1233,9 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
         const said = [parsed.error, parsed.failure].find((s): s is string => typeof s === 'string' && s !== '') ?? '';
         const plain = !lines(stdout).length && !answerJson(stdout);
         // Invisible format characters go before redact, so one inside a key cannot hide it; line separators and 8-bit
-        // control codes become spaces.
-        const printed = stripTerminalCodes(said + '\n' + stderr.slice(-1500) + (plain ? '\n' + stdout.slice(-500) : ''));
-        const detail = redact(printed.replace(/\p{Cf}/gu, '').replace(/[\p{Zl}\p{Zp}\x80-\x9f]/gu, ' ')).trim();
+        // control codes become spaces. The cut comes last, since half a key is no longer recognised as one.
+        const clean = (printed: string) => redact(stripTerminalCodes(printed.slice(-200_000)).replace(/\p{Cf}/gu, '').replace(/[\p{Zl}\p{Zp}\x80-\x9f]/gu, ' '));
+        const detail = (clean(said) + '\n' + clean(stderr).slice(-1500) + (plain ? '\n' + clean(stdout).slice(-500) : '')).trim();
         const own = tool.classify?.(detail);
         // What the program printed can hold text its worker wrote, so it goes to Claude as one quoted string: no line
         // of it can pass for omnitrix's own words.
