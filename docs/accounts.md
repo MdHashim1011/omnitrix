@@ -199,6 +199,7 @@ OpenCode can sign in to some plans itself, so omnitrix can use them through an O
 
 - **Privacy.** An OpenCode account takes only tasks marked public. If none of the plans and models it uses trains on your prompts, `omnitrix set opencode --no-trains-on-data` opens it to private tasks. Do not do that with Google AI Ultra or with free models.
 - **Rights.** Reviews and text tasks can only read and search the task's folder. They cannot change files, run commands, open web pages or use MCP servers, whatever your settings in OpenCode allow. Code tasks keep OpenCode's usual tools in their own worktree.
+- **Secrets in the repository.** A review gets a copy of the last commit, so a `.env` file that git ignores is not in it. If a `.env` file is committed, OpenCode cannot open it in a review, but its search can still show lines of it, and OpenCode has no setting against that. Keep such files out of git.
 - **Your own account only.** The providers do not allow sharing a sign-in.
 
 ## Provider terms

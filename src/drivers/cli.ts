@@ -166,7 +166,8 @@ export function openCodeAlone(repo: string | undefined, content?: string): Recor
 }
 
 // The last rule that fits counts. The tools after "*" are named so that no other settings file can add a rule for them
-// behind it. Files with secrets stay closed, as in OpenCode's own rules.
+// behind it. .env files cannot be read, as in OpenCode's own rules. Its search still shows lines of them (seen with
+// 1.19.6): a rule for grep is compared with the words that are searched, not with the file.
 const OPENCODE_READS = {
   '*': 'deny', edit: 'deny', bash: 'deny', task: 'deny', skill: 'deny', webfetch: 'deny', websearch: 'deny', codesearch: 'deny', external_directory: 'deny',
   read: { '*': 'allow', '*.env': 'deny', '*.env.*': 'deny', '*.env.example': 'allow' }, grep: 'allow', glob: 'allow', list: 'allow',
