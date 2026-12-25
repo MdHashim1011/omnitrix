@@ -182,6 +182,22 @@ export const OPENCODE_READ_ONLY = {
   agent: { 'omnitrix-read-only': { mode: 'primary', permission: OPENCODE_READS } },
 };
 
+/**
+ * The programs look for instructions, skills and the state of git up to the nearest folder with a .git, and Qwen Code up
+ * to the root of the disk when there is none. For a task without a repository that led to the user's home folder: always
+ * with Qwen Code (source of 0.31.1), and with Codex 0.167.1 and Claude Code 2.1.322 when that folder is in git (seen).
+ * An empty .git in the folder of the task ends the search there; a working copy has one of its own.
+ *
+ * Gemini CLI and Qwen Code also take the first .env on the way up, whatever git says (source of 0.74.1 and 0.31.1). For a
+ * working copy an empty one goes into the folder that holds all copies, so it is never part of the repository.
+ */
+function stopLookingAbove(tool: string, cwd: string, temp: boolean): void {
+  if (temp) fs.mkdirSync(path.join(cwd, '.git'));
+  if (tool !== 'gemini' && tool !== 'qwen') return;
+  const dir = temp ? cwd : path.dirname(path.resolve(cwd));
+  if (temp || dir === path.resolve(files.worktrees())) fs.closeSync(fs.openSync(path.join(dir, '.env'), 'a'));
+}
+
 export const CLI_TOOLS: Record<string, CliTool> = {
   codex: {
     id: 'codex',
@@ -1079,6 +1095,7 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
   // some tools (OpenCode among them) take their folder from PWD, which still names the parent's folder
   env.PWD = cwd;
   if (tool.id === 'opencode') Object.assign(env, openCodeAlone(req.cwd, env.OPENCODE_CONFIG_CONTENT));
+  stopLookingAbove(tool.id, cwd, !!tempCwd);
 
   const fullPrompt = req.system ? `${req.system}\n\n${req.prompt}` : req.prompt;
 
