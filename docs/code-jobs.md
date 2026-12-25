@@ -152,7 +152,7 @@ In a repository that keeps its references in the reftable format, replaced objec
 
 ### Git settings and hooks
 
-Git runs programs that the settings of a repository name, such as filters, hooks and merge drivers. All checkouts share these settings, so a worker without a sandbox can plant a program there, and your next git command would start it as you.
+Git runs programs that the settings of a repository name, such as filters, hooks and merge drivers. All checkouts share these settings. So a worker that can run commands without a sandbox can plant a program there, and your next git command would start it as you. An OpenCode worker in a code task can do that, and so can the test command, because it runs code that the worker wrote. Codex can do it when its reviewer model lets a command run outside the sandbox.
 
 omnitrix compares them before and after every job that runs in a checkout, whether the job is done, failed or cancelled, and also for jobs that only read:
 
