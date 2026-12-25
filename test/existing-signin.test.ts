@@ -253,7 +253,7 @@ describe('the commands', () => {
   }, 90_000);
 
   // answers the question once it is shown; `before` waits in the input from the start
-  const inTerminal = (answer: string, before = '') => new Promise<{ status: number | null; out: string }>((done) => {
+  const inTerminal = (answer: string | undefined, before = '') => new Promise<{ status: number | null; out: string }>((done) => {
     const tty = path.join(bin, 'tty.cjs');
     fs.writeFileSync(tty, 'process.stdin.isTTY = true; process.stdout.isTTY = true;');
     const env = { ...environment(), NODE_OPTIONS: `--require "${tty.replace(/\\/g, '/')}"` };
@@ -266,7 +266,8 @@ describe('the commands', () => {
     });
     child.stderr.on('data', (d) => void (out += d));
     child.on('close', (status) => done({ status, out }));
-    child.stdin.write(before);
+    if (answer === undefined) child.stdin.end();
+    else child.stdin.write(before);
   });
   const QUESTION = 'Use that sign-in for omnitrix, without your Codex settings? [y/N]';
 
@@ -275,6 +276,13 @@ describe('the commands', () => {
     expect(r.status, r.out).toBe(0);
     expect(r.out.split(QUESTION)).toHaveLength(2);
     expect(saved().existingSignIn).toBe(takes ? user : undefined);
+  }, 90_000);
+
+  it('takes an input that closes before the question as a no', async () => {
+    const r = await inTerminal(undefined);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).not.toContain(QUESTION);
+    expect(saved().existingSignIn).toBeUndefined();
   }, 90_000);
 
   it('init goes on with a sign-in of its own when the one here cannot be used', () => {
