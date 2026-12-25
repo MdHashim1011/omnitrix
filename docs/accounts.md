@@ -183,6 +183,24 @@ What to know before you decide:
 - **One account.** `agy` keeps its sign-in in the system's store for secrets, once for each user of the computer and shared with the Antigravity app. A second Antigravity account in omnitrix on the same computer would use the same plan.
 - **What a worker may do.** Reviews and text tasks may only read. Code tasks may also change files in their own worktree. Commands, web pages and MCP servers are refused in both, and paid AI credits stay unused.
 
+## A Grok, Copilot or Google AI Ultra plan through OpenCode
+
+OpenCode can sign in to some plans itself, so omnitrix can use them through an OpenCode account. This has not been tried with a real plan yet; the steps come from the documentation of OpenCode and the providers, read on 25 December 2026.
+
+1. Install OpenCode with `npm install -g opencode-ai` and run `omnitrix add opencode --login`. OpenCode then asks for the provider. If it does not offer your plan there, its documentation describes the command `/connect` inside OpenCode.
+2. Name the model for omnitrix, as OpenCode writes it: `omnitrix model opencode <provider/model> --add`. Take out `default` with `omnitrix model opencode default --remove` if OpenCode should never choose by itself.
+3. Run `omnitrix test opencode`.
+
+| Plan | What the providers say |
+|---|---|
+| SuperGrok or X Premium | [xAI offers its plans inside OpenCode](https://grok.com/news/grok-opencode). You can choose in your account whether your content is used for training |
+| GitHub Copilot | [OpenCode signs in to Copilot](https://opencode.ai/docs/providers/) with a GitHub account that has access to Copilot Chat. GitHub may train on prompts of individual plans unless you turn that off |
+| Google AI Ultra | [A pilot by Google](https://blog.google/innovation-and-ai/technology/developers-tools/google-ai-ultra-eligible-coding-agents/) until 9 January 2027, with an allowance of its own. Google uses these prompts to improve its models, also through human review. The announcement names OpenCode, but not other tools that start OpenCode |
+
+- **Privacy.** An OpenCode account takes only tasks marked public. If none of the plans and models it uses trains on your prompts, `omnitrix set opencode --no-trains-on-data` opens it to private tasks. Do not do that with Google AI Ultra or with free models.
+- **Rights.** Reviews and text tasks can only read and search the task's folder. They cannot change files, run commands, open web pages or use MCP servers, whatever your settings in OpenCode allow. Code tasks keep OpenCode's usual tools in their own worktree.
+- **Your own account only.** The providers do not allow sharing a sign-in.
+
 ## Provider terms
 
 omnitrix uses the providers' own CLIs and the API addresses that you choose, with credentials that you enter yourself or that are already set in your environment variables. It has no way to import the login of another person.
