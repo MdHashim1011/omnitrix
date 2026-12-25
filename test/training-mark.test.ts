@@ -46,6 +46,33 @@ describe('an Antigravity account of an older omnitrix', () => {
     }
   });
 
+  it('says first in a refused task that this is new, and which one command answers it', async () => {
+    const program = fakeAgy({});
+    const refusal = async (accounts: Account[], task = {}) => {
+      writeConfig(accounts);
+      const engine = new Engine();
+      try {
+        const [job] = engine.dispatch([{ title: 't', type: 'review', prompt: 'x', ...task }]);
+        return (await engine.wait([job!.id], 10))[0]!.error!;
+      } finally {
+        await engine.close();
+      }
+    };
+    try {
+      const said = await refusal([agy()]);
+      expect(said.split('. ')[0]).toBe('no account can take this task until the user answers once whether the provider of ag may train on prompts: "omnitrix set ag --no-trains-on-data" if training is turned off for that account, else "omnitrix set ag --trains-on-data"');
+      expect(said).toContain('An older omnitrix sent private tasks there without asking');
+      expect(said).toContain('privacy "public"');
+      expect(said.match(/--no-trains-on-data/g)).toHaveLength(1);
+      // who has answered is not asked again, and a task for this computer only would not go there either way
+      const { askTraining: _, ...answered } = { ...agy(), trainsOnData: true };
+      expect(await refusal([answered])).toMatch(/^no account can take this task\. ag: private task/);
+      expect(await refusal([agy()], { privacy: 'secret' })).not.toContain('trains-on-data');
+    } finally {
+      program.remove();
+    }
+  }, 60_000);
+
   it('asks the user once, also after another change to the account', async () => {
     writeConfig([agy()]);
     updateConfig((cfg) => void (cfg.accounts[0]!.label = 'new name'));

@@ -60,7 +60,11 @@ if (args[0] === 'usage' || args[0] === 'models') {
     starts: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []),
     remove: () => {
       process.env.PATH = oldPath;
-      fs.rmSync(bin, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+      try {
+        fs.rmSync(bin, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+      } catch {
+        // still held open on Windows by a start in the background; it goes with the temporary folder of the test run
+      }
     },
   };
 }

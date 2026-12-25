@@ -149,14 +149,23 @@ function refusedNote(job: Job, cfg: Config): string {
 }
 
 /**
+ * The one question that stops a private task when an older omnitrix saved the account, before it knew that its provider
+ * may train on prompts. It comes first, because the same task ran there before the update.
+ */
+function lateQuestion(rejected: Rejected[], cfg: Config): string {
+  const id = rejected.find((r) => r.reason === MAY_TRAIN && findAccount(cfg, r.accountId)?.askTraining)?.accountId;
+  return id ? ` until the user answers once whether the provider of ${id} may train on prompts: "omnitrix set ${id} --no-trains-on-data" if training is turned off for that account, else "omnitrix set ${id} --trains-on-data". An older omnitrix sent private tasks there without asking` : '';
+}
+
+/**
  * What the user can do when accounts that may train on prompts are left out of a private task. Private is the
  * default, so with only such accounts every ordinary task ends here. It is the user's decision, never Claude's.
  */
 function trainingNote(rejected: Rejected[], cfg: Config): string {
   const ids = [...new Set(rejected.filter((r) => r.reason === MAY_TRAIN).map((r) => r.accountId))];
   if (!ids.length) return '';
-  // a team account follows the team file, so its user cannot change this
-  const own = ids.find((id) => !findAccount(cfg, id)?.team);
+  // a team account follows the team file, so its user cannot change this; lateQuestion names the command already
+  const own = ids.find((id) => !findAccount(cfg, id)?.team && !findAccount(cfg, id)?.askTraining);
   return `. Every task is private unless it says otherwise, so ask the user before you choose: send this task again with privacy "public" if nothing in it is confidential${own ? `, run "omnitrix set ${own} --no-trains-on-data" if the terms of that account rule out training on prompts` : ''}, or connect an account that does not train on prompts`;
 }
 
@@ -2450,7 +2459,7 @@ export class Engine {
         const reasons = lasting.slice(0, 8).map((r) => `${r.accountId}${r.model ? '/' + r.model : ''}: ${r.reason}`);
         job.error = lastError
           ? `all attempts failed. ${refusedNote(job, cfg)}last error: ${lastError}`
-          : `no account can take this task.${reasons.length ? ' ' + reasons.join('; ') + trainingNote(lasting, cfg) : ' Connect one with "omnitrix init", which finds the AI tools, API keys and local models on this computer, or with "omnitrix add <provider>".'}`;
+          : `no account can take this task${lateQuestion(lasting, cfg)}.${reasons.length ? ' ' + reasons.join('; ') + trainingNote(lasting, cfg) : ' Connect one with "omnitrix init", which finds the AI tools, API keys and local models on this computer, or with "omnitrix add <provider>".'}`;
         job.updatedAt = Date.now();
         this.saveJob(job);
         this.notify();
