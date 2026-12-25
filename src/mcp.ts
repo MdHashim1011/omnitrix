@@ -18,7 +18,7 @@ import { EFFORTS, TASK_TYPES, type Job, type TaskSpec, type TestBefore } from '.
 import { amount, formatTokens, roughSpan, type WindowUse } from './usage.js';
 import { damageNote, unusable } from './job-file.js';
 import { failedBefore } from './test-failures.js';
-import { settingsWarning, sharedNote, testSeconds, verifySummary } from './verify.js';
+import { settingsNote, settingsWarning, sharedNote, testSeconds, verifySummary } from './verify.js';
 import { describeDelegated } from './value.js';
 import { VERSION } from './version.js';
 import { DEFAULT_PORT, ensureDashboard, ping, runningDashboard, refreshDashboards } from './dashboard-launch.js';
@@ -477,7 +477,7 @@ function movedLine(j: Job): string {
 export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, room?: FullRoom) {
   if (room) room.waiting--;
   const warning = settingsWarning(j.verify?.shared ?? j.shared);
-  const other = j.verify ? undefined : sharedNote(j.shared);
+  const other = j.verify ? undefined : [sharedNote(j.shared), settingsNote(j.shared)].filter(Boolean).join('; ');
   const out: Record<string, unknown> = {
     // first, since the next git command in the repository could already run what it names
     ...(warning ? { warning } : {}),

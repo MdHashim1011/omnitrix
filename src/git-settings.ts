@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { canRun } from './git-guard.js';
+import { namesProgram } from './git-guard.js';
 import { holdChanges, moduleFolders, noteSettings, read, relink, settingsFiles, settingsIn, slashes, wasRelinked, type Noted, type SettingsFile } from './git-watch.js';
 import { redact } from './store.js';
 
@@ -99,8 +99,7 @@ export function settingsChanges(before: GitSettings): string[] {
       if (old.get(key)?.join('\0') === fresh.get(key)?.join('\0')) continue;
       // git keeps these for the branches omnitrix makes and deletes
       if (/^branch\.omnitrix\//.test(key)) continue;
-      const runs = canRun(key) || /^(include|includeif|alias|diff|difftool|mergetool|pager|sequence)\.|^core\.(fsmonitor|hookspath|pager|editor|worktree|attributesfile)$/.test(key);
-      (runs ? risky : others).push(`${name}: ${settingName(key)}`);
+      (namesProgram(key) ? risky : others).push(`${name}: ${settingName(key)}`);
     }
   }
   for (const file of new Set([...before.hooks.keys(), ...now.hooks.keys()])) {
@@ -111,3 +110,10 @@ export function settingsChanges(before: GitSettings): string[] {
 
 /** Whether a name in a job's record is one of these settings, rather than something else in the shared git folder. */
 export const isSetting = (name: string): boolean => name.startsWith('.git/') || name.startsWith('included file ');
+
+/** Whether such a name stands for something with which git can start a program: a hook, a file that cannot be read, or a setting that names one. */
+export function isRisky(name: string): boolean {
+  // the name of the file or of the setting can hold ": " too, so every reading counts
+  const keys = name.split(': ').map((_, n, parts) => parts.slice(n).join(': ')).slice(1);
+  return !keys.length || keys.some(namesProgram);
+}

@@ -12,7 +12,7 @@ import type { Job } from './types.js';
 import type { PoolAccountView } from './engine.js';
 import { damageNote, unusable } from './job-file.js';
 import { readSteps, stepsHidden } from './live.js';
-import { settingsWarning, sharedNote, verifySummary } from './verify.js';
+import { settingsNote, settingsWarning, sharedNote, verifySummary } from './verify.js';
 import { ICON_SVG } from './icon.js';
 import { leadOut, loadLeadQuota } from './lead.js';
 import { claudeProjectsDir, measureOverhead, resultTokens, type Overhead } from './overhead.js';
@@ -133,7 +133,7 @@ export function recentJobs(engine: Engine, limit = 30, behindOf?: GitReader<Behi
     task: { title: j.task.title, type: j.task.type } as Job['task'],
     // omnitrix's own check of a code job, as one line; a failed test or files outside the task stand out
     warning: settingsWarning(j.verify?.shared ?? j.shared),
-    shared: j.verify ? undefined : sharedNote(j.shared),
+    shared: j.verify ? undefined : [sharedNote(j.shared), settingsNote(j.shared)].filter(Boolean).join('; ') || undefined,
     verify: j.verify ? { summary: verifySummary(j.verify, j.damaged?.includes('verify.files'), true), warn: !!j.verify.outside?.length || !!sharedNote(j.verify.shared) || (!!j.verify.test && j.verify.test.status !== 'passed' && j.verify.test.status !== 'running') } : undefined,
     check: j.check ? { status: j.check.status, by: j.check.by, note: j.check.note?.slice(0, 400) } : undefined,
     behind: moved(known(behindOf?.(j, git))),

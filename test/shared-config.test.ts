@@ -315,8 +315,8 @@ describe('settings that changed while a job ran', () => {
     fs.rmSync(inGit(repo, 'hooks', 'gone'));
     const names = settingsChanges(before);
     expect(names).toEqual([
-      '.git/config: http.extraheader', '.git/config: url.https://***@example.com/.insteadof', '.git/hooks/gone', '.git/mine/pre-push',
-      '.git/config: a.b', '.git/config: user.name', '.git/config: zz.path',
+      '.git/config: url.https://***@example.com/.insteadof', '.git/hooks/gone', '.git/mine/pre-push',
+      '.git/config: a.b', '.git/config: http.extraheader', '.git/config: user.name', '.git/config: zz.path',
     ]);
     expect(names.join() + JSON.stringify(heldSettings(sharedFolder(repo)!)!.modules)).not.toMatch(/token/);
     fs.appendFileSync(inGit(repo, 'config'), '[broken');

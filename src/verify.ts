@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { childEnv, launch, resolveCommand, stopTree, stripTerminalCodes, type Resolved } from './drivers/cli.js';
-import { isSetting } from './git-settings.js';
+import { isRisky, isSetting } from './git-settings.js';
 import { redact, sayName, sayNames } from './store.js';
 import { describeBefore, failingTests, type TestRun } from './test-failures.js';
 import { describeLock } from './lockfile.js';
@@ -160,9 +160,15 @@ export function testSeconds(ms: number): number {
  * else, or undefined. It is not said to be the worker's doing: the user or any program can have changed them.
  */
 export function settingsWarning(shared: string[] | undefined): string | undefined {
-  const names = shared?.filter(isSetting) ?? [];
+  const names = shared?.filter((name) => isSetting(name) && isRisky(name)) ?? [];
   if (!names.length) return undefined;
   return `WARNING: git settings or hooks of the user's repository changed while the job ran: ${sayNames(names, 10)}. They can make git run a program as the user, so open these files in an editor before any git command is used in the repository, and take out what the user did not put there. omnitrix looks at the settings before each of its git commands and starts no program that they name; it can only miss one that is written in the very moment such a command starts. If the user made the change, \`omnitrix git-settings --allow\` in the repository lets omnitrix use the settings again`;
+}
+
+/** One line for the settings that changed and name no program, or undefined. */
+export function settingsNote(shared: string[] | undefined): string | undefined {
+  const names = shared?.filter((name) => isSetting(name) && !isRisky(name)) ?? [];
+  return names.length ? `git settings that name no program changed while the job ran (${sayNames(names)})` : undefined;
 }
 
 /** The note for the other things in the shared git folder, or undefined. */
@@ -186,6 +192,8 @@ export function verifySummary(v: JobVerify, lost = false, warned = false): strin
   if (n && !v.commit) parts.push('omnitrix has no record of which commit it checked, so commits or edits made since are not reported; compare the branch yourself before merging');
   const note = sharedNote(v.shared);
   if (note) parts.push(note);
+  const quiet = settingsNote(v.shared);
+  if (quiet) parts.push(quiet);
   const t = v.test;
   if (t) {
     const took = t.durationMs !== undefined ? `, ${testSeconds(t.durationMs)} s` : '';

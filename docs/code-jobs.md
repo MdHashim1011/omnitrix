@@ -160,11 +160,13 @@ omnitrix compares them before and after every job that runs in a checkout, wheth
 - the hooks folder, and another folder inside `.git` that `core.hooksPath` names
 - the settings and hooks of submodules, in `.git/modules`
 
-When something changed, `get_results`, the dashboard and the summary start with a warning. It names the files, settings and hooks, and never a value, because a value can hold a password. The change may be your own, for example a `git config` you ran meanwhile, so the warning says only that it was made while the job ran. If you did not make it:
+When a hook changed, or a setting that can make git run a program, `get_results`, the dashboard and the summary start with a warning. It names the files, settings and hooks, and never a value, because a value can hold a password. The change may be your own, for example a `git config` you ran meanwhile, so the warning says only that it was made while the job ran. If you did not make it:
 
 1. use no git command in the repository yet
 2. open the named files in an editor and take out what you did not put there
 3. look at your own `~/.gitconfig` too, which omnitrix does not compare
+
+For other settings, such as `user.email` or `branch.main.remote`, there is one line without a warning.
 
 omnitrix never changes these files. Its own git commands run no hooks and no file monitor. While a job runs, omnitrix compares the settings again before each of its git commands in the same repository, so another job, `omnitrix apply` or a rebase does not start a program that the worker names meanwhile. They do not use a filter, merge driver, signing program or network program that changed during a job, and go on with the filter or merge driver from before. This holds until you allow the new settings: `omnitrix git-settings` lists them, and `omnitrix git-settings --allow` lets omnitrix use them again, also while the job still runs.
 

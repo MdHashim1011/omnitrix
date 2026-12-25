@@ -5,10 +5,12 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyJobs } from '../src/apply.js';
 import { gitBefore, gitChanges } from '../src/git-before.js';
-import { allowHeld, canRun, guardEnv, heldSettings, sharedFolder } from '../src/git-guard.js';
+import { allowHeld, canRun, guardEnv, heldSettings, namesProgram, sharedFolder } from '../src/git-guard.js';
+import { isRisky } from '../src/git-settings.js';
 import { asTheyAre } from '../src/git-watch.js';
 import { gitState } from '../src/handover.js';
 import type { Job } from '../src/types.js';
+import { settingsNote, settingsWarning, sharedNote, verifySummary } from '../src/verify.js';
 import { branchTip, createWorktree, discardWorktree, FilterHeld, finishWorktree, rebaseBranch } from '../src/worktree.js';
 import { tempHome } from './helpers.js';
 
@@ -295,4 +297,28 @@ describe('settings that are held', () => {
     allow(repo);
     expect(heldKeys(repo)).toEqual([]);
   }, 60_000);
+});
+
+describe('what is said about settings that changed', () => {
+  const HARMLESS = ['branch.main.remote', 'user.email', 'core.autocrlf', 'maintenance.auto', 'remote.origin.gh-resolved', 'remote.origin.fetch', 'commit.gpgsign', 'gpg.format', 'credential.username', 'http.extraheader', 'lfs.https://a.b/c.access', 'diff.algorithm'];
+  const PROGRAMS = ['filter.x.clean', 'core.fsmonitor', 'core.hookspath', 'include.path', 'includeif.gitdir:x.path', 'alias.st', 'pager.log', 'credential.helper', 'credential.https://a.b.helper', 'gpg.program', 'gpg.ssh.program', 'gpg.ssh.defaultkeycommand', 'diff.external', 'diff.x.textconv', 'mergetool.x.cmd', 'remote.o.url', 'remote.o.uploadpack', 'submodule.x.update', 'trailer.x.cmd', 'url.x:.insteadof', 'interactive.difffilter', 'uploadpack.packobjectshook', 'lfs.standalonetransferagent', 'core.alternaterefscommand'];
+
+  it('is a warning only for those with which git can start a program', () => {
+    for (const key of HARMLESS) expect(namesProgram(key), key).toBe(false);
+    for (const key of PROGRAMS) expect(namesProgram(key), key).toBe(true);
+    const quiet = ['.git/config: user.email', '.git/config: branch.main.remote'];
+    expect(settingsWarning(quiet)).toBeUndefined();
+    expect(verifySummary({ files: ['a.txt'], commit: 'x', shared: quiet })).toMatch(/^changed 1 file; git settings that name no program changed while the job ran \(.*user\.email.*branch\.main\.remote.*\)$/);
+    const both = settingsWarning(['.git/config: core.pager', ...quiet]);
+    expect(both).toMatch(/core\.pager/);
+    expect(both).not.toMatch(/user\.email/);
+    // the note about the rest of the git folder, which marks a job on the dashboard, does not take them up
+    expect(sharedNote(quiet)).toBeUndefined();
+    expect(settingsNote(['info/grafts'])).toBeUndefined();
+  });
+
+  it('cannot be hidden by the name of a file or setting', () => {
+    for (const name of ['.git/hooks/pre-push', '.git/config (git cannot read it)', '.git/config: filter.a: user.clean', 'included file /x: user.email/y: core.pager', '.git/worktrees/j/commondir']) expect(isRisky(name), name).toBe(true);
+    expect(isRisky('.git/config: user.email')).toBe(false);
+  });
 });
