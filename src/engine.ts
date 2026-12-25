@@ -682,7 +682,8 @@ export class Engine {
     }
     const asked = this.quotaAsked.get(a.id) ?? now;
     this.quotaAsked.set(a.id, asked);
-    return now - asked < READING_WAIT_MS;
+    // on the sign-in of the user's own Codex a reading waits while a job runs, so the time counts from the job's end
+    return now - (a.existingSignIn ? Math.max(asked, lastUse) : asked) < READING_WAIT_MS;
   }
 
   /**

@@ -3,7 +3,7 @@ import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PAGE } from '../src/dashboard.js';
 import { forgetCodexFeatures } from '../src/drivers/cli.js';
 import { Engine } from '../src/engine.js';
@@ -279,6 +279,28 @@ describe('a Codex account with a reserve', () => {
     // the failed read ends the wait, not its limit of 30 seconds
     expect(done!.attempts[0]!.startedAt - done!.createdAt).toBeLessThan(25_000);
   }, 60_000);
+
+  it("waits for a reading after a job of another process on the user's own sign-in, however long that job took", () => {
+    const acc = codex({ existingSignIn: path.join(home, 'own') });
+    writeConfig([acc]);
+    writeJson(files.quota(), { cx: week(10) });
+    const engine = new Engine();
+    cleanups.push(() => engine.close(), () => vi.restoreAllMocks());
+    const due = () => (engine as unknown as { readingDue(a: Account): boolean }).readingDue(acc);
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now');
+    const at = (seconds: number) => void clock.mockReturnValue(start + seconds * 1000);
+    // while the job runs, its one seat keeps the reading away
+    at(61);
+    expect(due()).toBe(true);
+    at(600);
+    recordUsage(rec(Date.now(), { accountId: 'cx', model: 'default' }));
+    at(601);
+    expect(due()).toBe(true);
+    // no reading came: the last one has to do
+    at(631);
+    expect(due()).toBe(false);
+  });
 
   it('is not read for each job when it has no reserve', async () => {
     const fake = fakeCodex(30, 20);
