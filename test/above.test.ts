@@ -33,7 +33,8 @@ describe('a Claude Code worker', () => {
     const cwd = path.join(home, 'worktrees', 'job 1');
     fs.mkdirSync(cwd, { recursive: true });
     const found = instructionsAbove(cwd);
-    const slash = (p: string) => p.replace(/\\/g, '/');
+    // a short name such as RUNNER~1 has a sign that the patterns give as "?"
+    const slash = (p: string) => p.replace(/\\/g, '/').replace(/~/g, '?');
     for (const dir of [path.dirname(cwd), home, path.dirname(home)]) {
       for (const name of ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', '.claude/**']) expect(found).toContain(`${slash(dir)}/${name}`);
     }
