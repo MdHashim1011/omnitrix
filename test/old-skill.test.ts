@@ -145,6 +145,14 @@ describe('a skill that the user changed', () => {
     expect(install().kept).toEqual([]);
   });
 
+  it('comes back when a file of it was deleted, with nothing to copy', () => {
+    install();
+    fs.rmSync(at('options.md'));
+    expect(note()).toMatch(/from another version/);
+    expect(install().kept).toEqual([]);
+    expect(note()).toBeUndefined();
+  });
+
   it('is copied before setup-claude --remove deletes it', () => {
     install();
     add(at(), 'mine');
