@@ -18,7 +18,7 @@ import { EFFORTS, TASK_TYPES, type Job, type TaskSpec, type TestBefore } from '.
 import { amount, formatTokens, roughSpan, type WindowUse } from './usage.js';
 import { damageNote, unusable } from './job-file.js';
 import { failedBefore } from './test-failures.js';
-import { settingsNote, settingsWarning, sharedNote, testSeconds, verifySummary } from './verify.js';
+import { heldEverywhere, heldNote, settingsNote, settingsWarning, sharedNote, testSeconds, verifySummary } from './verify.js';
 import { describeDelegated } from './value.js';
 import { VERSION } from './version.js';
 import { DEFAULT_PORT, ensureDashboard, ping, runningDashboard, refreshDashboards } from './dashboard-launch.js';
@@ -139,6 +139,7 @@ const poolOut = z.object({
   dashboard: z.string().nullable().describe('address of the live dashboard when it runs'),
   dashboard_open: z.boolean().optional().describe('a page already shows the dashboard; do not open another one unless the user asks'),
   update: z.string().optional().describe('a newer omnitrix is installed than the one running; tell the user to restart the app'),
+  held_git_settings: z.string().optional().describe('repositories with git settings that omnitrix leaves out until the user allows them; tell the user'),
   next: z.string().optional().describe('something to do for the user now, such as opening the live dashboard in your browser pane'),
   delegated: z.object({ days: z.number(), jobs: z.number(), accepted: z.number(), rejected: z.number(), tokens: z.number() }).optional()
     .describe('work other accounts did instead of Claude in the last days: jobs answered, how many Claude accepted or rejected, and their tokens'),
@@ -167,6 +168,7 @@ const jobOut = z.object({
   job_id: z.string(),
   title: z.string(),
   status: z.string(),
+  held_git_settings: z.string().optional().describe('git settings of the repository that omnitrix leaves out until the user allows them'),
   account: z.string().optional(),
   model: z.string().optional(),
   result: z.string().optional().describe('the answer; left out when it is only the JSON that "structured" gives as value'),
@@ -478,6 +480,8 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, r
   if (room) room.waiting--;
   const warning = settingsWarning(j.verify?.shared ?? j.shared);
   const other = j.verify ? undefined : [sharedNote(j.shared), settingsNote(j.shared)].filter(Boolean).join('; ');
+  // the warning, and the error of a job that needed a filter, say it already
+  const held = warning || j.error?.includes('git-settings --allow') ? undefined : heldNote(j.task.repo);
   const out: Record<string, unknown> = {
     // first, since the next git command in the repository could already run what it names
     ...(warning ? { warning } : {}),
@@ -485,6 +489,7 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, r
     title: j.task.title,
     status: j.status,
     ...(other ? { shared_git_folder: other } : {}),
+    ...(held ? { held_git_settings: held } : {}),
     account: j.accountId,
     model: j.model,
   };
@@ -717,6 +722,8 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       if (shown) lines.push(shown);
       const update = updateNote(VERSION, installedVersion());
       if (update) lines.push(update);
+      const held = heldEverywhere();
+      if (held) lines.push(held);
       const delegated = engine.delegated(7);
       if (delegated.jobs) lines.push(describeDelegated(delegated));
       const routes = routeList(engine.config().settings);
@@ -725,7 +732,7 @@ export function buildServer(engine: Engine, hooks: ServerHooks = {}): McpServer 
       // Elsewhere the dashboard still opens at the first dispatch, as before.
       const next = [process.env.CLAUDE_CODE_ENTRYPOINT === 'claude-desktop' ? await askNote() : undefined, setupNote()].filter(Boolean).join(' ');
       if (next) lines.unshift(next);
-      return text(lines.join('\n'), { ready, total: pool.length, accounts, ...(team ? { team } : {}), dashboard, ...(dashboard ? { dashboard_open: pages > 0 } : {}), ...(update ? { update } : {}), delegated, lead, ...(unsaved ? { lead_unsaved: true } : {}), routes, ...(next ? { next } : {}) });
+      return text(lines.join('\n'), { ready, total: pool.length, accounts, ...(team ? { team } : {}), dashboard, ...(dashboard ? { dashboard_open: pages > 0 } : {}), ...(update ? { update } : {}), ...(held ? { held_git_settings: held } : {}), delegated, lead, ...(unsaved ? { lead_unsaved: true } : {}), routes, ...(next ? { next } : {}) });
     },
   );
 

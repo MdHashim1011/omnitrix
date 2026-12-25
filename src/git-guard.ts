@@ -138,6 +138,9 @@ export function isAllowed(common: string, ...setting: (string | Buffer)[]): bool
   return !!salt && !!allowed?.includes(markOf(salt, ...setting));
 }
 
+/** Every repository in which something is held. */
+export const allHeld = (): [string, HeldSettings][] => Object.entries(readHeld()).filter(([, h]) => anyHeld(h));
+
 /** The git folder that all checkouts of a repository share, found from a folder in one of them, or from its git folder. */
 export function sharedFolder(from: string, gitDir?: string): string | undefined {
   let dir = gitDir;

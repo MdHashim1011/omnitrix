@@ -20,7 +20,7 @@ import { ADVISOR_NAME, CLI_TOOLS, findExistingSignIn, launch, loginCli, missingP
 import { Engine } from './engine.js';
 import { codexFolder, saysYes, signInCommand } from './existing-signin.js';
 import { freeSeat, takeSeat } from './seats.js';
-import { verifySummary } from './verify.js';
+import { heldEverywhere, verifySummary } from './verify.js';
 import { checkLabel, cleanName } from './label.js';
 import { FREE_ENDING, capped, freeIds, mergeModels, modelsFor, skipped, wanted } from './refresh.js';
 import { basisOf, isChatModel, makeModel, statsKey } from './models.js';
@@ -1919,6 +1919,8 @@ program
         ok(false, (err as Error).message);
       }
     }
+    const held = heldEverywhere();
+    if (held) console.log(`note  ${held}`);
     const health = loadHealth();
     const ledger = readLedger(Date.now() - 32 * 24 * 3600_000);
     const answered = new Set(ledger.filter((r) => r.ok).map((r) => r.accountId));

@@ -4,15 +4,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyJobs } from '../src/apply.js';
+import { Engine } from '../src/engine.js';
 import { gitBefore, gitChanges } from '../src/git-before.js';
 import { allowHeld, canRun, guardEnv, heldSettings, namesProgram, sharedFolder } from '../src/git-guard.js';
 import { isRisky } from '../src/git-settings.js';
 import { asTheyAre } from '../src/git-watch.js';
 import { gitState } from '../src/handover.js';
+import { jobView } from '../src/mcp.js';
 import type { Job } from '../src/types.js';
-import { settingsNote, settingsWarning, sharedNote, verifySummary } from '../src/verify.js';
+import { heldEverywhere, heldNote, settingsNote, settingsWarning, sharedNote, verifySummary } from '../src/verify.js';
 import { branchTip, createWorktree, discardWorktree, FilterHeld, finishWorktree, rebaseBranch } from '../src/worktree.js';
-import { tempHome } from './helpers.js';
+import { tempHome, writeConfig } from './helpers.js';
 
 // Every program planted here only adds a line to a file and passes on what it reads.
 
@@ -321,4 +323,26 @@ describe('what is said about settings that changed', () => {
     for (const name of ['.git/hooks/pre-push', '.git/config (git cannot read it)', '.git/config: filter.a: user.clean', 'included file /x: user.email/y: core.pager', '.git/worktrees/j/commondir']) expect(isRisky(name), name).toBe(true);
     expect(isRisky('.git/config: user.email')).toBe(false);
   });
+
+  it('says in one line, in later jobs and wherever the pool is shown, that something is still left out', () => {
+    const repo = makeRepo();
+    writeConfig([]);
+    const engine = new Engine();
+    cleanups.push(() => engine.close());
+    const later = finished(repo, 'jlater');
+    expect([heldNote(repo), heldEverywhere(), jobView(later, false, engine).held_git_settings]).toEqual([undefined, undefined, undefined]);
+    const { before } = running(repo, 'jrun');
+    git(repo, 'config', 'core.sshCommand', run('ssh'));
+    gitChanges(before);
+    before.stop();
+    expect(jobView(later, false, engine).held_git_settings).toMatch(/^omnitrix still leaves out 1 git setting of this repository .*`omnitrix git-settings`.*--allow/);
+    expect(heldEverywhere()!.toLowerCase()).toContain(path.basename(repo).toLowerCase());
+    // a job that says it already says it once
+    expect(jobView({ ...later, verify: { ...later.verify!, shared: ['.git/config: core.sshcommand'] } }, false, engine).held_git_settings).toBeUndefined();
+    fs.rmSync(heldFile());
+    expect(heldNote(repo)).toMatch(/put it back/);
+    allow(repo);
+    expect([heldNote(repo), heldEverywhere()]).toEqual([undefined, undefined]);
+    expect(heldNote('\\\\server\\share\\x')).toBeUndefined();
+  }, 90_000);
 });

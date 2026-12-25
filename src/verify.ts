@@ -5,7 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { childEnv, launch, resolveCommand, stopTree, stripTerminalCodes, type Resolved } from './drivers/cli.js';
+import { allHeld, heldSettings, sharedFolder } from './git-guard.js';
 import { isRisky, isSetting } from './git-settings.js';
+import { networkPath } from './netpath.js';
 import { redact, sayName, sayNames } from './store.js';
 import { describeBefore, failingTests, type TestRun } from './test-failures.js';
 import { describeLock } from './lockfile.js';
@@ -169,6 +171,27 @@ export function settingsWarning(shared: string[] | undefined): string | undefine
 export function settingsNote(shared: string[] | undefined): string | undefined {
   const names = shared?.filter((name) => isSetting(name) && !isRisky(name)) ?? [];
   return names.length ? `git settings that name no program changed while the job ran (${sayNames(names)})` : undefined;
+}
+
+/** One line as long as omnitrix leaves out settings of a repository, or undefined. */
+export function heldNote(repo: string | undefined): string | undefined {
+  if (!repo || networkPath(repo)) return undefined;
+  let held: ReturnType<typeof heldSettings>;
+  try {
+    const common = sharedFolder(repo);
+    held = common ? heldSettings(common) : undefined;
+  } catch {
+    // a note is not worth a failed answer
+  }
+  if (!held) return undefined;
+  const n = Object.keys(held.keys).length + held.modules.length;
+  return `omnitrix still leaves out ${n} git setting${n === 1 ? '' : 's'} of this repository that changed while a job ran${held.restored ? ' (the list of them was changed without --allow, and omnitrix put it back)' : ''}; \`omnitrix git-settings\` in the repository shows ${n === 1 ? 'it' : 'them'}, and with --allow omnitrix uses ${n === 1 ? 'it' : 'them'} again`;
+}
+
+/** One line that names every repository with settings that omnitrix leaves out, or undefined. */
+export function heldEverywhere(): string | undefined {
+  const repos = allHeld().map(([folder]) => folder.replace(/[\\/]\.git$/, '')).filter((folder) => !networkPath(folder) && fs.existsSync(folder));
+  return repos.length ? `omnitrix leaves out git settings that changed while a job ran in ${sayNames(repos)}; \`omnitrix git-settings\` in that folder shows them, and with --allow omnitrix uses them again` : undefined;
 }
 
 /** The note for the other things in the shared git folder, or undefined. */
