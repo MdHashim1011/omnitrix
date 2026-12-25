@@ -1257,8 +1257,10 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
       finish(() => {
         // an agent that edited files may finish without a closing message; the diff is the result then
         const editedQuietly = edit && code === 0 && !parsed.error;
-        // text from a tool that then crashed may be cut off, so only a clean exit counts
-        if ((parsed.text && !parsed.error && code === 0) || editedQuietly) {
+        // text from a tool that then crashed may be cut off, so only a clean exit counts; or a whole JSON answer after
+        // which Node.js itself failed to close (seen on Windows in some runs of Gemini CLI 0.74.1)
+        const whole = code === 0 || (stderr.includes('Assertion failed: !(handle->flags & UV_HANDLE_CLOSING)') && tool.parse === parseGeminiStyle && !!answerJson(stdout));
+        if ((parsed.text && !parsed.error && whole) || editedQuietly) {
           resolve({ text: parsed.text || '(no summary from the agent; see the diff)', inputTokens: parsed.inputTokens, outputTokens: parsed.outputTokens, costUsd: parsed.costUsd, cut: parsed.cut, refused: tool.refused?.(stdout, stderr) });
           return;
         }
