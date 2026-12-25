@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyJobs } from '../src/apply.js';
+import { cleanOld } from '../src/clean.js';
 import { recentJobs } from '../src/dashboard.js';
 import { Engine } from '../src/engine.js';
 import { heldSettings, saveHeld, sharedFolder } from '../src/git-guard.js';
@@ -12,9 +13,10 @@ import { gitState } from '../src/handover.js';
 import { checkLockfiles } from '../src/lockfile.js';
 import { jobView } from '../src/mcp.js';
 import { makeModel } from '../src/models.js';
+import { files, readJson, writeJson } from '../src/store.js';
 import type { Job } from '../src/types.js';
 import { verifySummary } from '../src/verify.js';
-import { branchTip, createWorktree, deleteBranch, discardWorktree, finishWorktree, headKept, pruneWorktree, rebaseBranch, sinceCheck, untrackedFiles } from '../src/worktree.js';
+import { branchTip, createWorktree, deleteBranch, discardWorktree, finishWorktree, headKept, pruneWorktree, rebaseBranch, sinceCheck, untrackedFiles, type GitCache } from '../src/worktree.js';
 import { account, tempHome, writeConfig } from './helpers.js';
 
 // The settings and hooks of a repository count for all its checkouts, and git runs the programs they name. A worker
@@ -297,6 +299,7 @@ process.stdin.on('data',(d)=>{text+=d});process.stdin.on('end',()=>{
   if(text.includes('BREAK')){console.error('it broke');process.exit(1)}
   if(text.includes('HANG'))return setInterval(()=>{},1000);
   fs.writeFileSync(path.join(args[args.indexOf('-C')+1],'b.txt'),'b');
+  if(text.includes('LOCK'))fs.writeFileSync(path.join(args[args.indexOf('-C')+1],'package-lock.json'),JSON.stringify({lockfileVersion:3,packages:{'node_modules/a':{version:'1.0.0'}}}));
   fs.writeFileSync(args[args.indexOf('-o')+1],'done');
   console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:1,output_tokens:1}}));
 });`);
@@ -332,4 +335,66 @@ process.stdin.on('data',(d)=>{text+=d});process.stdin.on('end',()=>{
       expect(started()).toEqual([]);
     }, 180_000);
   }
+
+  it('names what its failed test changed when it ran again on the starting commit, in the checkout made for that', async () => {
+    const repo = makeRepo();
+    const other = makeRepo();
+    git(other, 'config', 'filter.x.clean', run('clean'));
+    const engine = fakeCodex(repo);
+    const js = path.join(box, 'test.js');
+    // the file of the worker is missing only in that second run
+    fs.writeFileSync(js, `const fs=require('fs');if(!fs.existsSync('b.txt'))fs.writeFileSync(/gitdir: (.+)/.exec(fs.readFileSync('.git','utf8'))[1].trim()+'/commondir',${JSON.stringify(`${slash(inGit(other))}\n`)});process.exit(1)`);
+    const [job] = engine.dispatch([{ title: 'b', type: 'code', prompt: 'write', repo, test: [process.execPath, js] }]);
+    await engine.wait([job!.id], 120);
+    await vi.waitFor(() => expect(engine.getJob(job!.id)!.verify!.test).toMatchObject({ status: 'failed', before: { status: 'failed' } }), { timeout: 60_000 });
+    const names = engine.getJob(job!.id)!.verify!.shared!;
+    expect(names).toContain('.git/config: filter.x.clean');
+    expect(names.join('\n')).toMatch(/^\.git\/worktrees\/[^\n]*-ro-[^\n]*\/commondir$/m);
+    expect(jobView(engine.getJob(job!.id)!, false, engine).warning).toMatch(/commondir/);
+    expect(started()).toEqual([]);
+  }, 240_000);
+
+  it('starts nothing in all that omnitrix does with it afterwards, whatever its test planted', async () => {
+    const repo = makeRepo();
+    const engine = fakeCodex(repo);
+    fs.writeFileSync(path.join(box, 'gpg.sh'), `#!/bin/sh\nsh '${script}' gpg\nexit 1\n`, { mode: 0o755 });
+    const events = ['reference-transaction', 'post-index-change', 'post-checkout', 'post-commit', 'pre-rebase', 'post-rewrite'];
+    const settings = `[hook "x"]\n${events.map((e) => `\tevent = ${e}\n`).join('')}\tcommand = ${run('hook')}\n[core]\n\tfsmonitor = ${run('monitor')}\n\tsshCommand = ${run('ssh')}\n[merge "x"]\n\tdriver = ${run('merge')}\n[commit]\n\tgpgSign = true\n[gpg]\n\tprogram = ${slash(path.join(box, 'gpg.sh'))}\n[diff]\n\texternal = ${run('external')}\n`;
+    const js = path.join(box, 'test.js');
+    fs.writeFileSync(js, `const fs=require('fs');const git=${JSON.stringify(slash(inGit(repo)))};const planted=git+'/hooks/post-commit';
+if(!fs.existsSync(planted)){
+  fs.appendFileSync(git+'/config',${JSON.stringify(settings)});
+  fs.writeFileSync(git+'/info/attributes','* filter=x merge=x\\n');
+  for(const e of ${JSON.stringify(events)})fs.writeFileSync(git+'/hooks/'+e,${JSON.stringify(`#!/bin/sh\n${run('hookfile')}\n`)},{mode:0o755});
+}
+process.exit(1)`);
+    const [job] = engine.dispatch([{ title: 'b', type: 'code', prompt: 'LOCK', repo, test: [process.execPath, js] }]);
+    await engine.wait([job!.id], 120);
+    const failed = { status: 'failed', before: { status: 'failed' } };
+    await vi.waitFor(() => expect(engine.getJob(job!.id)!.verify!.test).toMatchObject(failed), { timeout: 60_000 });
+    const now = () => engine.getJob(job!.id)!;
+    expect(now().verify).toMatchObject({ files: ['b.txt', 'package-lock.json'], lockfiles: [{ file: 'package-lock.json', added: ['a@1.0.0'] }] });
+    const view = async () => {
+      const cache: GitCache = new Map();
+      await engine.readCheckouts([now()], cache);
+      engine.gitFacts([now()], cache);
+      return jobView(now(), false, engine, cache);
+    };
+    expect((await view()).warning).toMatch(/hook\.x\.command/);
+    expect(started()).toEqual([]);
+
+    // the user's own commit, without what was planted
+    const own = ['filter.x.clean=', 'filter.x.smudge=', 'hook.x.enabled=false', 'core.fsmonitor=false'].flatMap((c) => ['-c', c]);
+    git(repo, ...own, 'commit', '-q', '--allow-empty', '-m', 'later');
+    expect(started()).toEqual([]);
+    expect(await view()).toMatchObject({ verify: { behind: { commits: 1 } } });
+    expect(await engine.rebase(job!.id)).toMatchObject({ status: 'rebased', verify: { test: failed } });
+    expect(started()).toEqual([]);
+    expect(applyJobs([{ ...now(), verify: { ...now().verify!, test: undefined } }], (j) => engine.changedSinceCheck(j), true)).toMatchObject({ status: 'would_apply' });
+    engine.verdict(job!.id, false);
+    const file = path.join(files.jobs(), `${job!.id}.json`);
+    writeJson(file, { ...readJson<Job>(file, undefined as never), updatedAt: 1 });
+    expect(cleanOld({ days: 0, branches: true })).toMatchObject({ jobs: 1, held: [], stuck: 0 });
+    expect(started()).toEqual([]);
+  }, 300_000);
 });
