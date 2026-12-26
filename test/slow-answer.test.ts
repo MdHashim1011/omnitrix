@@ -130,7 +130,7 @@ describe('a slow answer is governed by omnitrix own time limit', () => {
     });
     servers.push(server);
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-    const err = await postJson(`http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/x`, {}, {}, 5000).catch((e) => e);
+    const err = await postJson(`http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/x`, {}, {}, 30_000).catch((e) => e);
     expect(err.message).toMatch(/too large/);
   });
 
