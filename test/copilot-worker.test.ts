@@ -23,6 +23,8 @@ let program: ReturnType<typeof fakeCopilot> | undefined;
 let gh: ReturnType<typeof fakeProgram> | undefined;
 const userPath = process.env.PATH;
 const variables = ['COPILOT_ALLOW_ALL', 'COPILOT_GH_HOST', 'COPILOT_PROVIDER_TYPE', 'GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS', 'COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN', 'GITHUB_ASKPASS'];
+// GitHub sets dozens of these where it runs the tests, and the stand-in notes all that it gets
+for (const name of Object.keys(process.env)) if (/COPILOT|^GH_|^GITHUB_/i.test(name)) delete process.env[name];
 beforeEach(() => {
   home = tempHome();
   // the stand-in asks gh for a token, so the real gh and copilot of this computer must be out of reach whatever the code does

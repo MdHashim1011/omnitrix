@@ -48,7 +48,7 @@ afterEach(() => {
 
 const codex = (over: Partial<Account> = {}) => account({ id: 'cx', provider: 'codex', driver: 'cli', models: [makeModel('default')], profileDir: profile, ...over });
 
-/** A codex that runs `body` (with `say(text)` for its answer and `event(e)` for an event) and then ends. */
+/** A codex that runs `body` (with `say(text)` or `save(text)` for its answer and `event(e)` for an event) and then ends. */
 function fakeCodex(body: string): void {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-codex-signin-'));
   const script = path.join(bin, 'fake-codex.js');
@@ -56,6 +56,8 @@ function fakeCodex(body: string): void {
   const event=(e)=>process.stdout.write(JSON.stringify(e)+'\\n');
   const say=(text)=>event({type:'item.completed',item:{type:'agent_message',text}});
   const auth=path.join(process.env.CODEX_HOME,'auth.json');
+  // omnitrix also starts codex without -o. The argument before the first one is Node itself, which macOS lets a program overwrite.
+  const save=(text)=>{const i=process.argv.indexOf('-o');if(i>0)fs.writeFileSync(process.argv[i+1],text)};
   ${body}
 });`);
   if (process.platform === 'win32') fs.writeFileSync(path.join(bin, 'codex.cmd'), `@ECHO off\r\nnode "${script}" %*\r\n`);
@@ -383,7 +385,7 @@ describe('a worker that opens the sign-in file', () => {
   }, 60_000);
 
   it('is reported when only the file with the answer shows it', async () => {
-    fakeCodex(`fs.writeFileSync(process.argv[process.argv.indexOf('-o') + 1], ${JSON.stringify(`it is ${REFRESH}`)});`);
+    fakeCodex(`save(${JSON.stringify(`it is ${REFRESH}`)});`);
     expect(await run()).toMatchObject({ text: `it is ${REFRESH}`, signIn: ['cx'] });
   }, 60_000);
 
@@ -488,7 +490,7 @@ describe('a job', () => {
   }, 90_000);
 
   it('with a blank answer says that the worker read the sign-in', async () => {
-    fakeCodex(`event({type:'item.completed',item:{type:'command_execution',command:'type auth.json',aggregated_output:fs.readFileSync(auth,'utf8')}}); fs.writeFileSync(process.argv[process.argv.indexOf('-o') + 1], ' \\n '); say(' ');`);
+    fakeCodex(`event({type:'item.completed',item:{type:'command_execution',command:'type auth.json',aggregated_output:fs.readFileSync(auth,'utf8')}}); save(' \\n '); say(' ');`);
     writeConfig([codex()]);
     const engine = new Engine();
     const [j] = engine.dispatch([{ title: 't', type: 'writing', prompt: 'p', use: 'cx', strict: true }]);
