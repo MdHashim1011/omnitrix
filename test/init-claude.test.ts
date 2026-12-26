@@ -19,12 +19,13 @@ beforeEach(() => {
 if(process.env.PRETEND_TTY)process.stdin.isTTY=process.stdout.isTTY=true;`);
 });
 const QUESTION = 'Connect omnitrix to Claude Code? [y/N]';
+const LOGIN = 'Sign in now? [y/N]';
 const SIGN_IN = 'Use that sign-in for omnitrix, without your Codex settings? [y/N]';
 
 /** Only the programs in `bin`, and every home folder a temporary one. With an answer, the terminal is pretended and each question gets it once it is shown. */
-function start(args: string[], answer?: string | { signIn: string; claude: string; early?: string }, program = cli) {
+function start(args: string[], answer?: string | { signIn: string; claude: string; early?: string; login?: string }, program = cli) {
   const env = { SystemRoot: process.env.SystemRoot, PATHEXT: process.env.PATHEXT, TEMP: os.tmpdir(), TMPDIR: os.tmpdir(), PATH: bin, OMNITRIX_HOME: home, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: path.join(home, 'codex'), OMNITRIX_NO_BROWSER: '1', NODE_OPTIONS: `--require "${path.join(bin, 'offline.cjs').replace(/\\/g, '/')}"`, ...(answer === undefined ? {} : { PRETEND_TTY: '1' }) };
-  const { signIn, claude: last, early } = typeof answer === 'object' ? answer : { signIn: 'n\n', claude: answer ?? '' };
+  const { signIn, claude: last, early, login } = typeof answer === 'object' ? answer : { signIn: 'n\n', claude: answer ?? '' };
   return new Promise<{ status: number | null; all: string }>((done) => {
     const child = spawn(process.execPath, [program, ...args], { env: env as NodeJS.ProcessEnv, timeout: 60_000 });
     if (early) child.stdin.write(early);
@@ -34,7 +35,10 @@ function start(args: string[], answer?: string | { signIn: string; claude: strin
       all += d;
       const asks = (question: string) => !before.includes(question) && all.includes(question);
       if (asks(SIGN_IN)) child.stdin.write(signIn);
-      if (asks(QUESTION)) child.stdin.end(last);
+      if (asks(QUESTION)) child.stdin.write(last, () => login === undefined && child.stdin.end());
+      if (asks(LOGIN)) child.stdin.end(login);
+      // a pipe that stays open keeps the program going, so it ends when the last question did not come
+      if (login !== undefined && all.includes('omnitrix dashboard')) setTimeout(() => child.stdin.end(), 5_000).unref();
     };
     child.stdout.on('data', heard);
     child.stderr.on('data', heard);
@@ -93,6 +97,48 @@ describe('init --apply and Claude Code', () => {
     expect(r.all.split(QUESTION), r.all).toHaveLength(2);
     expect(fake.registered()).toBe(takes);
     expect(r.all.includes('codex uses the Codex sign-in that you already have')).toBe(!takes);
+  }, 120_000);
+
+  /** A codex whose "login" writes the sign-in, or fails with that code; it notes the folder of each login. */
+  function loginCodex(code = 0) {
+    const script = path.join(bin, 'fake-codex.cjs');
+    const log = path.join(bin, 'logins.txt');
+    fs.writeFileSync(script, `const fs=require('fs'),dir=process.env.CODEX_HOME,a=process.argv.slice(2);
+if(a[0]==='login'&&a.length===1){fs.appendFileSync(${JSON.stringify(log)},dir+'\\n');if(!${code})fs.writeFileSync(dir+'/auth.json','own');process.exit(${code});}
+if(a[0]==='login')console.error('Logged in using ChatGPT');else console.log('--ignore-user-config --ignore-rules');`);
+    if (process.platform === 'win32') fs.writeFileSync(path.join(bin, 'codex.cmd'), `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`);
+    else fs.writeFileSync(path.join(bin, 'codex'), `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, { mode: 0o755 });
+    return () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []);
+  }
+
+  it.each([['y\n', 0, true], ['y\n', 3, false], ['\n', 0, false]])('offers the sign-in of a new Codex account: the answer %j, and codex ends with %d', async (login, code, signedIn) => {
+    fakeClaude();
+    const logins = loginCodex(code);
+    const r = await init({ signIn: '', claude: 'n\n', login });
+    expect(r.status, r.all).toBe(0);
+    expect(r.all.split(LOGIN), r.all).toHaveLength(2);
+    expect(logins()).toEqual(login === 'y\n' ? [path.join(home, 'profiles', 'codex')] : []);
+    // only a sign-in that worked takes the command off the list
+    expect(r.all.includes('  omnitrix login codex')).toBe(!signedIn);
+    if (signedIn) expect((await init({ signIn: '', claude: 'n\n', login: 'y\n' })).all).not.toContain(LOGIN);
+  }, 120_000);
+
+  it('never signs in where nobody can answer, and never into the Codex of the user', async () => {
+    fakeClaude();
+    const logins = loginCodex();
+    const silent = await init(undefined);
+    expect(silent.all).toContain('  omnitrix login codex');
+    expect(silent.all).not.toContain('needs a sign-in of its own');
+    fs.rmSync(path.join(home, 'config.json'));
+    fs.mkdirSync(path.join(home, 'codex'));
+    fs.writeFileSync(path.join(home, 'codex', 'auth.json'), 'x');
+    // the user's own sign-in was taken, and is refused later: that one is theirs to renew
+    await init({ signIn: 'y\n', claude: 'n\n' });
+    fs.writeFileSync(path.join(home, 'health.json'), JSON.stringify({ codex: { state: 'auth_error', reason: 'refused', signIn: path.join(home, 'codex') } }));
+    const again = await init({ signIn: '', claude: 'n\n', login: 'y\n' });
+    expect(again.all).toContain('  codex login');
+    expect(again.all).not.toContain(LOGIN);
+    expect(logins()).toEqual([]);
   }, 120_000);
 
   it('takes no answer that was typed before the question', async () => {

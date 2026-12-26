@@ -376,6 +376,26 @@ function needSignIn(): Account[] {
   return loadConfig().accounts.filter((a) => a.enabled && a.driver === 'cli' && !a.apiKey && !missingProgram(a) && (refusalIsOver(a, health[a.id]) ? neverSignedIn(a, undefined) : neverSignedIn(a, health[a.id]) || health[a.id]?.state === 'auth_error'));
 }
 
+/**
+ * Offers the sign-in of accounts that omnitrix knows nobody signed in. Without a login file it cannot know that, and the
+ * user's own Codex is theirs to renew. Only a written yes starts the program.
+ */
+async function offerSignIn(accounts: Account[]): Promise<void> {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) return;
+  for (const a of accounts) {
+    const tool = CLI_TOOLS[providerTool(a.provider)]!;
+    if (a.existingSignIn || !tool.loginFile || !tool.loginArgs.length) continue;
+    console.log(`\n${a.id} needs a sign-in of its own for omnitrix. The official ${tool.command} program does it, usually in your browser.`);
+    if (!(await askYes('Sign in now? [y/N] '))) continue;
+    try {
+      const code = signIn(a);
+      if (code !== 0) console.log(`the sign-in did not finish (${tool.command} ended with code ${code})`);
+    } catch (err) {
+      console.log(err instanceof Error ? err.message : String(err));
+    }
+  }
+}
+
 // OpenAI: do not share one sign-in file between concurrent jobs (https://learn.chatgpt.com/docs/auth/ci-cd-auth)
 const ONE_AT_A_TIME = 'an account on the sign-in of your own Codex runs one job at a time, because Codex may renew the sign-in while it works. For more at once, give omnitrix a sign-in of its own with "omnitrix login <id>"';
 
@@ -1263,6 +1283,7 @@ program
     await offerClaude(o.apply ? o.setupClaude : false);
     await dashboard();
     // last, because a pool whose accounts nobody signed in looks ready until the first task fails
+    if (o.apply) await offerSignIn(needSignIn());
     const unsigned = o.apply ? needSignIn() : [];
     if (unsigned.length) {
       console.log(`\nStill to do before the first task, unless you did it before: sign in to ${unsigned.length === 1 ? 'this account' : 'these accounts'} for omnitrix, which keeps its own sign-in even if you already use the tool:`);
