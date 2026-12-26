@@ -36,7 +36,7 @@ import { TestsBefore } from './test-before.js';
 import { interruptedTest, stoppedLooking, testEscalates } from './test-failures.js';
 import { answerFormat, completeJson, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
-import { behind, branchTip, FilterHeld, GitFacts, openRepo, type Repo, sinceCheck, branchMerged, changedFiles, notCommitted, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, filledSubmodules, finishWorktree, workInside, factsFor, headKept, oneCommit, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, startOf, type GitCache, type RebaseOutcome } from './worktree.js';
+import { behind, branchTip, FilterHeld, GitFacts, openRepo, type Repo, sinceCheck, branchMerged, changedFiles, notCommitted, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, filledSubmodules, finishWorktree, workInside, factsFor, headKept, movedGitFolders, oneCommit, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, startOf, type GitCache, type RebaseOutcome } from './worktree.js';
 
 const MAX_ATTEMPTS = 3;
 // A model the provider no longer serves (or gives this plan no allowance for) is dropped from the account,
@@ -2639,6 +2639,7 @@ export class Engine {
     // the longest answer asked for, kept to tell whether a token limit learned from a refusal would change it
     let asked: number | undefined;
     let answered = false;
+    let links: string[] = [];
     let recorded = false;
     let notStarted = false;
     try {
@@ -2774,6 +2775,8 @@ export class Engine {
         // after noteShared, so that settings in there are held; a new repository of the worker is among the changed files
         const inside = worktree.gitDir ? workInside(worktree.path, worktree.gitDir, [...(fin.links ?? []), ...changed]) : [];
         if (inside.length) job.verify.inside = inside;
+        links = fin.links ?? [];
+        if (worktree.gitDir) addShared(job.verify, movedGitFolders(worktree.path, worktree.gitDir, [...links, ...changed]));
       }
       const outFile = outputPath(job.id);
       fs.writeFileSync(outFile, text);
@@ -2906,6 +2909,8 @@ export class Engine {
       verify.test = await this.runJobTest(job, { dir: worktree.path, gitDir: worktree.gitDir, start: worktree.base }, verify, save, this.gitBefore.get(job.id));
       this.mergeDisk(job);
       this.noteShared(job);
+      // the test is code of the worker too
+      if (links.length && worktree.gitDir) addShared(job.verify, movedGitFolders(worktree.path, worktree.gitDir, links));
       job.updatedAt = Date.now();
       this.saveJob(job);
       this.notify();

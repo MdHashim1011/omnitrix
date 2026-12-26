@@ -1,5 +1,7 @@
-import { emptyHooks, filtersOff, heldSettings, notRead, realPath, sharedFolder } from './git-guard.js';
-import { compareRunning } from './git-watch.js';
+import { emptyHooks, filtersOff, heldSettings, isGitFolder, notRead, realPath, sameName, sharedFolder } from './git-guard.js';
+import { MOVED } from './git-settings.js';
+import { compareRunning, moduleFolders } from './git-watch.js';
+import { networkPath } from './netpath.js';
 import { gitAsync, gitProgram, gitSync } from './programs.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -351,6 +353,55 @@ export function workInside(dir: string, gitDir: string, names: string[]): string
     if (!edits.ok || edits.out || !commits.ok || commits.out) return true;
     return workInside(sub, own, submodules(indexEntries(sub, own)).map((l) => l.name)).length > 0;
   }).map((sub) => sub.split(path.sep).join('/'));
+}
+
+/** The folder that a `.git` file or link names, or undefined when there is none or the folder is a repository of its own. */
+function namedGitFolder(sub: string): string | undefined {
+  const dot = path.join(sub, '.git');
+  if (networkPath(dot)) return dot;
+  const s = fs.lstatSync(dot, { throwIfNoEntry: false });
+  if (!s || s.isDirectory()) return undefined;
+  if (fs.statSync(dot).isDirectory()) return realPath(dot);
+  const named = /^gitdir: ([^\r\n]+)/.exec(fs.readFileSync(dot, 'utf8'))?.[1];
+  return named && path.resolve(sub, named);
+}
+
+/**
+ * The submodules among `names`, and those in them, whose `.git` leads to a repository in a folder that git does not use
+ * for one. The look at the settings passes over such a folder, and a `git status` of the user in the checkout starts the
+ * programs that its settings name. Each comes as verify.shared names it. Git is started only for submodules.
+ */
+export function movedGitFolders(dir: string, gitDir: string, names: string[]): string[] {
+  const common = realPath(path.dirname(path.dirname(gitDir)));
+  const moved: string[] = [];
+  let usual: Set<string> | undefined;
+  const look = (top: string, inTop: string[], before: string) => {
+    for (const name of new Set(inTop)) {
+      const sub = path.join(top, name);
+      try {
+        if (!fs.lstatSync(sub, { throwIfNoEntry: false })?.isDirectory()) continue;
+        const at = namedGitFolder(sub);
+        if (!at) continue;
+        usual ??= new Set([gitDir, common].flatMap((d) => moduleFolders(path.join(d, 'modules'))).map(([, folder]) => sameName(folder)));
+        const far = networkPath(at);
+        const link = path.join(at, 'commondir');
+        // with this file, which git does not make for a submodule, the settings are those of another repository
+        const linked = far || !fs.existsSync(link) ? undefined : path.resolve(at, fs.readFileSync(link, 'utf8').trim());
+        if (!far && !linked && usual.has(sameName(at))) {
+          look(sub, submodules(indexEntries(sub, at)).map((l) => Buffer.from(l.name, 'latin1').toString()), `${before}${name}/`);
+        } else if (far || isGitFolder(at)) {
+          const named = linked ?? at;
+          const full = networkPath(named) ? named : realPath(named);
+          const shown = full.startsWith(common + path.sep) ? path.join('.git', path.relative(common, full)) : full;
+          moved.push(`${MOVED}${before}${name} (its git folder is ${shown.split(path.sep).join('/')}, where git does not keep one)`);
+        }
+      } catch {
+        // git cannot read it either
+      }
+    }
+  };
+  look(dir, names, '');
+  return moved;
 }
 
 /** The files a commit changed, and the summary of the change. */

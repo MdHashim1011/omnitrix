@@ -132,10 +132,14 @@ export function settingsChanges(before: GitSettings): string[] {
 }
 
 /** Whether a name in a job's record is one of these settings, rather than something else in the shared git folder. */
-export const isSetting = (name: string): boolean => name.startsWith('.git/') || name.startsWith('included file ');
+export const isSetting = (name: string): boolean => name.startsWith('.git/') || name.startsWith('included file ') || name.startsWith(MOVED);
+
+/** How the name of a submodule with its git folder in an unusual place starts (see movedGitFolders in worktree.ts). */
+export const MOVED = 'submodule ';
 
 /** Whether such a name stands for something with which git can start a program: a hook, a file that cannot be read, or a setting that names one. */
 export function isRisky(name: string): boolean {
+  if (name.startsWith(MOVED)) return true;
   // the name of the file or of the setting can hold ": " too, so every reading counts
   const keys = name.split(': ').map((_, n, parts) => parts.slice(n).join(': ')).slice(1);
   return !keys.length || keys.some(namesProgram);

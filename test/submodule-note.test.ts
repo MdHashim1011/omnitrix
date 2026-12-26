@@ -37,7 +37,7 @@ function makeRepo(name: string, ...modules: string[]): string {
 }
 
 /** Runs one code job whose worker runs `script` in its checkout, with a function `git` for commands there. */
-async function work(repo: string, script: string): Promise<Job> {
+async function work(repo: string, script: string, test?: string): Promise<Job> {
   const bin = fs.mkdtempSync(path.join(box, 'bin-'));
   const file = path.join(bin, 'fake-codex.js');
   fs.writeFileSync(file, `const fs=require('fs');const args=process.argv.slice(2);process.chdir(args[args.indexOf('-C')+1]);
@@ -50,10 +50,12 @@ process.stdin.resume();process.stdin.on('end',()=>{${script};
   else fs.writeFileSync(path.join(bin, 'codex'), `#!/usr/bin/env node\nrequire(${JSON.stringify(file)})\n`, { mode: 0o755 });
   vi.stubEnv('PATH', bin + path.delimiter + process.env.PATH);
   writeConfig([account({ id: 'cx', provider: 'codex', driver: 'cli', concurrency: 1, models: [makeModel('default')], profileDir: path.join(home, 'profiles', 'cx') })]);
+  if (test) fs.writeFileSync(path.join(bin, 'test.js'), `const fs=require('fs');${test}`);
   const engine = new Engine();
   cleanups.push(() => engine.close());
-  const [job] = engine.dispatch([{ title: 't', type: 'code', prompt: 'p', repo }]);
+  const [job] = engine.dispatch([{ title: 't', type: 'code', prompt: 'p', repo, ...(test ? { test: [process.execPath, path.join(bin, 'test.js')] } : {}) }]);
   await engine.wait([job!.id], 120);
+  await vi.waitFor(() => expect(engine.getJob(job!.id)!.verify?.test?.status).not.toBe('running'), { timeout: 60_000 });
   const done = engine.getJob(job!.id)!;
   expect(done.error).toBeUndefined();
   summary = (jobView(done, false, engine) as unknown as { verify: { summary: string } }).verify.summary;
@@ -134,5 +136,60 @@ describe('a submodule that a worker fetches in its checkout', () => {
     expect(job.verify!.files).toEqual(['own']);
     expect(summary).toContain(where(job, 'own'));
     expect(fs.existsSync(mark)).toBe(false);
+  }, 180_000);
+});
+
+describe('a submodule whose .git leads to another folder than git made for it', () => {
+  /** Moves the git folder of the submodule at `sub` to `to`, counted from that folder, and plants a filter there. */
+  const move = (sub: string, to: string) => `{const path=require('path');const sub=path.resolve('${sub}');const was=path.resolve(sub,fs.readFileSync(sub+'/.git','utf8').slice(8).trim());const to=path.resolve(was,'${to}');
+    fs.cpSync(was,was+'.copy',{recursive:true});fs.mkdirSync(path.dirname(to),{recursive:true});fs.renameSync(was+'.copy',to);fs.rmSync(sub+'/.git');fs.writeFileSync(sub+'/.git','gitdir: '+to.replaceAll('\\\\','/')+'\\n');
+    const top="[core]\\n\\tworktree = "+JSON.stringify(sub.replaceAll('\\\\','/'))+"\\n[filter \\"x\\"]\\n\\tclean = "+JSON.stringify("echo x > '${mark()}'; cat")+"\\n";
+    fs.appendFileSync(to+'/config',top);fs.mkdirSync(to+'/info',{recursive:true});fs.writeFileSync(to+'/info/attributes','* filter=x\\n');fs.utimesSync(sub+'/f.txt',1,1)}`;
+  const mark = () => path.join(box, 'ran').replaceAll('\\', '/');
+
+  it.each([
+    ['below the hooks of that folder', 'mod', 'hooks/evil', /submodule mod \(its git folder is \.git\/worktrees\/\w+\/modules\/mod\/hooks\/evil,/],
+    ['outside the repository', 'mod', '../../../../../../elsewhere', /submodule mod \(its git folder is \S*\/elsewhere,/],
+    ['for a submodule in it', 'mod/inner', '../../logs/evil', /submodule mod\/inner \(its git folder is \.git\/worktrees\/\w+\/modules\/mod\/logs\/evil,/],
+  ])('is named in the warning: %s', async (_what, sub, to, expected) => {
+    const job = await work(makeRepo('repo', 'mod'), `${FETCH};${move(sub, to)}`);
+    expect(settingsWarning(job.verify!.shared), String(job.verify!.shared)).toMatch(expected);
+    expect(fs.existsSync(mark())).toBe(false);
+    // the planted program is one that git would start for a file that looks changed
+    fs.utimesSync(path.join(where(job, sub), 'f.txt'), 2, 2);
+    git(where(job, 'mod'), 'status');
+    expect(fs.existsSync(mark())).toBe(true);
+  }, 180_000);
+
+  it('is named when its git folder takes the settings of another one', async () => {
+    const link = `fs.writeFileSync(require('path').resolve('mod',fs.readFileSync('mod/.git','utf8').slice(8).trim(),'commondir'),${JSON.stringify(path.join(box, 'mod', '.git'))})`;
+    const job = await work(makeRepo('repo', 'mod'), `${FETCH};${link}`);
+    expect(settingsWarning(job.verify!.shared), String(job.verify!.shared)).toMatch(/submodule mod \(its git folder is \S*\/mod\/\.git,/);
+  }, 180_000);
+
+  it('is in the warning whatever its name', () => {
+    expect(settingsWarning(['submodule a: b (its git folder is /x: y, where git does not keep one)'])).toMatch(/a: b/);
+  });
+
+  it('is named when the test of the job did it', async () => {
+    const job = await work(makeRepo('repo', 'mod'), FETCH, move('mod', 'hooks/evil'));
+    expect(job.verify!.test!.status, job.verify!.test!.output).toBe('passed');
+    expect(settingsWarning(job.verify!.shared)).toMatch(/submodule mod \(/);
+    expect(fs.existsSync(mark())).toBe(false);
+  }, 180_000);
+
+  it('gives no warning for what git and people do', async () => {
+    const repo = makeRepo('repo', 'mod');
+    makeRepo('late');
+    // a name that is not the path, with a part that git also uses for a folder of its own
+    git(repo, 'submodule', '--quiet', 'add', '--name', 'libs/hooks/x', path.join(box, 'inner'), 'vendor/x');
+    git(repo, 'commit', '-q', '-m', 'two');
+    const add = `git('submodule','--quiet','add',${JSON.stringify(path.join(box, 'late'))},'late')`;
+    // a clone of the worker in place of a submodule keeps its own .git folder, and one .git leads nowhere
+    const clone = `git('clone','-q',${JSON.stringify(path.join(box, 'late'))},'cloned');fs.rmSync('mod/.git');fs.writeFileSync('mod/.git','gitdir: ../nowhere\\n')`;
+    const job = await work(repo, `${FETCH};${add};git('mv','vendor/x','moved');${clone}`);
+    expect(job.verify!.files).toEqual(expect.arrayContaining(['.gitmodules', 'cloned', 'late', 'moved']));
+    expect((job.verify!.shared ?? []).filter((n) => n.startsWith('submodule '))).toEqual([]);
+    expect(settingsWarning(job.verify!.shared), String(job.verify!.shared)).toBeUndefined();
   }, 180_000);
 });
