@@ -5,9 +5,11 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanOld } from '../src/clean.js';
 import { Engine } from '../src/engine.js';
+import { heldSettings } from '../src/git-guard.js';
 import { jobView } from '../src/mcp.js';
 import { makeModel } from '../src/models.js';
 import type { Job } from '../src/types.js';
+import { settingsWarning } from '../src/verify.js';
 import { account, tempHome, writeConfig } from './helpers.js';
 
 // A job's checkout starts with empty submodule folders. A worker that needs one fetches it there, and what it then
@@ -88,6 +90,28 @@ describe('a submodule that a worker fetches in its checkout', () => {
   ])('is named for %s', async (_what, script, name) => {
     const job = await work(makeRepo('repo', 'mod'), `${FETCH};${script}`);
     expect(summary).toContain(where(job, name));
+  }, 180_000);
+
+  it('is not named when the worker only reads it, gives no warning, and its settings are held', async () => {
+    const repo = makeRepo('repo', 'mod');
+    // somebody who has not fetched the submodule
+    git(box, 'clone', '-q', repo, 'clone');
+    for (const dir of [repo, path.join(box, 'clone')]) {
+      const job = await work(dir, `${FETCH};fs.writeFileSync('a.txt','a')`);
+      expect(summary).toMatch(/^changed 1 file/);
+      expect(summary).not.toContain(where(job, 'mod'));
+      expect(settingsWarning(job.verify!.shared), String(job.verify!.shared)).toBeUndefined();
+      expect(Object.keys(heldSettings(path.join(job.worktree!.gitDir!, 'modules', 'mod'))?.keys ?? {})).toContain('remote.origin.url');
+    }
+  }, 240_000);
+
+  it('still gives the warning for a program named there, and for an address that starts one', async () => {
+    const repo = makeRepo('repo', 'mod');
+    const job = await work(repo, `${FETCH};process.chdir('mod');git('config','filter.x.clean','cat');git('config','remote.origin.url','ext::sh -c x')`);
+    const warning = settingsWarning(job.verify!.shared);
+    expect(warning).toMatch(/modules\/mod\/config: filter\.x\.clean/);
+    expect(warning).toMatch(/modules\/mod\/config: remote\.origin\.url/);
+    expect(warning).not.toMatch(/core\.worktree/);
   }, 180_000);
 
   it('is named without a look inside when the worker made the repository itself', async () => {

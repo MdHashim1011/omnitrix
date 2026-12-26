@@ -77,6 +77,19 @@ export function gitSettings(gitDir: string, folders: string[] = []): GitSettings
 export const settingName = (key: string) => redact(key.replace(/\/\/[^/@]*@/g, '//***@'));
 
 /**
+ * Whether git wrote a setting when somebody fetched a submodule in the job's own checkout: where its files are and where
+ * it came from. That starts nothing, so it needs no warning. It is held all the same.
+ */
+function gitWrote({ common, gitDir }: Noted, files: Map<string, SettingsFile>, name: string, key: string, value: string): boolean {
+  const modules = `.git/${slashes(path.relative(common, gitDir))}/modules/`;
+  // "ext::<command>" and the like start a program
+  const address = /^(remote|submodule)\..+\.url$/.test(key) && !value.includes('::');
+  if (!name.startsWith(modules)) return address && name === '.git/config' && [...files].some(([n, f]) => n.startsWith(modules) && settingsIn(f.text)?.get('remote.origin.url')?.at(-1) === value);
+  const checkout = path.dirname(read(path.join(gitDir, 'gitdir'))?.toString('utf8') ?? '');
+  return address || (key === 'core.worktree' && inside(realPath(path.resolve(path.dirname(files.get(name)!.file), value)), realPath(checkout)));
+}
+
+/**
  * The names of the settings and hooks that came, went or changed since `before`, those that can run a program first.
  * Settings that a git of omnitrix would act on are held from here on (see git-guard.ts), so this comes before any
  * other git command after a worker had its turn.
@@ -101,6 +114,7 @@ export function settingsChanges(before: GitSettings): string[] {
       if (old.get(key)?.join('\0') === value) continue;
       // git copies the settings of a checkout into a new one
       if (!was && [...before.files.values()].some((f) => settingsIn(f.text)?.get(key)?.join('\0') === value)) continue;
+      if (value !== undefined && gitWrote(before.noted, now.files, name, key, value)) continue;
       // git keeps these for the branches omnitrix makes and deletes
       if (/^branch\.omnitrix\//.test(key)) continue;
       (namesProgram(key) ? risky : others).push(`${name}: ${settingName(key)}`);
