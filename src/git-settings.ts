@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { namesProgram, NOT_READ, realPath } from './git-guard.js';
 import { holdChanges, isGone, moduleFolders, noteSettings, read, relink, settingsFiles, settingsIn, slashes, wasRelinked, type Noted, type SettingsFile } from './git-watch.js';
+import { networkPath } from './netpath.js';
+import { gitSync } from './programs.js';
 import { redact } from './store.js';
 
 /**
@@ -76,17 +78,48 @@ export function gitSettings(gitDir: string, folders: string[] = []): GitSettings
 /** A setting's name without a password in an address, which some names hold. */
 export const settingName = (key: string) => redact(key.replace(/\/\/[^/@]*@/g, '//***@'));
 
+/** The address that git makes of one in .gitmodules: one that starts with "./" or "../" counts from the address of the remote. */
+export function fullAddress(url: string, from: string): string {
+  const seps = process.platform === 'win32' ? ['/', '\\'] : ['/'];
+  let left = url;
+  let at = seps.includes(from.at(-1)!) ? from.slice(0, -1) : from;
+  let join = '/';
+  for (let step; (step = /^\.\.?[\\/]/.exec(left)?.[0]); left = left.slice(step.length)) {
+    if (step.length === 2) continue;
+    const slash = Math.max(...seps.map((s) => at.lastIndexOf(s)));
+    const cut = slash < 0 ? at.lastIndexOf(':') : slash;
+    // as in "git@host:project"
+    if (slash < 0 && cut >= 0) join = ':';
+    at = cut < 0 ? '.' : at.slice(0, cut);
+  }
+  return left === url ? url : `${at}${join}${left}`.replace(/\/$/, '').replace(/^\.\//, '');
+}
+
+/** Whether .gitmodules in the job's checkout gives a submodule this address. The remotes are those from before the job. */
+function inGitmodules({ noted, files }: GitSettings, checkout: string, name: string, address: string): boolean {
+  const file = path.join(checkout, '.gitmodules');
+  if (networkPath(file)) return false;
+  // a sparse checkout can leave the file out, and git then reads the one in the index
+  const text = fs.existsSync(file) ? read(file) : gitSync(['--git-dir', noted.gitDir, 'cat-file', 'blob', ':.gitmodules'], { cwd: noted.gitDir, windowsHide: true }).stdout as Buffer;
+  const url = settingsIn(text)?.get(`submodule.${name}.url`)?.at(-1);
+  if (url === undefined || url === address) return url === address;
+  const remotes = [...files.values()].filter((f) => f.of.has(noted.common)).flatMap((f) => [...(settingsIn(f.text) ?? [])]).filter(([key]) => /^remote\..+\.url$/s.test(key)).flatMap(([, urls]) => urls);
+  return remotes.some((from) => fullAddress(url, from) === address);
+}
+
 /**
  * Whether git wrote a setting when somebody fetched a submodule in the job's own checkout: where its files are and where
  * it came from. That starts nothing, so it needs no warning. It is held all the same. In the user's own settings git only
- * adds the address of the submodule; one that was there, or that of a remote, is what the user fetches from or pushes to.
+ * adds the address that .gitmodules gives the submodule; another one, one that was there, or that of a remote, is what the
+ * user fetches from or pushes to.
  */
-function gitWrote({ common, gitDir }: Noted, files: Map<string, SettingsFile>, name: string, key: string, value: string, isNew: boolean): boolean {
+function gitWrote(before: GitSettings, files: Map<string, SettingsFile>, name: string, key: string, value: string, isNew: boolean): boolean {
+  const { common, gitDir } = before.noted;
   const modules = `.git/${slashes(path.relative(common, gitDir))}/modules/`;
   // "ext::<command>" and the like start a program
   const address = /^(remote|submodule)\.(.+)\.url$/.exec(value.includes('::') ? '' : key);
-  if (!name.startsWith(modules)) return isNew && name === '.git/config' && address?.[1] === 'submodule' && settingsIn(files.get(`${modules}${address[2]}/config`)?.text)?.get('remote.origin.url')?.at(-1) === value;
   const checkout = path.dirname(read(path.join(gitDir, 'gitdir'))?.toString('utf8') ?? '');
+  if (!name.startsWith(modules)) return isNew && name === '.git/config' && address?.[1] === 'submodule' && settingsIn(files.get(`${modules}${address[2]}/config`)?.text)?.get('remote.origin.url')?.at(-1) === value && inGitmodules(before, checkout, address[2]!, value);
   return !!address || (key === 'core.worktree' && inside(realPath(path.resolve(path.dirname(files.get(name)!.file), value)), realPath(checkout)));
 }
 
@@ -119,7 +152,7 @@ export function settingsChanges(before: GitSettings): string[] {
       if (old.get(key)?.join('\0') === value) continue;
       // git copies the settings of a checkout into a new one
       if (!was && [...before.files.values()].some((f) => settingsIn(f.text)?.get(key)?.join('\0') === value)) continue;
-      if (value !== undefined && gitWrote(before.noted, now.files, name, key, value, !old.has(key))) continue;
+      if (value !== undefined && gitWrote(before, now.files, name, key, value, !old.has(key))) continue;
       // git keeps these for the branches omnitrix makes and deletes
       if (/^branch\.omnitrix\//.test(key)) continue;
       (namesProgram(key) ? risky : others).push(`${name}: ${settingName(key)}`);

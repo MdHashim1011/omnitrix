@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanOld } from '../src/clean.js';
 import { Engine } from '../src/engine.js';
 import { heldSettings } from '../src/git-guard.js';
+import { fullAddress } from '../src/git-settings.js';
 import { jobView } from '../src/mcp.js';
 import { makeModel } from '../src/models.js';
 import type { Job } from '../src/types.js';
@@ -130,6 +131,37 @@ describe('a submodule that a worker fetches in its checkout', () => {
     }
   }, 240_000);
 
+  it('gives the warning for a new address of a submodule that .gitmodules does not give it', async () => {
+    const repo = makeRepo('repo', 'mod');
+    git(box, 'clone', '-q', repo, 'clone');
+    const clone = path.join(box, 'clone');
+    const planted = "git('-C','mod','config','remote.origin.url','/planted');git('config','submodule.mod.url','/planted')";
+    const job = await work(clone, `${FETCH};${planted}`);
+    expect(settingsWarning(job.verify!.shared), String(job.verify!.shared)).toMatch(/\.git\/config: submodule\.mod\.url/);
+    // also when the file is gone, since the index still has it
+    git(clone, 'config', '--unset', 'submodule.mod.url');
+    const second = await work(clone, `${FETCH};${planted};fs.rmSync('.gitmodules')`);
+    expect(settingsWarning(second.verify!.shared), String(second.verify!.shared)).toMatch(/\.git\/config: submodule\.mod\.url/);
+  }, 240_000);
+
+  it('gives no warning for an address that git worked out from the remote, or when a sparse checkout leaves out .gitmodules', async () => {
+    const repo = makeRepo('repo', 'mod');
+    git(repo, 'config', '-f', '.gitmodules', 'submodule.mod.url', '../mod');
+    git(repo, 'commit', '-q', '-a', '-m', 'relative');
+    git(box, 'clone', '-q', repo, 'clone');
+    const clone = path.join(box, 'clone');
+    for (const sparse of [false, true]) {
+      if (sparse) git(clone, 'sparse-checkout', 'set', '--no-cone', '/f.txt', '/mod');
+      const job = await work(clone, `${FETCH};if(fs.existsSync('.gitmodules')===${sparse})throw Error('.gitmodules')`);
+      expect(git(clone, 'config', 'submodule.mod.url')).toMatch(/[\\/]mod$/);
+      expect(settingsWarning(job.verify!.shared), String(job.verify!.shared)).toBeUndefined();
+      git(clone, 'config', '--unset', 'submodule.mod.url');
+    }
+    // the remote from before the job counts, not one that the worker set
+    const job = await work(clone, `${FETCH};git('config','remote.origin.url','/planted/repo');git('config','submodule.mod.url','/planted/mod');git('-C','mod','config','remote.origin.url','/planted/mod')`);
+    expect(settingsWarning(job.verify!.shared)).toMatch(/\.git\/config: submodule\.mod\.url/);
+  }, 300_000);
+
   it('is named without a look inside when the worker made the repository itself', async () => {
     const mark = path.join(box, 'ran').replaceAll('\\', '/');
     const job = await work(makeRepo('repo', 'mod'), `fs.mkdirSync('own');process.chdir('own');git('init','-q');fs.writeFileSync('f','x');fs.writeFileSync('.gitattributes','* filter=x\\n');git('add','-A');git('commit','-q','-m','own');git('config','filter.x.clean',${JSON.stringify(`echo x > '${mark}'; cat`)});fs.utimesSync('f',1,1)`);
@@ -193,3 +225,25 @@ describe('a submodule whose .git leads to another folder than git made for it', 
     expect(settingsWarning(job.verify!.shared), String(job.verify!.shared)).toBeUndefined();
   }, 180_000);
 });
+
+it('works out an address in .gitmodules as git does', () => {
+  const repo = makeRepo('repo');
+  const urls = ['../sub.git', './x/y/', 'https://other.x/../sub', '../../up'];
+  const commit = git(repo, 'rev-parse', 'HEAD');
+  for (const [n, url] of urls.entries()) {
+    git(repo, 'config', '-f', '.gitmodules', `submodule.m${n}.path`, `m${n}`);
+    git(repo, 'config', '-f', '.gitmodules', `submodule.m${n}.url`, url);
+    git(repo, 'update-index', '--add', '--cacheinfo', `160000,${commit},m${n}`);
+  }
+  const settings = path.join(repo, '.git', 'config');
+  const before = fs.readFileSync(settings, 'utf8');
+  const remotes = ['https://h.x/team/super.git', 'git@h.x:team/super.git', 'git@h.x:super.git', 'ssh://h.x/super/', '/srv/git/super', '../rel/super.git', 'super.git', ...(process.platform === 'win32' ? ['C:\\Users\\me\\super'] : [])];
+  for (const remote of remotes) {
+    fs.writeFileSync(settings, before);
+    git(repo, 'config', 'remote.origin.url', remote);
+    // git refuses to go above a single name
+    const asked = remote === 'super.git' ? urls.slice(0, 3) : urls;
+    git(repo, 'submodule', '--quiet', 'init', ...asked.map((_, n) => `m${n}`));
+    expect(asked.map((url) => fullAddress(url, remote)), remote).toEqual(git(repo, 'config', '--get-regexp', '^submodule\\.m.\\.url$').split('\n').map((l) => l.replace(/^\S+ /, '').trim()));
+  }
+}, 240_000);

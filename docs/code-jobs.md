@@ -166,7 +166,7 @@ When a hook changed, or a setting that can make git run a program, `get_results`
 2. open the named files in an editor and take out what you did not put there
 3. look at your own `~/.gitconfig` too, which omnitrix does not compare
 
-For other settings, such as `user.email` or `branch.main.remote`, there is one line without a warning.
+For other settings, such as `user.email` or `branch.main.remote`, there is one line without a warning. When a worker fetches a submodule in its checkout, git also writes the address of the submodule into `.git/config`. That gives no warning as long as it is the address that `.gitmodules` in the checkout names. A change to `.gitmodules` itself is among the changed files of the job.
 
 After a code job that is done, omnitrix also looks where the `.git` file of each submodule in the checkout leads. When that is a folder where git does not keep a submodule, the warning names the submodule and the folder, because a `git status` of yours in the checkout would read the settings there.
 
