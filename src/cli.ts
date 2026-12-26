@@ -328,6 +328,8 @@ const WAITING_INPUT_MS = 300;
 
 /** Asks in this terminal. Input that was there before the question does not answer it, and a closed input is a no. */
 function askYes(question: string): Promise<boolean> {
+  // an input that closed at an earlier question sends no second "close", and the program would end here without a word
+  if (process.stdin.readableEnded || process.stdin.destroyed) return Promise.resolve(false);
   return new Promise((done) => {
     const rl = createInterface({ input: process.stdin, output: process.stdout });
     let closed = false;

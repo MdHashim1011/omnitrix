@@ -34,7 +34,7 @@ function start(args: string[], answer?: string | { signIn: string; claude: strin
       const before = all;
       all += d;
       const asks = (question: string) => !before.includes(question) && all.includes(question);
-      if (asks(SIGN_IN)) child.stdin.write(signIn);
+      if (asks(SIGN_IN)) signIn === 'END' ? child.stdin.end() : child.stdin.write(signIn);
       if (asks(QUESTION)) child.stdin.write(last, () => login === undefined && child.stdin.end());
       if (asks(LOGIN)) child.stdin.end(login);
       // a pipe that stays open keeps the program going, so it ends when the last question did not come
@@ -140,6 +140,19 @@ if(a[0]==='login')console.error('Logged in using ChatGPT');else console.log('--i
     expect(again.all).not.toContain(LOGIN);
     expect(logins()).toEqual([]);
   }, 120_000);
+
+  it('goes on to its last line when the input closes at the first question', async () => {
+    fakeClaude();
+    const logins = loginCodex();
+    fs.mkdirSync(path.join(home, 'codex'));
+    fs.writeFileSync(path.join(home, 'codex', 'auth.json'), 'x');
+    const r = await init({ signIn: 'END', claude: '' });
+    expect(r.all).toContain(SIGN_IN);
+    expect(r.all).toContain(BY_HAND);
+    expect(r.all).toContain('  omnitrix login codex');
+    expect(logins()).toEqual([]);
+    expect(files()).toEqual([]);
+  }, 60_000);
 
   it('stays short, says what it will do before it asks, and ends with what to do next', async () => {
     fakeClaude();
