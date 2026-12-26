@@ -137,6 +137,6 @@ describe('an account whose agent program is not installed', () => {
   }, 60_000);
 
   it('names a way to get every agent program', () => {
-    for (const provider of ['codex', 'claude-code', 'gemini-cli', 'qwen-code', 'antigravity', 'opencode']) expect(missingProgram(codex({ provider })), provider).toMatch(/to install it, (run "npm install -g \S+"|see https:\/\/\S+)$/);
+    for (const provider of ['codex', 'claude-code', 'gemini-cli', 'qwen-code', 'antigravity', 'copilot', 'opencode']) expect(missingProgram(codex({ provider })), provider).toMatch(/to install it, (run "npm install -g \S+"|see https:\/\/\S+)$/);
   });
 });

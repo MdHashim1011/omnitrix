@@ -1,5 +1,8 @@
 import type { DriverKind, Limits } from './types.js';
 
+/** The most AI credits one Copilot task may use, 2 US dollars' worth; GitHub lets the answer in progress finish. */
+export const COPILOT_TASK_CREDITS = 200;
+
 export interface ProviderSpec {
   id: string;
   name: string;
@@ -41,6 +44,8 @@ export const PROVIDERS: ProviderSpec[] = [
   { id: 'gemini-cli', free: true, name: 'Gemini CLI (API key)', driver: 'cli', cli: 'gemini', keyEnv: 'GEMINI_API_KEY', trainsOnData: true, trainingMarkedLate: true, signup: 'https://aistudio.google.com/apikey', note: 'Since June 18, 2026, Google offers Gemini CLI mainly with Code Assist licences and needs an API key here; free and Google One users moved to the Antigravity CLI.' },
   // the free and Google One sign-ins that left Gemini CLI, so the same consumer terms as gemini-cli
   { id: 'antigravity', free: true, name: 'Google Antigravity CLI (experimental)', driver: 'cli', cli: 'agy', trainsOnData: true, trainingMarkedLate: true, signup: 'https://antigravity.google/docs/install', note: 'Experimental: not yet tried with a real account. Uses your Google plan through Google\'s own agy program, which is a separate install from the Antigravity app and IDE. Google allows other tools to start it, but has suspended accounts whose sign-in was used inside other software; omnitrix never reads the sign-in. Use only your own account.' },
+  // the individual plans, whose prompts GitHub may train on unless the user turned that off
+  { id: 'copilot', free: true, name: 'GitHub Copilot CLI (experimental)', driver: 'cli', cli: 'copilot', trainsOnData: true, signup: 'https://github.com/features/copilot/plans', note: `Experimental: tried only with a stand-in, never with a real Copilot account. Every task spends AI credits of your Copilot plan, by the model and the tokens it uses. omnitrix stops a task at about ${COPILOT_TASK_CREDITS} credits (2 US dollars' worth); Copilot Pro includes 1,500 a month. GitHub charges beyond the plan only if you set a budget for additional usage; keep that at $0. Use only your own account.` },
   // the user signs OpenCode in to any provider, plans and free models that train on prompts included, and omnitrix cannot see which
   { id: 'opencode', name: 'OpenCode CLI', driver: 'cli', cli: 'opencode', trainsOnData: true, trainingMarkedLate: true, signup: 'https://opencode.ai', note: 'omnitrix cannot see which provider or plan you sign in to inside OpenCode, and some of them train on prompts.' },
 

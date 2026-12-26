@@ -2,11 +2,13 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { getProvider } from '../providers.js';
+import { COPILOT_TASK_CREDITS, getProvider } from '../providers.js';
+import { askCopilotAccount, COPILOT_ACCOUNT_FILE, hiddenWithGh, notOwnAccount, pathWithoutGh, savedAccount, withoutCopilotSettings, type CopilotStatus } from '../copilot.js';
 import { stoppedAtLimit } from './anthropic.js';
 import { tokenCount } from './http.js';
 import { cmdProgram, GIT_LOCATION, pathMatches, systemProgram } from '../programs.js';
 import { files, inside, loadConfig, redact, resolveKey } from '../store.js';
+import type { AccountQuota } from '../quota.js';
 import { loadTeam } from '../team.js';
 import { DriverError, type Account, type AccountHealth, type DriverRequest, type DriverResult, type Effort, type ErrorKind, type WorkerStep } from '../types.js';
 import { contained, couldNotStart } from '../contain.js';
@@ -14,7 +16,7 @@ import { codexFolder, existingSignInBlocked, inTheWay, settingsInTheWay, userCod
 import { withoutUserSkills } from '../home-skills.js';
 
 /**
- * Agent CLIs (Codex, Claude Code, Gemini, Qwen, Antigravity, OpenCode).
+ * Agent CLIs (Codex, Claude Code, Gemini, Qwen, Antigravity, Copilot, OpenCode).
  * Each account gets its own config folder, so several accounts of the same tool never mix.
  * The prompt always goes in through stdin, never on the command line.
  */
@@ -33,9 +35,10 @@ export interface CliTool {
   classify?(text: string): { kind: ErrorKind; retryAfterMs?: number } | undefined;
   /**
    * `failure` is a failure the tool reported even though it also wrote an answer; it explains a bad exit. `cut` is set
-   * by the tools that say why the model stopped, Claude Code and OpenCode; Codex and Gemini CLI do not say it.
+   * by the tools that say why the model stopped, Claude Code, OpenCode and Copilot; Codex and Gemini CLI do not say it.
+   * `quota` is what the plan has left, for a tool that reports it with its answers.
    */
-  parse(stdout: string, outFile: string): { text: string; inputTokens: number; outputTokens: number; costUsd?: number; error?: string; failure?: string; cut?: boolean };
+  parse(stdout: string, outFile: string): { text: string; inputTokens: number; outputTokens: number; costUsd?: number; error?: string; failure?: string; cut?: boolean; quota?: AccountQuota };
   /** how many commands of the worker were refused, when not one ran; for a tool that says so */
   refused?(stdout: string, stderr: string): number | undefined;
   loginArgs: string[];
@@ -54,6 +57,12 @@ export interface CliTool {
   /** the tool reports at once that it started (Codex with --json), so a long silence at the start means it hangs */
   reportsStart?: boolean;
 }
+
+/**
+ * A task as a tool reads it when it takes some first characters for commands of its own ("/logout", Copilot's "&",
+ * which hands the task to GitHub's cloud agent, and "!").
+ */
+const plainStart = (prompt: string) => (/^\s*[/&!]/.test(prompt) ? `Task: ${prompt}` : prompt);
 
 // a model name may not start with "-", where a tool would read it as an option
 const SAFE_ARG = /^[\w.:@\/=,+][\w.:@\/=,+\-]*$/;
@@ -389,13 +398,46 @@ export const CLI_TOOLS: Record<string, CliTool> = {
       useG1Credits: false,
       permissions: { deny: [...(edit ? [] : ['write_file(*)']), 'command(*)', 'mcp(*)', 'read_url(*)', 'execute_url(*)', 'download_url(*)'] },
     }),
-    // a message that starts with "/" would be taken for a command of agy
-    input: (prompt) => `${JSON.stringify({ event: 'user', message: { content: /^\s*\//.test(prompt) ? `Task: ${prompt}` : prompt } })}\n`,
+    input: (prompt) => `${JSON.stringify({ event: 'user', message: { content: plainStart(prompt) } })}\n`,
     parse: parseAgy,
     step: agyStep,
     classify: classifyAgyError,
     // agy keeps its sign-in itself, in the system's own store for secrets; omnitrix never looks for it
     loginArgs: ['login'],
+  },
+
+  // Written from GitHub's documentation and release notes (up to 1.0.129) and tested with a stand-in; not yet run with
+  // the real program on a real account.
+  copilot: {
+    id: 'copilot',
+    install: 'run "npm install -g @github/copilot"',
+    command: 'copilot',
+    profileEnv: 'COPILOT_HOME',
+    // The task arrives on standard input, which Copilot ignores next to -p. Only the named tools exist for the model,
+    // so no shell, web page, MCP tool, skill or sub-agent; the refusals hold on top of that, whatever a setting allows.
+    // The folder is not trusted, so Copilot loads no hooks, MCP servers or plugins of the repository.
+    args: ({ model, edit }) => [
+      '--output-format', 'json', '--stream', 'off', '--no-ask-user', '--no-auto-update',
+      `--available-tools=view,grep,rg,glob${edit ? ',create,edit,apply_patch' : ''}`,
+      ...(edit ? ['--allow-tool=write'] : []),
+      `--deny-tool=shell,url,memory${edit ? '' : ',write'}`,
+      '--disallow-temp-dir', '--disable-builtin-mcps', '--disable-mcp-server', 'computer-use',
+      // text in a repository under review must not steer the reviewer
+      ...(edit ? [] : ['--no-custom-instructions']),
+      // without this, Copilot copies every session to the GitHub account
+      '--sync-session=off',
+      `--max-ai-credits=${COPILOT_TASK_CREDITS}`,
+      // GitHub's own choice of model is the only one that every plan includes
+      '--model', model && model !== 'default' ? model : 'auto',
+    ],
+    input: plainStart,
+    parse: (stdout) => parseCopilot(stdout),
+    step: copilotStep,
+    classify: classifyCopilotError,
+    // Copilot keeps its sign-in itself. omnitrix never looks for it, and notes only which account it is (see copilot.ts)
+    loginArgs: ['login'],
+    loginFile: COPILOT_ACCOUNT_FILE,
+    env: (account) => (account.profileDir ? { [pathName()]: pathWithoutGh(account.profileDir) } : {}),
   },
 
   opencode: {
@@ -468,6 +510,13 @@ export function agyStep(e: any): WorkerStep | undefined {
   const failed = !!s.tool_info?.error;
   if (name === 'run_command') return says(failed ? 'Command failed' : 'Ran', s.tool_info?.parameters?.CommandLine);
   return says(failed ? 'Tool failed' : 'Used tool', name);
+}
+
+/** A step of `copilot --output-format json`. What a tool printed is never part of it. */
+export function copilotStep(e: any): WorkerStep | undefined {
+  if (e?.type !== 'tool.execution_start') return undefined;
+  const { toolName, toolCallId, arguments: input } = e.data ?? {};
+  return says('Used tool', names([toolName, input?.path ?? input?.pattern]), toolCallId);
 }
 
 // a longer event is not looked at; it can hold all that a command printed
@@ -588,6 +637,76 @@ function parseAgy(stdout: string): ReturnType<CliTool['parse']> {
   return { ...parsed, error: parsed.error ?? (status === 'SUCCESS' ? undefined : `agy ended with status ${status}`) };
 }
 
+/** What is left of the plan's AI credits for the month, from the figures Copilot reports with an answer. */
+function copilotQuota(usage: any[], now: number): AccountQuota | undefined {
+  const id = 'premium_interactions';
+  for (const d of [...usage].reverse()) {
+    const meter = Array.isArray(d.quota?.meters) ? d.quota.meters.find((m: any) => m?.id === id) : undefined;
+    // the older form; its percentage had another scale in some versions, so the amounts are used
+    const old = d.quotaSnapshots?.[id];
+    if (meter?.unlimited || old?.isUnlimitedEntitlement) return undefined;
+    const used = typeof meter?.percentRemaining === 'number' ? 100 - meter.percentRemaining : old?.entitlementRequests > 0 ? (old.usedRequests / old.entitlementRequests) * 100 : NaN;
+    if (!Number.isFinite(used)) continue;
+    // GitHub's documentation: the allowance starts anew at 00:00 UTC on the first day of each month
+    const day = new Date(now);
+    const resetsAt = Date.UTC(day.getUTCFullYear(), day.getUTCMonth() + 1, 1);
+    return { at: now, windows: [{ name: 'this month', minutes: (resetsAt - Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), 1)) / 60_000, usedPercent: Math.min(100, Math.max(0, Math.round(used * 100) / 100)), resetsAt }] };
+  }
+  return undefined;
+}
+
+/**
+ * Copilot's events, one per line, as GitHub documents them for its SDK. The answer is the last message; those before
+ * it accompany tool calls. An error after the last message ended the task, whatever the exit code says; one before it
+ * Copilot got over. An error's category goes in front of its message, for classifyCopilotError.
+ */
+export function parseCopilot(stdout: string, now = Date.now()): ReturnType<CliTool['parse']> {
+  let text = '';
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let failure: string | undefined;
+  let unfinished = false;
+  const usage: any[] = [];
+  for (const { type, data: d } of lines(stdout)) {
+    if (!d || typeof d !== 'object') continue;
+    if (type === 'assistant.message' && typeof d.content === 'string' && d.content.trim()) {
+      text = d.content;
+      unfinished = false;
+    }
+    if (type === 'assistant.usage') {
+      usage.push(d);
+      // both already hold their parts: cached tokens the one, thinking the other
+      inputTokens += tokenCount(d.inputTokens);
+      outputTokens += tokenCount(d.outputTokens);
+    }
+    if (type === 'session.error') {
+      unfinished = true;
+      const word = (v: unknown) => textOf(v, '').replace(/[^\w.-]/g, '');
+      failure = `[${[word(d.errorType) || 'error', word(d.errorCode)].filter(Boolean).join('/')}${Number.isInteger(d.statusCode) ? ` ${d.statusCode}` : ''}] ${textOf(d.message, 'error')}`;
+    }
+  }
+  const quota = copilotQuota(usage, now);
+  return { text, inputTokens, outputTokens, failure, error: unfinished ? failure : undefined, ...(usage.at(-1)?.finishReason === 'length' ? { cut: true } : {}), ...(quota ? { quota } : {}) };
+}
+
+/** Copilot names the category of an error, and for some a code; what it prints before a session starts has neither. */
+export function classifyCopilotError(text: string): { kind: ErrorKind; retryAfterMs?: number } | undefined {
+  if (/^error: model .{1,80} from --model flag is not available/im.test(text)) return { kind: 'model_gone' };
+  const [, type, code = '', status] = /^\[([\w.-]+)(?:\/([\w.-]+))?(?: (\d+))?\]/.exec(text) ?? [];
+  if (!type) return undefined;
+  if (type === 'quota' || code === 'user_weekly_rate_limited') return { kind: 'quota' };
+  if (type === 'rate_limit') return { kind: code === 'user_model_rate_limited' ? 'model_quota' : 'rate_limit' };
+  // a refused prompt or a task over its credits would end the same way on the next try
+  if (type === 'context_limit' || type === 'session_limits' || (type === 'policy' && /_policy/.test(code))) return { kind: 'bad_request' };
+  // these keep the account out until the user signs in again, so nothing vaguer may count as one
+  if (type === 'authentication' || type === 'authorization') return { kind: 'auth' };
+  // a rule of an organization, which may change; the account only rests
+  if (type === 'policy') return { kind: 'network' };
+  if (type === 'capacity' || Number(status) >= 500) return { kind: 'server' };
+  // Copilot said what it is, so loose words in its message or in a notice next to it do not count
+  return { kind: 'unknown' };
+}
+
 /** Milliseconds in "Resets in 2d3h", "1h1m35s" or "45s". */
 function resetsIn(text: string): number | undefined {
   const m = /resets in\s+((?:\d+(?:\.\d+)?\s*[dhms]\s*)+)/i.exec(text);
@@ -655,12 +774,21 @@ function opensEditor(file: string): boolean {
   return fs.existsSync(path.join(app, 'resources', 'app', 'out', 'cli.js')) || fs.existsSync(path.join(app, 'out', 'cli.js'));
 }
 
+/**
+ * Whether a file has the name of an agent program and is not one: the Antigravity editor's launcher, or the one that
+ * VS Code puts on PATH as "copilot", which may offer to install the program instead of doing a task.
+ */
+function onlyLauncher(command: string, file: string): boolean {
+  if (command === 'agy') return opensEditor(file);
+  return command === 'copilot' && /^copilot-?(shim|cli)$/i.test(path.basename(path.dirname(file)));
+}
+
 function findCommand(command: string): Resolved | undefined {
   if (process.platform !== 'win32') {
     // A shell's `command -v` also searched the current folder (an empty PATH entry or ".") and relative entries,
     // so a cloned repository could plant the program; the name went into the shell's command text as well.
     if (!command || command.includes('/') || command.includes('\0')) return undefined;
-    const file = pathMatches([command]).find((f) => command !== 'agy' || !opensEditor(f));
+    const file = pathMatches([command]).find((f) => !onlyLauncher(command, f));
     return file ? { file, prefix: [], shell: false } : undefined;
   }
   // The same search as where.exe, without starting it (it took most of a second on some computers and blocked the
@@ -672,7 +800,7 @@ function findCommand(command: string): Resolved | undefined {
   const exts = (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter((e) => /^\.(exe|cmd)$/i.test(e));
   // like where.exe, a name with an extension of its own ("codex.exe", but also "python3.12") is tried as written too
   const names = exts.map((e) => command + e.toLowerCase());
-  const hits = pathMatches(path.extname(command) ? [command, ...names] : names).filter((f) => command !== 'agy' || !opensEditor(f));
+  const hits = pathMatches(path.extname(command) ? [command, ...names] : names).filter((f) => !onlyLauncher(command, f));
   const exe = hits.find((h) => /\.exe$/i.test(h));
   if (exe) return { file: exe, prefix: [], shell: false };
   const cmd = hits.find((h) => /\.cmd$/i.test(h));
@@ -1141,6 +1269,11 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
       }
     }
   };
+  const otherAccount = tool.id === 'copilot' && !via ? await otherSignIn(account, resolved, req.signal) : undefined;
+  if (otherAccount && !req.signal?.aborted) {
+    removeTemporary();
+    throw otherAccount;
+  }
   if (req.signal?.aborted) {
     removeTemporary();
     throw new DriverError('cancelled', 'cancelled');
@@ -1157,7 +1290,7 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
   // never let the parent's keys leak into a worker, which may run whatever a prompt asks
   // an advisor saved in the profile with /advisor would otherwise run on every task; omnitrix decides per task
   const advisorOff = tool.id === 'claude' && !req.advisor ? { CLAUDE_CODE_DISABLE_ADVISOR_TOOL: '1' } : {};
-  const env = childEnv(process.env, via ? { ...via.env, ...start.env } : { ...profile, ...(tool.env?.(account) ?? {}), ...advisorOff, ...start.env });
+  const env = childEnv(tool.id === 'copilot' ? withoutCopilotSettings() : process.env, via ? { ...via.env, ...start.env } : { ...profile, ...(tool.env?.(account) ?? {}), ...advisorOff, ...start.env });
   if (tool.id === 'opencode' && !edit) env.OPENCODE_CONFIG_CONTENT = JSON.stringify(OPENCODE_READ_ONLY);
   // some tools (OpenCode among them) take their folder from PWD, which still names the parent's folder
   env.PWD = cwd;
@@ -1261,7 +1394,7 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
         // which Node.js itself failed to close (seen on Windows in some runs of Gemini CLI 0.74.1)
         const whole = code === 0 || (stderr.includes('Assertion failed: !(handle->flags & UV_HANDLE_CLOSING)') && tool.parse === parseGeminiStyle && !!answerJson(stdout));
         if ((parsed.text && !parsed.error && whole) || editedQuietly) {
-          resolve({ text: parsed.text || '(no summary from the agent; see the diff)', inputTokens: parsed.inputTokens, outputTokens: parsed.outputTokens, costUsd: parsed.costUsd, cut: parsed.cut, refused: tool.refused?.(stdout, stderr) });
+          resolve({ text: parsed.text || '(no summary from the agent; see the diff)', inputTokens: parsed.inputTokens, outputTokens: parsed.outputTokens, costUsd: parsed.costUsd, cut: parsed.cut, refused: tool.refused?.(stdout, stderr), quota: parsed.quota });
           return;
         }
         const notStarted = couldNotStart(code, stderr, start.mark);
@@ -1280,9 +1413,11 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
         const clean = (printed: string) => redact(stripTerminalCodes(printed.slice(-200_000)).replace(/\p{Cf}/gu, '').replace(/[\p{Zl}\p{Zp}\x80-\x9f]/gu, ' '));
         const detail = (clean(said) + '\n' + clean(stderr).slice(-1500) + (plain ? '\n' + clean(stdout).slice(-500) : '')).trim();
         const own = tool.classify?.(detail);
+        const kind = own?.kind ?? classifyCliError(detail);
+        const hidden = tool.id === 'copilot' && ['unknown', 'server'].includes(kind) ? hiddenWithGh() : undefined;
         // What the program printed can hold text its worker wrote, so it goes to Claude as one quoted string: no line
         // of it can pass for omnitrix's own words.
-        reject(new DriverError(`${tool.command} exited with code ${code}: ${detail ? quoteCut(detail, QUOTED_CHARS) : 'no output'}`, own?.kind ?? classifyCliError(detail), undefined, own?.retryAfterMs));
+        reject(new DriverError(`${tool.command} exited with code ${code}: ${detail ? quoteCut(detail, QUOTED_CHARS) : 'no output'}${hidden ? `. ${hidden}` : ''}`, kind, undefined, own?.retryAfterMs));
       });
     });
     child.stdin.on('error', () => {
@@ -1290,6 +1425,46 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
     });
     child.stdin.end(tool.input ? tool.input(fullPrompt) : fullPrompt);
   });
+}
+
+// Windows writes it "Path"; a second spelling next to it would leave it open which one counts
+const pathName = () => Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+
+/** Which GitHub account Copilot would use for a task of this account. */
+async function copilotStatus(account: Account, resolved: Resolved, signal?: AbortSignal): Promise<CopilotStatus | undefined> {
+  const tool = CLI_TOOLS.copilot!;
+  const start = launch(resolved, ['--headless', '--no-auto-update', '--stdio']);
+  if (start.error) return undefined;
+  return askCopilotAccount(start, childEnv(withoutCopilotSettings(), { ...profileEnv(tool, account.profileDir!), ...tool.env!(account), ...start.env }), stopTree, { signal });
+}
+
+/** Why a task must not start: Copilot would run it on a sign-in that the user did not make for this account. */
+async function otherSignIn(account: Account, resolved: Resolved, signal?: AbortSignal): Promise<DriverError | undefined> {
+  const fix = `run: omnitrix login ${account.id}`;
+  const own = account.profileDir ? savedAccount(account.profileDir) : undefined;
+  if (!own) return new DriverError(`this Copilot account has no sign-in of its own yet; ${fix}`, 'auth');
+  const status = await copilotStatus(account, resolved, signal);
+  const hidden = hiddenWithGh();
+  if (!status) return new DriverError(`Copilot did not say which GitHub account it would use, so the task was not started; an update of Copilot may help${hidden ? `. ${hidden}` : ''}`, 'network');
+  const why = notOwnAccount(status, own);
+  if (!why) return undefined;
+  // "not signed in" may also be a moment without internet, and `auth` keeps the account out until the user signs in
+  return status.signedIn ? new DriverError(`${why}, so the task was not started; ${fix}`, 'auth') : new DriverError(`${why}, so the task was not started; if this stays so, ${fix}`, 'network');
+}
+
+/** After `copilot login`: notes which GitHub account the user signed in. It throws when Copilot would use another sign-in. */
+export async function confirmCopilotSignIn(account: Account): Promise<string> {
+  const resolved = resolveCommand('copilot');
+  if (!resolved) throw new Error(notInstalled(CLI_TOOLS.copilot!));
+  if (!account.profileDir) throw new Error(`${account.id} has no profile folder of its own`);
+  const file = path.join(account.profileDir, COPILOT_ACCOUNT_FILE);
+  fs.rmSync(file, { force: true });
+  const status = await copilotStatus(account, resolved);
+  if (!status) throw new Error('Copilot did not say which GitHub account it uses, so omnitrix gives it no tasks; an update of Copilot may help');
+  const why = notOwnAccount(status);
+  if (why) throw new Error(`${why}, so omnitrix gives it no tasks`);
+  fs.writeFileSync(file, JSON.stringify({ host: status.host, login: status.login }), { mode: 0o600 });
+  return status.login!;
 }
 
 /** Which CLI tool a provider runs, from the provider catalog. */
@@ -1354,7 +1529,7 @@ export function loginCli(account: Account): number {
   if (!resolved) throw new Error(notInstalled(tool));
   const start = launch(resolved, tool.loginArgs);
   if (start.error) throw new Error(`cannot start ${tool.command} safely: ${start.error}`);
-  const env = childEnv(process.env, { ...(account.profileDir ? profileEnv(tool, account.profileDir) : {}), ...start.env });
+  const env = childEnv(tool.id === 'copilot' ? withoutCopilotSettings() : process.env, { ...(account.profileDir ? profileEnv(tool, account.profileDir) : {}), ...start.env });
   const r = spawnSync(start.file, start.args, { stdio: 'inherit', env, windowsVerbatimArguments: start.verbatim });
   return r.status ?? 1;
 }

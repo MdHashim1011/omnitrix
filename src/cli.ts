@@ -16,7 +16,8 @@ import { serveDashboard } from './dashboard.js';
 import { DEFAULT_PORT, dashboardOpening, ensureDashboard, paneHint, stopDashboard } from './dashboard-launch.js';
 import { accessHelp, lacksKey, missingKey, notPulled, refusalIsOver, setKeyCommand } from './drivers/http.js';
 import { discoverModels, runDriver, upgradeCodexModels } from './drivers/index.js';
-import { ADVISOR_NAME, CLI_TOOLS, findExistingSignIn, launch, loginCli, missingProgram, neverSignedIn, providerTool, resolveCommand } from './drivers/cli.js';
+import { hiddenWithGh, savedAccount } from './copilot.js';
+import { ADVISOR_NAME, CLI_TOOLS, confirmCopilotSignIn, findExistingSignIn, launch, loginCli, missingProgram, neverSignedIn, providerTool, resolveCommand } from './drivers/cli.js';
 import { Engine } from './engine.js';
 import { codexFolder, saysYes, signInCommand } from './existing-signin.js';
 import { freeSeat, takeSeat } from './seats.js';
@@ -35,7 +36,7 @@ import { loadJob } from './job-file.js';
 import { readSteps, stepsHidden } from './live.js';
 import { progressLine } from './progress.js';
 import { EFFORTS, DriverError, TASK_TYPES, type Account, type Config, type Job, type Limits, type RouteDef, type TaskType, type UsageRecord } from './types.js';
-import { readsQuota, dropQuota, refreshQuotas } from './quota.js';
+import { readsQuota, dropQuota, refreshQuotas, saveQuota } from './quota.js';
 import { amount, formatTokens, MAX_RESERVE, readLedger, recordUsage, typicalLatency, wasChecked } from './usage.js';
 import { describeDelegated } from './value.js';
 import { checkLockfiles, describeLock } from './lockfile.js';
@@ -305,9 +306,23 @@ export function claudeWorkerWarning(id: string): string[] {
  * that worked it takes tasks again. A rest for another reason, such as a used-up quota, stays as it is, and so
  * does the refusal of an account that uses a key, which a sign-in does not change.
  */
-function signIn(account: Account): number {
+async function signIn(account: Account): Promise<number> {
   const code = loginCli(account);
   if (code !== 0 || account.apiKey) return code;
+  if (account.provider === 'copilot') {
+    try {
+      const before = account.profileDir && savedAccount(account.profileDir);
+      const login = await confirmCopilotSignIn(account);
+      // nothing asks GitHub for the figures of the plan, so those of another plan would stay until the next month
+      if (!before || before.login !== login) otherPlan(account.id);
+      console.log(`${account.id} is signed in as ${login} on GitHub, and takes tasks only with that sign-in`);
+      const hidden = hiddenWithGh();
+      if (hidden) console.log(hidden);
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      return 1;
+    }
+  }
   // a tool without a sign-in command only opens here, and it ends the same way when nobody signed in
   if (CLI_TOOLS[providerTool(account.provider)]!.loginArgs.length) updateHealth(account.id, (h) => (!h || h.unchecked || h.state === 'auth_error' ? { state: 'ready' } : undefined));
   else console.log(`now run: omnitrix test ${account.id}   (it checks the sign-in and lets the account take tasks)`);
@@ -397,7 +412,7 @@ async function offerSignIn(accounts: Account[]): Promise<void> {
     console.log(`\n${a.id} needs a sign-in of its own for omnitrix. The official ${tool.command} program does it, usually in your browser.`);
     if (!(await askYes('Sign in now? [y/N] '))) continue;
     try {
-      const code = signIn(a);
+      const code = await signIn(a);
       if (code !== 0) console.log(`the sign-in did not finish (${tool.command} ended with code ${code})`);
     } catch (err) {
       console.log(err instanceof Error ? err.message : String(err));
@@ -539,8 +554,8 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
     console.log(`note: omnitrix gives ${id} only tasks marked public, because the provider may train on prompts, and a task is private unless it says otherwise. If your terms with the provider rule that out, run: omnitrix set ${id} --no-trains-on-data. For private tasks, connect another account as well.`);
   }
   if (subscriptionClaude(account)) for (const line of claudeWorkerWarning(id)) console.log(line);
-  if (account.owner !== 'me' && (spec.id === 'claude-code' || spec.id === 'antigravity')) {
-    console.log('warning: Anthropic and Google do not allow letting other people use an account. Use accounts you own.');
+  if (account.owner !== 'me' && ['claude-code', 'antigravity', 'copilot'].includes(spec.id)) {
+    console.log('warning: Anthropic, Google and GitHub do not allow letting other people use an account. Use accounts you own.');
   }
   // agy keeps its sign-in in the system's store for secrets, once for each user of the computer, not in the profile folder
   if (spec.id === 'antigravity' && cfg.accounts.some((a) => a.provider === spec.id)) {
@@ -557,7 +572,7 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
   }
   if (driver === 'cli') {
     if (o.login) {
-      const code = signIn(account);
+      const code = await signIn(account);
       if (code !== 0) console.log(`login exited with code ${code}; try again with: omnitrix login ${id}`);
     } else if (existingSignIn) {
       for (const line of existingSignInNotes(id, existingSignIn, o.fromInit)) console.log(line);
@@ -594,7 +609,7 @@ program
     }
     try {
       // the sign-in goes into the account's own profile, so the one of the user's own Codex stays as it is
-      const code = signIn(acc);
+      const code = await signIn(acc);
       if (code === 0 && acc.existingSignIn) {
         updateConfig((latest) => void delete ownAccount(latest, id).existingSignIn);
         otherPlan(id);
@@ -890,6 +905,7 @@ async function askAccount(id: string, o: { model?: string }): Promise<boolean> {
       const ms = Date.now() - t0;
       const costUsd = r.costUsd ?? estimateCost(acc.models.find((m) => m.id === model), r.inputTokens, r.outputTokens);
       const answered = !!r.text.trim();
+      if (r.quota) saveQuota(id, r.quota);
       const rec: UsageRecord = { ts: Date.now(), accountId: id, model, inputTokens: r.inputTokens, outputTokens: r.outputTokens, ok: answered, ...(answered ? {} : { errorKind: 'server' as const }), latencyMs: ms, costUsd, ...(r.costUsd === undefined && costUsd !== undefined ? { costEstimated: true } : {}) };
       // the provider charges for an empty answer all the same when it counted tokens for it
       if (answered || r.inputTokens || r.outputTokens || costUsd) {

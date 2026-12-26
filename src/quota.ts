@@ -123,14 +123,19 @@ export function saveQuotaFailure(accountId: string, now = Date.now()): void {
   });
 }
 
+/** Keep a reading, also one that came with an answer (Copilot), unless a newer one is saved. */
+export function saveQuota(accountId: string, quota: AccountQuota): void {
+  withLock(files.quota(), () => {
+    const all = loadQuotas();
+    // Another process may have saved a newer reading while this one ran; the lock alone keeps writes whole, not in order.
+    if ((all[accountId]?.at ?? 0) <= quota.at) writeJson(files.quota(), { ...all, [accountId]: quota });
+  });
+}
+
 async function refreshOne(account: Account, profileDir: string, seat?: string): Promise<void> {
   try {
     const quota = await (account.provider === 'antigravity' ? readAgyQuota(profileDir) : readCodexQuota(profileDir, !!account.existingSignIn));
-    // Another process may have saved a newer reading while this one ran; the lock alone keeps writes whole, not in order.
-    if (quota) withLock(files.quota(), () => {
-      const all = loadQuotas();
-      if ((all[account.id]?.at ?? 0) <= quota.at) writeJson(files.quota(), { ...all, [account.id]: quota });
-    });
+    if (quota) saveQuota(account.id, quota);
     else saveQuotaFailure(account.id);
   } catch {
     // Quota is a nice-to-have; a failed read must never fail the caller.

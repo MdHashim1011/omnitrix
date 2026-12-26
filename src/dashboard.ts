@@ -791,7 +791,7 @@ function cardHtml(a,open,movable){
     :a.local?'<div class="note">No usage limit. It runs on '+(a.onThisPc?'this PC':'a local server')+'.</div>'
     :a.state==='auth_error'||a.state==='disabled'?''
     // a reading drops out once its window resets; until the next one, say so rather than that there is none
-    :a.driver==='cli'&&u.updatedAt?'<div class="note">The last reading of this plan&#39;s limits, from '+esc(clock(u.updatedAt))+', has passed its reset time. '+(a.provider==='antigravity'?'omnitrix reads them again with the next task.':'omnitrix keeps trying to read them while this page is open.')+'</div>'
+    :a.driver==='cli'&&u.updatedAt?'<div class="note">The last reading of this plan&#39;s limits, from '+esc(clock(u.updatedAt))+', has passed its reset time. '+(/^(antigravity|copilot)$/.test(a.provider)?'omnitrix reads them again with the next task.':'omnitrix keeps trying to read them while this page is open.')+'</div>'
     :a.driver==='cli'?'<div class="note">omnitrix has no reading of the limits of this plan, so it shows what it has sent below.</div>'
     :said?''
     :'<div class="note">No limit is known for this account, so omnitrix cannot show what is left. To track one, run <code>omnitrix set '+esc(a.id)+' --rpd 1000</code> with your real daily limit.</div>';

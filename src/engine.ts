@@ -14,7 +14,7 @@ import { claimFile, releaseClaim } from './claim.js';
 import { reachable } from './init.js';
 import { budgetBlocks, budgetFor, estimateCost, loadTeam, periodStart, personSpend, readShared, shareRecord, type Reserved, type TeamSummary } from './team.js';
 import { getProvider } from './providers.js';
-import { AGY_MIN_AGE_MS, loadQuotas, readsQuota, refreshQuotas } from './quota.js';
+import { AGY_MIN_AGE_MS, loadQuotas, readsQuota, refreshQuotas, saveQuota } from './quota.js';
 import { stepWriter, sweepSteps } from './live.js';
 import { OUTPUT_SAVE_MS } from './progress.js';
 import { fingerprint, type GivenFile } from './source-lines.js';
@@ -2740,6 +2740,13 @@ export class Engine {
           upgradeCodexModels();
         } catch {
           // the account keeps "default"; the next run tries again
+        }
+      }
+      if (result.quota) {
+        try {
+          saveQuota(account.id, result.quota);
+        } catch {
+          // the answer counts all the same; the next one brings a reading too
         }
       }
       const measured = result.rate ? { ...result.rate, at: Date.now(), source: 'response headers' } : this.health[account.id]?.measured;

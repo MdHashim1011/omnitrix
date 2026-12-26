@@ -1,4 +1,5 @@
 import type { LockDiff } from './lockfile.js';
+import type { AccountQuota } from './quota.js';
 
 export type DriverKind = 'openai' | 'anthropic' | 'cli';
 
@@ -476,6 +477,8 @@ export interface DriverResult {
   cut?: boolean;
   /** as in Job */
   refused?: number;
+  /** what the account's plan has left, when the program reports it with its answer */
+  quota?: AccountQuota;
 }
 
 export class DriverError extends Error {

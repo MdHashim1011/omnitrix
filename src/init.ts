@@ -1,6 +1,6 @@
 // Finds what can be connected on this computer, so a new user does not need to know provider ids first.
 import { CLI_TOOLS, providerTool, resolveCommand } from './drivers/cli.js';
-import { PROVIDERS, type ProviderSpec } from './providers.js';
+import { COPILOT_TASK_CREDITS, PROVIDERS, type ProviderSpec } from './providers.js';
 import type { Config } from './types.js';
 
 export interface Found {
@@ -25,6 +25,8 @@ const NOT_AUTOMATIC: Record<string, string> = {
   'claude-code': 'Claude Code is the lead; as a worker it spends the same Claude plan limit, so it is added only by hand: omnitrix add claude-code --model sonnet,haiku',
   // Google's terms: https://antigravity.google/terms, read on 24 December 2026
   antigravity: 'your choice: Google allows other tools to start its unchanged agy program, but has suspended accounts whose sign-in was used inside other software. omnitrix only starts agy and never reads its sign-in. Google may train on your prompts, so it gets public tasks only. To use it: omnitrix add antigravity --login',
+  // GitHub's documentation offers the program to other tools: https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli
+  copilot: `your choice: GitHub allows other tools to start its Copilot program, but omnitrix has tried that only with a stand-in, never with a real account. Every task spends AI credits of your plan, up to about ${COPILOT_TASK_CREDITS} (Copilot Pro includes 1,500 a month), and GitHub may train on your prompts, so it gets public tasks only. To use it: omnitrix add copilot --login`,
   // these variables are often set for other tools, with tokens that may lack the permission needed here
   'github-models': 'GITHUB_TOKEN is often set for other tools; if yours has the models:read permission, run "omnitrix add github-models"',
   cloudflare: 'its address needs your account id: run "omnitrix add cloudflare --base-url https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1"',
