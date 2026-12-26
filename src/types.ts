@@ -387,8 +387,8 @@ export interface Job {
   preview?: string;
   /** the model stopped at a length limit, so the end of the answer is missing */
   cut?: boolean;
-  /** the accounts whose sign-in values omnitrix found in what the worker printed, answered, changed or tested */
-  signIn?: string[];
+  /** the accounts whose sign-in values omnitrix found in what the worker printed, answered, changed or tested; not_checked when it could not look */
+  signIn?: string[] | 'not_checked';
   /** how many commands of the worker were refused, when not one ran, so that it saw only its prompt */
   refused?: number;
   /** what the task named and its worker did not get, each with the reason */
@@ -484,12 +484,12 @@ export interface DriverResult {
   /** what the account's plan has left, when the program reports it with its answer */
   quota?: AccountQuota;
   /** the accounts whose sign-in values were in what the program printed */
-  signIn?: string[];
+  signIn?: string[] | 'not_checked';
 }
 
 export class DriverError extends Error {
   /** as in DriverResult */
-  signIn?: string[];
+  signIn?: string[] | 'not_checked';
   /** the model spent its whole answer allowance, on thinking for one, and wrote no answer; more room may help */
   noRoom?: boolean;
   constructor(

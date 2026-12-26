@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { codexFolder, existingSignInBlocked, signInCommand } from './existing-signin.js';
-import { apiAgentInstalled, clipQuoted, missingProgram, neverSignedIn, runsAsAgent } from './drivers/cli.js';
+import { apiAgentInstalled, clipQuoted, learnSignIns, missingProgram, neverSignedIn, runsAsAgent } from './drivers/cli.js';
 import { accessHelp, lacksKey, missingKey, notPulled, refusalIsOver } from './drivers/http.js';
 import { runDriver, upgradeCodexModels } from './drivers/index.js';
 import { gpuMemoryBytes, modelSizes } from './drivers/ollama.js';
@@ -35,6 +35,7 @@ import { findProgram, outsideFiles, runTest } from './verify.js';
 import { TestsBefore } from './test-before.js';
 import { interruptedTest, stoppedLooking, testEscalates } from './test-failures.js';
 import { signInInFiles } from './sign-in-files.js';
+import { hideInNames, hideSignIns } from './sign-in-values.js';
 import { answerFormat, completeJson, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
 import { behind, branchTip, FilterHeld, GitFacts, openRepo, type Repo, sinceCheck, branchMerged, changedFiles, notCommitted, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, filledSubmodules, finishWorktree, workInside, factsFor, headKept, movedGitFolders, oneCommit, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, startOf, type GitCache, type RebaseOutcome } from './worktree.js';
@@ -337,7 +338,7 @@ type JobTest = NonNullable<JobVerify['test']>;
 /** Adds names to what a job says about the shared git folder: in its check when it has one, else on the job. */
 function addShared(to: Pick<JobVerify, 'shared'>, names: string[]): void {
   // in the order they come, which has the ones that can run a program first
-  if (names.length) to.shared = [...new Set([...names, ...(to.shared ?? [])])];
+  if (names.length) to.shared = [...new Set([...hideInNames(names), ...(to.shared ?? [])])];
 }
 
 export class Engine {
@@ -1386,6 +1387,8 @@ export class Engine {
     if (first.reason) return { status: 'not_possible', reason: first.reason };
     const { since } = first;
     let out: RebaseOutcome;
+    // for the names of files; this process may have run no task
+    learnSignIns();
     try {
       // asked in full right before the old checkout goes, since the rebase takes seconds in which a file can be put there
       out = rebaseBranch(repo, job.id, branch, where, () => this.wouldLose(job, repo, branch, where, gitDir).reason ?? this.inSubmodules(where, gitDir));
@@ -1400,9 +1403,13 @@ export class Engine {
     } catch (err) {
       return { status: 'not_possible', reason: err instanceof Error ? err.message : String(err) };
     }
-    const verify: JobVerify = { files: changed, outside: outsideFiles(changed, job.task, out.root), commit: out.made?.commit ?? branchTip(repo, branch) };
+    // This process may no longer know a value that was hidden in the names before. The commit is the same change, so
+    // the names of then stand for those of now.
+    const old = job.verify?.files.some((f) => f.includes('***')) ? job.verify : undefined;
+    out.diffStat = statOf(out.diffStat, old?.files ?? changed);
+    const verify: JobVerify = { ...(old ? { files: old.files, outside: old.outside } : hideInNames({ files: changed, outside: outsideFiles(changed, job.task, out.root) })), commit: out.made?.commit ?? branchTip(repo, branch) };
     const locks = await compareLocks(out.path, out.gitDir, changed.filter(isLockfile));
-    if (locks.length) verify.lockfiles = locks;
+    if (locks.length) verify.lockfiles = old ? old.lockfiles : hideInNames(locks);
     // the values may be renewed by now, so what was found before stands
     if (job.verify?.signIn) verify.signIn = job.verify.signIn;
     if (job.verify?.shared) verify.shared = job.verify.shared;
@@ -1504,6 +1511,7 @@ export class Engine {
         jobId: job.id, repo: path.resolve(job.task.repo!), commit: at.start, command, limitMs, rebased: !!at.rebased,
         test: { ...test, failing }, began, dir: at.dir, gitDir: at.gitDir, signal: stop.signal,
         changed: (names) => addShared(to, names),
+        signIn: (found) => noteSignIn(job, found),
       });
       return { ...test, before: first };
     } catch (err) {
@@ -2727,6 +2735,8 @@ export class Engine {
         },
         edit,
       );
+      // before anything that can end this attempt, such as a blank answer
+      noteSignIn(job, result.signIn);
       // the provider's own figure when it gives one, otherwise the model's price per million tokens
       const costUsd = result.costUsd ?? estimateCost(account.models.find((m) => m.id === cand.model), result.inputTokens, result.outputTokens);
       const cost = { costUsd, ...(result.costUsd === undefined && costUsd !== undefined ? { costEstimated: true } : {}), ...(job.checkOf ? { check: true } : {}) };
@@ -2770,17 +2780,17 @@ export class Engine {
 
       // An agent CLI holds its account's key in its environment, and a task or a repository file can ask it to
       // print it; the answer is saved and shown to Claude, so keys are hidden here, where every driver's answer passes.
-      noteSignIn(job, result.signIn);
       let text = redact(result.text);
       // before the first git command: a setting the worker changed could make it run a program
       this.noteShared(job);
       if (worktree) {
         const fin = finishWorktree(worktree.path, `${job.task.title}\n\nomnitrix job ${job.id}`, worktree.gitDir, worktree.base ? { base: worktree.base, branch: worktree.branch, root: worktree.root } : undefined);
-        job.worktree = { path: worktree.path, branch: worktree.branch, diffStat: fin.diffStat, ...(worktree.gitDir ? { gitDir: worktree.gitDir } : {}) };
-        text += `\n\n---\nbranch: ${worktree.branch}\n${fin.diffStat}`;
         // facts for Claude's review, found by omnitrix itself rather than reported by the worker
         const changed = fin.made?.files ?? (fin.changed ? changedFiles(worktree.path, worktree.gitDir) : []);
-        const verify: JobVerify = { files: changed, outside: outsideFiles(changed, job.task, worktree.root), commit: fin.made?.commit ?? branchTip(worktree.root, worktree.branch) };
+        const diffStat = statOf(fin.diffStat, changed);
+        job.worktree = { path: worktree.path, branch: worktree.branch, diffStat, ...(worktree.gitDir ? { gitDir: worktree.gitDir } : {}) };
+        text += `\n\n---\nbranch: ${worktree.branch}\n${diffStat}`;
+        const verify: JobVerify = { ...hideInNames({ files: changed, outside: outsideFiles(changed, job.task, worktree.root) }), commit: fin.made?.commit ?? branchTip(worktree.root, worktree.branch) };
         const locks = await compareLocks(worktree.path, worktree.gitDir, changed.filter(isLockfile), ctrl.signal);
         const held = await signInInFiles(worktree.path, changed, ctrl.signal);
         noteSignIn(job, held);
@@ -2791,10 +2801,10 @@ export class Engine {
         if (job.status !== 'running') throw new DriverError('cancelled', 'cancelled');
         job.verify = verify;
         this.noteShared(job);
-        if (locks.length) job.verify.lockfiles = locks;
+        if (locks.length) job.verify.lockfiles = hideInNames(locks);
         // after noteShared, so that settings in there are held; a new repository of the worker is among the changed files
         const inside = worktree.gitDir ? workInside(worktree.path, worktree.gitDir, [...(fin.links ?? []), ...changed]) : [];
-        if (inside.length) job.verify.inside = inside;
+        if (inside.length) job.verify.inside = hideInNames(inside);
         links = fin.links ?? [];
         if (worktree.gitDir) addShared(job.verify, movedGitFolders(worktree.path, worktree.gitDir, [...links, ...changed]));
       }
@@ -3522,16 +3532,23 @@ function leftBy<T extends JobTest>(test: T, dir: string, gitDir: string | undefi
   // taken before the list, so nothing the test wrote counts as newer
   const leftAt = Date.now();
   try {
-    return { ...test, left: untrackedFiles(dir, gitDir).slice(0, MAX_LEFT), leftAt };
+    return { ...test, left: hideInNames(untrackedFiles(dir, gitDir).slice(0, MAX_LEFT)), leftAt };
   } catch {
     return test;
   }
 }
 
 /** Adds to the accounts whose sign-in values were found. */
-const noteSignIn = (job: Job, ids: string[] | undefined) => {
-  if (ids?.length) job.signIn = [...new Set([...(job.signIn ?? []), ...ids])];
+const noteSignIn = (job: Job, found: Job['signIn']) => {
+  if (found === 'not_checked') job.signIn ??= found;
+  else if (found?.length) job.signIn = [...new Set([...(Array.isArray(job.signIn) ? job.signIn : []), ...found])];
 };
+
+/**
+ * What git says about the size of a change; only the number of files when one is named after a sign-in value. Git
+ * shortens long names there, and a part of a value is not recognised.
+ */
+const statOf = (stat: string, names: string[]) => (names.some((f) => f.includes('***') || hideSignIns(f) !== f) ? `${names.length} file${names.length === 1 ? '' : 's'} changed` : stat);
 
 /**
  * Whether a cut answer sends its task to a stronger model. The test of a code task says more about its files than the

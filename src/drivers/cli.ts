@@ -8,7 +8,7 @@ import { stoppedAtLimit } from './anthropic.js';
 import { tokenCount } from './http.js';
 import { cmdProgram, GIT_LOCATION, pathMatches, systemProgram } from '../programs.js';
 import { readSignInFile } from '../sign-in-files.js';
-import { keepSignIn, signInsIn, tokensIn } from '../sign-in-values.js';
+import { keepSignIn, lookForSignIns, tokensIn } from '../sign-in-values.js';
 import { files, inside, loadConfig, redact, resolveKey } from '../store.js';
 import type { AccountQuota } from '../quota.js';
 import { loadTeam } from '../team.js';
@@ -46,7 +46,7 @@ export interface CliTool {
   loginArgs: string[];
   /** how to get the program, as the end of "to install it, ..." */
   install: string;
-  /** the file in the profile folder that a sign-in leaves; only its name is ever looked for, the file is not opened */
+  /** the file in the profile folder that a sign-in leaves; only its name is looked for here (tokenFile is the one that is read) */
   loginFile?: string;
   /** the file in the profile folder that holds the tokens; a tool that keeps them in the system's own store has none */
   tokenFile?: string;
@@ -570,7 +570,7 @@ export function parseOpenCode(stdout: string): { text: string; inputTokens: numb
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
   for (const e of events) {
     // blank lines around a part go, but not the indentation of its first line, which code needs
-    if (e.type === 'text' && typeof e.part?.text === 'string' && e.part.text.trim()) texts.push(e.part.text.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd());
+    if (e.type === 'text' && typeof e.part?.text === 'string' && e.part.text.trim()) texts.push(e.part.text.replace(/^[ \t\r\n]*\n/, '').trimEnd());
     if (e.type === 'step_finish') {
       const k = e.part?.tokens ?? {};
       inputTokens += n(k.input) + n(k.cache?.read) + n(k.cache?.write);
@@ -711,7 +711,7 @@ export function classifyCopilotError(text: string): { kind: ErrorKind; retryAfte
 
 /** Milliseconds in "Resets in 2d3h", "1h1m35s" or "45s". */
 function resetsIn(text: string): number | undefined {
-  const m = /resets in\s+((?:\d+(?:\.\d+)?\s*[dhms]\s*)+)/i.exec(text);
+  const m = /resets in\s+((?:\d+(?:\.\d+)?\s*[dhms]\s*){1,20})/i.exec(text);
   if (!m) return undefined;
   const unit: Record<string, number> = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000 };
   let ms = 0;
@@ -1222,7 +1222,8 @@ const EXIT_GRACE_MS = 3000;
 function tokenFileOf(account: Account): string | undefined {
   const file = account.driver === 'cli' && CLI_TOOLS[providerTool(account.provider)]?.tokenFile;
   const folder = codexFolder(account);
-  return file && folder ? path.join(folder, file) : undefined;
+  // a config edited by hand can hold anything
+  return file && typeof folder === 'string' ? path.join(folder, file) : undefined;
 }
 
 // kept for a config that is damaged while the server runs, as keyNamesSeen
@@ -1252,16 +1253,16 @@ export const claudeRule = (file: string) => `Read(/${file.replace(/\\/g, '/').re
  */
 export function learnSignIns(...more: Account[]): void {
   try {
-    accountsSeen = loadConfig().accounts;
+    accountsSeen = [...loadConfig().accounts];
   } catch {
     // a worker or the user can damage the config at any time, and this also runs where a program ends
   }
   for (const account of [...accountsSeen, ...more]) {
-    const file = tokenFileOf(account);
     try {
+      const file = tokenFileOf(account);
       if (file) keepSignIn(account.id, tokensIn(readSignInFile(file)));
     } catch {
-      // not signed in, or held by the program for a moment
+      // not signed in, held by the program for a moment, or an account that is damaged in the config
     }
   }
 }
@@ -1334,8 +1335,8 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
     // an agent's events also hold what its commands printed, so a file it opened shows here even when no answer names it
     const seen = (text = '') => {
       learn();
-      const ids = [...new Set([stdout, stderr, text].flatMap(signInsIn))];
-      return ids.length ? { signIn: ids } : {};
+      const signIn = lookForSignIns(stdout, stderr, text);
+      return signIn ? { signIn } : {};
     };
     const reject = (err: DriverError) => rejected(Object.assign(err, seen()));
     const child = spawn(start.file, start.args, {
@@ -1450,7 +1451,7 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
         const plain = !lines(stdout).length && !answerJson(stdout);
         // Invisible format characters go before redact, so one inside a key cannot hide it; line separators and 8-bit
         // control codes become spaces. The cut comes last, since half a key is no longer recognised as one.
-        const clean = (printed: string) => redact(stripTerminalCodes(printed.slice(-200_000)).replace(/\p{Cf}/gu, '').replace(/[\p{Zl}\p{Zp}\x80-\x9f]/gu, ' '));
+        const clean = (printed: string) => redact(stripTerminalCodes(printed.slice(-200_000)).replace(/\p{Cf}/gu, '').replace(/[\p{Zl}\p{Zp}\x80-\x9f]/gu, ' '), printed.length >= 200_000);
         const detail = (clean(said) + '\n' + clean(stderr).slice(-1500) + (plain ? '\n' + clean(stdout).slice(-500) : '')).trim();
         const own = tool.classify?.(detail);
         const kind = own?.kind ?? classifyCliError(detail);

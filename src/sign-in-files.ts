@@ -46,8 +46,8 @@ export async function signInInFiles(dir: string, names: string[], signal?: Abort
         for (const id of signInsIn(bytes.toString('latin1'))) found.add(id);
       } else all = false;
     } catch (err) {
-      // a deleted file is among the changed ones; a name that is no UTF-8 is not found under this one
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT' || name.includes('\ufffd')) all = false;
+      // a deleted file is among the changed ones, also one whose folder is a file now; a name that is no UTF-8 is not found under this one
+      if (!['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '') || name.includes('\ufffd')) all = false;
     }
     // the server answers others between two files
     await new Promise((next) => setImmediate(next));

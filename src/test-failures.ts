@@ -4,7 +4,7 @@ import type { JobVerify, TestBefore } from './types.js';
 
 type Test = NonNullable<JobVerify['test']>;
 /** A test's result with the names of the failing tests, when the output gives them for certain. They are not saved with the job. */
-export type TestRun = Test & { failing?: string[]; signIn?: string[] };
+export type TestRun = Test & { failing?: string[]; signIn?: string[] | 'not_checked' };
 
 const MAX_NEW = 20;
 

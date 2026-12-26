@@ -4,14 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyJobs } from '../src/apply.js';
-import { learnSignIns, runCli } from '../src/drivers/cli.js';
+import { classifyAgyError, learnSignIns, parseOpenCode, runCli } from '../src/drivers/cli.js';
 import { recentJobs } from '../src/dashboard.js';
 import { Engine } from '../src/engine.js';
 import { jobView } from '../src/mcp.js';
 import { makeModel } from '../src/models.js';
 import { readSignInFile, signInInFiles } from '../src/sign-in-files.js';
-import { forgetSignIns, hideSignIns, keepSignIn, signInsIn, tokensIn } from '../src/sign-in-values.js';
-import { files, redact } from '../src/store.js';
+import { withoutThinking } from '../src/drivers/openai.js';
+import { forgetSignIns, hideSignIns, keepSignIn, lookForSignIns, signInNote, signInsIn, tokensIn } from '../src/sign-in-values.js';
+import { files, redact, sayName } from '../src/store.js';
 import type { Account } from '../src/types.js';
 import { runTest, verifySummary } from '../src/verify.js';
 import { preparedRepo } from './git-repo.js';
@@ -39,6 +40,7 @@ beforeEach(() => {
   fs.writeFileSync(path.join(profile, 'auth.json'), signIn());
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   forgetSignIns();
   while (cleanups.length) cleanups.pop()!();
@@ -146,6 +148,37 @@ describe('a value in a text', () => {
     expect(hideSignIns(`x ${Buffer.from(long).toString('hex')} y ${wrapped(long)}`)).toBe('x *** y ***');
   });
 
+  it('is looked for in many millions of spaces, line breaks and both in turn', () => {
+    keepSignIn('cx', [REFRESH]);
+    const many = 15_000_000;
+    for (const gap of [' ', '\\n', ' \\n']) {
+      const text = `${REFRESH.slice(0, 30)}${gap.repeat(many / gap.length)}${REFRESH.slice(30)} end`;
+      expect(signInsIn(text)).toEqual(['cx']);
+      expect(hideSignIns(text)).toBe('*** end');
+    }
+  }, 60_000);
+
+  it('is said not to be looked for when that fails, and no error gets out', () => {
+    keepSignIn('cx', [REFRESH]);
+    const text = { replace: () => { throw new RangeError('too much'); } } as unknown as string;
+    expect(lookForSignIns('fine', text)).toBe('not_checked');
+    expect(lookForSignIns('fine')).toBeUndefined();
+    expect(lookForSignIns('fine', REFRESH)).toEqual(['cx']);
+    expect(signInNote('not_checked')).toContain('could not look');
+  });
+
+  it('is hidden by its rest where the start of the text was cut off', () => {
+    keepSignIn('cx', [REFRESH]);
+    for (const form of [REFRESH, b64(REFRESH), wrapped(REFRESH), Buffer.from(REFRESH).toString('hex')]) {
+      for (const rest of [form.slice(1), form.slice(-30), form.slice(-8)]) expect(hideSignIns(`${rest} after`, true)).toMatch(/^\*{3}.?=* after$/);
+    }
+    // three characters can stand there by chance, and without a cut nothing is guessed
+    expect(hideSignIns(`${REFRESH.slice(-3)} after`, true)).toBe(`${REFRESH.slice(-3)} after`);
+    expect(hideSignIns(`${REFRESH.slice(-30)} after`)).toBe(`${REFRESH.slice(-30)} after`);
+    // the middle of one that is longer than all that was kept
+    expect(hideSignIns(REFRESH.slice(5, -5), true)).toBe('***');
+  });
+
   it('is hidden by redact, which every saved and shown text goes through', () => {
     keepSignIn('cx', [REFRESH]);
     expect(redact(`x ${b64(REFRESH)} y ${REFRESH}`)).not.toMatch(/planted|cGxhbnRlZ/);
@@ -169,6 +202,16 @@ describe('the sign-ins of the accounts', () => {
     expect(signInsIn('planted-not-a-sign-in-0123456789')).toEqual([]);
   });
 });
+
+it('a text of many millions of characters ends in no error', () => {
+  const many = (unit: string) => unit.repeat(20_000_000 / unit.length);
+  for (const [start, shown] of [['ghp_', 'ghp_***'], ['xoxb-', 'xoxb-***'], ['AIza', 'AIza***'], ['fw_', 'fw_***'], ['sk-', 'sk-***'], ['npm_', 'npm_***'], ['Bearer ', 'Bearer ***'], ['Basic ', 'Basic ***'], ['token=', 'token=***'], ['glpat-', 'glpat-***'], ['rt_A1', 'rt_***'], ['SG.aaaaaaaaaaaaaaaa.', 'SG.***'], ['eyJaaaaaaaa.aaaaaaaa.', 'jwt-***']]) expect(redact(start + many('a'))).toBe(shown);
+  expect(redact(`eyJ${many('a')}`).length).toBe(20_000_003);
+  expect(redact(`curl -u a:planted-pass \\\n${many('x\\\n')}`)).toMatch(/^curl -u a:\*\*\* /);
+  expect(withoutThinking(`<think>x</think> \r\n${many(' \n')}  y`)).toBe('  y');
+  expect(parseOpenCode(JSON.stringify({ type: 'text', part: { text: `${many('\n')}  y` } })).text).toBe('  y');
+  expect(classifyAgyError(`Individual quota reached. Resets in ${many('1d ')}`)).toMatchObject({ kind: expect.any(String) });
+}, 120_000);
 
 describe('a sign-in file that a worker wrote', () => {
   const token = (n: number) => `planted-${n}-0123456789-abcdefgh`;
@@ -215,6 +258,12 @@ describe('the changed files of a job', () => {
     expect(await look({ 'a.txt': Buffer.from(REFRESH, 'utf16le') })).toEqual(['cx']);
     expect(await look({ [`${SIGNATURE}.txt`]: 'fine' })).toEqual(['cx']);
     expect(await look({ 'a.txt': 'fine' }, ['a.txt', 'gone.txt'])).toEqual([]);
+    if (process.platform !== 'win32') expect(await look({ 'a.txt': 'fine' }, ['a.txt', 'a.txt/gone.txt'])).toEqual([]);
+    const stat = vi.spyOn(fs, 'lstatSync').mockImplementation(() => {
+      throw Object.assign(new Error('its folder is a file now'), { code: 'ENOTDIR' });
+    });
+    expect(await signInInFiles(home, ['a/b.txt'])).toEqual([]);
+    stat.mockRestore();
     // the folder of a submodule
     fs.mkdirSync(path.join(home, 'sub'));
     expect(await signInInFiles(home, ['sub'])).toEqual([]);
@@ -338,6 +387,15 @@ describe('a worker that opens the sign-in file', () => {
     expect(await run()).toMatchObject({ text: `it is ${NEXT}`, signIn: ['cx'] });
   }, 60_000);
 
+  it.each([[[{ id: 'cy', provider: 'codex', driver: 'cli', profileDir: 5 }]], [[null]], [{}], [5]])('is reported although it writes the accounts %j in the config', async (accounts) => {
+    writeConfig([codex()]);
+    const damaged = JSON.stringify({ accounts });
+    fakeCodex(`fs.writeFileSync(${JSON.stringify(files.config())}, ${JSON.stringify(damaged)}); say(${JSON.stringify(`it is ${REFRESH}`)});`);
+    expect(await run()).toMatchObject({ text: `it is ${REFRESH}`, signIn: ['cx'] });
+    fs.writeFileSync(files.config(), damaged);
+    expect(await runTest([process.execPath, '-e', `console.log('fine ${REFRESH}')`], home, 30_000)).toMatchObject({ status: 'passed', output: 'fine ***\n', signIn: ['cx'] });
+  }, 60_000);
+
   it('has the sign-ins of the other accounts looked for too when the config is damaged', async () => {
     const other = path.join(home, 'profiles', 'cy');
     fs.mkdirSync(other);
@@ -363,13 +421,13 @@ describe('a worker that opens the sign-in file', () => {
 });
 
 describe('a job', () => {
-  const codeJob = async (body: string, test?: string[]) => {
+  const codeJob = async (body: string, test?: string[], named?: string[]) => {
     fakeCodex(body);
     const repo = newRepo('omnitrix signin & co-');
     cleanups.push(() => fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5 }));
     writeConfig([codex()]);
     const engine = new Engine();
-    const [j] = engine.dispatch([{ title: 't', type: 'code', prompt: 'p', repo, test }]);
+    const [j] = engine.dispatch([{ title: 't', type: 'code', prompt: 'p', repo, test, files: named }]);
     const [done] = await engine.wait([j!.id], 60);
     return { engine, done: done!, repo };
   };
@@ -384,6 +442,64 @@ describe('a job', () => {
     expect(fs.readFileSync(done!.outputFile!, 'utf8')).not.toContain('planted');
     expect(JSON.stringify(engine.getJob(j!.id))).not.toContain('planted');
     expect(jobView(done!, false, engine).sign_in).toMatch(/cx.*sign out and in again/s);
+  }, 90_000);
+
+  it('with a blank answer says that the worker read the sign-in', async () => {
+    fakeCodex(`event({type:'item.completed',item:{type:'command_execution',command:'type auth.json',aggregated_output:fs.readFileSync(auth,'utf8')}}); fs.writeFileSync(process.argv[process.argv.indexOf('-o') + 1], ' \\n '); say(' ');`);
+    writeConfig([codex()]);
+    const engine = new Engine();
+    const [j] = engine.dispatch([{ title: 't', type: 'writing', prompt: 'p', use: 'cx', strict: true }]);
+    const [done] = await engine.wait([j!.id], 60);
+    expect(done!.attempts[0]).toMatchObject({ ok: false });
+    expect(done!.signIn).toEqual(['cx']);
+  }, 90_000);
+
+  it('hides a value in the names of its files in all that is saved and shown, also after a rebase that no longer knows it', async () => {
+    const { engine, done, repo } = await codeJob(`const t=JSON.parse(fs.readFileSync(auth,'utf8')).tokens.access_token.split('.')[2]; fs.mkdirSync('a-long-folder-that-git-shortens-in-its-own-list/'+t,{recursive:true}); fs.writeFileSync('a-long-folder-that-git-shortens-in-its-own-list/'+t+'/package-lock.json','{"lockfileVersion":3,"packages":{"node_modules/x":{"version":"1.0.0"}}}'); fs.writeFileSync('b-'+t+'.txt','x'); say('done');`, undefined, ['a.txt']);
+    const tail = SIGNATURE.slice(-12);
+    const names = ['a-long-folder-that-git-shortens-in-its-own-list/***/package-lock.json', 'b-***.txt'];
+    expect(done).toMatchObject({ signIn: ['cx'], worktree: { diffStat: '2 files changed' }, verify: { files: names, outside: names, lockfiles: [{ file: names[0] }], signIn: 'found' } });
+    const record = path.join(files.jobs(), `${done.id}.json`);
+    const all = (e: Engine) => fs.readFileSync(record, 'utf8') + fs.readFileSync(done.outputFile!, 'utf8') + JSON.stringify(jobView(e.getJob(done.id)!, true, e)) + JSON.stringify(recentJobs(e));
+    expect(all(engine)).not.toContain(tail);
+    fs.writeFileSync(path.join(repo, 'b.txt'), 'b\n');
+    for (const args of [['add', 'b.txt'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'b']]) spawnSync('git', args, { cwd: repo });
+    forgetSignIns();
+    fs.writeFileSync(path.join(profile, 'auth.json'), JSON.stringify({ token: 'planted-another-0123456789' }));
+    const other = new Engine();
+    expect(await other.rebase(done.id)).toMatchObject({ status: 'rebased', verify: { files: names, outside: names, lockfiles: [{ file: names[0] }], signIn: 'found' } });
+    expect(other.getJob(done.id)!.worktree!.diffStat).toBe('2 files changed');
+    expect(all(other)).not.toContain(tail);
+  }, 90_000);
+
+  it('hides a value in the names of what it and its test leave behind', async () => {
+    const { done } = await codeJob(`const t=${JSON.stringify(SIGNATURE)}; fs.mkdirSync('own-'+t); require('child_process').execFileSync('git',['init','-q','own-'+t]); fs.writeFileSync('own-'+t+'/x','x'); for (const a of [['add','x'],['-c','user.name=t','-c','user.email=t@t','commit','-q','-m','x']]) require('child_process').execFileSync('git',a,{cwd:'own-'+t}); const common=require('child_process').execFileSync('git',['rev-parse','--path-format=absolute','--git-common-dir'],{encoding:'utf8'}).trim(); fs.mkdirSync(common+'/hooks',{recursive:true}); fs.writeFileSync(common+'/hooks/'+t,'x'); say('done');`, [process.execPath, '-e', `const fs=require('fs');fs.writeFileSync('left-'+JSON.parse(fs.readFileSync(${JSON.stringify(path.join(profile, 'auth.json'))},'utf8')).tokens.access_token.split('.')[2],'x')`]);
+    expect(done.verify).toMatchObject({ test: { status: 'passed', left: expect.arrayContaining(['left-***']) } });
+    expect(done.verify!.inside?.join()).toContain('own-***');
+    expect(done.verify!.shared?.join()).toContain('***');
+    expect(JSON.stringify(done)).not.toContain(SIGNATURE);
+  }, 90_000);
+
+  it('hides a value in the names that only a rebase finds', async () => {
+    const { done, repo } = await codeJob(`fs.writeFileSync('b-'+${JSON.stringify('planted-another-0123456789')}+'.txt','x'); say('done');`);
+    expect(done.verify!.files).toEqual(['b-planted-another-0123456789.txt']);
+    fs.writeFileSync(path.join(repo, 'b.txt'), 'b\n');
+    for (const args of [['add', 'b.txt'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'b']]) spawnSync('git', args, { cwd: repo });
+    forgetSignIns();
+    fs.writeFileSync(path.join(profile, 'auth.json'), JSON.stringify({ token: 'planted-another-0123456789' }));
+    const other = new Engine();
+    expect(await other.rebase(done.id)).toMatchObject({ status: 'rebased', verify: { files: ['b-***.txt'] } });
+    expect(other.getJob(done.id)!.worktree!.diffStat).toBe('1 file changed');
+    expect(sayName('b-planted-another-0123456789.txt')).toBe('"b-***.txt"');
+  }, 90_000);
+
+  it('says that the test on its starting commit printed the sign-in', async () => {
+    const auth = path.join(profile, 'auth.json');
+    // prints it where the file of the worker is not there
+    fs.writeFileSync(path.join(home, 't.cjs'), `const fs=require('fs');if(!fs.existsSync('notes.txt'))console.log(fs.readFileSync(${JSON.stringify(auth)},'utf8'));process.exit(1)`);
+    const { done } = await codeJob(`fs.writeFileSync('notes.txt', 'fine\\n'); say('done');`, [process.execPath, path.join(home, 't.cjs')]);
+    expect(done.verify!.test).toMatchObject({ status: 'failed', before: { status: 'failed' } });
+    expect(done.signIn).toEqual(['cx']);
   }, 90_000);
 
   it('that fails says that the worker read the sign-in', async () => {
@@ -454,7 +570,12 @@ describe('a job', () => {
     // the process that ran the job keeps it when it saves next
     engine.verdict(done.id, true);
     expect(engine.getJob(done.id)!.signIn).toEqual(['cx']);
-    expect(JSON.parse(fs.readFileSync(path.join(files.jobs(), `${done.id}.json`), 'utf8')).signIn).toEqual(['cx']);
+    const record = path.join(files.jobs(), `${done.id}.json`);
+    const saved = () => JSON.parse(fs.readFileSync(record, 'utf8'));
+    expect(saved().signIn).toEqual(['cx']);
+    fs.writeFileSync(record, JSON.stringify({ ...saved(), signIn: 'not_checked' }));
+    engine.verdict(done.id, false);
+    expect(saved().signIn).toEqual(['cx']);
   }, 90_000);
 
   it('says so too when a rebase that moves nothing runs an interrupted test again', async () => {
@@ -468,6 +589,8 @@ describe('a job', () => {
     expect(saved()).toMatchObject({ status: 'done', verify: { test: { status: 'passed' } } });
     const job = saved();
     job.verify.test.status = 'interrupted';
+    // what is found now says more than that
+    job.signIn = 'not_checked';
     fs.writeFileSync(record, JSON.stringify(job));
     fs.writeFileSync(show, '');
     expect(await new Engine().rebase(done.id)).toMatchObject({ status: 'up_to_date', verify: { test: { status: 'passed' } } });
@@ -490,6 +613,27 @@ describe('a job', () => {
     expect(applyJobs([done], (j) => engine.changedSinceCheck(j)).status).toBe('applied');
   }, 90_000);
 });
+
+it.each([['on one line', REFRESH], ['on two lines', `${REFRESH.slice(0, -10)}\n${REFRESH.slice(-10)}`]])('leaves no rest of a value %s in the output of a test whose start was cut', async (_name, value) => {
+  writeConfig([codex()]);
+  // colours go before the output is shown, so the place of the cut can be in what is shown; 30 characters of the value are left there
+  const after = ` the end${'\u001b[31m'.repeat(3192)}`.padEnd(16_000 - 30, '.');
+  const print = path.join(home, 'print.txt');
+  fs.writeFileSync(print, `${'y'.repeat(9000)}${value}${after}`);
+  const r = await runTest([process.execPath, '-e', `process.stdout.write(require('fs').readFileSync(${JSON.stringify(print)}))`], home, 30_000);
+  expect(r).toMatchObject({ status: 'passed', output: expect.stringMatching(/^(\*\*\* )?the end\.*$/) });
+}, 60_000);
+
+it('drops the first line of a test output whose start was cut, since half a key there has no form', async () => {
+  const print = path.join(home, 'print.txt');
+  const half = 'k3y7halfOfAKey9';
+  for (const [between, left] of [['\n', 'the end'], [' ', 'the end']]) {
+    fs.writeFileSync(print, `${'y'.repeat(9000)}sk-${half}${between}the end${'\u001b[31m'.repeat(3195)}`.padEnd(9003 + 16_000, '\u0007'));
+    const r = await runTest([process.execPath, '-e', `process.stdout.write(require('fs').readFileSync(${JSON.stringify(print)}))`], home, 30_000);
+    expect(r.output).not.toContain(half);
+    expect(r.output).toContain(left);
+  }
+}, 60_000);
 
 it('hides a value from the output of a test, encoded or not, before it is cut', async () => {
   keepSignIn('cx', [REFRESH]);

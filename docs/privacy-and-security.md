@@ -78,15 +78,15 @@ A text in a repository can ask a worker to open the sign-in file of an account. 
 
 Before and after each task of an agent CLI, and around each test of a job, omnitrix reads the tokens in the sign-in files of your CLI accounts into memory. It never saves, logs or uploads them. If it finds one in the output of the program, in the answer, in a changed file or in the output of the test:
 
-- It hides the token in the answer, the error, the test output and the live steps.
-- The result says which account it was, under `sign_in`. Sign out and in again there, because the provider of the worker can have received the token.
+- It hides the token in the answer, the error, the test output, the live steps and the names of files. When a file is named after a token, the result gives only the number of changed files in place of the list that git makes.
+- The result says which account it was, under `sign_in`. If omnitrix could not look through the output, it says that there. Sign out and in again there, because the provider of the worker can have received the token.
 - If a changed file holds the token, omnitrix leaves the file as it is and says so in the check of the job. `omnitrix apply` refuses the job. The token is in the commit on the branch of the job, so do not merge or push that branch. Delete it after you have looked at it.
 
 omnitrix finds a token as it is, in base64, in hexadecimal and wrapped over several lines. This is a net for accidents and simple tricks, not a wall. It does not find:
 
 - a token that is cut in pieces, compressed, encrypted or sent away by a command
 - what Claude Code, Gemini CLI and Qwen Code read without showing it in the answer, because their output holds only the answer
-- a token that a test printed before the last 16,000 characters of its output
+- a token that a test printed before the last 16,000 characters of its output. When the cut goes through a token, omnitrix hides the rest of it, but does not report it.
 - a token in the live steps when the program renewed its sign-in during the same task. The answer, which comes after the task, is covered.
 - tokens in the keychain or another store of the operating system, which is where the Antigravity CLI keeps its sign-in, and Claude Code on macOS
 - your own sign-in files that no omnitrix account uses

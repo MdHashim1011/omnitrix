@@ -8,7 +8,7 @@ import { childEnv, launch, learnSignIns, resolveCommand, stopTree, stripTerminal
 import { allHeld, heldSettings, sharedFolder } from './git-guard.js';
 import { isRisky, isSetting } from './git-settings.js';
 import { networkPath } from './netpath.js';
-import { signInsIn } from './sign-in-values.js';
+import { lookForSignIns } from './sign-in-values.js';
 import { redact, sayName, sayNames } from './store.js';
 import { describeBefore, failingTests, type TestRun } from './test-failures.js';
 import { describeLock } from './lockfile.js';
@@ -87,6 +87,8 @@ export function runTest(command: string[], cwd: string, timeoutMs: number, signa
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-test-home-'));
   return new Promise((resolve) => {
     let out = '';
+    // whether the start of the output is gone
+    let cut = false;
     let settled = false;
     const finish = (r: TestResult) => {
       if (settled) return;
@@ -104,13 +106,15 @@ export function runTest(command: string[], cwd: string, timeoutMs: number, signa
       // terminal colour and cursor codes mean nothing to Claude and only take up its context
       learnSignIns();
       const printed = stripTerminalCodes(r.output ?? '');
-      const signIn = signInsIn(printed);
-      let text = redact(printed);
+      const signIn = lookForSignIns(printed);
+      let text = redact(printed, cut);
+      // the rest of a key that only its beginning gives away goes with the line it is in, or with its word
+      if (cut) text = text.replace(/^(?:[^\n]*\n|\S*\s)(?=[\s\S]*\S)/, '');
       // read before the cut, which leaves too little of a long output
       const failing = r.status === 'failed' ? failingTests(text) : undefined;
       // unless it is the only line: one long assertion message would otherwise leave no output at all
       if (text.length > MAX_OUTPUT) text = text.slice(-MAX_OUTPUT).replace(/^[^\n]*\n(?=[\s\S]*\S)/, '');
-      resolve({ ...r, output: text, durationMs: Date.now() - t0, ...(failing ? { failing } : {}), ...(signIn.length ? { signIn } : {}) });
+      resolve({ ...r, output: text, durationMs: Date.now() - t0, ...(failing ? { failing } : {}), ...(signIn ? { signIn } : {}) });
     };
     let stopped: string | undefined;
     // A program the test started outside its own process tree can keep the output open after the test is
@@ -138,7 +142,10 @@ export function runTest(command: string[], cwd: string, timeoutMs: number, signa
     if (signal?.aborted) onAbort();
     signal?.addEventListener('abort', onAbort, { once: true });
     const keep = (d: string) => {
-      out = (out + d).slice(-MAX_OUTPUT * 4);
+      out += d;
+      if (out.length <= MAX_OUTPUT * 4) return;
+      out = out.slice(-MAX_OUTPUT * 4);
+      cut = true;
     };
     // decoded as one stream, so a character split across two chunks stays whole
     child.stdout!.setEncoding('utf8');

@@ -60,8 +60,11 @@ export function forgetSignIns(): void {
 /** Whether there is anything to look for. */
 export const knowsSignIns = () => kept.size > 0;
 
-// Programs wrap long lines, a JSON string holds the breaks as \n, and PowerShell writes files in UTF-16.
-const GAPS = /(?:[\s\0]|\\[nrt])+/g;
+// Programs wrap long lines, a JSON string holds the breaks as \n, and PowerShell writes files in UTF-16. Two loops and
+// not one around both, which would end in a RangeError on millions of them in a row.
+const GAPS = /[\s\0]+|(?:\\[nrt])+/g;
+
+const formsKept = () => new Set([...kept.values()].flatMap((readings) => readings.flatMap((r) => r.forms)));
 
 /** The accounts whose sign-in values are in a text. */
 export function signInsIn(text: string): string[] {
@@ -70,27 +73,45 @@ export function signInsIn(text: string): string[] {
   return [...kept].filter(([, readings]) => readings.some((r) => r.forms.some((form) => whole.includes(form)))).map(([id]) => id);
 }
 
-export function hideSignIns(text: string): string {
-  if (!signInsIn(text).length) return text;
-  // the text without its gaps, where each piece of it begins there, and how much was left out before that piece
-  let whole = '';
-  const pieces: [begin: number, before: number][] = [[0, 0]];
-  let last = 0;
-  for (const gap of text.matchAll(GAPS)) {
-    whole += text.slice(last, gap.index);
-    last = gap.index + gap[0].length;
-    pieces.push([whole.length, last - whole.length]);
+/** The same for several texts, where a program ends and no error may get out; 'not_checked' when they could not be looked through. */
+export function lookForSignIns(...texts: string[]): string[] | 'not_checked' | undefined {
+  try {
+    const ids = [...new Set(texts.flatMap((text) => signInsIn(text)))];
+    return ids.length ? ids : undefined;
+  } catch {
+    return 'not_checked';
   }
-  whole += text.slice(last);
+}
+
+/** How many characters at the start of a text whose own start was cut off are the rest of one of these values. */
+export function restOfValue(text: string, values: Iterable<string>): number {
+  let most = 0;
+  for (const value of values) {
+    if (text.length < value.length && value.includes(text)) return text.length;
+    // three characters or fewer are a match by chance, and give nothing away
+    for (let n = value.length - 1; n > Math.max(most, 3); n--) if (value[value.length - n] === text[0] && text.startsWith(value.slice(-n))) most = n;
+  }
+  return most;
+}
+
+/** Hides the values in a text. `cut` says that its start was cut off, so that it can begin with the rest of a value. */
+export function hideSignIns(text: string, cut = false): string {
+  if (!kept.size || (!cut && !signInsIn(text).length)) return text;
+  const whole = text.replace(GAPS, '');
   const found: [from: number, to: number][] = [];
-  for (const form of new Set([...kept.values()].flatMap((readings) => readings.flatMap((r) => r.forms)))) {
+  const rest = cut ? restOfValue(whole, formsKept()) : 0;
+  if (rest) found.push([0, rest]);
+  for (const form of formsKept()) {
     for (let at = whole.indexOf(form); at >= 0; at = whole.indexOf(form, at + form.length)) found.push([at, at + form.length]);
   }
   found.sort(([a], [b]) => a - b);
-  let piece = 0;
+  // from a place in the text without its gaps to the one in the text; asked in rising order, so one walk is enough
+  const gaps = text.matchAll(GAPS);
+  let gap = gaps.next();
+  let before = 0;
   const inText = (at: number) => {
-    while (piece + 1 < pieces.length && pieces[piece + 1]![0] <= at) piece++;
-    return at + pieces[piece]![1];
+    for (; !gap.done && gap.value.index - before <= at; gap = gaps.next()) before += gap.value[0].length;
+    return at + before;
   };
   let out = '';
   let shown = 0;
@@ -105,5 +126,11 @@ export function hideSignIns(text: string): string {
   return out + text.slice(shown);
 }
 
+/** Hides the values in the names that a worker chose, wherever they stand in a part of a job's record. */
+export const hideInNames = <T>(part: T): T => (kept.size ? (JSON.parse(hideSignIns(JSON.stringify(part))) as T) : part);
+
 /** What to do after a worker opened a sign-in file. The model that worked on the task has read the text by then. */
-export const signInNote = (ids: string[]) => `the worker read the sign-in of ${ids.join(', ')}. omnitrix hides it in the answer, but the worker's provider can have received it: tell the user to sign out and in again there`;
+export const signInNote = (found: string[] | 'not_checked') =>
+  found === 'not_checked'
+    ? 'omnitrix could not look for sign-in values in what the worker printed'
+    : `the worker, or a test of the job, read the sign-in of ${found.join(', ')}. omnitrix hides it in the answer, but the worker's provider can have received it: tell the user to sign out and in again there`;

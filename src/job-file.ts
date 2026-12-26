@@ -61,7 +61,7 @@ const OPTIONAL: Record<string, (v: unknown) => boolean> = {
   check: shape({ status: isOneOf('pending', 'pass', 'fail', 'unclear', 'unavailable'), jobId: text, by: text, note: text }),
   verify: isObject,
   seen: listOf((v) => v === null || isText(v)),
-  shared: isTexts, signIn: isTexts,
+  shared: isTexts, signIn: (v) => isTexts(v) || v === 'not_checked',
 };
 
 const TEST: Record<string, (v: unknown) => boolean> = {

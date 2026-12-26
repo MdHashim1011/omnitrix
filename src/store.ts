@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { makeModel } from './models.js';
-import { hideSignIns } from './sign-in-values.js';
+import { hideSignIns, restOfValue } from './sign-in-values.js';
 import { getProvider } from './providers.js';
 import { loadTeam, secretsInAddress } from './team.js';
 import type { Account, AccountHealth, Config, ModelInfo, Settings } from './types.js';
@@ -577,7 +577,7 @@ const PLAIN = /^[A-Za-z0-9._/@+~=-]+$/;
 
 /** A worker-chosen name as Claude sees it in a list: cleaned, and cut when long. */
 export function shortName(name: string): string {
-  const s = name.replace(HIDING, '?');
+  const s = hideSignIns(name).replace(HIDING, '?');
   if (s.length <= 300) return s;
   // never the first half of a character whose second half is cut off
   const end = /[\uD800-\uDBFF]/.test(s[299]!) ? 299 : 300;
@@ -668,8 +668,8 @@ function hidePrivateKeys(text: string): string {
 
 /** Hides each signed web token, three parts joined by dots. The first part is read once, however often "eyJ" is in it. */
 function hideTokens(text: string): string {
-  const first = /\beyJ[A-Za-z0-9_-]{8,}/g;
-  const rest = /\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/y;
+  const first = /\beyJ[A-Za-z0-9_-]{8}[A-Za-z0-9_-]*/g;
+  const rest = /\.[A-Za-z0-9_-]{8}[A-Za-z0-9_-]*\.[A-Za-z0-9_-]{8}[A-Za-z0-9_-]*/y;
   let out = '';
   let at = 0;
   for (let begin = first.exec(text); begin; begin = first.exec(text)) {
@@ -682,9 +682,12 @@ function hideTokens(text: string): string {
   return out + text.slice(at);
 }
 
-export function redact(text: string): string {
+/** `cut` says that the start of the text was cut off, so that it can begin with the rest of a key, which looks like none. */
+export function redact(text: string, cut = false): string {
   learnKeys();
-  let out = hideSignIns(text);
+  let out = hideSignIns(text, cut);
+  const rest = cut ? restOfValue(out, knownKeys) : 0;
+  if (rest) out = `***${out.slice(rest)}`;
   for (const [from, to] of inAddresses) out = out.split(from).join(to);
   for (const key of knownKeys) out = out.split(key).join('***');
   return hideShapes(out);
@@ -692,29 +695,32 @@ export function redact(text: string): string {
 
 // A whole curl command, with the lines that a \ (or ^ or ` on Windows) joins to it, and the password after -u or --user
 // in it. A value that is a variable or a placeholder is left, as code in an answer has to stay usable.
-const CURL = /\bcurl(?:\.exe)?\s[^\n]*(?:(?<=[\\^`]\r?)\n[^\n]*)*/gi;
+const CURL = /\bcurl(?:\.exe)?\s[^\n]*(?:(?<=[\\^`]\r?)\n[^\n]*){0,1000}/gi;
 const CURL_USER = /(\s(?:-[a-z]{0,8}u|--(?:proxy-)?user)[ =]?)(?:(["'])([^"':\n]*:)(?![$%<{])[^"'\n]+\2|([^\s:"']+:)(?![$%<{])[^\s"']+)/gi;
 
-/** Hides what has the form of a secret, whoever it belongs to. */
+/**
+ * Hides what has the form of a secret, whoever it belongs to. "At least 8" is written as X{8}X* and not as X{8,}, which
+ * ends in a RangeError on a run of many millions of characters.
+ */
 function hideShapes(text: string): string {
   const out = hidePrivateKeys(text)
-    .replace(/\b(ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}/g, '$1_***')
+    .replace(/\b(ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20}[A-Za-z0-9_]*/g, '$1_***')
     .replace(/\bAKIA[0-9A-Z]{16}\b/g, 'AKIA***')
-    .replace(/\b(xox[abprs])-[A-Za-z0-9-]{10,}/g, '$1-***');
+    .replace(/\b(xox[abprs])-[A-Za-z0-9-]{10}[A-Za-z0-9-]*/g, '$1-***');
   return hideTokens(out)
-    .replace(/\bAIza[0-9A-Za-z_-]{30,}/g, 'AIza***')
-    .replace(/\bSG\.[\w-]{16,}\.[\w-]{16,}/g, 'SG.***')
-    .replace(/\bfw_[A-Za-z0-9]{16,}/g, 'fw_***')
+    .replace(/\bAIza[0-9A-Za-z_-]{30}[0-9A-Za-z_-]*/g, 'AIza***')
+    .replace(/\bSG\.[\w-]{16}[\w-]*\.[\w-]{16}[\w-]*/g, 'SG.***')
+    .replace(/\bfw_[A-Za-z0-9]{16}[A-Za-z0-9]*/g, 'fw_***')
     // a sign-in's refresh token; a digit and a capital tell it from a name in code
-    .replace(/\brt_(?=[\w-]{0,200}\d)(?=[\w-]{0,200}[A-Z])[\w.-]{32,}/g, 'rt_***')
-    .replace(/\bglpat-[A-Za-z0-9_-]{16,}/g, 'glpat-***')
-    .replace(/\bnpm_[A-Za-z0-9]{30,}/g, 'npm_***')
-    .replace(/\b(sk|pk|rk|gsk|xai|nvapi|hf)[-_][A-Za-z0-9_\-]{12,}/g, '$1-***')
-    .replace(/(Bearer\s+)[A-Za-z0-9._\-]{12,}/gi, '$1***')
+    .replace(/\brt_(?=[\w-]{0,200}\d)(?=[\w-]{0,200}[A-Z])[\w.-]{32}[\w.-]*/g, 'rt_***')
+    .replace(/\bglpat-[A-Za-z0-9_-]{16}[A-Za-z0-9_-]*/g, 'glpat-***')
+    .replace(/\bnpm_[A-Za-z0-9]{30}[A-Za-z0-9]*/g, 'npm_***')
+    .replace(/\b(sk|pk|rk|gsk|xai|nvapi|hf)[-_][A-Za-z0-9_\-]{12}[A-Za-z0-9_\-]*/g, '$1-***')
+    .replace(/(Bearer\s+)[A-Za-z0-9._\-]{12}[A-Za-z0-9._\-]*/gi, '$1***')
     // Basic carries the user name and password, only encoded
-    .replace(/(Basic\s+)[A-Za-z0-9+/]{8,}={0,2}/gi, '$1***')
+    .replace(/(Basic\s+)[A-Za-z0-9+/]{8}[A-Za-z0-9+/]*={0,2}/gi, '$1***')
     // a value that is nothing but the name of a variable, as in process.env.NAME, is code and gives nothing away
-    .replace(/((?:\\?["'])?(api[_-]?key|secret[_-]?(?:access[_-]?)?key|authorization|x-api-key|token|password|passwd|secret)(?:\\?["'])?\s*[:=]\s*(?:\\?["'])?)(?!(?:process\.env(?:\.\w+|\[["']\w+["']\])|os\.environ(?:\.get\(["']\w+["']\)|\[["']\w+["']\]))[!;)]*(?:[\s,}]|$))[^"\s,}]{8,}/gi, '$1***')
+    .replace(/((?:\\?["'])?(api[_-]?key|secret[_-]?(?:access[_-]?)?key|authorization|x-api-key|token|password|passwd|secret)(?:\\?["'])?\s*[:=]\s*(?:\\?["'])?)(?!(?:process\.env(?:\.\w+|\[["']\w+["']\])|os\.environ(?:\.get\(["']\w+["']\)|\[["']\w+["']\]))[!;)]*(?:[\s,}]|$))[^"\s,}]{8}[^"\s,}]*/gi, '$1***')
     // an AWS secret key has a fixed length, so it is also known after a space or a tag, as in "aws configure set"
     .replace(/(secret[_-]?access[_-]?key["'\s>]{1,4})[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])/gi, '$1***')
     // the password in an address such as https://user:password@host

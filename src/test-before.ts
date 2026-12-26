@@ -32,6 +32,8 @@ export interface BeforeAsk {
   signal: AbortSignal;
   /** gets the names of what changed in the shared git folder while the test ran on the starting commit */
   changed: (names: string[]) => void;
+  /** gets the accounts whose sign-in values that run printed */
+  signIn: (found: TestRun['signIn']) => void;
 }
 
 export class TestsBefore {
@@ -43,6 +45,7 @@ export class TestsBefore {
     const unknown = (reason: string): TestBefore => ({ commit: ask.commit, status: 'unknown', reason });
     try {
       const { run, reused } = await this.run(ask);
+      ask.signIn(run?.test.signIn);
       if (ask.signal.aborted || !run) return unknown('cancelled');
       const { test } = run;
       if (test.status !== 'passed' && test.status !== 'failed') return unknown((test.durationMs ?? 0) >= ask.limitMs ? `it did not end there within ${Math.round(ask.limitMs / 1000)} s` : lastLine(test.output));

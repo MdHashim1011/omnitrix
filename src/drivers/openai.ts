@@ -20,7 +20,7 @@ function authHeaders(account: Account): Record<string, string> {
  */
 export function withoutThinking(text: string): string {
   // the line breaks after the block go, but not the indentation of the answer's first line
-  const m = /^\s*<(think|thought|thinking)>[\s\S]*?<\/\1>(?:(?:[ \t]*\r?\n)+|[ \t]*)/i.exec(text);
+  const m = /^\s*<(think|thought|thinking)>[\s\S]*?<\/\1>(?:[ \t\r\n]*\n|[ \t]*)/i.exec(text);
   return m && text.slice(m[0].length).trim() ? text.slice(m[0].length) : text;
 }
 
