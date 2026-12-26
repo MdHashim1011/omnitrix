@@ -638,6 +638,10 @@ it.each([['on one line', REFRESH], ['on two lines', `${REFRESH.slice(0, -10)}\n$
   expect(r).toMatchObject({ status: 'passed', output: expect.stringMatching(/^(\*\*\* )?the end\.*$/) });
 }, 60_000);
 
+it('keeps the first line of a test output that was not cut', async () => {
+  expect((await runTest([process.execPath, '-e', "console.log('first\\nsecond')"], home, 30_000)).output).toBe('first\nsecond\n');
+}, 60_000);
+
 it('drops the first line of a test output whose start was cut, since half a key there has no form', async () => {
   const print = path.join(home, 'print.txt');
   const half = 'k3y7halfOfAKey9';
