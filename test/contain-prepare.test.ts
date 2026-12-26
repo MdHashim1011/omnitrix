@@ -4,6 +4,13 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { containProgram, prepareContain } from '../src/contain.js';
 
+// every program started while the caller waits
+const waitedFor = vi.hoisted(() => [] as string[]);
+vi.mock('node:child_process', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:child_process')>();
+  return { ...real, spawnSync: (file: string, ...rest: unknown[]) => (waitedFor.push(path.basename(file)), (real.spawnSync as (...a: unknown[]) => unknown)(file, ...rest)) };
+});
+
 // The MCP server builds the Windows helper in the background as it starts, so the first job does not hold up the
 // server while the compiler runs.
 
@@ -44,8 +51,38 @@ describe.runIf(process.platform === 'win32')('building the Windows helper in the
     expect(left[0]).toMatch(/^contain-[0-9a-f]{12}\.exe$/);
     const exe = path.join(cache, 'omnitrix', left[0]);
     const builtAt = fs.statSync(exe).mtimeMs;
+    waitedFor.length = 0;
     expect(containProgram()).toBe(exe);
     expect(fs.statSync(exe).mtimeMs).toBe(builtAt);
+    // it has run once already, so the first job does not wait for that either
+    expect(waitedFor).toEqual([]);
+  }, 120_000);
+
+  it('also tries one that an earlier start built, and leaves one that does not run to the first use', async () => {
+    const cache = madeDir('omnitrix-contain-bg-');
+    setEnv('LOCALAPPDATA', cache);
+    await prepareContain();
+    const exe = path.join(cache, 'omnitrix', fs.readdirSync(path.join(cache, 'omnitrix'))[0]!);
+    const later = madeDir('omnitrix-contain-bg-');
+    fs.mkdirSync(path.join(later, 'omnitrix'));
+    fs.copyFileSync(exe, path.join(later, 'omnitrix', path.basename(exe)));
+    setEnv('LOCALAPPDATA', later);
+    waitedFor.length = 0;
+    await prepareContain();
+    expect(containProgram()).toBe(path.join(later, 'omnitrix', path.basename(exe)));
+    expect(waitedFor).toEqual([]);
+
+    const broken = madeDir('omnitrix-contain-bg-');
+    fs.mkdirSync(path.join(broken, 'omnitrix'));
+    // starts, but is another program
+    fs.copyFileSync(path.join(process.env.SystemRoot!, 'System32', 'where.exe'), path.join(broken, 'omnitrix', path.basename(exe)));
+    setEnv('LOCALAPPDATA', broken);
+    const said = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    restore.push(() => said.mockRestore());
+    await prepareContain();
+    expect(said).not.toHaveBeenCalled();
+    expect(containProgram()).toBeUndefined();
+    expect(waitedFor).toEqual([path.basename(exe)]);
   }, 120_000);
 
   it('does not fail when a file it made cannot be removed, as when an antivirus program holds it', async () => {

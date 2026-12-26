@@ -212,21 +212,25 @@ function build(dir: string): string | null {
 }
 
 /**
- * Compiles the helper in the background, for the MCP server to call as it starts. Built on first use instead, the
- * compiler (up to two minutes on a slow computer) would hold up the whole server, every other tool call included.
+ * Compiles the helper and tries it once in the background, for the MCP server to call as it starts. On first use
+ * instead, the compiler (up to two minutes on a slow computer) and the trial (up to a second) would hold up the whole
+ * server, every other tool call included.
  * A failure here says nothing and never rejects: the build on first use tries again and reports it.
  */
 export async function prepareContain(): Promise<void> {
   if (process.platform !== 'win32') return;
   const dir = helperDir();
   const c = compileIn(dir, '.bg');
-  if (built.has(dir) || fs.existsSync(c.exe) || !c.csc) return;
+  if (built.has(dir)) return;
+  if (fs.existsSync(c.exe)) return tryOut(dir, c.exe);
+  if (!c.csc) return;
   try {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(c.source, SOURCE);
     await new Promise<void>((resolve, reject) => execFile(c.csc!, c.args, { cwd: dir, windowsHide: true, timeout: 120_000 }, (err) => (err ? reject(err) : resolve())));
     // a job that came first built and checked its own copy, and may be running it
     if (!fs.existsSync(c.exe)) place(c.temp, c.exe);
+    await tryOut(dir, c.exe);
   } catch {
     // the build on first use reports it
   } finally {
@@ -247,11 +251,25 @@ export async function prepareContain(): Promise<void> {
  * says so and exits with 127.
  */
 function usable(exe: string): string | null {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(process.env)) if (!/^OMNITRIX_CONTAIN_/i.test(k)) env[k] = v;
-  const r = spawnSync(exe, [], { env, encoding: 'utf8', windowsHide: true, timeout: 30_000 });
-  if (r.status === 127 && r.stderr.includes('started without a program')) return exe;
+  const r = spawnSync(exe, [], { env: withoutProgram(), encoding: 'utf8', windowsHide: true, timeout: 30_000 });
+  if (r.status === 127 && r.stderr.includes(SAYS_NO_PROGRAM)) return exe;
   return unbuilt(`Windows did not run it: ${(r.error?.message || r.stderr || `exit ${r.status}`).trim().slice(0, 300)}`);
+}
+
+const SAYS_NO_PROGRAM = 'started without a program';
+
+function withoutProgram(): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^OMNITRIX_CONTAIN_/i.test(k)));
+}
+
+/** The same trial without holding up this process. Only a helper that works is kept; the first use tries another again and reports it. */
+function tryOut(dir: string, exe: string): Promise<void> {
+  return new Promise((resolve) => {
+    execFile(exe, [], { env: withoutProgram(), windowsHide: true, timeout: 30_000 }, (err, _stdout, stderr) => {
+      if (err?.code === 127 && stderr.includes(SAYS_NO_PROGRAM) && !built.has(dir)) built.set(dir, exe);
+      resolve();
+    });
+  });
 }
 
 function unbuilt(why: string): null {
