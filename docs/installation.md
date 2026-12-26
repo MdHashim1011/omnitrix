@@ -9,7 +9,7 @@
 - At least one other AI account: an agent CLI such as Codex, an API key, or a local model server that is running.
 - For tasks that edit code: Git and an agent CLI such as Codex. An API account in the OpenAI format edits code through [OpenCode](https://opencode.ai), so it needs that installed.
 
-An agent CLI is a program in the terminal that can read and edit files with an AI model, such as Codex or Gemini CLI. To use a ChatGPT plan, install Codex first: `npm install -g @openai/codex`.
+An agent CLI is a program in the terminal that can read and edit files with an AI model, such as Codex or Gemini CLI. A ChatGPT plan is used through Codex. If you do not have it yet, install both at once: `npm install -g omnitrix @openai/codex`.
 
 ## Install from npm
 
@@ -19,12 +19,13 @@ omnitrix init --apply
 ```
 
 1. `npm install -g omnitrix` installs the command.
-2. `omnitrix init --apply` connects the AI tools, API keys and local models that it finds. If your own Codex is signed in already, it asks whether omnitrix may use that sign-in. Its last lines name each account that still needs a sign-in, such as `omnitrix login codex`.
-   At the end it asks whether to connect omnitrix to Claude Code too. `y` does what `omnitrix setup-claude` does.
+2. `omnitrix init --apply` connects the AI tools, API keys and local models that it finds. In a terminal it asks up to three questions, and only `y` or `yes` means yes:
+   - whether omnitrix may use the sign-in of your own Codex, if there is one
+   - whether to connect omnitrix to Claude Code, as `omnitrix setup-claude` does
+   - whether to sign in to Codex now, if omnitrix has no sign-in for it yet
+3. Restart Claude Code, because it reads the omnitrix tools when it starts. Then ask it, for example: "Use omnitrix to review src/cart.js".
 
-Run the sign-in commands too, if it names any. omnitrix keeps a separate profile for each account. Until then, `pool_status`, `omnitrix list`, the dashboard and the status line show the account as not signed in.
-
-Then restart Claude Code, because it reads the omnitrix tools when it starts.
+If something is still missing, the last lines of `init --apply` say what to do, such as `omnitrix login codex`. If it finds nothing that can work for omnitrix, they name two ways to start. Until an account is signed in, `pool_status`, `omnitrix list`, the dashboard and the status line show it as not signed in.
 
 On Windows, use Command Prompt, because PowerShell blocks `npm` and `omnitrix` with its default settings. For more on this, or for `EACCES`, see [Troubleshooting](troubleshooting.md).
 
@@ -85,7 +86,7 @@ Know this about the plugin:
 - It starts omnitrix from npm with `npx`, so it needs Node.js 20 or later as well.
 - It brings the MCP server, [four commands](delegating.md#plugin-commands), the skill and the reminder hook, but no accounts. An [experimental part](delegating.md#handing-over-subagents-experimental) that offers the subagents of Claude to your other accounts is off until you turn it on.
 - Each plugin version starts exactly the omnitrix version that it was released with. A new release reaches you when Claude Code updates the plugin.
-- The `omnitrix` command itself comes only with the npm installation. Without it, put `npx` before every `omnitrix` command in these pages and in the messages of omnitrix.
+- The `omnitrix` command itself comes only with the npm installation. Without it, put `npx` before every `omnitrix` command in these pages. The messages of `init`, `add` and `login` already do so.
 - Run such an `npx` command in your home folder, not in a project that you do not trust. npx starts a package named omnitrix from the project's own `node_modules` when there is one, and downloads from the registry that the project's `.npmrc` names. For the commands that work on the current folder, such as `omnitrix handover`, use the npm installation.
 - Do not run `omnitrix setup-claude` next to the plugin. It would add the server, the skill and the hook a second time.
 - The plugin does not add the status line. Only `setup-claude` does.
@@ -106,7 +107,6 @@ With `--apply`, it connects each new one in the same way as `omnitrix add <provi
 
 | Found | Why it is not added |
 |---|---|
-| Claude Code | Claude Code leads the work, and as a worker it would spend the same Claude quota |
 | Google Antigravity CLI (`agy`) | You should decide after reading [its terms and what happens to prompts](accounts.md#your-google-plan-through-the-antigravity-cli). The Antigravity app or IDE alone is not listed, because neither contains `agy` |
 | GitHub Models | `GITHUB_TOKEN` is often set for other tools |
 | Cloudflare | Its address needs your account id |
@@ -114,18 +114,20 @@ With `--apply`, it connects each new one in the same way as `omnitrix add <provi
 
 You can add each of them yourself: see [Accounts](accounts.md).
 
+Claude Code is not listed, because it leads the work. As a worker it would spend the same Claude quota.
+
 ### Sign-ins
 
-CLI accounts that do not use an API key, such as Codex, OpenCode and Qwen Code, need `omnitrix login <id>` once before they can run jobs. The last lines of `init --apply` name each one.
+CLI accounts that do not use an API key, such as Codex, OpenCode and Qwen Code, need `omnitrix login <id>` once before they can run jobs. For Codex, `init --apply` offers to do that at once, with the official `codex` program. Its last lines name each account that is still not signed in.
 
-Codex is the exception. When your own Codex is already signed in with a ChatGPT plan, `init --apply` asks one question:
+When your own Codex is already signed in with a ChatGPT plan, `init --apply` first asks whether to use that:
 
 ```
 Use that sign-in for omnitrix, without your Codex settings? [y/N]
 ```
 
-- `y` connects Codex at once, and `omnitrix login` is not needed.
-- `n` or Enter gives omnitrix a sign-in of its own, with `omnitrix login codex`.
+- `y` connects Codex at once, and no other sign-in is needed.
+- `n` or Enter keeps the two apart. Then omnitrix needs a sign-in of its own, which it offers at the end.
 - `omnitrix init --apply --existing-signin` answers yes and `--no-existing-signin` answers no, without the question.
 - Where nobody can answer, such as in a script or when Claude runs the command, omnitrix does not take the sign-in. It prints the command that does: `omnitrix login codex --existing-signin`.
 

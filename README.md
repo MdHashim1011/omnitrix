@@ -31,11 +31,11 @@ npm install -g omnitrix
 omnitrix init --apply
 ```
 
-Answer `y` when it offers to connect Claude Code, and run the sign-in command if it names one. Then restart Claude Code and ask:
+It asks before it uses a sign-in or changes Claude Code. Answer `y`, restart Claude Code and ask:
 
 > Use omnitrix to review src/cart.js
 
-You need [Node.js](https://nodejs.org) 20 or later, Claude Code and one other AI account. On Windows, use Command Prompt. There is also a [plugin](https://github.com/MdHashim1011/omnitrix/blob/main/docs/installation.md#install-as-a-claude-code-plugin), and `omnitrix doctor` tells you what is wrong when something fails.
+You need [Node.js](https://nodejs.org) 20 or later, Claude Code and one other AI account. For a ChatGPT plan without Codex on this computer, make the first line `npm install -g omnitrix @openai/codex`. On Windows, use Command Prompt. There is also a [plugin](https://github.com/MdHashim1011/omnitrix/blob/main/docs/installation.md#install-as-a-claude-code-plugin), and `omnitrix doctor` tells you what is wrong when something fails.
 
 ## What you get
 
