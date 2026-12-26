@@ -620,6 +620,21 @@ describe('a job', () => {
     expect((await engine.wait([k!.id], 30))[0]).toMatchObject({ status: 'done' });
   }, 90_000);
 
+  it('still has the warning about git settings when its second attempt changes them', async () => {
+    fakeCodex(`if (!auth.includes('second')) { process.stderr.write('500 internal server error'); process.exitCode=1; return; } require('child_process').execFileSync('git',['config','core.fsmonitor','echo x']); say('fine');`);
+    const second = path.join(home, 'profiles', 'second');
+    fs.mkdirSync(second);
+    fs.writeFileSync(path.join(second, 'auth.json'), signIn());
+    const repo = newRepo('omnitrix signin & co-');
+    cleanups.push(() => fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5 }));
+    writeConfig([codex(), codex({ id: 'cy', profileDir: second })]);
+    const engine = new Engine();
+    const [j] = engine.dispatch([{ title: 't', type: 'code', prompt: 'p', repo, use: 'cx' }]);
+    const [done] = await engine.wait([j!.id], 40);
+    expect(done).toMatchObject({ status: 'done', attempts: [{ ok: false }, { ok: true }] });
+    expect(done!.verify!.shared?.join()).toContain('core.fsmonitor');
+  }, 90_000);
+
   it('is not failed by a fault after an attempt when the next one runs already', async () => {
     fakeCodex(`if (auth.includes('second')) return say('fine'); process.stderr.write('500 internal server error'); process.exitCode=1;`);
     const second = path.join(home, 'profiles', 'second');

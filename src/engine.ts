@@ -2665,6 +2665,7 @@ export class Engine {
     let links: string[] = [];
     let recorded = false;
     let notStarted = false;
+    let over = false;
     try {
       // Another process ended the job while it waited here; the save above took that end and wrote nothing. Nothing
       // is started, and the record is taken whole, so no account, model or time from this start shows in it.
@@ -2930,6 +2931,8 @@ export class Engine {
         job.updatedAt = Date.now();
         this.saveJob(job);
       }
+      // before pump(), which can start the next attempt at once
+      over = job.status !== 'queued';
       this.notify();
       this.pump();
     }
@@ -2956,7 +2959,7 @@ export class Engine {
       const t = job.verify.test;
       if (t && testEscalates(t)) this.escalate(job, failedTestNote(t));
     }
-    if (job.status !== 'queued') {
+    if (over) {
       this.gitBefore.get(job.id)?.stop();
       this.gitBefore.delete(job.id);
     }
