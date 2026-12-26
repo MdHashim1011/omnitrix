@@ -297,12 +297,17 @@ describe('finding the sign-in', () => {
   });
 });
 
+/** What a yes allows: the same words from init, add and login. */
+const READS = 'It does not copy or save the sign-in. Before and after each task and test, it reads the tokens in that file, in memory only, to notice and hide them if a worker prints them.';
+
 describe('the commands', () => {
   it('init --apply --existing-signin needs no login, and says whose sign-in it is', () => {
     const r = run('init', '--apply', '--no-open', '--existing-signin');
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain('codex uses the Codex sign-in that you already have on this computer');
     expect(r.out).toContain(user);
+    // the flag brings no question, so it is said here
+    expect(r.out).toContain(READS);
     expect(r.out).toContain('To give omnitrix a sign-in of its own later, run: omnitrix login codex');
     expect(r.out).not.toContain('Still to do before the first task');
     expect(saved()).toMatchObject({ existingSignIn: user, concurrency: 1 });
@@ -341,6 +346,8 @@ describe('the commands', () => {
     const r = await inTerminal(answer, before);
     expect(r.status, r.out).toBe(0);
     expect(r.out.split(QUESTION)).toHaveLength(2);
+    // what the yes allows is said before it
+    expect(r.out.split(QUESTION)[0]).toContain(READS);
     expect(saved().existingSignIn).toBe(takes ? user : undefined);
   }, 90_000);
 
@@ -369,6 +376,7 @@ describe('the commands', () => {
     usedUp();
     const there = run('login', 'codex', '--existing-signin');
     expect(there.status, there.out).toBe(0);
+    expect(there.out).toContain(READS);
     expect(saved().existingSignIn).toBe(user);
     expect(loadHealth()).toEqual({ codex: expect.objectContaining({ state: 'ready', unchecked: true }) });
     expect(loadQuotas()).toEqual({});

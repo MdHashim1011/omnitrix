@@ -47,6 +47,8 @@ function start(args: string[], answer?: string | { signIn: string; claude: strin
   });
 }
 const init = (answer: Parameters<typeof start>[1], ...flags: string[]) => start(['init', '--apply', '--no-open', ...flags], answer);
+// the same words as in existing-signin.test.ts, for "omnitrix add codex"
+const READS = 'It does not copy or save the sign-in. Before and after each task and test, it reads the tokens in that file, in memory only, to notice and hide them if a worker prints them.';
 const BY_HAND = 'run "omnitrix setup-claude" once';
 
 /**
@@ -162,8 +164,9 @@ if(a[0]==='login')console.error('Logged in using ChatGPT');else console.log('--i
     const lines = (all: string) => all.split(/\r?\n/).filter((l) => l.trim());
     const r = await init({ signIn: 'y\n', claude: 'y\n' });
     expect(lines(r.all).length, r.all).toBeLessThanOrEqual(16);
-    expect(r.all.indexOf('does not open or copy the sign-in')).toBeGreaterThan(0);
-    expect(r.all.indexOf('does not open or copy the sign-in')).toBeLessThan(r.all.indexOf(SIGN_IN));
+    // what the yes allows, once and before the question
+    expect(r.all.split(READS)).toHaveLength(2);
+    expect(r.all.indexOf(READS)).toBeLessThan(r.all.indexOf(SIGN_IN));
     expect(r.all).not.toMatch(/tip: |statusLine in|claude mcp add|not checked yet; check it/);
     expect(r.all).toContain('Connected: the server, a status line, a reminder hook and a skill');
     expect(lines(r.all).at(-1)).toMatch(/^Now restart Claude Code and ask it: Use omnitrix to review /);

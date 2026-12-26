@@ -337,11 +337,14 @@ function otherPlan(id: string, unchecked?: true): void {
   saveHealth({ [id]: { state: 'ready', unchecked } });
 }
 
+/** What omnitrix does with the sign-in of the user's own Codex, said before they are asked for it. */
+const READS_SIGN_IN = 'It does not copy or save the sign-in. Before and after each task and test, it reads the tokens in that file, in memory only, to notice and hide them if a worker prints them.';
+
 /** What the user is told when an account takes the Codex sign-in that was already there: whose it is, and the way back. */
 function existingSignInNotes(id: string, folder: string, short = false): string[] {
   return [
     `${id} uses the Codex sign-in that you already have on this computer (${folder}), so its tasks count toward that ChatGPT plan.`,
-    ...(short ? [] : ['omnitrix only starts the official codex program there. It does not open or copy the sign-in, and it keeps your Codex settings, MCP servers, hooks, plugins, rules and memories out of the tasks.']),
+    ...(short ? [] : [`omnitrix only starts the official codex program there. ${READS_SIGN_IN} It keeps your Codex settings, MCP servers, hooks, plugins, rules and memories out of the tasks.`]),
     `To give omnitrix a sign-in of its own later, run: omnitrix login ${id}`,
   ];
 }
@@ -384,7 +387,7 @@ async function chooseExistingSignIn(cfg: Config, o: Record<string, any>): Promis
   if (found && 'folder' in found) {
     if (o.existingSignin) return found.folder;
     if (!process.stdin.isTTY || !process.stdout.isTTY) return undefined;
-    console.log(`Your own Codex is signed in with a ChatGPT plan on this computer (${found.folder}). omnitrix would only start the official codex program there. It does not open or copy the sign-in.`);
+    console.log(`Your own Codex is signed in with a ChatGPT plan on this computer (${found.folder}). omnitrix would only start the official codex program there. ${READS_SIGN_IN}`);
     return (await askYes('Use that sign-in for omnitrix, without your Codex settings? [y/N] ')) ? found.folder : undefined;
   }
   if (!o.existingSignin) return undefined;
@@ -576,7 +579,7 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
       const code = await signIn(account);
       if (code !== 0) console.log(`login exited with code ${code}; try again with: omnitrix login ${id}`);
     } else if (existingSignIn) {
-      for (const line of existingSignInNotes(id, existingSignIn, o.fromInit)) console.log(line);
+      for (const line of existingSignInNotes(id, existingSignIn, o.fromInit && !o.existingSignin)) console.log(line);
     } else if (!account.apiKey && !o.fromInit) {
       // each CLI account has its own empty profile, so it must sign in once before it can run jobs
       console.log(`next: omnitrix login ${id}`);
