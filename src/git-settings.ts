@@ -48,7 +48,7 @@ function readHooks(folder: string, into: Map<string, string>): void {
       try {
         const s = fs.statSync(file);
         if (s.isDirectory()) left.push(file);
-        else into.set(file, s.size > MAX_HOOK ? `${s.mode} ${s.size} ${s.mtimeMs}` : `${s.mode} ${createHash('sha256').update(fs.readFileSync(file)).digest('hex')}`);
+        else into.set(file, !s.isFile() || s.size > MAX_HOOK ? `${s.mode} ${s.size} ${s.mtimeMs}` : `${s.mode} ${createHash('sha256').update(fs.readFileSync(file)).digest('hex')}`);
       } catch {
         into.set(file, 'not readable');
       }
@@ -120,7 +120,10 @@ function gitWrote(before: GitSettings, files: Map<string, SettingsFile>, name: s
   const address = /^(remote|submodule)\.(.+)\.url$/.exec(value.includes('::') ? '' : key);
   const checkout = path.dirname(read(path.join(gitDir, 'gitdir'))?.toString('utf8') ?? '');
   if (!name.startsWith(modules)) return isNew && name === '.git/config' && address?.[1] === 'submodule' && settingsIn(files.get(`${modules}${address[2]}/config`)?.text)?.get('remote.origin.url')?.at(-1) === value && inGitmodules(before, checkout, address[2]!, value);
-  return !!address || (key === 'core.worktree' && inside(realPath(path.resolve(path.dirname(files.get(name)!.file), value)), realPath(checkout)));
+  if (key !== 'core.worktree') return !!address;
+  const top = path.resolve(path.dirname(files.get(name)!.file), value);
+  // a look at a network folder would log in there
+  return !networkPath(top) && !networkPath(checkout) && inside(realPath(top), realPath(checkout));
 }
 
 /**

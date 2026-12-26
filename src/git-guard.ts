@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { compareRunning } from './git-watch.js';
+import { networkPath } from './netpath.js';
+import { oddFile, readStart } from './plain-file.js';
 import { homeDir, readJson, withLock, writeJson } from './store.js';
 
 /**
@@ -203,13 +205,18 @@ export function isAllowed(common: string, ...setting: (string | Buffer)[]): bool
 /** Every repository in which something is held. */
 export const allHeld = (): [string, HeldSettings][] => Object.entries(readHeld()).filter(([, h]) => anyHeld(h));
 
-/** Whether git takes a folder for the git folder of a repository. It passes over one that lacks any of this, and goes on up. */
+/**
+ * Whether git takes a folder for the git folder of a repository. It passes over one that lacks any of this, and goes on
+ * up. One with a pipe or the like in it counts, so that its settings are looked at; no git starts there (see sharedFolder).
+ */
 export function isGitFolder(dir: string): boolean {
   try {
     const head = path.join(dir, 'HEAD');
-    if (!(fs.lstatSync(head).isSymbolicLink() ? /^refs\//.test(fs.readlinkSync(head)) : /^(ref:\s*refs\/|[0-9a-f]{40})/i.test(fs.readFileSync(head, 'latin1')))) return false;
     const link = path.join(dir, 'commondir');
-    const common = fs.existsSync(link) ? path.resolve(dir, fs.readFileSync(link, 'utf8').trim()) : dir;
+    if (oddFile(head) || oddFile(link)) return true;
+    if (!(fs.lstatSync(head).isSymbolicLink() ? /^refs\//.test(fs.readlinkSync(head)) : /^(ref:\s*refs\/|[0-9a-f]{40})/i.test(readStart(head).toString('latin1')))) return false;
+    const common = fs.existsSync(link) ? path.resolve(dir, readStart(link).toString('utf8').trim()) : dir;
+    if (networkPath(common)) return true;
     for (const name of ['objects', 'refs']) fs.accessSync(path.join(common, name), fs.constants.X_OK);
     return true;
   } catch {
@@ -217,23 +224,39 @@ export function isGitFolder(dir: string): boolean {
   }
 }
 
-/** The git folder that all checkouts of a repository share, found from a folder in one of them, or from its git folder. Git goes up from where a folder really is, so a link to a folder in a repository counts as that folder. */
+/** The git folder that all checkouts of a repository share, found from a folder in one of them, or from its git folder. Git goes up from where a folder really is, so a link to a folder in a repository counts as that folder. Throws when a file on the way is a pipe or the like, or leads to a network folder: git would wait for it, or log in there, so none is started. */
 export function sharedFolder(from: string, gitDir?: string): string | undefined {
+  if (!gitDir) mustBeNear(from);
   let dir = gitDir;
   for (let at = dir ? '' : realPath(from); !dir; at = path.dirname(at)) {
     const dot = path.join(at, '.git');
+    mustBePlain(dot);
     const s = fs.statSync(dot, { throwIfNoEntry: false });
-    if (s?.isFile()) dir = path.resolve(at, /^gitdir: ([^\r\n]+)/.exec(fs.readFileSync(dot, 'utf8'))?.[1] ?? '.git');
+    if (s?.isFile()) dir = path.resolve(at, /^gitdir: ([^\r\n]+)/.exec(readStart(dot).toString('utf8'))?.[1] ?? '.git');
     else if (s && isGitFolder(dot)) dir = dot;
     else if (isGitFolder(at)) dir = at;
     else if (path.dirname(at) === at) return undefined;
   }
+  mustBeNear(dir);
   dir = realPath(dir);
+  const link = path.join(dir, 'commondir');
+  for (const file of [path.join(dir, 'HEAD'), link]) mustBePlain(file);
+  let common: string;
   try {
-    return realPath(path.resolve(dir, fs.readFileSync(path.join(dir, 'commondir'), 'utf8').trim()));
+    common = path.resolve(dir, readStart(link).toString('utf8').trim());
   } catch {
     return dir;
   }
+  mustBeNear(common);
+  return realPath(common);
+}
+
+function mustBePlain(file: string): void {
+  if (oddFile(file)) throw new Error(`${file} is not an ordinary file`);
+}
+
+function mustBeNear(dir: string): void {
+  if (networkPath(dir)) throw new Error('omnitrix does not look into a network folder');
 }
 
 /**

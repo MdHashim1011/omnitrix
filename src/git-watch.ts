@@ -5,6 +5,7 @@ import path from 'node:path';
 import { canRun, heldSettings, hold, isAllowed, isGitFolder, keepsValue, markOf, NOT_READ, sameName, sharedFolder, type AsTheyAre, type HeldSettings } from './git-guard.js';
 import { OWNER, ownerAlive, ownerMaybeAlive } from './owner.js';
 import { gitSync } from './programs.js';
+import { oddFile, readStart } from './plain-file.js';
 import { homeDir, readJson, writeJson } from './store.js';
 
 /**
@@ -40,7 +41,7 @@ const MAX_LIST = 64 * 1024 * 1024;
 
 export const read = (file: string): Buffer | undefined => {
   try {
-    return fs.readFileSync(file);
+    return readStart(file, MAX_LIST);
   } catch {
     return undefined;
   }
@@ -149,8 +150,8 @@ export function settingsFiles(common: string, asked?: string): Map<string, Setti
   const files = new Map<string, SettingsFile>();
   const tooMany = () => void files.set(NOT_READ, { text: undefined, file: path.join(common, 'config'), of: new Set() });
   const textOf = (file: string) => {
-    // a file that is too long to be read is not an empty one
-    if ((fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0) > MAX_LIST) return tooMany();
+    // a file that is too long to be read is not an empty one, and neither is a pipe; /dev/null is
+    if ((file !== '/dev/null' && oddFile(file)) || (fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0) > MAX_LIST) return tooMany();
     const text = read(file);
     try {
       // a long name counts for each setting below it, so only a short file is sure to fit

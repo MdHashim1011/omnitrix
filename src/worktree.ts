@@ -2,6 +2,7 @@ import { emptyHooks, filtersOff, heldSettings, isGitFolder, notRead, realPath, s
 import { MOVED } from './git-settings.js';
 import { compareRunning, moduleFolders } from './git-watch.js';
 import { networkPath } from './netpath.js';
+import { oddFile, readStart } from './plain-file.js';
 import { gitAsync, gitProgram, gitSync } from './programs.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -287,6 +288,16 @@ function submodules(entries: string[]): Submodule[] {
 /** A name in the checkout as a path, with the very bytes git holds, since its names need not be UTF-8. */
 const bytePath = (dir: string, name: string) => Buffer.concat([Buffer.from(dir + path.sep), Buffer.from(name, 'latin1')]);
 
+/** Whether git can look at the repository in a folder without waiting for a pipe or going to a network folder. */
+function gitCanOpen(sub: string): boolean {
+  try {
+    sharedFolder(sub);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Stages everything in a worker's checkout, as `git add -A` does, without looking inside submodules. For one that
  * git already knows, `add` looks for edits inside it, and that runs the commands its own settings name, which the
@@ -313,11 +324,13 @@ function stageAll(dir: string, gitDir: string, safe: string[], entries = indexEn
   git(dir, [...safe, '-c', 'sparse.expectFilesOutsideOfPatterns=true', 'add', '-A']);
   // one whose parent folder became a file is gone from the index now
   const passed = new Set(links.map((l) => l.name));
-  const left = submodules(indexEntries(dir, gitDir)).map((l) => l.name).filter((n) => passed.has(n));
+  const there = submodules(indexEntries(dir, gitDir)).map((l) => l.name).filter((n) => passed.has(n));
+  // git also looks up the commit of a submodule in the commit below and in every later status, unless it has the mark
+  const left = there.filter((n) => gitCanOpen(path.join(dir, Buffer.from(n, 'latin1').toString())));
   must(index(['--no-skip-worktree', '--stdin'], left));
   // one that cannot be read keeps the commit it had, and must not keep the others from being taken
   if (index(['--remove', '--stdin'], left)) for (const n of left) index(['--remove', '--stdin'], [n]);
-  return left.map((n) => Buffer.from(n, 'latin1').toString());
+  return there.map((n) => Buffer.from(n, 'latin1').toString());
 }
 
 /**
@@ -344,8 +357,16 @@ export function filledSubmodules(dir: string, gitDir: string): string[] {
 export function workInside(dir: string, gitDir: string, names: string[]): string[] {
   const fetched = realPath(gitDir) + path.sep + 'modules' + path.sep;
   return [...new Set(names)].map((name) => path.join(dir, name)).filter((sub) => {
+    // the file of a commit can be a link to a network folder
+    if (fs.lstatSync(sub, { throwIfNoEntry: false })?.isSymbolicLink() && networkPath(sub)) return false;
     if (!fs.statSync(sub, { throwIfNoEntry: false })?.isDirectory() || !fs.readdirSync(sub).length) return false;
-    const own = sharedFolder(sub);
+    let own: string | undefined;
+    try {
+      own = sharedFolder(sub);
+    } catch {
+      // git cannot look there without waiting for a pipe or logging in somewhere
+      return true;
+    }
     if (!own?.startsWith(fetched)) return true;
     const ask = (...args: string[]) => tryGit(sub, [...workerGit(sub, own), ...args]);
     const edits = ask('status', '--porcelain', '-z');
@@ -362,7 +383,7 @@ function namedGitFolder(sub: string): string | undefined {
   const s = fs.lstatSync(dot, { throwIfNoEntry: false });
   if (!s || s.isDirectory()) return undefined;
   if (fs.statSync(dot).isDirectory()) return realPath(dot);
-  const named = /^gitdir: ([^\r\n]+)/.exec(fs.readFileSync(dot, 'utf8'))?.[1];
+  const named = /^gitdir: ([^\r\n]+)/.exec(readStart(dot).toString('utf8'))?.[1];
   return named && path.resolve(sub, named);
 }
 
@@ -386,7 +407,7 @@ export function movedGitFolders(dir: string, gitDir: string, names: string[]): s
         const far = networkPath(at);
         const link = path.join(at, 'commondir');
         // with this file, which git does not make for a submodule, the settings are those of another repository
-        const linked = far || !fs.existsSync(link) ? undefined : path.resolve(at, fs.readFileSync(link, 'utf8').trim());
+        const linked = far || !fs.existsSync(link) ? undefined : oddFile(link) ? at : path.resolve(at, readStart(link).toString('utf8').trim());
         if (!far && !linked && usual.has(sameName(at))) {
           look(sub, submodules(indexEntries(sub, at)).map((l) => Buffer.from(l.name, 'latin1').toString()), `${before}${name}/`);
         } else if (far || isGitFolder(at)) {
