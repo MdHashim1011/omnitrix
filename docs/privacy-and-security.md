@@ -50,7 +50,7 @@ omnitrix has no sandbox of its own. The [test command](code-jobs.md#the-test-com
 A profile folder keeps the settings and the sign-in of an agent CLI apart from your own. It is not a wall around the rest of your home folder.
 
 - **Commands.** Codex, Claude Code and Gemini CLI run with your real home folder. The commands that they run use your git name and email, your npm and pip settings and your SSH keys, as they would when you type them. omnitrix leaves it so, because private packages, private repositories and commits need them. The home folder of Qwen Code, OpenCode and the Antigravity CLI is set to the profile folder, so most commands do not find these files by themselves there, but a command that names the full path can still open them.
-- **Sign-in files.** A worker that runs commands can read the sign-in files of your agent CLIs, such as `~/.codex/auth.json`, and those in the profile folders. The read-only sandbox of Codex stops writing, not reading. On Windows it also kept commands off the network when tried with Codex 0.167.1. Codex can deny single files too, but omnitrix does not use that: in the same trial on Windows, tasks then started about 20 seconds later, and some did not end. A Claude Code worker gets a rule against reading these files, those of all your accounts and the keys that omnitrix saves. With Claude Code 2.1.353 on Windows 11, its Read and Grep tools printed a planted sign-in file without the rule and refused it with the rule.
+- **Sign-in files.** A worker that runs commands can read the sign-in files of your agent CLIs, such as `~/.codex/auth.json`, and those in the profile folders. The read-only sandbox of Codex stops writing, not reading. On Windows it also kept commands off the network when tried with Codex 0.167.1. Codex can deny single files too, but omnitrix does not use that: in the same trial on Windows, tasks then started about 20 seconds later, and some did not end. A Claude Code worker gets a rule against reading these files, those of all your accounts and the keys that omnitrix saves. With Claude Code 2.1.353 on Windows 11, its Read and Grep tools printed a planted sign-in file without the rule and refused it with the rule. For all agent CLIs, omnitrix looks for the tokens in what a worker sends back: see [When a worker reads a sign-in file](#when-a-worker-reads-a-sign-in-file).
 - **Skills in `~/.agents/skills`.** Codex offers them to every task, whatever its profile folder is. omnitrix turns each of them off for its tasks. Skills in the repository stay. When there are too many for one command line, or Codex starts through a batch file that omnitrix cannot bypass, omnitrix hides the list of all skills instead, and a prompt that holds the name of a skill after a dollar sign can still load it.
 - **Files above the worker's folder.** The working copies of omnitrix are in `~/.omnitrix/worktrees`, inside your home folder, and some tools look in every folder above the one they work in.
   - Claude Code reads `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules` there, and starts the MCP servers in a `.mcp.json`. omnitrix tells it to leave all of these out. The `CLAUDE.md` of the repository still counts. So a worker has no MCP servers at all, not even ones that you add to its profile.
@@ -71,6 +71,27 @@ What still reaches a worker from your home folder and from the folders above it,
 | Antigravity CLI | Nothing | Documentation of December 2026, not run |
 
 The runs were on Windows. Settings that an administrator installed for the whole computer still count.
+
+## When a worker reads a sign-in file
+
+A text in a repository can ask a worker to open the sign-in file of an account. omnitrix cannot stop this for every tool, but it looks for the tokens in what comes back.
+
+Before and after each task of an agent CLI, and around each test of a job, omnitrix reads the tokens in the sign-in files of your CLI accounts into memory. It never saves, logs or uploads them. If it finds one in the output of the program, in the answer, in a changed file or in the output of the test:
+
+- It hides the token in the answer, the error, the test output and the live steps.
+- The result says which account it was, under `sign_in`. Sign out and in again there, because the provider of the worker can have received the token.
+- If a changed file holds the token, omnitrix leaves the file as it is and says so in the check of the job. `omnitrix apply` refuses the job. The token is in the commit on the branch of the job, so do not merge or push that branch. Delete it after you have looked at it.
+
+omnitrix finds a token as it is, in base64, in hexadecimal and wrapped over several lines. This is a net for accidents and simple tricks, not a wall. It does not find:
+
+- a token that is cut in pieces, compressed, encrypted or sent away by a command
+- what Claude Code, Gemini CLI and Qwen Code read without showing it in the answer, because their output holds only the answer
+- a token that a test printed before the last 16,000 characters of its output
+- a token in the live steps when the program renewed its sign-in during the same task. The answer, which comes after the task, is covered.
+- tokens in the keychain or another store of the operating system, which is where the Antigravity CLI keeps its sign-in, and Claude Code on macOS
+- your own sign-in files that no omnitrix account uses
+
+omnitrix looks through 20 MB of changed files for each job. When there is more, or a file cannot be read, the check of the job says so. From one sign-in file it takes about 20 tokens, each with at least 20 characters, and it remembers the last two versions of the file until it restarts.
 
 ## Programs left running by a worker
 
