@@ -14,14 +14,15 @@ import { homeDir, readJson, withLock, writeJson } from './store.js';
 /** The hooks that git can start in the commands omnitrix uses. Newer versions of git also read hooks from settings. */
 const HOOKS = ['reference-transaction', 'post-index-change', 'post-checkout', 'pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit', 'pre-rebase', 'post-rewrite', 'pre-merge-commit', 'post-merge', 'pre-auto-gc', 'pre-applypatch', 'applypatch-msg', 'post-applypatch'];
 
-const OF_FILTER = /^filter\.(.+)\.(clean|smudge|process|required)$/s;
-const OF_MERGE = /^merge\.(.+)\.driver$/s;
-const OF_HOOK = /^hook\.(.+)\.[^.]+$/s;
+// a name in the middle can be empty: git takes [filter ""] too, for files with "filter=" in their attributes
+const OF_FILTER = /^filter\.(.*)\.(clean|smudge|process|required)$/s;
+const OF_MERGE = /^merge\.(.*)\.driver$/s;
+const OF_HOOK = /^hook\.(.*)\.[^.]+$/s;
 const OF_SIGNING = /^(gpg\.|commit\.gpgsign$|tag\.gpgsign$|log\.showsignature$)/;
 // Git LFS writes other settings itself, such as lfs.<address>.access after a sign-in; only these name a program
-const OF_LFS = /^lfs\.(customtransfer\..+\.(path|args)|extension\..+\.(clean|smudge)|(.+\.)?standalonetransferagent)$/s;
+const OF_LFS = /^lfs\.(customtransfer\..*\.(path|args)|extension\..*\.(clean|smudge)|(.*\.)?standalonetransferagent)$/s;
 const OF_SIGN_IN = /^(core\.(sshcommand|askpass)$|credential\.)/;
-const OF_NETWORK = /^(core\.(sshcommand|gitproxy|askpass)$|(credential|url|https?|protocol)\.|remote\..+\.(url|pushurl|vcs|uploadpack|receivepack|promisor|partialclonefilter|proxy|proxyauthmethod)$|extensions\.partialclone$)/;
+const OF_NETWORK = /^(core\.(sshcommand|gitproxy|askpass)$|(credential|url|https?|protocol)\.|remote\..*\.(url|pushurl|vcs|uploadpack|receivepack|promisor|partialclonefilter|proxy|proxyauthmethod)$|extensions\.partialclone$)/;
 
 /** Whether a git command of omnitrix could start a program, or reach a server, because of this setting. */
 export const canRun = (key: string): boolean => [OF_FILTER, OF_MERGE, OF_HOOK, OF_SIGNING, OF_LFS, OF_NETWORK].some((r) => r.test(key));
@@ -31,7 +32,7 @@ const NAMES_PROGRAM = [
   OF_FILTER, OF_MERGE, OF_HOOK, OF_LFS,
   /^(alias|annex|browser|guitool|include|includeif|instaweb|man|pager|protocol|sendemail|url)\./,
   /^core\.(alternaterefscommand|askpass|attributesfile|editor|fsmonitor|gitproxy|hookspath|pager|sshcommand|worktree)$/,
-  /^(credential\.(.+\.)?helper|gpg\.(.+\.)?(program|defaultkeycommand)|diff\.(external|.+\.(command|textconv))|(diff|merge)tool\..+\.(cmd|path)|remote\..+\.(url|pushurl|vcs|uploadpack|receivepack|annex-.+)|submodule\..+\.(update|url)|tar\..+\.command|trailer\..+\.(cmd|command))$/s,
+  /^(credential\.(.*\.)?helper|gpg\.(.*\.)?(program|defaultkeycommand)|diff\.(external|.*\.(command|textconv))|(diff|merge)tool\..*\.(cmd|path)|remote\..*\.(url|pushurl|vcs|uploadpack|receivepack|annex-.*)|submodule\..*\.(update|url)|tar\..*\.command|trailer\..*\.(cmd|command))$/s,
   /^(gc\.recentobjectshook|help\.browser|imap\.tunnel|init\.templatedir|interactive\.difffilter|sequence\.editor|uploadpack\.packobjectshook|web\.browser)$/,
 ];
 /** Whether any git command, also one of the user, can start a program that this setting names or leads to. */

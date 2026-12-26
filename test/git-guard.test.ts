@@ -8,7 +8,7 @@ import { Engine } from '../src/engine.js';
 import { gitBefore, gitChanges } from '../src/git-before.js';
 import { allowHeld, canRun, guardEnv, heldSettings, namesProgram, notSeen, sharedFolder, showHeld } from '../src/git-guard.js';
 import { isRisky } from '../src/git-settings.js';
-import { asTheyAre } from '../src/git-watch.js';
+import { asTheyAre, settingsIn } from '../src/git-watch.js';
 import { gitState } from '../src/handover.js';
 import { checkLockfiles } from '../src/lockfile.js';
 import { jobView } from '../src/mcp.js';
@@ -234,6 +234,28 @@ describe('a program that a job plants while it still runs', () => {
     expect(started()).toEqual([]);
     expect(gitChanges(before)).toEqual(['.git/config: filter.lfs.clean', '.git/config: filter.lfs.smudge']);
   }, 240_000);
+
+  it('is not started when its setting has an empty name, which git takes for a name', () => {
+    const repo = makeRepo();
+    const other = running(repo, 'jother');
+    const { before } = running(repo, 'jplant');
+    fs.appendFileSync(path.join(repo, '.git', 'config'), `[FILTER ""]\n\tClean = "${run('clean')}"\n[filter.]\n\tsmudge = "${run('smudge')}"\n[merge ""]\n\tdriver = "${run('merge')}"\n`);
+    fs.writeFileSync(path.join(repo, '.git', 'info', 'attributes'), '*.bin filter=\n');
+    readAgain(repo);
+    expect(gitState(repo)?.changes).toBeDefined();
+    fs.writeFileSync(path.join(other.wt.path, 'p1.bin'), 'raw new\n');
+    // the program that would store the files is left out, so nothing is stored
+    expect(() => finishWorktree(other.wt.path, 'work', other.wt.gitDir, other.wt)).toThrow(/filter "", and 3 files need it/);
+    expect(() => createWorktree(repo, 'jnext')).toThrow(FilterHeld);
+    const keys = ['filter..clean', 'filter..smudge', 'merge..driver'];
+    expect(heldKeys(repo)).toEqual(keys);
+    expect(settingsWarning(gitChanges(before))).toMatch(/config: filter\.\.clean/);
+    before.stop();
+    other.before.stop();
+    readAgain(repo);
+    gitState(repo);
+    expect(started()).toEqual([]);
+  }, 120_000);
 
   const OTHER_NAMES: Record<string, (repo: string) => string> = {
     'a link to it': (repo) => {
@@ -584,6 +606,25 @@ describe('settings that are held', () => {
 describe('what is said about settings that changed', () => {
   const HARMLESS = ['branch.main.remote', 'user.email', 'core.autocrlf', 'maintenance.auto', 'remote.origin.gh-resolved', 'remote.origin.fetch', 'commit.gpgsign', 'gpg.format', 'credential.username', 'http.extraheader', 'lfs.https://a.b/c.access', 'diff.algorithm'];
   const PROGRAMS = ['filter.x.clean', 'core.fsmonitor', 'core.hookspath', 'include.path', 'includeif.gitdir:x.path', 'alias.st', 'pager.log', 'credential.helper', 'credential.https://a.b.helper', 'gpg.program', 'gpg.ssh.program', 'gpg.ssh.defaultkeycommand', 'diff.external', 'diff.x.textconv', 'mergetool.x.cmd', 'remote.o.url', 'remote.o.uploadpack', 'submodule.x.update', 'trailer.x.cmd', 'url.x:.insteadof', 'interactive.difffilter', 'uploadpack.packobjectshook', 'lfs.standalonetransferagent', 'core.alternaterefscommand'];
+
+  it('counts a setting whatever its name is: empty, in capitals, or with dots, quotes and brackets', () => {
+    // section, setting, and whether a command of omnitrix itself would act on it
+    const NAMED: [string, string, boolean][] = [['filter', 'clean', true], ['filter', 'smudge', true], ['filter', 'process', true], ['filter', 'required', true], ['merge', 'driver', true], ['hook', 'command', true], ['hook', 'event', true], ['lfs', 'standaloneTransferAgent', true], ['credential', 'helper', true], ['gpg', 'program', true], ['gpg', 'defaultKeyCommand', true], ['remote', 'url', true], ['remote', 'pushUrl', true], ['remote', 'uploadPack', true], ['remote', 'receivePack', true], ['remote', 'vcs', true], ['url', 'insteadOf', true], ['diff', 'command', false], ['diff', 'textconv', false], ['difftool', 'cmd', false], ['mergetool', 'path', false], ['submodule', 'update', false], ['submodule', 'url', false], ['tar', 'command', false], ['trailer', 'cmd', false], ['includeIf', 'path', false], ['alias', 'command', false], ['pager', 'x', false]];
+    const names = ['', 'x', 'X y', 'a.b', '.', '..', 'a"b', 'a\\\\b', ']', 'a=b', ': x', 'clean', 'ü'];
+    const quoted = (name: string) => name.replace(/["\\]/g, '\\$&');
+    for (const upper of [false, true]) {
+      const as = (word: string) => (upper ? word.toUpperCase() : word);
+      const text = NAMED.flatMap(([section, key]) => names.map((name) => `[${as(section)} "${quoted(name)}"]\n${as(key)} = v\n`)).join('');
+      const keys = settingsIn(Buffer.from(`${text}[${as('lfs')} "customtransfer."]\npath = v\n[lfs "extension."]\nclean = v\n`))!;
+      expect(keys.size).toBe(NAMED.length * names.length + 2);
+      for (const key of keys.keys()) {
+        expect(namesProgram(key), key).toBe(true);
+        expect(isRisky(`.git/config: ${key}`), key).toBe(true);
+        const acts = NAMED.find(([section, setting]) => key.startsWith(`${section.toLowerCase()}.`) && key.endsWith(`.${setting.toLowerCase()}`));
+        if (acts?.[2] ?? true) expect(canRun(key), key).toBe(true);
+      }
+    }
+  });
 
   it('is a warning only for those with which git can start a program', () => {
     for (const key of HARMLESS) expect(namesProgram(key), key).toBe(false);
