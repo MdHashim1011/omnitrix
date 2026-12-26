@@ -25,13 +25,12 @@ it('a Claude worker may not read the files with keys and tokens', () => {
     inProfile('opencode', '.local/share/opencode/auth.json'),
   ].map(claudeRule)));
   expect(claudeMdExcludes).toBeDefined();
-  // an account with a folder that is no text takes away no rule of those after it
-  writeConfig([{ ...cli('codex'), profileDir: 5 as unknown as string }, { ...cli('qwen-code'), profileDir: path.join(home, 'later') }]);
-  expect(CLI_TOOLS.claude!.settings!({ edit: false, cwd: home })).toMatchObject({ permissions: { deny: expect.arrayContaining([claudeRule(path.join(home, 'later', '.qwen/oauth_creds.json'))]) } });
-  writeConfig(['codex', 'claude-code', 'gemini-cli', 'qwen-code', 'opencode'].map(cli));
   // a config that is damaged while the server runs stops no worker and lifts no rule
   fs.writeFileSync(files.config(), '{"accounts": [');
   expect(CLI_TOOLS.claude!.settings!({ edit: false, cwd: home })).toMatchObject({ permissions });
+  // an account with a folder that is no text takes away no rule of those after it
+  writeConfig([{ ...cli('codex'), profileDir: 5 as unknown as string }, { ...cli('qwen-code'), profileDir: path.join(home, 'later') }]);
+  expect(CLI_TOOLS.claude!.settings!({ edit: false, cwd: home })).toMatchObject({ permissions: { deny: expect.arrayContaining([claudeRule(path.join(home, 'later', '.qwen/oauth_creds.json'))]) } });
 });
 
 it('also with the sign-in of the user\'s own Codex', () => {
