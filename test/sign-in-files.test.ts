@@ -665,6 +665,32 @@ describe('a job', () => {
     expect(done!.verify!.shared?.join()).toContain('core.fsmonitor');
   }, 90_000);
 
+  it.each([
+    ['fails because no other account can take it', '500 internal server error', 'failed'],
+    ['is cancelled while it waits for its next attempt', '429 rate limit reached, try again in 60 seconds', 'cancelled'],
+  ])('ends its look at the git settings when it %s', async (_, error, end) => {
+    fakeCodex(`process.stderr.write(${JSON.stringify(error)}); process.exitCode=1;`);
+    const repo = newRepo('omnitrix signin & co-');
+    cleanups.push(() => fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5 }));
+    writeConfig([codex()]);
+    const engine = new Engine();
+    const looks = (engine as unknown as { gitBefore: Map<string, { stop: () => void }> }).gitBefore;
+    const stopped = vi.fn();
+    const set = looks.set.bind(looks);
+    looks.set = (id, look) => set(id, { ...look, stop: () => (stopped(), look.stop()) });
+    const [j] = engine.dispatch([{ title: 't', type: 'code', prompt: 'p', repo }]);
+    if (end === 'cancelled') {
+      await vi.waitFor(() => expect(engine.getJob(j!.id)).toMatchObject({ status: 'queued', attempts: [{ ok: false }] }), { timeout: 30_000 });
+      // the next attempt counts from what this one found
+      expect(looks.size).toBe(1);
+      engine.cancel(j!.id);
+    }
+    const [done] = await engine.wait([j!.id], 40);
+    expect(done).toMatchObject({ status: end, attempts: [{ ok: false }] });
+    expect(looks.size).toBe(0);
+    expect(stopped).toHaveBeenCalledTimes(1);
+  }, 90_000);
+
   it('is not failed by a fault after an attempt when the next one runs already', async () => {
     fakeCodex(`if (auth.includes('second')) return say('fine'); process.stderr.write('500 internal server error'); process.exitCode=1;`);
     const second = path.join(home, 'profiles', 'second');

@@ -1762,6 +1762,7 @@ export class Engine {
     this.controllers.get(id)?.abort();
     if (job.status === 'queued') {
       job.status = 'cancelled';
+      this.endLook(job);
       job.updatedAt = Date.now();
       this.saveJob(job);
       this.notify();
@@ -2525,6 +2526,7 @@ export class Engine {
           continue;
         }
         job.status = 'failed';
+        this.endLook(job);
         job.waitingUntil = undefined;
         job.waitingFor = undefined;
         job.restWaitSince = undefined;
@@ -2966,10 +2968,7 @@ export class Engine {
       const t = job.verify.test;
       if (t && testEscalates(t)) this.escalate(job, failedTestNote(t));
     }
-    if (over) {
-      this.gitBefore.get(job.id)?.stop();
-      this.gitBefore.delete(job.id);
-    }
+    if (over) this.endLook(job);
   }
 
   /**
@@ -3000,8 +2999,7 @@ export class Engine {
         job.error = `omnitrix failed while it worked on this job: ${why}`;
         delete job.check;
       }
-      this.gitBefore.get(job.id)?.stop();
-      this.gitBefore.delete(job.id);
+      this.endLook(job);
       job.updatedAt = Date.now();
       this.saveJob(job);
       this.notify();
@@ -3016,6 +3014,12 @@ export class Engine {
     if (!gitDir) return;
     const first = this.gitBefore.get(job.id);
     this.gitBefore.set(job.id, gitBefore(gitDir, first));
+  }
+
+  /** For a job that is over: from here on a change to the git settings is not its doing. A job that waits for its next attempt keeps the look. */
+  private endLook(job: Job): void {
+    this.gitBefore.get(job.id)?.stop();
+    this.gitBefore.delete(job.id);
   }
 
   /** Puts on the job what changed in the shared git folder since the first attempt at it. */
