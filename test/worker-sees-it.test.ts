@@ -121,6 +121,15 @@ describe('a task that names a repository and no files', () => {
     for (const c of api.calls) expect(c.body.messages.at(-1).content).toContain('1| const tax = 1.9;');
   }, 60_000);
 
+  it('may be a code task on an API account, whose agent program gets a worktree', () => {
+    standIns();
+    writeConfig([account({ id: 'api' })]);
+    const engine = new Engine();
+    const code = review({ type: 'code', repo: repoWith(PRICE) });
+    expect(engine.preview(code).candidates.map((c) => c.accountId)).toEqual(['api']);
+    expect(engine.refusal(code)).toBeUndefined();
+  }, 60_000);
+
   it('is not promised to work with files when they would not help', async () => {
     writeConfig([account({ id: 'api', trainsOnData: true })]);
     const engine = new Engine();
@@ -340,5 +349,18 @@ describe('a follow-up', () => {
     expect(more.notSeen).toMatch(/the files of the earlier task \(src\/price\.js\)/);
     expect(api.calls[1]!.body.messages.at(-1).content).toMatch(/the files of the earlier task \(src\/price\.js\)/);
     expect((await done(engine, review({ prompt: 'And line 1?', followUpOf: job.id, repo, files: ['src/price.js'] }))).notSeen).toBeUndefined();
+  }, 60_000);
+
+  it('is refused when only the earlier account may take it and cannot open the repository', async () => {
+    const api = await server();
+    standIns();
+    const repo = repoWith(PRICE);
+    writeConfig([account({ id: 'api', local: true, baseUrl: api.url }), agent('codex')]);
+    const engine = new Engine();
+    const { job } = await done(engine, review({ use: 'api', privacy: 'secret' }));
+    // an agent program could take it as a new task, but the follow-up keeps the privacy of the earlier one
+    expect(engine.refusal(review({ repo }))).toBeUndefined();
+    expect(engine.refusal(review({ repo, followUpOf: job.id }))).toMatch(/can open "repo"\. Set "files"/);
+    expect(engine.refusal(review({ repo, followUpOf: job.id, files: ['src/price.js'] }))).toBeUndefined();
   }, 60_000);
 });
