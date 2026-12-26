@@ -134,7 +134,7 @@ export function recentJobs(engine: Engine, limit = 30, behindOf?: GitReader<Behi
     // omnitrix's own check of a code job, as one line; a failed test or files outside the task stand out
     warning: settingsWarning(j.verify?.shared ?? j.shared),
     shared: j.verify ? undefined : [sharedNote(j.shared), settingsNote(j.shared)].filter(Boolean).join('; ') || undefined,
-    verify: j.verify ? { summary: verifySummary(j.verify, j.damaged?.includes('verify.files'), true), warn: !!j.verify.outside?.length || !!sharedNote(j.verify.shared) || (!!j.verify.test && j.verify.test.status !== 'passed' && j.verify.test.status !== 'running') } : undefined,
+    verify: j.verify ? { summary: verifySummary(j.verify, j.damaged?.includes('verify.files'), true), warn: !!j.verify.signIn || !!j.verify.outside?.length || !!sharedNote(j.verify.shared) || (!!j.verify.test && j.verify.test.status !== 'passed' && j.verify.test.status !== 'running') } : undefined,
     check: j.check ? { status: j.check.status, by: j.check.by, note: j.check.note?.slice(0, 400) } : undefined,
     behind: moved(known(behindOf?.(j, git))),
     sinceCheck: changed(known(sinceOf?.(j, git))),

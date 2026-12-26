@@ -7,6 +7,8 @@ import { askCopilotAccount, COPILOT_ACCOUNT_FILE, hiddenWithGh, notOwnAccount, p
 import { stoppedAtLimit } from './anthropic.js';
 import { tokenCount } from './http.js';
 import { cmdProgram, GIT_LOCATION, pathMatches, systemProgram } from '../programs.js';
+import { readSignInFile } from '../sign-in-files.js';
+import { keepSignIn, signInsIn, tokensIn } from '../sign-in-values.js';
 import { files, inside, loadConfig, redact, resolveKey } from '../store.js';
 import type { AccountQuota } from '../quota.js';
 import { loadTeam } from '../team.js';
@@ -1216,16 +1218,23 @@ const MAX_TIMER = 2_147_483_647;
 // how long output may still arrive after a tool has exited
 const EXIT_GRACE_MS = 3000;
 
+/** The file with an account's tokens, where its tool keeps them in one. */
+function tokenFileOf(account: Account): string | undefined {
+  const file = account.driver === 'cli' && CLI_TOOLS[providerTool(account.provider)]?.tokenFile;
+  const folder = codexFolder(account);
+  return file && folder ? path.join(folder, file) : undefined;
+}
+
 // kept for a config that is damaged while the server runs, as keyNamesSeen
 const tokenFilesSeen = new Set<string>();
+let accountsSeen: Account[] = [];
 
 /** Files with keys or tokens that no task needs: those of every account, omnitrix's own, and the user's own of Claude Code and Codex. */
 function secretPaths(): string[] {
   try {
     for (const a of loadConfig().accounts) {
-      const file = a.driver === 'cli' && CLI_TOOLS[providerTool(a.provider)]?.tokenFile;
-      const folder = codexFolder(a);
-      if (file && folder) tokenFilesSeen.add(path.join(folder, file));
+      const file = tokenFileOf(a);
+      if (file) tokenFilesSeen.add(file);
     }
   } catch {
     // a damaged config must not stop the workers
@@ -1236,6 +1245,26 @@ function secretPaths(): string[] {
 
 /** A deny rule of Claude Code for one file: // begins a full path, with the drive as its first folder, and * ? [ ] are signs of a pattern. */
 export const claudeRule = (file: string) => `Read(/${file.replace(/\\/g, '/').replace(/^([a-z]):/i, (_, drive: string) => `/${drive.toLowerCase()}`).replace(/[*[\]]/g, '?')})`;
+
+/**
+ * Reads the tokens of the CLI accounts into memory, so that they are noticed in what a worker sends back: one that runs
+ * commands can open the files of all of them. Asked before and after a task, since the program may renew its sign-in.
+ */
+export function learnSignIns(...more: Account[]): void {
+  try {
+    accountsSeen = loadConfig().accounts;
+  } catch {
+    // a worker or the user can damage the config at any time, and this also runs where a program ends
+  }
+  for (const account of [...accountsSeen, ...more]) {
+    const file = tokenFileOf(account);
+    try {
+      if (file) keepSignIn(account.id, tokensIn(readSignInFile(file)));
+    } catch {
+      // not signed in, or held by the program for a moment
+    }
+  }
+}
 
 export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: CliTool; env: Record<string, string> }): Promise<DriverResult> {
   const { account } = req;
@@ -1297,9 +1326,18 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
   if (tool.id === 'opencode') Object.assign(env, openCodeAlone(req.cwd, env.OPENCODE_CONFIG_CONTENT));
   Object.assign(env, stopLookingAbove(tool.id, cwd, !!tempCwd));
 
+  const learn = () => learnSignIns(account);
+  learn();
   const fullPrompt = req.system ? `${req.system}\n\n${req.prompt}` : req.prompt;
 
-  return await new Promise<DriverResult>((resolve, reject) => {
+  return await new Promise<DriverResult>((resolve, rejected) => {
+    // an agent's events also hold what its commands printed, so a file it opened shows here even when no answer names it
+    const seen = (text = '') => {
+      learn();
+      const ids = [...new Set([stdout, stderr, text].flatMap(signInsIn))];
+      return ids.length ? { signIn: ids } : {};
+    };
+    const reject = (err: DriverError) => rejected(Object.assign(err, seen()));
     const child = spawn(start.file, start.args, {
       cwd,
       env: env as NodeJS.ProcessEnv,
@@ -1394,9 +1432,11 @@ export async function runCli(req: DriverRequest, edit: boolean, via?: { tool: Cl
         // which Node.js itself failed to close (seen on Windows in some runs of Gemini CLI 0.74.1)
         const whole = code === 0 || (stderr.includes('Assertion failed: !(handle->flags & UV_HANDLE_CLOSING)') && tool.parse === parseGeminiStyle && !!answerJson(stdout));
         if ((parsed.text && !parsed.error && whole) || editedQuietly) {
-          resolve({ text: parsed.text || '(no summary from the agent; see the diff)', inputTokens: parsed.inputTokens, outputTokens: parsed.outputTokens, costUsd: parsed.costUsd, cut: parsed.cut, refused: tool.refused?.(stdout, stderr), quota: parsed.quota });
+          resolve({ text: parsed.text || '(no summary from the agent; see the diff)', inputTokens: parsed.inputTokens, outputTokens: parsed.outputTokens, costUsd: parsed.costUsd, cut: parsed.cut, refused: tool.refused?.(stdout, stderr), quota: parsed.quota, ...seen(parsed.text) });
           return;
         }
+        // a sign-in renewed during the task is hidden in the error too
+        learn();
         const notStarted = couldNotStart(code, stderr, start.mark);
         if (notStarted) {
           reject(new DriverError(`cannot start ${tool.command}: ${redact(notStarted)}`, 'network'));
@@ -1536,7 +1576,7 @@ export function loginCli(account: Account): number {
 
 /**
  * The Codex sign-in that is already on this computer, if omnitrix can use it: its folder, or why not. Nothing when nobody
- * is signed in there. The official program is asked; omnitrix never opens the sign-in file, and does not pass on what the
+ * is signed in there. The official program is asked; omnitrix does not open the sign-in file here, and does not pass on what the
  * program says, because with an API key that holds part of the key.
  */
 export function findExistingSignIn(): { folder: string } | { why: string } | undefined {

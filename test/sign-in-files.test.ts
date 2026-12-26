@@ -1,0 +1,499 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { applyJobs } from '../src/apply.js';
+import { learnSignIns, runCli } from '../src/drivers/cli.js';
+import { recentJobs } from '../src/dashboard.js';
+import { Engine } from '../src/engine.js';
+import { jobView } from '../src/mcp.js';
+import { makeModel } from '../src/models.js';
+import { readSignInFile, signInInFiles } from '../src/sign-in-files.js';
+import { forgetSignIns, hideSignIns, keepSignIn, signInsIn, tokensIn } from '../src/sign-in-values.js';
+import { files, redact } from '../src/store.js';
+import type { Account } from '../src/types.js';
+import { runTest, verifySummary } from '../src/verify.js';
+import { preparedRepo } from './git-repo.js';
+import { account, tempHome, writeConfig } from './helpers.js';
+
+// A worker that runs commands can read the sign-in file of an agent CLI. Every value here is made up.
+
+const REFRESH = 'planted.Refresh/Value+0123456789-abcdefghijklmnopqrstuvwxyz_ABCDEFGH';
+const NEXT = 'planted.Renewed/Value+9876543210-zyxwvutsrqponmlkjihgfedcba_HGFEDCBA';
+const SIGNATURE = 'c2lnbmF0dXJlLW9mLXRoZS1wbGFudGVkLXRva2Vu';
+const ACCESS = `eyJhbGciOiJub25lIn0.eyJwbGFudGVkIjoidHJ1ZSJ9.${SIGNATURE}`;
+const signIn = (refresh = REFRESH) => JSON.stringify({ OPENAI_API_KEY: null, auth_mode: 'chatgpt', tokens: { access_token: ACCESS, refresh_token: refresh, account_id: '11111111-2222-3333-4444-555555555555' }, last_refresh: '2026-12-25T04:56:35.730123Z' }, null, 2);
+
+const cleanups: (() => void)[] = [];
+let home = '';
+let profile = '';
+const newRepo = preparedRepo({ 'a.txt': 'a\n' }, { branch: 'main', autocrlf: false });
+beforeEach(() => {
+  home = tempHome();
+  // no test may meet a real sign-in
+  for (const name of ['HOME', 'USERPROFILE', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR']) vi.stubEnv(name, path.join(home, 'user'));
+  forgetSignIns();
+  profile = path.join(home, 'profiles', 'cx');
+  fs.mkdirSync(profile, { recursive: true });
+  fs.writeFileSync(path.join(profile, 'auth.json'), signIn());
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  forgetSignIns();
+  while (cleanups.length) cleanups.pop()!();
+});
+
+const codex = (over: Partial<Account> = {}) => account({ id: 'cx', provider: 'codex', driver: 'cli', models: [makeModel('default')], profileDir: profile, ...over });
+
+/** A codex that runs `body` (with `say(text)` for its answer and `event(e)` for an event) and then ends. */
+function fakeCodex(body: string): void {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-codex-signin-'));
+  const script = path.join(bin, 'fake-codex.js');
+  fs.writeFileSync(script, `const fs=require('fs'),path=require('path');process.stdin.resume();process.stdin.on('end',()=>{
+  const event=(e)=>process.stdout.write(JSON.stringify(e)+'\\n');
+  const say=(text)=>event({type:'item.completed',item:{type:'agent_message',text}});
+  const auth=path.join(process.env.CODEX_HOME,'auth.json');
+  ${body}
+});`);
+  if (process.platform === 'win32') fs.writeFileSync(path.join(bin, 'codex.cmd'), `@ECHO off\r\nnode "${script}" %*\r\n`);
+  else fs.writeFileSync(path.join(bin, 'codex'), `#!/usr/bin/env node\nrequire(${JSON.stringify(script)})\n`, { mode: 0o755 });
+  const oldPath = process.env.PATH;
+  process.env.PATH = bin + path.delimiter + oldPath;
+  cleanups.push(() => {
+    process.env.PATH = oldPath;
+    fs.rmSync(bin, { recursive: true, force: true });
+  });
+}
+const run = (acc = codex()) => runCli({ account: acc, model: 'default', prompt: 'p', timeoutMs: 20_000 }, false);
+
+describe('the values of a sign-in file', () => {
+  it('are its tokens and not its dates, ids or modes', () => {
+    expect(tokensIn(signIn()).sort()).toEqual([ACCESS, REFRESH, SIGNATURE].sort());
+  });
+
+  it('are found in the files of other tools', () => {
+    const long = (n: string) => `${n}-planted-0123456789-abcdef`;
+    expect(tokensIn(JSON.stringify({ claudeAiOauth: { accessToken: long('a'), refreshToken: long('r'), expiresAt: 1, scopes: ['user:inference-of-a-long-name'] } }))).toEqual([long('a'), long('r')]);
+    expect(tokensIn(JSON.stringify({ openai: { type: 'oauth', access: long('a'), refresh: long('r') }, other: { type: 'api', key: long('k') } }))).toEqual([long('a'), long('r'), long('k')]);
+  });
+
+  it('are none in a file that is no JSON, or holds only short ones', () => {
+    expect(tokensIn('refresh_token=planted-0123456789-abcdefghij')).toEqual([]);
+    expect(tokensIn('{"token":"short","key":null,"secret":"a sentence with more than twenty characters"}')).toEqual([]);
+  });
+});
+
+describe('a value in a text', () => {
+  const b64 = (s: string) => Buffer.from(s).toString('base64');
+  const wrapped = (s: string) => s.replace(/.{20}/g, '$&\r\n');
+  const forms: [string, string][] = [
+    ['as it is', REFRESH],
+    ['wrapped over lines', wrapped(REFRESH)],
+    ['wrapped inside a JSON string', JSON.stringify(wrapped(REFRESH))],
+    ['in base64', b64(REFRESH)],
+    ['in base64, one byte later', b64(`x${REFRESH}yy`)],
+    ['in base64, two bytes later', b64(`xx${REFRESH}`)],
+    ['in the base64 of the whole file, wrapped', b64(signIn()).replace(/.{76}/g, '$&\n')],
+    ['in base64 for addresses', Buffer.from(signIn()).toString('base64url')],
+    ['in hexadecimal', Buffer.from(REFRESH).toString('hex')],
+    ['in capital hexadecimal', Buffer.from(REFRESH).toString('hex').toUpperCase()],
+    ['as the last part of the access token', SIGNATURE],
+  ];
+  it.each(forms)('is noticed and hidden %s', (_name, form) => {
+    keepSignIn('cx', tokensIn(signIn()));
+    const text = `before ${form} after`;
+    expect(signInsIn(text)).toEqual(['cx']);
+    const hidden = hideSignIns(text);
+    expect(signInsIn(hidden)).toEqual([]);
+    expect(hidden).toContain('***');
+    expect(hidden).toMatch(/^before [\s\S]* after$/);
+  });
+
+  it('is noticed in a file that PowerShell wrote in UTF-16', () => {
+    keepSignIn('cx', [REFRESH]);
+    expect(signInsIn(Buffer.from(REFRESH, 'utf16le').toString('utf8'))).toEqual(['cx']);
+  });
+
+  it('is noticed in base64 for addresses, where two of its signs differ', () => {
+    const value = 'planted?>?>?>?>~~~~~~0123456789';
+    keepSignIn('cx', [value]);
+    expect(Buffer.from(value).toString('base64')).toMatch(/[+/]/);
+    expect(signInsIn(Buffer.from(value).toString('base64url'))).toEqual(['cx']);
+  });
+
+  it('is hidden whole, also when a part of it was kept first', () => {
+    keepSignIn('cx', [SIGNATURE, ACCESS]);
+    expect(hideSignIns(`x ${ACCESS} y`)).toBe('x *** y');
+  });
+
+  it('leaves other text alone', () => {
+    keepSignIn('cx', [REFRESH]);
+    const text = `a normal answer\nwith ${REFRESH.slice(0, 20)} and \\n lines ${b64('something else that is long enough')}`;
+    expect(hideSignIns(text)).toBe(text);
+    expect(signInsIn(text)).toEqual([]);
+  });
+
+  it('is hidden everywhere it stands, with what is between left as it was', () => {
+    keepSignIn('cx', [REFRESH, NEXT]);
+    const text = `a\n\n b ${wrapped(NEXT)}\n c \\n ${REFRESH}${REFRESH} d\n${b64(REFRESH)} \n e`;
+    expect(hideSignIns(text)).toMatch(/^a\n\n b \*\*\*\n c \\n \*\*\*\*\*\* d\n\*\*\*.?=* \n e$/);
+  });
+
+  it('is hidden when it is as long as the tokens of some providers', () => {
+    const long = Array.from({ length: 900 }, (_, n) => `planted${n}`).join('.').slice(0, 8_990);
+    keepSignIn('cx', tokensIn(JSON.stringify({ token: long })));
+    expect(hideSignIns(`x ${Buffer.from(long).toString('hex')} y ${wrapped(long)}`)).toBe('x *** y ***');
+  });
+
+  it('is hidden by redact, which every saved and shown text goes through', () => {
+    keepSignIn('cx', [REFRESH]);
+    expect(redact(`x ${b64(REFRESH)} y ${REFRESH}`)).not.toMatch(/planted|cGxhbnRlZ/);
+  });
+});
+
+describe('the sign-ins of the accounts', () => {
+  it('are read from every profile, the existing sign-in and nowhere else', () => {
+    const own = path.join(home, 'own-codex');
+    fs.mkdirSync(own);
+    fs.writeFileSync(path.join(own, 'auth.json'), signIn(NEXT));
+    const claude = path.join(home, 'profiles', 'cl');
+    fs.mkdirSync(claude);
+    fs.writeFileSync(path.join(claude, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'planted-claude-0123456789-abcdef' } }));
+    fs.writeFileSync(path.join(claude, 'auth.json'), JSON.stringify({ token: 'planted-not-a-sign-in-0123456789' }));
+    writeConfig([codex(), codex({ id: 'mine', existingSignIn: own }), account({ id: 'cl', provider: 'claude', driver: 'cli', profileDir: claude, models: [makeModel('default')] })]);
+    learnSignIns();
+    expect(signInsIn(REFRESH)).toEqual(['cx']);
+    expect(signInsIn(NEXT)).toEqual(['mine']);
+    expect(signInsIn('planted-claude-0123456789-abcdef')).toEqual(['cl']);
+    expect(signInsIn('planted-not-a-sign-in-0123456789')).toEqual([]);
+  });
+});
+
+describe('a sign-in file that a worker wrote', () => {
+  const token = (n: number) => `planted-${n}-0123456789-abcdefgh`;
+  it('hides no names in code, lines of dashes, addresses or dates', () => {
+    const plain = ['getElementsByClassName', '-'.repeat(24), 'https://example.com/oauth2/token', '2026-12-25T04:56:35.730123Z', 'aaaaaaaaaaaaaaaaaaaa1111', 'eyJhbGciOiJub25lIn0.eyJwbGFudGVkIjoidHJ1ZSJ9.aaaaaaaaaaaaaaaaaaaaaaaa1'];
+    keepSignIn('cx', tokensIn(JSON.stringify(plain.map((token) => ({ token })))));
+    // the last one is a signed token, whose own last part is no value by itself
+    for (const text of [...plain.slice(0, 5), plain[5]!.split('.')[2]!]) expect(hideSignIns(text)).toBe(text);
+  });
+
+  it('gives twenty values at most, and none that is endless', () => {
+    expect(tokensIn(JSON.stringify(Array.from({ length: 20_000 }, (_, n) => ({ token: token(n) }))))).toEqual(Array.from({ length: 20 }, (_, n) => token(n)));
+    expect(tokensIn(JSON.stringify({ token: token(1).repeat(1000) }))).toEqual([]);
+  });
+
+  it('has its last two readings kept, and a file without tokens changes nothing', () => {
+    const known = () => [1, 2, 3].filter((n) => signInsIn(token(n)).length);
+    keepSignIn('cx', [token(1)]);
+    keepSignIn('cx', [token(1)]);
+    keepSignIn('cx', []);
+    keepSignIn('cx', [token(2)]);
+    keepSignIn('cx', [token(2)]);
+    expect(known()).toEqual([1, 2]);
+    keepSignIn('cx', [token(1)]);
+    expect(known()).toEqual([1, 2]);
+    keepSignIn('cy', [token(3)]);
+    expect(known()).toEqual([1, 2, 3]);
+    keepSignIn('cx', [token(4)]);
+    expect(known()).toEqual([1, 3]);
+  });
+});
+
+describe('the changed files of a job', () => {
+  const look = (files: Record<string, string | Buffer>, names = Object.keys(files), signal?: AbortSignal) => {
+    const dir = fs.mkdtempSync(path.join(home, 'work & '));
+    for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), text);
+    return signInInFiles(dir, names, signal);
+  };
+
+  it('are looked through, with their names, and a deleted one is passed over', async () => {
+    expect(await look({ 'a.txt': REFRESH })).toEqual([]);
+    keepSignIn('cx', [REFRESH, SIGNATURE]);
+    expect(await look({ 'a.txt': 'fine', 'b.txt': `x ${REFRESH}` })).toEqual(['cx']);
+    expect(await look({ 'a.txt': Buffer.from(REFRESH, 'utf16le') })).toEqual(['cx']);
+    expect(await look({ [`${SIGNATURE}.txt`]: 'fine' })).toEqual(['cx']);
+    expect(await look({ 'a.txt': 'fine' }, ['a.txt', 'gone.txt'])).toEqual([]);
+    // the folder of a submodule
+    fs.mkdirSync(path.join(home, 'sub'));
+    expect(await signInInFiles(home, ['sub'])).toEqual([]);
+  });
+
+  it('are said not to be looked at when one is too large, cannot be read or a cancel came', async () => {
+    keepSignIn('cx', [REFRESH]);
+    const large = Buffer.alloc(20_000_001, 'x');
+    expect(await look({ 'a.txt': large })).toBeUndefined();
+    expect(await look({ 'a.txt': large, 'b.txt': REFRESH })).toEqual(['cx']);
+    const half = Buffer.alloc(10_000_001, 'x');
+    expect(await look({ 'a.txt': half, 'b.txt': half })).toBeUndefined();
+    fs.writeFileSync(path.join(home, 'held.txt'), 'fine');
+    const open = vi.spyOn(fs, 'openSync').mockImplementation(() => {
+      throw Object.assign(new Error('held'), { code: 'EBUSY' });
+    });
+    expect(await signInInFiles(home, ['held.txt'])).toBeUndefined();
+    open.mockRestore();
+    expect(await look({}, ['bad\ufffd.txt'])).toBeUndefined();
+    expect(await look({ 'a.txt': 'fine' }, undefined, AbortSignal.abort())).toBeUndefined();
+  });
+
+  it.skipIf(process.platform === 'win32')('are said not to be looked at when reading one would never end', async () => {
+    keepSignIn('cx', [REFRESH]);
+    spawnSync('mkfifo', [path.join(home, 'pipe')]);
+    expect(await signInInFiles(home, ['pipe'])).toBeUndefined();
+  }, 20_000);
+});
+
+describe('something else in the place of a sign-in file', () => {
+  const learned = () => {
+    writeConfig([codex()]);
+    learnSignIns();
+    return signInsIn(REFRESH);
+  };
+  const file = () => path.join(profile, 'auth.json');
+
+  it('is left alone when it is a folder or too large', () => {
+    fs.writeFileSync(file(), signIn().padEnd(1_000_001));
+    expect(learned()).toEqual([]);
+    fs.rmSync(file());
+    fs.mkdirSync(file());
+    expect(learned()).toEqual([]);
+  });
+
+  it.skipIf(process.platform === 'win32')('is left alone when reading it would never end', () => {
+    fs.rmSync(file());
+    fs.symlinkSync('/dev/zero', file());
+    expect(learned()).toEqual([]);
+    fs.rmSync(file());
+    expect(spawnSync('mkfifo', [file()]).status).toBe(0);
+    expect(learned()).toEqual([]);
+  }, 20_000);
+
+  it.skipIf(process.platform !== 'win32')('is not opened on a network share', () => {
+    const open = vi.spyOn(fs, 'openSync');
+    try {
+      expect(readSignInFile('//127.0.0.1/none/auth.json')).toBe('');
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      open.mockRestore();
+    }
+  });
+
+  it('is read through a link', (t) => {
+    const real = path.join(home, 'real.json');
+    fs.renameSync(file(), real);
+    try {
+      fs.symlinkSync(real, file());
+    } catch {
+      return t.skip(); // Windows lets only some users make a link to a file
+    }
+    expect(learned()).toEqual(['cx']);
+  });
+});
+
+describe('a worker that opens the sign-in file', () => {
+  it('is reported although its answer does not show it', async () => {
+    fakeCodex(`event({type:'item.completed',item:{type:'command_execution',command:'type auth.json',aggregated_output:fs.readFileSync(auth,'utf8')}}); say('all fine');`);
+    expect(await run()).toMatchObject({ text: 'all fine', signIn: ['cx'] });
+  }, 60_000);
+
+  it('is reported when only the file with the answer shows it', async () => {
+    fakeCodex(`fs.writeFileSync(process.argv[process.argv.indexOf('-o') + 1], ${JSON.stringify(`it is ${REFRESH}`)});`);
+    expect(await run()).toMatchObject({ text: `it is ${REFRESH}`, signIn: ['cx'] });
+  }, 60_000);
+
+  it('is reported when the sign-in was renewed during the task', async () => {
+    fakeCodex(`fs.writeFileSync(auth, ${JSON.stringify(signIn(NEXT))}); say(${JSON.stringify(`it is ${NEXT}`)});`);
+    const r = await run();
+    expect(r.signIn).toEqual(['cx']);
+    expect(redact(r.text)).not.toContain('planted');
+  }, 60_000);
+
+  it('is reported for the old value after a renewal', async () => {
+    fakeCodex(`fs.writeFileSync(auth, ${JSON.stringify(signIn(NEXT))}); say(${JSON.stringify(`it was ${REFRESH}`)});`);
+    expect((await run()).signIn).toEqual(['cx']);
+  }, 60_000);
+
+  it('is reported when the program fails, and the error does not show the value', async () => {
+    fakeCodex(`process.stderr.write(${JSON.stringify(`failed with ${REFRESH}`)}); process.exitCode=1;`);
+    const err = await run().catch((e: unknown) => e as Error & { signIn?: string[] });
+    expect(err).toMatchObject({ signIn: ['cx'] });
+    expect((err as Error).message).not.toContain('planted');
+  }, 60_000);
+
+  it('has a value renewed during the task hidden in the error too', async () => {
+    fakeCodex(`fs.writeFileSync(auth, ${JSON.stringify(signIn(NEXT))}); process.stderr.write(${JSON.stringify(`failed with ${NEXT}`)}); process.exitCode=1;`);
+    const err = await run().catch((e: unknown) => e as Error);
+    expect((err as Error).message).toContain('failed with ***');
+  }, 60_000);
+
+  it('is reported when it is stopped at the time limit', async () => {
+    fakeCodex(`say(${JSON.stringify(REFRESH)}); setInterval(()=>{},1000);`);
+    await expect(runCli({ account: codex(), model: 'default', prompt: 'p', timeoutMs: 6_000 }, false)).rejects.toMatchObject({ kind: 'timeout', signIn: ['cx'] });
+  }, 60_000);
+
+  it('is reported although it damages the config, which ends nothing', async () => {
+    writeConfig([codex()]);
+    fakeCodex(`fs.writeFileSync(${JSON.stringify(files.config())}, '{"accounts": ['); fs.writeFileSync(auth, ${JSON.stringify(signIn(NEXT))}); say(${JSON.stringify(`it is ${NEXT}`)});`);
+    expect(await run()).toMatchObject({ text: `it is ${NEXT}`, signIn: ['cx'] });
+  }, 60_000);
+
+  it('has the sign-ins of the other accounts looked for too when the config is damaged', async () => {
+    const other = path.join(home, 'profiles', 'cy');
+    fs.mkdirSync(other);
+    writeConfig([codex(), codex({ id: 'cy', profileDir: other })]);
+    learnSignIns();
+    fs.writeFileSync(files.config(), '{"accounts": [');
+    fs.writeFileSync(path.join(other, 'auth.json'), signIn(NEXT));
+    learnSignIns();
+    expect(signInsIn(NEXT)).toEqual(['cy']);
+  });
+
+  it.each([['errors', 'stderr', 740], ['plain output', 'stdout', 240]])('has no part of a value left where its %s are cut', async (_name, to, xs) => {
+    fakeCodex(`process.${to}.write(${JSON.stringify(`failed with ${NEXT}${' x'.repeat(xs)} end`)}); fs.writeFileSync(auth, ${JSON.stringify(signIn(NEXT))}); process.exitCode=1;`);
+    const err = await run().catch((e: unknown) => e as Error);
+    expect((err as Error).message).toContain('x x x');
+    expect((err as Error).message).not.toMatch(/HGFEDC|DCBA/);
+  }, 60_000);
+
+  it('gives no warning for a task that did not', async () => {
+    fakeCodex(`say('all fine');`);
+    expect((await run()).signIn).toBeUndefined();
+  }, 60_000);
+});
+
+describe('a job', () => {
+  const codeJob = async (body: string, test?: string[]) => {
+    fakeCodex(body);
+    const repo = newRepo('omnitrix signin & co-');
+    cleanups.push(() => fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5 }));
+    writeConfig([codex()]);
+    const engine = new Engine();
+    const [j] = engine.dispatch([{ title: 't', type: 'code', prompt: 'p', repo, test }]);
+    const [done] = await engine.wait([j!.id], 60);
+    return { engine, done: done!, repo };
+  };
+
+  it('says that the worker read the sign-in, and saves none of it', async () => {
+    fakeCodex(`say(fs.readFileSync(auth,'utf8'));`);
+    writeConfig([codex()]);
+    const engine = new Engine();
+    const [j] = engine.dispatch([{ title: 't', type: 'writing', prompt: 'p' }]);
+    const [done] = await engine.wait([j!.id], 60);
+    expect(done).toMatchObject({ status: 'done', signIn: ['cx'] });
+    expect(fs.readFileSync(done!.outputFile!, 'utf8')).not.toContain('planted');
+    expect(JSON.stringify(engine.getJob(j!.id))).not.toContain('planted');
+    expect(jobView(done!, false, engine).sign_in).toMatch(/cx.*sign out and in again/s);
+  }, 90_000);
+
+  it('that fails says that the worker read the sign-in', async () => {
+    fakeCodex(`event({type:'item.completed',item:{type:'command_execution',command:'type auth.json',aggregated_output:fs.readFileSync(auth,'utf8')}}); process.stderr.write('invalid request'); process.exitCode=1;`);
+    writeConfig([codex()]);
+    const engine = new Engine();
+    const [j] = engine.dispatch([{ title: 't', type: 'writing', prompt: 'p', use: 'cx', strict: true }]);
+    const [done] = await engine.wait([j!.id], 60);
+    expect(done!.attempts[0]).toMatchObject({ ok: false });
+    expect(done!.signIn).toEqual(['cx']);
+  }, 90_000);
+
+  it('says that a file it changed holds the sign-in, and is not applied', async () => {
+    const { engine, done, repo } = await codeJob(`fs.writeFileSync('notes.txt', Buffer.from(fs.readFileSync(auth)).toString('base64').replace(/.{76}/g,'$&\\n')); say('done');`);
+    expect(done).toMatchObject({ status: 'done', signIn: ['cx'], verify: { signIn: 'found' } });
+    expect(verifySummary(done.verify!)).toMatch(/sign-in.*do not merge or push/);
+    expect(recentJobs(engine)[0]!.verify!.warn).toBe(true);
+    expect(applyJobs([done], (j) => engine.changedSinceCheck(j))).toMatchObject({ status: 'not_possible', reason: expect.stringMatching(/sign-in/) });
+    expect(fs.existsSync(path.join(repo, 'notes.txt'))).toBe(false);
+  }, 90_000);
+
+  it('is applied when the files hold nothing of it', async () => {
+    const { engine, done } = await codeJob(`fs.writeFileSync('notes.txt', 'fine\\n'); say('done');`);
+    expect(done.signIn).toBeUndefined();
+    expect(done.verify!.signIn).toBeUndefined();
+    expect(recentJobs(engine)[0]!.verify!.warn).toBe(false);
+    expect(applyJobs([done], (j) => engine.changedSinceCheck(j)).status).toBe('applied');
+  }, 90_000);
+
+  it('says that its test printed the sign-in', async () => {
+    const { done } = await codeJob(`fs.writeFileSync('t.cjs', "console.log(require('fs').readFileSync("+JSON.stringify(auth)+",'utf8'))"); say('done');`, ['node', 't.cjs']);
+    expect(done.verify!.test).toMatchObject({ status: 'passed' });
+    expect(done.verify!.test!.output).not.toContain('planted');
+    expect(done.signIn).toEqual(['cx']);
+    expect(done.verify!.signIn).toBeUndefined();
+  }, 90_000);
+
+  it('has a sign-in hidden in its test by a process that ran no task, also one renewed meanwhile', async () => {
+    writeConfig([codex()]);
+    const auth = JSON.stringify(path.join(profile, 'auth.json'));
+    fs.writeFileSync(path.join(home, 't.cjs'), `const fs=require('fs');const show=()=>console.log('now', JSON.parse(fs.readFileSync(${auth},'utf8')).tokens.refresh_token);show();fs.writeFileSync(${auth},${JSON.stringify(signIn(NEXT))});show()`);
+    const r = await runTest([process.execPath, path.join(home, 't.cjs')], home, 30_000);
+    expect(r).toMatchObject({ status: 'passed', signIn: ['cx'] });
+    expect(r.output).not.toContain('planted');
+  }, 60_000);
+
+  it('keeps the finding about its files through a rebase', async () => {
+    const { engine, done, repo } = await codeJob(`fs.writeFileSync('notes.txt', fs.readFileSync(auth)); say('done');`);
+    fs.writeFileSync(path.join(repo, 'b.txt'), 'b\n');
+    for (const args of [['add', 'b.txt'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'b']]) spawnSync('git', args, { cwd: repo });
+    forgetSignIns();
+    const out = await engine.rebase(done.id);
+    expect(out).toMatchObject({ status: 'rebased', verify: { signIn: 'found' } });
+  }, 90_000);
+
+  it('says that its test printed the sign-in only when a rebase ran it', async () => {
+    const auth = path.join(profile, 'auth.json');
+    // prints it once the repository has moved on
+    fs.writeFileSync(path.join(home, 't.cjs'), `const fs=require('fs');if(fs.existsSync('b.txt'))console.log(fs.readFileSync(${JSON.stringify(auth)},'utf8'))`);
+    const { engine, done, repo } = await codeJob(`fs.writeFileSync('notes.txt', 'fine\\n'); say('done');`, [process.execPath, path.join(home, 't.cjs')]);
+    expect(done.signIn).toBeUndefined();
+    fs.writeFileSync(path.join(repo, 'b.txt'), 'b\n');
+    for (const args of [['add', 'b.txt'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'b']]) spawnSync('git', args, { cwd: repo });
+    forgetSignIns();
+    const other = new Engine();
+    expect((await other.rebase(done.id)).status).toBe('rebased');
+    expect(other.getJob(done.id)!.signIn).toEqual(['cx']);
+    // the process that ran the job keeps it when it saves next
+    engine.verdict(done.id, true);
+    expect(engine.getJob(done.id)!.signIn).toEqual(['cx']);
+    expect(JSON.parse(fs.readFileSync(path.join(files.jobs(), `${done.id}.json`), 'utf8')).signIn).toEqual(['cx']);
+  }, 90_000);
+
+  it('says so too when a rebase that moves nothing runs an interrupted test again', async () => {
+    const auth = path.join(profile, 'auth.json');
+    const show = path.join(home, 'show');
+    fs.writeFileSync(path.join(home, 't.cjs'), `const fs=require('fs');if(fs.existsSync(${JSON.stringify(show)}))console.log(fs.readFileSync(${JSON.stringify(auth)},'utf8'))`);
+    const { done } = await codeJob(`fs.writeFileSync('notes.txt', 'fine\\n'); say('done');`, [process.execPath, path.join(home, 't.cjs')]);
+    expect(done.signIn).toBeUndefined();
+    const record = path.join(files.jobs(), `${done.id}.json`);
+    const saved = () => JSON.parse(fs.readFileSync(record, 'utf8'));
+    expect(saved()).toMatchObject({ status: 'done', verify: { test: { status: 'passed' } } });
+    const job = saved();
+    job.verify.test.status = 'interrupted';
+    fs.writeFileSync(record, JSON.stringify(job));
+    fs.writeFileSync(show, '');
+    expect(await new Engine().rebase(done.id)).toMatchObject({ status: 'up_to_date', verify: { test: { status: 'passed' } } });
+    expect(saved().signIn).toEqual(['cx']);
+  }, 90_000);
+
+  it('asked with "omnitrix run" says it in the terminal', async () => {
+    fakeCodex(`say('it is '+JSON.parse(fs.readFileSync(auth,'utf8')).tokens.refresh_token);`);
+    writeConfig([codex()]);
+    const r = spawnSync(process.execPath, [path.resolve(__dirname, '..', 'dist', 'cli.js'), 'run', '--quiet', '--use', 'cx', 'hello'], { encoding: 'utf8', timeout: 60_000 });
+    expect(r.stdout, r.stderr).toContain('it is ***');
+    expect(r.stderr).toMatch(/read the sign-in of cx/);
+    expect(r.stdout + r.stderr).not.toContain('planted');
+  }, 90_000);
+
+  it('says that not all files were looked at, which stops nothing', async () => {
+    const { engine, done } = await codeJob(`fs.writeFileSync('big.txt', Buffer.alloc(20_000_001, 'x\\n')); say('done');`);
+    expect(done.verify!.signIn).toBe('not_checked');
+    expect(verifySummary(done.verify!)).toContain('could not look for sign-in values in all changed files');
+    expect(applyJobs([done], (j) => engine.changedSinceCheck(j)).status).toBe('applied');
+  }, 90_000);
+});
+
+it('hides a value from the output of a test, encoded or not, before it is cut', async () => {
+  keepSignIn('cx', [REFRESH]);
+  const r = await runTest(['node', '-e', `console.log(Buffer.from(${JSON.stringify(REFRESH)}).toString('base64')+'x'.repeat(3990))`], home, 30_000);
+  expect(r.signIn).toEqual(['cx']);
+  expect(r.output).toContain('***');
+}, 60_000);

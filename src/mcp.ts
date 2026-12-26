@@ -18,6 +18,7 @@ import { EFFORTS, TASK_TYPES, type Job, type TaskSpec, type TestBefore } from '.
 import { amount, formatTokens, roughSpan, type WindowUse } from './usage.js';
 import { damageNote, unusable } from './job-file.js';
 import { failedBefore } from './test-failures.js';
+import { signInNote } from './sign-in-values.js';
 import { heldEverywhere, heldNote, settingsNote, settingsWarning, sharedNote, testSeconds, verifySummary } from './verify.js';
 import { describeDelegated } from './value.js';
 import { VERSION } from './version.js';
@@ -179,6 +180,7 @@ const jobOut = z.object({
   tokens: z.number().optional(),
   error: z.string().optional(),
   damaged: z.string().optional().describe('which parts of the job record could not be read, so that what is said here about them is missing or incomplete'),
+  sign_in: z.string().optional().describe('the worker opened a sign-in file of an account; tell the user what this says'),
   moved: z.string().optional().describe('the task forced an account or model that could not serve, so omnitrix ran it on another one; this says which and why'),
   progress: z.string().optional().describe('while running: for how long, and when the worker last printed something'),
   waiting: z.string().optional().describe("why the job is still queued: every account that can take it is resting (with the time omnitrix tries again) or busy, or it waits for a seat on an account that is stronger at the task than the free ones, for up to 10 minutes. Call get_results again later; do not resend the task"),
@@ -524,6 +526,7 @@ export function jobView(j: Job, full: boolean, engine: Engine, git?: GitCache, r
     if (j.usage) out.tokens = amount(j.usage.inputTokens) + amount(j.usage.outputTokens);
   }
   if (j.error && j.status !== 'done') out.error = j.error;
+  if (j.signIn?.length) out.sign_in = signInNote(j.signIn);
   const damage = unusable(j) ? undefined : damageNote(j);
   if (damage) out.damaged = damage;
   if (j.movedFrom) out.moved = movedLine(j);

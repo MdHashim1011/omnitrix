@@ -53,6 +53,7 @@ function refusal(job: Job, since: Since, root: string, hooks: string | undefined
   if (job.status !== 'done' || !job.worktree || !job.verify || !job.task.repo) return 'it is not a finished code job';
   if (job.verdict === 'rejected') return 'it was rejected';
   if (!job.verify.files.length) return 'it changed no files';
+  if (job.verify.signIn === 'found') return 'its files hold a value from a sign-in file';
   const test = job.verify.test;
   if (test?.status === 'running') return 'its test is still running';
   // one that failed in the same way before the job says as little about the work as no test, and that is accepted too

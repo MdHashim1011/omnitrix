@@ -4,10 +4,11 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { childEnv, launch, resolveCommand, stopTree, stripTerminalCodes, type Resolved } from './drivers/cli.js';
+import { childEnv, launch, learnSignIns, resolveCommand, stopTree, stripTerminalCodes, type Resolved } from './drivers/cli.js';
 import { allHeld, heldSettings, sharedFolder } from './git-guard.js';
 import { isRisky, isSetting } from './git-settings.js';
 import { networkPath } from './netpath.js';
+import { signInsIn } from './sign-in-values.js';
 import { redact, sayName, sayNames } from './store.js';
 import { describeBefore, failingTests, type TestRun } from './test-failures.js';
 import { describeLock } from './lockfile.js';
@@ -81,6 +82,8 @@ export function runTest(command: string[], cwd: string, timeoutMs: number, signa
   // stops what the test leaves running (see contain.ts)
   const start = contained(launch(resolved, command.slice(1)));
   if (start.error) return refuse(start.error);
+  // this process may have run no task, as in "omnitrix rebase", and a sign-in may be renewed while the test runs
+  learnSignIns();
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omnitrix-test-home-'));
   return new Promise((resolve) => {
     let out = '';
@@ -99,12 +102,15 @@ export function runTest(command: string[], cwd: string, timeoutMs: number, signa
       // keys are hidden before the output is cut, so a cut never splits one out of sight; the first,
       // possibly partial line is dropped
       // terminal colour and cursor codes mean nothing to Claude and only take up its context
-      let text = redact(stripTerminalCodes(r.output ?? ''));
+      learnSignIns();
+      const printed = stripTerminalCodes(r.output ?? '');
+      const signIn = signInsIn(printed);
+      let text = redact(printed);
       // read before the cut, which leaves too little of a long output
       const failing = r.status === 'failed' ? failingTests(text) : undefined;
       // unless it is the only line: one long assertion message would otherwise leave no output at all
       if (text.length > MAX_OUTPUT) text = text.slice(-MAX_OUTPUT).replace(/^[^\n]*\n(?=[\s\S]*\S)/, '');
-      resolve({ ...r, output: text, durationMs: Date.now() - t0, ...(failing ? { failing } : {}) });
+      resolve({ ...r, output: text, durationMs: Date.now() - t0, ...(failing ? { failing } : {}), ...(signIn.length ? { signIn } : {}) });
     };
     let stopped: string | undefined;
     // A program the test started outside its own process tree can keep the output open after the test is
@@ -208,6 +214,8 @@ export function verifySummary(v: JobVerify, lost = false, warned = false): strin
   const n = v.files.length;
   const parts = [lost ? 'the changed files are not known' : n ? `changed ${n} file${n === 1 ? '' : 's'}` : 'changed no files'];
   if (v.outside) parts[0] += v.outside.length ? `; ${v.outside.length} not named in the task: ${v.outside.slice(0, 5).map(sayName).join(', ')}${v.outside.length > 5 ? ', ...' : ''}` : n ? ', all named in the task' : '';
+  if (v.signIn === 'found') parts.push('the changed files hold a value from a sign-in file: do not merge or push the branch');
+  if (v.signIn === 'not_checked') parts.push('omnitrix could not look for sign-in values in all changed files');
   const locks = v.lockfiles ?? [];
   for (const lock of locks.slice(0, 5)) parts.push(describeLock(lock));
   if (locks.length > 5) parts.push(`${locks.length - 5} more lockfiles changed`);

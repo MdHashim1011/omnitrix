@@ -290,6 +290,8 @@ export interface JobVerify {
   commit?: string;
   /** changed files that the task did not name; unset when the task named no files */
   outside?: string[];
+  /** whether the changed files hold a value from a sign-in file, or not all could be looked at; unset when they hold none */
+  signIn?: 'found' | 'not_checked';
   /** for each changed lockfile, which packages the job added, changed or removed */
   lockfiles?: LockDiff[];
   /** what changed, while the job or its test ran, in the parts of the repository's git folder that change what git shows */
@@ -385,6 +387,8 @@ export interface Job {
   preview?: string;
   /** the model stopped at a length limit, so the end of the answer is missing */
   cut?: boolean;
+  /** the accounts whose sign-in values omnitrix found in what the worker printed, answered, changed or tested */
+  signIn?: string[];
   /** how many commands of the worker were refused, when not one ran, so that it saw only its prompt */
   refused?: number;
   /** what the task named and its worker did not get, each with the reason */
@@ -479,9 +483,13 @@ export interface DriverResult {
   refused?: number;
   /** what the account's plan has left, when the program reports it with its answer */
   quota?: AccountQuota;
+  /** the accounts whose sign-in values were in what the program printed */
+  signIn?: string[];
 }
 
 export class DriverError extends Error {
+  /** as in DriverResult */
+  signIn?: string[];
   /** the model spent its whole answer allowance, on thinking for one, and wrote no answer; more room may help */
   noRoom?: boolean;
   constructor(

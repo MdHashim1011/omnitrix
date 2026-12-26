@@ -61,7 +61,7 @@ const OPTIONAL: Record<string, (v: unknown) => boolean> = {
   check: shape({ status: isOneOf('pending', 'pass', 'fail', 'unclear', 'unavailable'), jobId: text, by: text, note: text }),
   verify: isObject,
   seen: listOf((v) => v === null || isText(v)),
-  shared: isTexts,
+  shared: isTexts, signIn: isTexts,
 };
 
 const TEST: Record<string, (v: unknown) => boolean> = {
@@ -75,7 +75,7 @@ const TEST: Record<string, (v: unknown) => boolean> = {
 
 /** The same for the fields inside verify; files is always there. */
 const VERIFY: Record<string, (v: unknown) => boolean> = {
-  commit: isText, outside: isTexts, shared: isTexts, inside: isTexts,
+  commit: isText, outside: isTexts, shared: isTexts, inside: isTexts, signIn: isOneOf('found', 'not_checked'),
   lockfiles: listOf(shape({
     file: isText, supported: (v) => typeof v === 'boolean', unreadable: flag, deleted: flag, additiveOnly: flag, added: isTexts, removed: isTexts, changed: listOf(shape({ name: isText, from: isText, to: isText })),
     total: optional(shape({ added: isTime, changed: isTime, removed: isTime })),

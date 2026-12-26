@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { makeModel } from './models.js';
+import { hideSignIns } from './sign-in-values.js';
 import { getProvider } from './providers.js';
 import { loadTeam, secretsInAddress } from './team.js';
 import type { Account, AccountHealth, Config, ModelInfo, Settings } from './types.js';
@@ -683,7 +684,7 @@ function hideTokens(text: string): string {
 
 export function redact(text: string): string {
   learnKeys();
-  let out = text;
+  let out = hideSignIns(text);
   for (const [from, to] of inAddresses) out = out.split(from).join(to);
   for (const key of knownKeys) out = out.split(key).join('***');
   return hideShapes(out);

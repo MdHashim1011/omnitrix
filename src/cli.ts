@@ -21,6 +21,7 @@ import { ADVISOR_NAME, CLI_TOOLS, confirmCopilotSignIn, findExistingSignIn, laun
 import { Engine } from './engine.js';
 import { codexFolder, saysYes, signInCommand } from './existing-signin.js';
 import { freeSeat, takeSeat } from './seats.js';
+import { signInNote } from './sign-in-values.js';
 import { heldEverywhere, verifySummary } from './verify.js';
 import { checkLabel, cleanName } from './label.js';
 import { FREE_ENDING, capped, freeIds, mergeModels, modelsFor, skipped, wanted } from './refresh.js';
@@ -992,6 +993,7 @@ program
     while (done[0] && (done[0].status === 'queued' || done[0].status === 'running')) done = await engine.wait([job!.id], 30);
     const j = done[0]!;
     // shown even with --quiet: someone who forced an account may be testing that very account
+    if (j.signIn?.length) process.stderr.write(`${signInNote(j.signIn)}\n`);
     if (j.movedFrom) process.stderr.write(`${j.movedFrom.use} could not take it (${j.movedFrom.reason}), so it went to another account or model\n`);
     if (j.status !== 'done') {
       fail(j.error ?? j.status);

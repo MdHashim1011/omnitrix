@@ -105,6 +105,9 @@ beforeEach(() => {
   git('config', 'user.email', 'owner@example.com');
   commit('README.md', 'r');
   fakeCodex();
+  // signed in, since omnitrix then also looks for the tokens in the changed files
+  fs.mkdirSync(path.join(home, 'profiles', 'cx'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'profiles', 'cx', 'auth.json'), JSON.stringify({ tokens: { refresh_token: 'planted-0123456789-abcdefgh' } }));
   writeConfig([account({ id: 'cx', provider: 'codex', driver: 'cli', concurrency: 1, models: [makeModel('default')], profileDir: path.join(home, 'profiles', 'cx') })]);
 });
 afterEach(() => {

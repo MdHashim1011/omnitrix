@@ -34,6 +34,7 @@ import { compareLocks } from './lockrun.js';
 import { findProgram, outsideFiles, runTest } from './verify.js';
 import { TestsBefore } from './test-before.js';
 import { interruptedTest, stoppedLooking, testEscalates } from './test-failures.js';
+import { signInInFiles } from './sign-in-files.js';
 import { answerFormat, completeJson, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
 import { behind, branchTip, FilterHeld, GitFacts, openRepo, type Repo, sinceCheck, branchMerged, changedFiles, notCommitted, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, filledSubmodules, finishWorktree, workInside, factsFor, headKept, movedGitFolders, oneCommit, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, startOf, type GitCache, type RebaseOutcome } from './worktree.js';
@@ -1402,6 +1403,8 @@ export class Engine {
     const verify: JobVerify = { files: changed, outside: outsideFiles(changed, job.task, out.root), commit: out.made?.commit ?? branchTip(repo, branch) };
     const locks = await compareLocks(out.path, out.gitDir, changed.filter(isLockfile));
     if (locks.length) verify.lockfiles = locks;
+    // the values may be renewed by now, so what was found before stands
+    if (job.verify?.signIn) verify.signIn = job.verify.signIn;
     if (job.verify?.shared) verify.shared = job.verify.shared;
     if (job.task.test) {
       const command = job.task.test.join(' ');
@@ -1491,7 +1494,8 @@ export class Engine {
     try {
       const limitMs = Math.min(this.config().settings.jobTimeoutSec, 3600) * 1000;
       const began = Date.now();
-      const { failing, ...result } = await runTest(command, at.dir, limitMs, stop.signal);
+      const { failing, signIn, ...result } = await runTest(command, at.dir, limitMs, stop.signal);
+      noteSignIn(job, signIn);
       look();
       const test = (own = leftBy(result, at.dir, at.gitDir));
       if (test.status !== 'failed' || !at.start) return test;
@@ -1551,6 +1555,7 @@ export class Engine {
   private saveTest(job: Job, test: JobTest, shared: string[] = []): JobVerify {
     return this.changeLatest(job, (latest) => {
       // later than the save it replaces even if the clock went back
+      noteSignIn(latest, job.signIn);
       latest.verify = { ...(latest.verify ?? job.verify ?? { files: [] }), test: { ...test, at: Math.max(Date.now(), (latest.verify?.test?.at ?? 0) + 1) } };
       addShared(latest.verify, shared);
     }).verify!;
@@ -1595,6 +1600,7 @@ export class Engine {
     // server. The rebase therefore changes only its own fields, on the latest copy from disk.
     const worktree = { ...job.worktree, path: out.path, diffStat: out.diffStat, gitDir: out.gitDir };
     this.changeLatest(job, (latest) => {
+      noteSignIn(latest, job.signIn);
       latest.verify = verify;
       latest.worktree = worktree;
       replaced(latest, 'verify', 'worktree', 'check');
@@ -2312,6 +2318,8 @@ export class Engine {
     if (disk.escalatedTo && !job.escalatedTo) job.escalatedTo = disk.escalatedTo;
     // the dashboard hides jobs from its own process; the owner's later saves must keep that
     if (disk.hidden && !job.hidden) job.hidden = true;
+    // found by the test that `omnitrix rebase` ran
+    noteSignIn(job, disk.signIn);
     // A test or a check only moves forward. A copy read while it ran, by the dashboard hiding the job or by a
     // verdict from another process, must not save it back as still running.
     const test = disk.verify?.test;
@@ -2762,6 +2770,7 @@ export class Engine {
 
       // An agent CLI holds its account's key in its environment, and a task or a repository file can ask it to
       // print it; the answer is saved and shown to Claude, so keys are hidden here, where every driver's answer passes.
+      noteSignIn(job, result.signIn);
       let text = redact(result.text);
       // before the first git command: a setting the worker changed could make it run a program
       this.noteShared(job);
@@ -2773,7 +2782,11 @@ export class Engine {
         const changed = fin.made?.files ?? (fin.changed ? changedFiles(worktree.path, worktree.gitDir) : []);
         const verify: JobVerify = { files: changed, outside: outsideFiles(changed, job.task, worktree.root), commit: fin.made?.commit ?? branchTip(worktree.root, worktree.branch) };
         const locks = await compareLocks(worktree.path, worktree.gitDir, changed.filter(isLockfile), ctrl.signal);
-        // a cancel that came during this comparison ends the job; the branch keeps what was done
+        const held = await signInInFiles(worktree.path, changed, ctrl.signal);
+        noteSignIn(job, held);
+        if (!held) verify.signIn = 'not_checked';
+        else if (held.length) verify.signIn = 'found';
+        // a cancel that came meanwhile ends the job; the branch keeps what was done
         if (ctrl.signal.aborted && job.status === 'running') Object.assign(job, { status: 'cancelled', error: 'cancelled' });
         if (job.status !== 'running') throw new DriverError('cancelled', 'cancelled');
         job.verify = verify;
@@ -2806,6 +2819,7 @@ export class Engine {
       const e = err instanceof DriverError ? err : err instanceof FilterHeld ? new DriverError(`${err.message}${answered && worktree ? `. The work stays in ${worktree.path}` : ''}`, 'bad_request') : new DriverError(err instanceof Error ? err.message : String(err), 'unknown');
       this.noteShared(job);
       attempt.ok = false;
+      noteSignIn(job, e.signIn);
       attempt.error = redact(e.message).slice(0, 600);
       attempt.errorKind = e.kind;
       // an invalid request is recorded when the provider said so, since its API may have changed; a refusal of
@@ -3513,6 +3527,11 @@ function leftBy<T extends JobTest>(test: T, dir: string, gitDir: string | undefi
     return test;
   }
 }
+
+/** Adds to the accounts whose sign-in values were found. */
+const noteSignIn = (job: Job, ids: string[] | undefined) => {
+  if (ids?.length) job.signIn = [...new Set([...(job.signIn ?? []), ...ids])];
+};
 
 /**
  * Whether a cut answer sends its task to a stronger model. The test of a code task says more about its files than the
