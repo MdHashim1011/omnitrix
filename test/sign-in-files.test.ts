@@ -643,6 +643,9 @@ describe('a job', () => {
     expect(done).toMatchObject({ status: 'done', attempts: [{ ok: true }], verify: { test: { status: test } } });
     expect(done!.error).toBeUndefined();
     expect(JSON.parse(fs.readFileSync(path.join(files.jobs(), `${j!.id}.json`), 'utf8'))).toMatchObject({ status: 'done', verify: { test: { status: test } } });
+    // the look at the git settings has ended with the job
+    const looks = (engine as unknown as { gitBefore: Map<string, unknown> }).gitBefore;
+    await vi.waitFor(() => expect(looks.size).toBe(0), { timeout: 10_000 });
     const lines = said.mock.calls.map(([text]) => String(text)).filter((text) => text.includes('planted fault'));
     expect(lines).toEqual([expect.stringMatching(/^omnitrix: .*planted fault with \*\*\*\n$/)]);
   }, 90_000);

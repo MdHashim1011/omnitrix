@@ -2980,7 +2980,8 @@ export class Engine {
   private broke(job: Job, nth: number, accountId: string, seat: string | undefined, err: unknown): void {
     try {
       const attempt = job.attempts[nth];
-      const answered = job.status === 'done' && !!attempt?.ok;
+      // set last, once the answer is saved
+      const answered = attempt?.ok;
       const why = redact(err instanceof Error ? err.message : String(err)).slice(0, 600);
       if (attempt) attempt.ok ??= false;
       if (!attempt?.endedAt) {

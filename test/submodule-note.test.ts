@@ -11,6 +11,7 @@ import { jobView } from '../src/mcp.js';
 import { makeModel } from '../src/models.js';
 import type { Job } from '../src/types.js';
 import { settingsWarning } from '../src/verify.js';
+import { movedCheckout } from '../src/worktree.js';
 import { account, tempHome, writeConfig } from './helpers.js';
 
 // A job's checkout starts with empty submodule folders. A worker that needs one fetches it there, and what it then
@@ -201,6 +202,18 @@ describe('a checkout whose own .git leads to another folder than git made for it
       expect(shown).toBeUndefined();
     }
   }, 180_000);
+
+  it('is in the warning whatever the name of the other folder, and a network folder is not opened to name it', () => {
+    expect(settingsWarning(['the checkout (its .git leads to /x: y, not to the folder that git made for it)'])).toMatch(/\/x: y/);
+    fs.writeFileSync(path.join(box, '.git'), 'gitdir: //127.0.0.1/planted/x\n');
+    const real = vi.spyOn(fs.realpathSync, 'native');
+    try {
+      expect(movedCheckout(box, path.join(box, 'mod', '.git'))).toEqual(['the checkout (its .git leads to //127.0.0.1/planted/x, not to the folder that git made for it)']);
+      expect(real.mock.calls.map(([dir]) => String(dir)).filter((dir) => dir.includes('planted'))).toEqual([]);
+    } finally {
+      real.mockRestore();
+    }
+  });
 
   it('gives it when only the test did it, also one that a rebase ran, and for a job that failed', async () => {
     const repo = makeRepo('repo');
