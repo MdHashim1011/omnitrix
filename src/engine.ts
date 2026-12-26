@@ -36,7 +36,7 @@ import { TestsBefore } from './test-before.js';
 import { interruptedTest, stoppedLooking, testEscalates } from './test-failures.js';
 import { answerFormat, completeJson, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
-import { behind, branchTip, FilterHeld, GitFacts, openRepo, sinceCheck, branchMerged, changedFiles, notCommitted, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, filledSubmodules, finishWorktree, workInside, factsFor, headKept, oneCommit, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, startOf, type GitCache, type RebaseOutcome } from './worktree.js';
+import { behind, branchTip, FilterHeld, GitFacts, openRepo, type Repo, sinceCheck, branchMerged, changedFiles, notCommitted, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, filledSubmodules, finishWorktree, workInside, factsFor, headKept, oneCommit, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, startOf, type GitCache, type RebaseOutcome } from './worktree.js';
 
 const MAX_ATTEMPTS = 3;
 // A model the provider no longer serves (or gives this plan no allowance for) is dropped from the account,
@@ -355,6 +355,8 @@ export class Engine {
   /** tests that run after a code job, so cancel_job can stop them */
   private testControllers = new Map<string, AbortController>();
   private readonly testsBefore = new TestsBefore();
+  /** the repositories that the dispatch at work has just opened, for the jobs that it starts itself */
+  private justOpened?: Map<string, Repo>;
   /** the shared git folder as it was before the first attempt at each code job that runs here */
   private readonly gitBefore = new Map<string, GitBefore>();
   /** other processes' jobs this one left a cancel note for; ended here if their owner turns out gone */
@@ -1083,8 +1085,8 @@ export class Engine {
     return out;
   }
 
-  /** Throws before anything is queued if a task can never run. */
-  private validate(tasks: TaskSpec[], links: Pick<Job, 'checkOf' | 'retryOf' | 'escalatedFrom'>): void {
+  /** Throws before anything is queued if a task can never run. Returns the repositories it opened. */
+  private validate(tasks: TaskSpec[], links: Pick<Job, 'checkOf' | 'retryOf' | 'escalatedFrom'>): Map<string, Repo> {
     const { settings } = this.config();
     // A retry, an escalation or a check is made from a task that was already accepted. Refused here, it would vanish
     // (an escalation logs only to stderr) or throw after the verdict was saved; it fails in start() instead, in view.
@@ -1100,7 +1102,7 @@ export class Engine {
       return this.checkable(t.followUpOf ? this.followUp(t) : t, cfg, ctx);
     };
     // each repository is asked about once
-    const opened = new Set<string>();
+    const opened = new Map<string, Repo>();
     // named together, so that Claude can put the whole call right at once
     const blind: string[] = [];
     const unread: string[] = [];
@@ -1135,9 +1137,11 @@ export class Engine {
       // found now, before a worker spends quota on a change whose test could never start
       if (fresh && t.test && !findProgram(t.test[0]!)) throw new Error(`task "${t.title}": the test program "${t.test[0]}" was not found; give a program on PATH, such as npm, or the full path of one that exists`);
       // checked last, since it starts git
-      const noRepo = fresh && t.repo && !opened.has(t.repo) ? repoProblem(t.repo) : undefined;
-      if (t.repo) opened.add(t.repo);
-      if (noRepo) throw new Error(`task "${t.title}": ${noRepo}`);
+      if (fresh && t.repo && !opened.has(t.repo)) {
+        const repo = openRepo(t.repo);
+        if (!repo) throw new Error(`task "${t.title}": ${repoProblem(t.repo, repo)}`);
+        opened.set(t.repo, repo);
+      }
       if (!fresh) continue;
       // the worker would answer all the same, and the answer would look like any other
       if (leftToWorker(t)) {
@@ -1151,10 +1155,11 @@ export class Engine {
     }
     if (blind.length) unread.unshift(`${blind.length > 1 ? 'tasks' : 'task'} ${blind.join(', ')}: no account that may take ${blind.length > 1 ? 'them' : 'it'} can open "repo". Set "files" to the paths of the files that the worker needs, absolute or relative to "repo", such as ["src/app.ts", "test/app.test.ts"]: up to 50, no folders. omnitrix copies their text into the prompt. If the prompt already holds everything, leave out "repo" instead`);
     if (unread.length) throw new Error(`${unread.join('. ')}. No task of this call was sent; send it again with this put right`);
+    return opened;
   }
 
   dispatch(tasks: TaskSpec[], links: Pick<Job, 'checkOf' | 'retryOf' | 'escalatedFrom'> = {}): Job[] {
-    this.validate(tasks, links);
+    const opened = this.validate(tasks, links);
     const now = Date.now();
     const created = tasks.map((t) => this.followUp(t)).flatMap((t) => this.copiesOf(t)).map((task) => {
       const job: Job = { id: this.freeId(), task, status: 'queued', createdAt: now, updatedAt: now, attempts: [], pid: process.pid, owner: OWNER, ...links };
@@ -1162,7 +1167,13 @@ export class Engine {
       this.saveJob(job);
       return job;
     });
-    this.pump();
+    // a job that has to wait asks again, since the repository may have moved on by then
+    this.justOpened = opened;
+    try {
+      this.pump();
+    } finally {
+      this.justOpened = undefined;
+    }
     try {
       void refreshQuotas(this.config().accounts);
     } catch {
@@ -2647,7 +2658,7 @@ export class Engine {
       const edit = job.task.type === 'code';
       let cwd: string | undefined;
       if (job.task.repo) {
-        const opened = openRepo(job.task.repo);
+        const opened = this.justOpened?.get(job.task.repo) ?? openRepo(job.task.repo);
         const noRepo = repoProblem(job.task.repo, opened);
         if (noRepo) throw new DriverError(noRepo, 'bad_request');
         if (edit) {

@@ -62,7 +62,7 @@ function mustHaveFilters(dir: string, gitDir?: string): void {
 }
 
 /** The top folder of a repository's checkout and the commit it is at, which a repository without commits has not. */
-type Repo = { root: string; head?: string };
+export type Repo = { root: string; head?: string };
 
 /** One git process for both answers, or undefined when the folder is not in a checkout. */
 export function openRepo(dir: string): Repo | undefined {
@@ -476,12 +476,20 @@ export function finishWorktree(dir: string, message: string, gitDir?: string, st
   // git process costs a fifth of a second on Windows, and names that do not exist are no error
   if (names.some(isAgentConfig)) gitSync([...safe, 'reset', '-q', 'HEAD', '--', ...AGENT_CONFIG.map((name) => (ANY_CASE ? `:(icase)${name}` : name))], { cwd: dir, windowsHide: true });
   if (names.every(isAgentConfig)) return { diffStat: 'no changes', changed: false, ...inside };
-  // use the repo owner's git identity; only fall back when none is set
-  const hasIdentity = gitSync([...safe, 'config', 'user.email'], { cwd: dir, encoding: 'utf8', windowsHide: true }).stdout.trim() !== '';
-  const identity = hasIdentity ? [] : ['-c', 'user.name=omnitrix', '-c', 'user.email=omnitrix@localhost'];
   // the hooks folder is checked again right before the commit, which runs post-commit: another worker may still
   // be running since the check above
-  git(dir, [...workerGit(dir, gitDir), ...identity, 'commit', '-q', '--no-verify', '-m', message]);
+  const commit = (...identity: string[]) => git(dir, [...workerGit(dir, gitDir), ...identity, 'commit', '-q', '--no-verify', '-m', message]);
+  try {
+    // use the repo owner's git identity; git fails here, before it writes anything, rather than guess one
+    commit('-c', 'user.useConfigOnly=true');
+  } catch (err) {
+    const known = gitSync([...safe, 'config', '--get-regexp', '^user\\.(name|email)$'], { cwd: dir, encoding: 'utf8', windowsHide: true }).stdout ?? '';
+    const has = (what: string) => new RegExp(`^user\\.${what} .*\\S`, 'm').test(known);
+    if (has('name') && has('email')) throw err;
+    // only fall back when no address is set
+    if (has('email')) commit();
+    else commit('-c', 'user.name=omnitrix', '-c', 'user.email=omnitrix@localhost');
+  }
   const made = start?.root ? madeOn(start.root, start.branch, start.base) : undefined;
   if (made) return { diffStat: made.diffStat, changed: true, made, ...inside };
   const stat = git(dir, [...safe, 'diff', '--stat', '--ignore-submodules=none', 'HEAD~1', 'HEAD', '--']);
