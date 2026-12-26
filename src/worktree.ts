@@ -1,5 +1,5 @@
 import { emptyHooks, filtersOff, heldSettings, isGitFolder, notRead, realPath, sameName, sharedFolder } from './git-guard.js';
-import { MOVED } from './git-settings.js';
+import { CHECKOUT, MOVED } from './git-settings.js';
 import { compareRunning, moduleFolders } from './git-watch.js';
 import { networkPath } from './netpath.js';
 import { oddFile, readStart } from './plain-file.js';
@@ -423,6 +423,24 @@ export function movedGitFolders(dir: string, gitDir: string, names: string[]): s
   };
   look(dir, names, '');
   return moved;
+}
+
+/**
+ * The checkout itself, as verify.shared names it, when its `.git` does not lead to the git folder that git made for it:
+ * a `git status` of the user there starts the programs that the settings of the other folder name. omnitrix itself never
+ * uses that file. Nothing thrown gets out, and what cannot be read counts.
+ */
+export function movedCheckout(dir: string, gitDir: string): string[] {
+  const dot = path.join(dir, '.git');
+  let at = dot;
+  try {
+    at = namedGitFolder(dir) ?? dot;
+    if (!networkPath(at) && sameName(at) === sameName(gitDir)) return [];
+    if (!networkPath(dot) && !fs.lstatSync(dot, { throwIfNoEntry: false })) return [`${CHECKOUT}its .git is gone)`];
+  } catch {
+    // such as a pipe in its place
+  }
+  return [`${CHECKOUT}its .git leads to ${(networkPath(at) ? at : realPath(at)).split(path.sep).join('/')}, not to the folder that git made for it)`];
 }
 
 /** The files a commit changed, and the summary of the change. */

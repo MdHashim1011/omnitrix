@@ -588,7 +588,7 @@ describe('a job', () => {
     expect(JSON.stringify(done)).toContain(`refs/replace/${hex}`);
   }, 90_000);
 
-  it.each(['noteShared', 'runJobTest', 'saveJob'])('is marked as failed when %s fails where nothing catches it, and the next one runs', async (part) => {
+  it.each(['noteShared', 'saveJob'])('is marked as failed when %s fails where nothing catches it, and the next one runs', async (part) => {
     fakeCodex(`if (!process.cwd().includes('worktrees')) return say('fine'); ${part === 'noteShared' ? 'process.exitCode=1;' : "say('done');"}`);
     const repo = newRepo('omnitrix signin & co-');
     cleanups.push(() => fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5 }));
@@ -600,7 +600,7 @@ describe('a job', () => {
     inner[part] = (...args) => {
       if (part !== 'saveJob' || (!broke && (args[0] as Job).status === 'running')) {
         broke = true;
-        if (part === 'runJobTest') (args[0] as Job).check = { status: 'pending' };
+        if (part === 'noteShared') (args[0] as Job).check = { status: 'pending' };
         throw new Error(`planted fault with ${REFRESH}`);
       }
       return real(...args);
@@ -611,13 +611,40 @@ describe('a job', () => {
     expect(done).toMatchObject({ status: 'failed', error: 'omnitrix failed while it worked on this job: planted fault with ***' });
     expect(done!.verify?.test?.status).not.toBe('running');
     expect(done!.check).toBeUndefined();
-    // the answer had arrived by then
-    expect(done!.attempts).toMatchObject([{ ok: part === 'runJobTest', endedAt: expect.any(Number) }]);
+    expect(done!.attempts).toMatchObject([{ ok: false, endedAt: expect.any(Number) }]);
     expect(fs.readdirSync(path.join(files.seats(), 'cx'))).toEqual([]);
     expect(JSON.parse(fs.readFileSync(path.join(files.jobs(), `${j!.id}.json`), 'utf8')).status).toBe('failed');
     inner[part] = real;
     const [k] = engine.dispatch([{ title: 't', type: 'writing', prompt: 'p', use: 'cx', strict: true }]);
     expect((await engine.wait([k!.id], 30))[0]).toMatchObject({ status: 'done' });
+  }, 90_000);
+
+  it.each([['starts the next jobs', 'pump', 'passed'], ['tells who waits', 'notify', 'passed'], ['runs its test', 'runJobTest', 'interrupted']])('stays done when omnitrix fails as it %s after the answer', async (_what, part, test) => {
+    const said = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    fakeCodex("say('fine');");
+    const repo = newRepo('omnitrix signin & co-');
+    cleanups.push(() => fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5 }));
+    writeConfig([codex()]);
+    learnSignIns();
+    const engine = new Engine();
+    const inner = engine as unknown as Record<string, (...args: unknown[]) => unknown>;
+    const real = inner[part]!.bind(engine);
+    const [j] = engine.dispatch([{ title: 't', type: 'code', prompt: 'p', repo, test: [process.execPath, '-e', '0'] }]);
+    let broke = false;
+    inner[part] = (...args) => {
+      if (!broke && engine.getJob(j!.id)?.status === 'done') {
+        broke = true;
+        throw new Error(`planted fault with ${REFRESH}`);
+      }
+      return real(...args);
+    };
+    const [done] = await engine.wait([j!.id], 30);
+    expect(broke).toBe(true);
+    expect(done).toMatchObject({ status: 'done', attempts: [{ ok: true }], verify: { test: { status: test } } });
+    expect(done!.error).toBeUndefined();
+    expect(JSON.parse(fs.readFileSync(path.join(files.jobs(), `${j!.id}.json`), 'utf8'))).toMatchObject({ status: 'done', verify: { test: { status: test } } });
+    const lines = said.mock.calls.map(([text]) => String(text)).filter((text) => text.includes('planted fault'));
+    expect(lines).toEqual([expect.stringMatching(/^omnitrix: .*planted fault with \*\*\*\n$/)]);
   }, 90_000);
 
   it('still has the warning about git settings when its second attempt changes them', async () => {

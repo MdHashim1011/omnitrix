@@ -38,7 +38,7 @@ import { signInInFiles } from './sign-in-files.js';
 import { hideInNames, hideSignIns, lookForSignIns } from './sign-in-values.js';
 import { answerFormat, completeJson, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
-import { behind, branchTip, FilterHeld, GitFacts, openRepo, type Repo, sinceCheck, branchMerged, changedFiles, notCommitted, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, filledSubmodules, finishWorktree, workInside, factsFor, headKept, movedGitFolders, oneCommit, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, startOf, type GitCache, type RebaseOutcome } from './worktree.js';
+import { behind, branchTip, FilterHeld, GitFacts, openRepo, type Repo, sinceCheck, branchMerged, changedFiles, notCommitted, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, filledSubmodules, finishWorktree, workInside, factsFor, headKept, movedCheckout, movedGitFolders, oneCommit, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, startOf, type GitCache, type RebaseOutcome } from './worktree.js';
 
 const MAX_ATTEMPTS = 3;
 // A model the provider no longer serves (or gives this plan no allowance for) is dropped from the account,
@@ -1498,7 +1498,7 @@ export class Engine {
    * git folder as the worker can: `to` gets what changed there since `before`, and git is asked nothing until then.
    */
   private async runJobTest(job: Job, at: { dir: string; gitDir?: string; start?: string; rebased?: boolean }, to: Pick<JobVerify, 'shared'>, save: (test: JobTest) => void, before?: GitBefore): Promise<JobTest> {
-    const look = () => addShared(to, before ? gitChanges(before) : []);
+    const look = () => addShared(to, [...(before ? gitChanges(before) : []), ...(at.gitDir ? movedCheckout(at.dir, at.gitDir) : [])]);
     const command = job.task.test!;
     const shown = command.join(' ');
     const stop = new AbortController();
@@ -2814,7 +2814,7 @@ export class Engine {
         const inside = worktree.gitDir ? workInside(worktree.path, worktree.gitDir, [...(fin.links ?? []), ...changed]) : [];
         if (inside.length) job.verify.inside = hideInNames(inside);
         links = fin.links ?? [];
-        if (worktree.gitDir) addShared(job.verify, movedGitFolders(worktree.path, worktree.gitDir, [...links, ...changed]));
+        if (worktree.gitDir) addShared(job.verify, [...movedCheckout(worktree.path, worktree.gitDir), ...movedGitFolders(worktree.path, worktree.gitDir, [...links, ...changed])]);
       }
       const outFile = outputPath(job.id);
       fs.writeFileSync(outFile, text);
@@ -2912,6 +2912,8 @@ export class Engine {
           job.worktree = undefined;
         } else {
           job.worktree = { path: worktree.path, branch: worktree.branch, diffStat: 'failed' };
+          // the user may look there at what was done
+          if (worktree.gitDir) addShared(job.verify ?? job, movedCheckout(worktree.path, worktree.gitDir));
         }
       }
     } finally {
@@ -2933,8 +2935,13 @@ export class Engine {
       }
       // before pump(), which can start the next attempt at once
       over = job.status !== 'queued';
-      this.notify();
-      this.pump();
+      try {
+        this.notify();
+        this.pump();
+      } catch (err) {
+        // tick() starts them a second later; what this job did is saved and does not fail over it
+        process.stderr.write(`omnitrix: could not start the next jobs, will try again: ${redact(err instanceof Error ? err.message : String(err))}\n`);
+      }
     }
     const s = job.structured;
     if (job.status === 'done' && cutEscalates(job)) this.escalate(job, 'The answer stopped at a length limit before its end. Give a complete answer, and keep it as short as the task allows.');
@@ -2967,11 +2974,14 @@ export class Engine {
 
   /**
    * An error that start() itself did not catch, as in what it does after one or after the answer. Without this it ends
-   * the server with all its jobs. The job fails, and what start() had not given back yet is given back.
+   * the server with all its jobs. What start() had not given back yet is given back. The job fails, unless its answer
+   * is saved: that one stands, and a test that did not end counts as interrupted, which holds back `omnitrix apply`.
    */
   private broke(job: Job, nth: number, accountId: string, seat: string | undefined, err: unknown): void {
     try {
       const attempt = job.attempts[nth];
+      const answered = job.status === 'done' && !!attempt?.ok;
+      const why = redact(err instanceof Error ? err.message : String(err)).slice(0, 600);
       if (attempt) attempt.ok ??= false;
       if (!attempt?.endedAt) {
         if (attempt) attempt.endedAt = Date.now();
@@ -2980,11 +2990,13 @@ export class Engine {
       }
       // a later attempt says itself how it ends
       if (job.attempts.length > nth + 1) return;
-      if (job.status !== 'failed' && job.status !== 'cancelled') {
+      // nobody waits for what no longer comes
+      if (job.verify?.test?.status === 'running') job.verify.test = interruptedTest(job.verify.test);
+      if (answered) {
+        process.stderr.write(`omnitrix: failed after the answer of job ${job.id} was saved: ${why}\n`);
+      } else if (job.status !== 'failed' && job.status !== 'cancelled') {
         job.status = 'failed';
-        job.error = `omnitrix failed while it worked on this job: ${redact(err instanceof Error ? err.message : String(err)).slice(0, 600)}`;
-        // nobody waits for what no longer comes
-        if (job.verify?.test?.status === 'running') job.verify.test = interruptedTest(job.verify.test);
+        job.error = `omnitrix failed while it worked on this job: ${why}`;
         delete job.check;
       }
       this.gitBefore.get(job.id)?.stop();

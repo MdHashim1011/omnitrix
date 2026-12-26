@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { childEnv, launch, learnSignIns, resolveCommand, stopTree, stripTerminalCodes, type Resolved } from './drivers/cli.js';
 import { allHeld, heldSettings, sharedFolder } from './git-guard.js';
-import { isRisky, isSetting } from './git-settings.js';
+import { CHECKOUT, isRisky, isSetting } from './git-settings.js';
 import { networkPath } from './netpath.js';
 import { lookForSignIns } from './sign-in-values.js';
 import { redact, sayName, sayNames } from './store.js';
@@ -177,7 +177,7 @@ export function testSeconds(ms: number): number {
 export function settingsWarning(shared: string[] | undefined): string | undefined {
   const names = shared?.filter((name) => isSetting(name) && isRisky(name)) ?? [];
   if (!names.length) return undefined;
-  return `WARNING: git settings or hooks of the user's repository changed while the job ran: ${sayNames(names, 10)}. They can make git run a program as the user, so open these files in an editor before any git command is used in the repository, and take out what the user did not put there. omnitrix looks at the settings before each of its git commands and starts no program that they name; it can only miss one that is written in the very moment such a command starts. If the user made the change, \`omnitrix git-settings\` in the repository lists the settings, and \`omnitrix git-settings --allow\` after that lets omnitrix use them again`;
+  return `WARNING: git settings or hooks of the user's repository changed while the job ran: ${sayNames(names, 10)}. They can make git run a program as the user, so open these files in an editor before any git command is used in the repository, and take out what the user did not put there. omnitrix looks at the settings before each of its git commands and starts no program that they name; it can only miss one that is written in the very moment such a command starts. If the user made the change, \`omnitrix git-settings\` in the repository lists the settings, and \`omnitrix git-settings --allow\` after that lets omnitrix use them again${names.some((name) => name.startsWith(CHECKOUT)) ? '. And use no git command in the checkout of the job, where git would follow the settings and hooks of another folder; the branch of the job is in the repository itself' : ''}`;
 }
 
 /** One line for the settings that changed and name no program, or undefined. */

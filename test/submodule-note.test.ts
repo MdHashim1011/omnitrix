@@ -21,6 +21,8 @@ let home = '';
 let box = '';
 /** what get_results says about the last job */
 let summary = '';
+let shown: string | undefined;
+let last: Job;
 const git = (dir: string, ...a: string[]) => {
   const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'maintenance.auto=false', '-c', 'protocol.file.allow=always', ...a], { cwd: dir, encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`);
@@ -57,9 +59,11 @@ process.stdin.resume();process.stdin.on('end',()=>{${script};
   const [job] = engine.dispatch([{ title: 't', type: 'code', prompt: 'p', repo, ...(test ? { test: [process.execPath, path.join(bin, 'test.js')] } : {}) }]);
   await engine.wait([job!.id], 120);
   await vi.waitFor(() => expect(engine.getJob(job!.id)!.verify?.test?.status).not.toBe('running'), { timeout: 60_000 });
-  const done = engine.getJob(job!.id)!;
+  const done = (last = engine.getJob(job!.id)!);
   expect(done.error).toBeUndefined();
-  summary = (jobView(done, false, engine) as unknown as { verify: { summary: string } }).verify.summary;
+  const view = jobView(done, false, engine) as unknown as { warning?: string; verify: { summary: string } };
+  summary = view.verify.summary;
+  shown = view.warning;
   return done;
 }
 const FETCH = "git('submodule','update','--init','-q','--recursive')";
@@ -169,6 +173,56 @@ describe('a submodule that a worker fetches in its checkout', () => {
     expect(summary).toContain(where(job, 'own'));
     expect(fs.existsSync(mark)).toBe(false);
   }, 180_000);
+});
+
+describe('a checkout whose own .git leads to another folder than git made for it', () => {
+  const evil = "git('init','-q','../evil');fs.writeFileSync('../evil/.git/config','[core]\\n\\tfsmonitor = echo x\\n');";
+  const point = "fs.rmSync('.git',{recursive:true,force:true});fs.writeFileSync('.git','gitdir: ../evil/.git\\n');";
+  const other = /WARNING: .*the checkout \(its \.git leads to [^)]*\/worktrees\/evil\/\.git, not to the folder that git made for it\)/;
+
+  it.each<[string, string, RegExp]>([
+    ['a file that names another repository', evil + point, other],
+    ['a folder', "fs.rmSync('.git');git('init','-q','.')", /the checkout \(its \.git leads to [^)]*\/worktrees\/j\w+\/\.git,/],
+    ['a link to another repository', `${evil}fs.rmSync('.git');fs.symlinkSync(require('path').resolve('../evil/.git'),'.git','junction')`, other],
+    ['a file that git cannot read', "fs.rmSync('.git');fs.writeFileSync('.git','x')", /the checkout \(its \.git leads to/],
+    ['nothing', "fs.rmSync('.git')", /the checkout \(its \.git is gone\)/],
+    ['a network folder', "fs.rmSync('.git');fs.writeFileSync('.git','gitdir: //127.0.0.1/planted/x\\n')", /the checkout \(its \.git leads to \/\/127\.0\.0\.1\/planted\/x,/],
+  ])('gives the warning when it is %s', async (_what, script, warning) => {
+    const job = await work(makeRepo('repo'), `fs.writeFileSync('a.txt','a');${script}`);
+    expect(job.verify!.files).toEqual(['a.txt']);
+    expect(shown).toMatch(warning);
+    expect(shown).toContain('use no git command in the checkout');
+  }, 180_000);
+
+  it('gives none when it is as git made it, in another spelling too', async () => {
+    for (const script of ['', "const was=fs.readFileSync('.git','utf8');fs.rmSync('.git');fs.writeFileSync('.git',was.replace('/worktrees/','/worktrees/../worktrees/'))"]) {
+      const job = await work(makeRepo(`repo${script.length}`), `fs.writeFileSync('a.txt','a');${script}`, '');
+      expect(job.verify!.shared).toBeUndefined();
+      expect(shown).toBeUndefined();
+    }
+  }, 180_000);
+
+  it('gives it when only the test did it, also one that a rebase ran, and for a job that failed', async () => {
+    const repo = makeRepo('repo');
+    const spawn = "const git=(...a)=>require('child_process').spawnSync('git',a);";
+    const job = await work(repo, "fs.writeFileSync('a.txt','a')", `${spawn}if(!fs.existsSync('b.txt')){${evil}${point}}`);
+    expect(settingsWarning(job.verify!.shared)).toMatch(other);
+
+    const calm = await work(repo, "fs.writeFileSync('a.txt','a')", `${spawn}if(fs.existsSync('b.txt')){${evil}${point}}`);
+    expect(calm.verify!.shared).toBeUndefined();
+    fs.writeFileSync(path.join(repo, 'b.txt'), 'b');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-q', '-m', 'two');
+    const engine = new Engine();
+    cleanups.push(() => engine.close());
+    const r = await engine.rebase(calm.id);
+    expect(r).toMatchObject({ status: 'rebased' });
+    expect(settingsWarning(engine.getJob(calm.id)!.verify!.shared)).toMatch(other);
+
+    await expect(work(repo, `${evil}${point}process.stderr.write('prompt is too long');process.exit(1)`)).rejects.toThrow();
+    expect(last).toMatchObject({ status: 'failed', worktree: { diffStat: 'failed' } });
+    expect(settingsWarning(last.shared)).toMatch(other);
+  }, 240_000);
 });
 
 describe('a submodule whose .git leads to another folder than git made for it', () => {
