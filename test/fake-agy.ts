@@ -1,6 +1,4 @@
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
+import { fakeProgram } from './fake-program.js';
 
 /**
  * A stand-in for Google's `agy`, which needs a Google sign-in. It reads its input and answers the way the official
@@ -27,16 +25,12 @@ export const failed = (error: string) => [{ event: 'result', result: { conversat
 
 /** Puts a stand-in first on PATH. `usage` and `models` are what `agy usage --json` and `agy models` print. */
 export function fakeAgy(run: { events?: object[]; stderr?: string; code?: number; usage?: string; usageHangs?: boolean; models?: string }): FakeAgy {
-  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-agy-'));
-  const script = path.join(bin, 'fake-agy.js');
-  const log = path.join(bin, 'starts.jsonl');
-  fs.writeFileSync(script, `const fs = require('fs');
-const run = ${JSON.stringify(run)};
+  const program = fakeProgram('agy', `const run = ${JSON.stringify(run)};
 const args = process.argv.slice(2);
 const at = args.indexOf('--settings');
-const note = (stdin) => fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, home: process.env.HOME, cwd: process.cwd(), settings: at < 0 ? undefined : JSON.parse(fs.readFileSync(args[at + 1], 'utf8')), stdin }) + '\\n');
+const started = (stdin) => note({ args, home: process.env.HOME, cwd: process.cwd(), settings: at < 0 ? undefined : JSON.parse(fs.readFileSync(args[at + 1], 'utf8')), stdin });
 if (args[0] === 'usage' || args[0] === 'models') {
-  note('');
+  started('');
   process.stdout.write((args[0] === 'usage' ? run.usage : run.models) || '');
   if (args[0] === 'usage' && run.usageHangs) setTimeout(() => {}, 60000);
   else process.exitCode = run.code || 0;
@@ -45,26 +39,12 @@ if (args[0] === 'usage' || args[0] === 'models') {
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (d) => { stdin += d; });
   process.stdin.on('end', () => {
-    note(stdin);
+    started(stdin);
     for (const e of run.events || []) process.stdout.write(JSON.stringify(e) + '\\n');
     process.stderr.write(run.stderr || '');
     process.exitCode = run.code || 0;
   });
 }
 `);
-  if (process.platform === 'win32') fs.writeFileSync(path.join(bin, 'agy.cmd'), `@ECHO off\r\nnode "${script}" %*\r\n`);
-  else fs.writeFileSync(path.join(bin, 'agy'), `#!/usr/bin/env node\nrequire(${JSON.stringify(script)})\n`, { mode: 0o755 });
-  const oldPath = process.env.PATH;
-  process.env.PATH = bin + path.delimiter + oldPath;
-  return {
-    starts: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []),
-    remove: () => {
-      process.env.PATH = oldPath;
-      try {
-        fs.rmSync(bin, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
-      } catch {
-        // still held open on Windows by a start in the background; it goes with the temporary folder of the test run
-      }
-    },
-  };
+  return { starts: program.notes, remove: program.remove };
 }
