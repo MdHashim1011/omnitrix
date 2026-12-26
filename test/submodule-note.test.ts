@@ -187,7 +187,7 @@ describe('a checkout whose own .git leads to another folder than git made for it
     ['a link to another repository', `${evil}fs.rmSync('.git');fs.symlinkSync(require('path').resolve('../evil/.git'),'.git','junction')`, other],
     ['a file that git cannot read', "fs.rmSync('.git');fs.writeFileSync('.git','x')", /the checkout \(its \.git leads to/],
     ['nothing', "fs.rmSync('.git')", /the checkout \(its \.git is gone\)/],
-    ['a network folder', "fs.rmSync('.git');fs.writeFileSync('.git','gitdir: //127.0.0.1/planted/x\\n')", /the checkout \(its \.git leads to \/\/127\.0\.0\.1\/planted\/x,/],
+    ['a network folder', "fs.rmSync('.git');fs.writeFileSync('.git','gitdir: //127.0.0.1/planted/x\\n')", process.platform === 'win32' ? /leads to \/\/127\.0\.0\.1\/planted\/x,/ : /leads to \/127\.0\.0\.1\/planted\/x,/],
   ])('gives the warning when it is %s', async (_what, script, warning) => {
     const job = await work(makeRepo('repo'), `fs.writeFileSync('a.txt','a');${script}`);
     expect(job.verify!.files).toEqual(['a.txt']);
@@ -205,6 +205,8 @@ describe('a checkout whose own .git leads to another folder than git made for it
 
   it('is in the warning whatever the name of the other folder, and a network folder is not opened to name it', () => {
     expect(settingsWarning(['the checkout (its .git leads to /x: y, not to the folder that git made for it)'])).toMatch(/\/x: y/);
+    // elsewhere this names a plain folder
+    if (process.platform !== 'win32') return;
     fs.writeFileSync(path.join(box, '.git'), 'gitdir: //127.0.0.1/planted/x\n');
     const real = vi.spyOn(fs.realpathSync, 'native');
     try {
