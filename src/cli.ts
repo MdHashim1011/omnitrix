@@ -315,10 +315,10 @@ function otherPlan(id: string, unchecked?: true): void {
 }
 
 /** What the user is told when an account takes the Codex sign-in that was already there: whose it is, and the way back. */
-function existingSignInNotes(id: string, folder: string): string[] {
+function existingSignInNotes(id: string, folder: string, short = false): string[] {
   return [
     `${id} uses the Codex sign-in that you already have on this computer (${folder}), so its tasks count toward that ChatGPT plan.`,
-    'omnitrix only starts the official codex program there. It does not open or copy the sign-in, and it keeps your Codex settings, MCP servers, hooks, plugins, rules and memories out of the tasks.',
+    ...(short ? [] : ['omnitrix only starts the official codex program there. It does not open or copy the sign-in, and it keeps your Codex settings, MCP servers, hooks, plugins, rules and memories out of the tasks.']),
     `To give omnitrix a sign-in of its own later, run: omnitrix login ${id}`,
   ];
 }
@@ -359,7 +359,7 @@ async function chooseExistingSignIn(cfg: Config, o: Record<string, any>): Promis
   if (found && 'folder' in found) {
     if (o.existingSignin) return found.folder;
     if (!process.stdin.isTTY || !process.stdout.isTTY) return undefined;
-    console.log(`Your own Codex is signed in with a ChatGPT plan on this computer (${found.folder}).`);
+    console.log(`Your own Codex is signed in with a ChatGPT plan on this computer (${found.folder}). omnitrix would only start the official codex program there. It does not open or copy the sign-in.`);
     return (await askYes('Use that sign-in for omnitrix, without your Codex settings? [y/N] ')) ? found.folder : undefined;
   }
   if (!o.existingSignin) return undefined;
@@ -524,7 +524,7 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
     latest.accounts.push(account);
   });
   console.log(`added ${id} (${spec.name}, ${account.models.length} model${account.models.length === 1 ? '' : 's'}, owner ${account.owner})`);
-  if (spec.note) console.log(`note: ${spec.note}`);
+  if (spec.note && !o.fromInit) console.log(`note: ${spec.note}`);
   // without this, a new user with only such an account sees it as ready while every ordinary task is refused
   if (account.trainsOnData && loadConfig().settings.protectPrivate) {
     console.log(`note: omnitrix gives ${id} only tasks marked public, because the provider may train on prompts, and a task is private unless it says otherwise. If your terms with the provider rule that out, run: omnitrix set ${id} --no-trains-on-data. For private tasks, connect another account as well.`);
@@ -543,7 +543,7 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
     if (o.login) process.exitCode = 1;
     return;
   }
-  if (spec.id === 'codex' && !account.apiKey) {
+  if (spec.id === 'codex' && !account.apiKey && !o.fromInit) {
     console.log(`tip: ChatGPT and Codex share one allowance. To keep part of it for your own use, 40% for example, run: omnitrix set ${id} --reserve 40`);
   }
   if (driver === 'cli') {
@@ -551,14 +551,15 @@ async function addAccount(providerId: string, o: Record<string, any>): Promise<v
       const code = signIn(account);
       if (code !== 0) console.log(`login exited with code ${code}; try again with: omnitrix login ${id}`);
     } else if (existingSignIn) {
-      for (const line of existingSignInNotes(id, existingSignIn)) console.log(line);
-    } else if (!account.apiKey) {
+      for (const line of existingSignInNotes(id, existingSignIn, o.fromInit)) console.log(line);
+    } else if (!account.apiKey && !o.fromInit) {
       // each CLI account has its own empty profile, so it must sign in once before it can run jobs
       console.log(`next: omnitrix login ${id}`);
     }
   }
   if (unset) console.log(`${id} cannot work yet: ${unset} is not set in this terminal. Run: ${setKeyCommand(unset)}. Then open a new terminal and restart Claude Code.`);
-  console.log(`not checked yet; check it with: omnitrix test ${id}`);
+  // init says it once, at its end, for all accounts together
+  if (!o.fromInit) console.log(`not checked yet; check it with: omnitrix test ${id}`);
 }
 
 program
@@ -1205,29 +1206,31 @@ program
 
 /**
  * The last step of init --apply: connects omnitrix to Claude Code too, when the flag or an answer in this terminal says
- * so. It changes the user's Claude settings, so without one of the two it only names the command.
+ * so. It changes the user's Claude settings, so without one of the two it only names the command. True when connected.
  */
-async function offerClaude(wanted: boolean | undefined): Promise<void> {
+async function offerClaude(wanted: boolean | undefined): Promise<boolean> {
   const settings = readClaudeSettings(path.join(claudeDir(), 'settings.json')) ?? {};
   const script = fileURLToPath(import.meta.url);
   // the plugin brings the same server, skill and hook, so setup-claude next to it would add each a second time
   if (hasPlugin(settings)) {
-    console.log('\nClaude Code has the omnitrix plugin, so it is connected already. Restart Claude Code if it is open.');
-    return;
+    console.log('\nClaude Code has the omnitrix plugin, so it is connected already.');
+    return true;
   }
   // the folder npx runs from does not stay, and Claude Code would be sent there at every start
   if (fromNpx()) {
     console.log('\nTo use omnitrix from Claude Code: if you did not install the omnitrix plugin there, run "npm install -g omnitrix" and then "omnitrix setup-claude". Then restart Claude Code.');
-    return;
+    return false;
   }
   let yes = wanted;
   const done = isOurStatusLine(settings.statusLine, script) || hasNudgeHook(settings, path.resolve(path.dirname(script), '..', 'hooks', 'nudge.mjs'));
   if (yes === undefined && !done && process.stdin.isTTY && process.stdout.isTTY && resolveCommand('claude')) {
-    console.log('\nomnitrix can connect itself to Claude Code now. It registers its server there and adds a status line, a reminder hook and a skill to your Claude Code settings. "omnitrix setup-claude --remove" takes all of it out again. Answer y for that, but not if you use the omnitrix plugin.');
+    console.log('\nomnitrix can connect itself to Claude Code: its server, a status line, a reminder hook and a skill. "omnitrix setup-claude --remove" takes all of it out again. Not needed if you use the omnitrix plugin.');
     yes = await askYes('Connect omnitrix to Claude Code? [y/N] ');
   }
-  if (yes) setupClaude({ scope: 'user', statusline: true, hook: true, skill: true });
-  else console.log('\nTo use omnitrix from Claude Code: if you did not install the omnitrix plugin there, run "omnitrix setup-claude" once. Then restart Claude Code.');
+  if (yes) return setupClaude({ scope: 'user', statusline: true, hook: true, skill: true, short: true });
+  if (done) return true;
+  console.log('\nTo use omnitrix from Claude Code: if you did not install the omnitrix plugin there, run "omnitrix setup-claude" once. Then restart Claude Code.');
+  return false;
 }
 
 const TWO_WAYS = `Two ways to start:
@@ -1280,13 +1283,13 @@ program
         if (!loadConfig().accounts.some((a) => a.provider === f.provider)) refused.push(f.name);
       }
     }
-    await offerClaude(o.apply ? o.setupClaude : false);
+    const connected = await offerClaude(o.apply ? o.setupClaude : false);
     await dashboard();
     // last, because a pool whose accounts nobody signed in looks ready until the first task fails
     if (o.apply) await offerSignIn(needSignIn());
     const unsigned = o.apply ? needSignIn() : [];
     if (unsigned.length) {
-      console.log(`\nStill to do before the first task, unless you did it before: sign in to ${unsigned.length === 1 ? 'this account' : 'these accounts'} for omnitrix, which keeps its own sign-in even if you already use the tool:`);
+      console.log(`\nStill to do before the first task, unless you did it before: sign in for omnitrix, which keeps a sign-in of its own:`);
       for (const a of unsigned) console.log(`  ${signInCommand(a)}`);
       const own = o.existingSignin !== false && unsigned.find((a) => a.provider === 'codex');
       const there = own && !loadConfig().accounts.some((a) => a.existingSignIn) ? findExistingSignIn() : undefined;
@@ -1297,6 +1300,7 @@ program
     const health = loadHealth();
     const unchecked = o.apply ? loadConfig().accounts.filter((a) => a.enabled && !unsigned.some((x) => x.id === a.id) && !missingProgram(a) && !lacksKey(a) && !health[a.id]) : [];
     if (unchecked.length) console.log(`\nNot checked yet: ${unchecked.map((a) => a.id).join(', ')}. "omnitrix test --all" sends each account one small request.`);
+    if (o.apply && connected && loadConfig().accounts.length) console.log(`\n${unsigned.length ? 'After that,' : 'Now'} restart Claude Code and ask it: Use omnitrix to review <a file of yours>`);
     // Timed to the end of the whole command, dashboard included, because the user waits for all of it.
     // Without --apply nothing was connected, so nothing is recorded and no file is created.
     try {
@@ -1741,14 +1745,16 @@ function removeFromClaude(o: { statusline: boolean; hook: boolean; skill: boolea
   if (!clean) fail('something of omnitrix is still in Claude Code; the lines above say what to do');
 }
 
-interface SetupClaude { scope: string; statusline: boolean; hook: boolean; skill: boolean; dryRun?: boolean }
+interface SetupClaude { scope: string; statusline: boolean; hook: boolean; skill: boolean; dryRun?: boolean; short?: boolean }
 
-/** Connects omnitrix to Claude Code: the server, the status line, the reminder hook and the skill. */
-function setupClaude(o: SetupClaude): void {
+/** Connects omnitrix to Claude Code: the server, the status line, the reminder hook and the skill. `short` tells only what went wrong. True when it is connected. */
+function setupClaude(o: SetupClaude): boolean {
+  const detail = (line: string) => void (o.short || console.log(line));
   const script = fileURLToPath(import.meta.url);
   const node = process.execPath;
   const mcpArgs = ['mcp', 'add', '--scope', o.scope, 'omnitrix', '--', node, script, 'mcp'];
-  console.log(`1. claude ${mcpArgs.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`);
+  const byHand = `claude ${mcpArgs.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`;
+  detail(`1. ${byHand}`);
   // the other steps are of no use without the server, so the end of the command says so when this one failed
   let registered = !!o.dryRun;
   if (!o.dryRun) {
@@ -1776,9 +1782,10 @@ function setupClaude(o: SetupClaude): void {
   const hook = path.resolve(path.dirname(script), '..', 'hooks', 'nudge.mjs');
   let settings: Record<string, any> = {};
   let changed = false;
+  let ownLine = false;
   if (!o.dryRun && (o.statusline || o.hook) && fs.existsSync(settingsFile)) {
     const now = readClaudeSettings(settingsFile);
-    if (!now) return fail(`${settingsFile} is not valid JSON; fix it first`);
+    if (!now) return fail(`${settingsFile} is not valid JSON; fix it first`), false;
     settings = now;
     // keep a copy so the user can always get their old settings back
     // only the first time, and never settings that omnitrix has already changed, also when there were none before
@@ -1786,12 +1793,13 @@ function setupClaude(o: SetupClaude): void {
   }
   if (o.statusline) {
     const command = `"${node}" "${script}" statusline`;
-    console.log(`2. statusLine in ${settingsFile}: ${command}`);
+    detail(`2. statusLine in ${settingsFile}: ${command}`);
     if (!o.dryRun) {
       // never replace a status line someone set up themselves: Claude Code names its own script for one
       // statusline-command.sh, so only a command naming omnitrix, or a cli.js run with "statusline", is ours
       const current = String(settings.statusLine?.command ?? '');
       if (settings.statusLine && !current.includes('omnitrix') && !/cli\.js"?\s+statusline\s*$/.test(current)) {
+        ownLine = true;
         console.log(`   you already have a status line (${settings.statusLine.command}); left it alone. To show omnitrix in it too, let your own command pass its input on to "omnitrix statusline" and print the line that comes back.`);
       } else {
         // Claude Code stops redrawing while it waits on tools, so refresh on a timer as well
@@ -1801,7 +1809,7 @@ function setupClaude(o: SetupClaude): void {
     }
   }
   if (o.hook) {
-    console.log(`3. a hook in ${settingsFile} that reminds Claude to hand runs of reading to omnitrix: "${node}" "${hook}"`);
+    detail(`3. a hook in ${settingsFile} that reminds Claude to hand runs of reading to omnitrix: "${node}" "${hook}"`);
     if (!o.dryRun) {
       settings = addNudgeHook(settings, node, hook);
       changed = true;
@@ -1810,20 +1818,22 @@ function setupClaude(o: SetupClaude): void {
   if (changed) {
     fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
     fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2) + '\n');
-    console.log(`   settings saved${fs.existsSync(before) ? `; a copy from before the first setup is in ${before}` : ''}. To take this out again, run "omnitrix setup-claude --remove".`);
+    detail(`   settings saved${fs.existsSync(before) ? `; a copy from before the first setup is in ${before}` : ''}. To take this out again, run "omnitrix setup-claude --remove".`);
   }
   if (o.skill) {
     let put: ReturnType<typeof installSkill>;
     try {
       put = installSkill(claudeDir(), path.resolve(path.dirname(script), '..', 'skills', 'delegation'), !!o.dryRun);
     } catch (e) {
-      return fail((e as Error).message);
+      return fail((e as Error).message), false;
     }
-    console.log(`4. the delegation skill in ${put.dir}${o.dryRun ? '' : ': done'}`);
+    detail(`4. the delegation skill in ${put.dir}${o.dryRun ? '' : ': done'}`);
     if (put.kept.length) console.log(o.dryRun ? `   you changed ${sayNames(put.kept)} there; a copy of your text would be kept beside it` : `   you had changed it; your text is kept beside it as ${sayNames(put.kept)}`);
   }
-  if (registered) console.log('Restart Claude Code, then ask it to "use omnitrix" for big jobs.');
+  if (!registered && o.short) console.log(`1. ${byHand}`);
+  if (registered) console.log(o.short ? `Connected: the server, ${ownLine ? '' : 'a status line, '}a reminder hook and a skill.` : 'Restart Claude Code, then ask it to "use omnitrix" for big jobs.');
   else fail('omnitrix is not registered in Claude Code yet, so Claude has no omnitrix tools: run the line of step 1 in a terminal where the "claude" command works, then restart Claude Code. For another app, "omnitrix mcp-config" prints the entry to put into its settings.');
+  return registered;
 }
 
 program
@@ -1835,7 +1845,7 @@ program
   .option('--no-hook', 'do not add the hook that reminds Claude to hand long reading to omnitrix')
   .option('--remove', 'take out again what this command added to Claude Code, and nothing else')
   .option('--dry-run', 'only print what would be done')
-  .action((o) => (o.remove ? removeFromClaude(o, fileURLToPath(import.meta.url)) : setupClaude(o)));
+  .action((o) => void (o.remove ? removeFromClaude(o, fileURLToPath(import.meta.url)) : setupClaude(o)));
 
 program
   .command('lockcheck [files...]')

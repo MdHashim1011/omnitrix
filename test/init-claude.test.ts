@@ -141,6 +141,37 @@ if(a[0]==='login')console.error('Logged in using ChatGPT');else console.log('--i
     expect(logins()).toEqual([]);
   }, 120_000);
 
+  it('stays short, says what it will do before it asks, and ends with what to do next', async () => {
+    fakeClaude();
+    loginCodex();
+    fs.mkdirSync(path.join(home, 'codex'));
+    fs.writeFileSync(path.join(home, 'codex', 'auth.json'), 'x');
+    const lines = (all: string) => all.split(/\r?\n/).filter((l) => l.trim());
+    const r = await init({ signIn: 'y\n', claude: 'y\n' });
+    expect(lines(r.all).length, r.all).toBeLessThanOrEqual(16);
+    expect(r.all.indexOf('does not open or copy the sign-in')).toBeGreaterThan(0);
+    expect(r.all.indexOf('does not open or copy the sign-in')).toBeLessThan(r.all.indexOf(SIGN_IN));
+    expect(r.all).not.toMatch(/tip: |statusLine in|claude mcp add|not checked yet; check it/);
+    expect(r.all).toContain('Connected: the server, a status line, a reminder hook and a skill');
+    expect(lines(r.all).at(-1)).toMatch(/^Now restart Claude Code and ask it: Use omnitrix to review /);
+    fs.writeFileSync(path.join(claude, 'settings.json'), JSON.stringify({ statusLine: { type: 'command', command: 'my-line' } }));
+    expect((await init(undefined, '--setup-claude')).all).toMatch(/left it alone[^]*Connected: the server, a reminder hook and a skill\./);
+    // connected already: nothing asks to connect it again
+    expect((await init(undefined)).all).not.toContain(BY_HAND);
+    // the command on its own still shows every change
+    expect((await start(['setup-claude'])).all).toMatch(/1\. claude mcp add[^]*2\. statusLine in[^]*3\. a hook in[^]*4\. the delegation skill in/);
+  }, 120_000);
+
+  it('shows the whole line to run by hand when Claude Code did not take the server', async () => {
+    fakeClaude();
+    fs.writeFileSync(path.join(bin, 'fake-claude.cjs'), 'process.exit(1)');
+    loginCodex();
+    const r = await init(undefined, '--setup-claude');
+    expect(r.status).toBe(1);
+    expect(r.all).toMatch(/claude mcp add --scope user omnitrix -- .*cli\.js"? mcp/);
+    expect(r.all).not.toMatch(/Connected: the server|restart Claude Code and ask it/);
+  }, 60_000);
+
   it('takes no answer that was typed before the question', async () => {
     const fake = fakeClaude();
     const r = await init({ signIn: 'n\n', claude: '\n', early: 'y\n' });
