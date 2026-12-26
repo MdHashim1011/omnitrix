@@ -76,6 +76,8 @@ const DAMAGE: [name: string, record: unknown][] = [
   ['verify.files', sound(BAD, { verify: { files: 'a.txt' } })],
   ['verify.files', sound(BAD, { verify: { files: [5] } })],
   ['verify.outside', sound(BAD, { verify: { files: [], outside: 'a.txt' } })],
+  ['verify.signIn', sound(BAD, { verify: { files: [], signIn: 'maybe' } })],
+  ['signIn', sound(BAD, { signIn: 'cx' })],
   ['verify.lockfiles', sound(BAD, { verify: { files: [], lockfiles: [{ ...lockfile, added: 3 }] } })],
   ['verify.lockfiles', sound(BAD, { verify: { files: [], lockfiles: {} } })],
   ['verify.test', sound(BAD, { verify: { files: [], test: 'passed' } })],
