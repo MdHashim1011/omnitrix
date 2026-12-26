@@ -114,6 +114,20 @@ describe('a submodule that a worker fetches in its checkout', () => {
     expect(warning).not.toMatch(/core\.worktree/);
   }, 180_000);
 
+  it('still gives the warning when the worker also changes where the user fetches from and pushes to', async () => {
+    const repo = makeRepo('repo', 'mod');
+    git(repo, 'remote', 'add', 'origin', path.join(box, 'mod'));
+    const settings = path.join(repo, '.git', 'config');
+    const planted = `git('-C','mod','config','remote.origin.url','/planted');git('config','remote.origin.url','/planted')`;
+    expect(settingsWarning((await work(repo, `${FETCH};${planted}`)).verify!.shared)).toMatch(/\.git\/config: remote\.origin\.url/);
+    // an address for a name that is not the submodule's, and one that was there before
+    git(repo, 'config', 'submodule.mod.url', path.join(box, 'mod'));
+    for (const name of ['other', 'mod']) {
+      const job = await work(repo, `${FETCH};git('-C','mod','config','remote.origin.url','/planted${name}');git('config','submodule.${name}.url','/planted${name}')`);
+      expect(settingsWarning(job.verify!.shared), fs.readFileSync(settings, 'utf8')).toMatch(new RegExp(`\\.git/config: submodule\\.${name}\\.url`));
+    }
+  }, 240_000);
+
   it('is named without a look inside when the worker made the repository itself', async () => {
     const mark = path.join(box, 'ran').replaceAll('\\', '/');
     const job = await work(makeRepo('repo', 'mod'), `fs.mkdirSync('own');process.chdir('own');git('init','-q');fs.writeFileSync('f','x');fs.writeFileSync('.gitattributes','* filter=x\\n');git('add','-A');git('commit','-q','-m','own');git('config','filter.x.clean',${JSON.stringify(`echo x > '${mark}'; cat`)});fs.utimesSync('f',1,1)`);

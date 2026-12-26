@@ -78,15 +78,16 @@ export const settingName = (key: string) => redact(key.replace(/\/\/[^/@]*@/g, '
 
 /**
  * Whether git wrote a setting when somebody fetched a submodule in the job's own checkout: where its files are and where
- * it came from. That starts nothing, so it needs no warning. It is held all the same.
+ * it came from. That starts nothing, so it needs no warning. It is held all the same. In the user's own settings git only
+ * adds the address of the submodule; one that was there, or that of a remote, is what the user fetches from or pushes to.
  */
-function gitWrote({ common, gitDir }: Noted, files: Map<string, SettingsFile>, name: string, key: string, value: string): boolean {
+function gitWrote({ common, gitDir }: Noted, files: Map<string, SettingsFile>, name: string, key: string, value: string, isNew: boolean): boolean {
   const modules = `.git/${slashes(path.relative(common, gitDir))}/modules/`;
   // "ext::<command>" and the like start a program
-  const address = /^(remote|submodule)\..+\.url$/.test(key) && !value.includes('::');
-  if (!name.startsWith(modules)) return address && name === '.git/config' && [...files].some(([n, f]) => n.startsWith(modules) && settingsIn(f.text)?.get('remote.origin.url')?.at(-1) === value);
+  const address = /^(remote|submodule)\.(.+)\.url$/.exec(value.includes('::') ? '' : key);
+  if (!name.startsWith(modules)) return isNew && name === '.git/config' && address?.[1] === 'submodule' && settingsIn(files.get(`${modules}${address[2]}/config`)?.text)?.get('remote.origin.url')?.at(-1) === value;
   const checkout = path.dirname(read(path.join(gitDir, 'gitdir'))?.toString('utf8') ?? '');
-  return address || (key === 'core.worktree' && inside(realPath(path.resolve(path.dirname(files.get(name)!.file), value)), realPath(checkout)));
+  return !!address || (key === 'core.worktree' && inside(realPath(path.resolve(path.dirname(files.get(name)!.file), value)), realPath(checkout)));
 }
 
 /**
@@ -118,7 +119,7 @@ export function settingsChanges(before: GitSettings): string[] {
       if (old.get(key)?.join('\0') === value) continue;
       // git copies the settings of a checkout into a new one
       if (!was && [...before.files.values()].some((f) => settingsIn(f.text)?.get(key)?.join('\0') === value)) continue;
-      if (value !== undefined && gitWrote(before.noted, now.files, name, key, value)) continue;
+      if (value !== undefined && gitWrote(before.noted, now.files, name, key, value, !old.has(key))) continue;
       // git keeps these for the branches omnitrix makes and deletes
       if (/^branch\.omnitrix\//.test(key)) continue;
       (namesProgram(key) ? risky : others).push(`${name}: ${settingName(key)}`);
