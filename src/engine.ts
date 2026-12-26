@@ -35,7 +35,7 @@ import { findProgram, outsideFiles, runTest } from './verify.js';
 import { TestsBefore } from './test-before.js';
 import { interruptedTest, stoppedLooking, testEscalates } from './test-failures.js';
 import { signInInFiles } from './sign-in-files.js';
-import { hideInNames, hideSignIns } from './sign-in-values.js';
+import { hideInNames, hideSignIns, lookForSignIns } from './sign-in-values.js';
 import { answerFormat, completeJson, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
 import { behind, branchTip, FilterHeld, GitFacts, openRepo, type Repo, sinceCheck, branchMerged, changedFiles, notCommitted, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, filledSubmodules, finishWorktree, workInside, factsFor, headKept, movedGitFolders, oneCommit, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, startOf, type GitCache, type RebaseOutcome } from './worktree.js';
@@ -1403,15 +1403,20 @@ export class Engine {
     } catch (err) {
       return { status: 'not_possible', reason: err instanceof Error ? err.message : String(err) };
     }
-    // This process may no longer know a value that was hidden in the names before. The commit is the same change, so
-    // the names of then stand for those of now.
-    const old = job.verify?.files.some((f) => f.includes('***')) ? job.verify : undefined;
-    out.diffStat = statOf(out.diffStat, old?.files ?? changed);
+    // This process may no longer know a value that was hidden in the names before. While the commit is the one of then,
+    // its names of then stand for those of now. Without a value that was found, *** is part of a real name.
+    const old = job.verify?.signIn === 'found' && since && !since.branchMoved && job.verify.files.some((f) => f.includes('***')) ? job.verify : undefined;
+    out.diffStat = old ? countOf(old.files) : statOf(out.diffStat, changed);
     const verify: JobVerify = { ...(old ? { files: old.files, outside: old.outside } : hideInNames({ files: changed, outside: outsideFiles(changed, job.task, out.root) })), commit: out.made?.commit ?? branchTip(repo, branch) };
     const locks = await compareLocks(out.path, out.gitDir, changed.filter(isLockfile));
     if (locks.length) verify.lockfiles = old ? old.lockfiles : hideInNames(locks);
     // the values may be renewed by now, so what was found before stands
     if (job.verify?.signIn) verify.signIn = job.verify.signIn;
+    // one that only this process knows, in a name
+    const named = lookForSignIns(...changed);
+    noteSignIn(job, named);
+    if (named === 'not_checked') verify.signIn ??= named;
+    else if (named) verify.signIn = 'found';
     if (job.verify?.shared) verify.shared = job.verify.shared;
     if (job.task.test) {
       const command = job.task.test.join(' ');
@@ -1466,8 +1471,9 @@ export class Engine {
    * its build output; anything else may be a file the user put there. Throws when git cannot answer.
    */
   private strays(job: Job, where: string, gitDir: string): string[] {
-    const left = new Set(job.verify?.test?.left ?? []);
-    const strays = untrackedFiles(where, gitDir).filter((f) => !left.has(f));
+    // the names are hidden in the record
+    const left = new Set(hideInNames(job.verify?.test?.left ?? []));
+    const strays = untrackedFiles(where, gitDir).filter((f) => !left.has(hideSignIns(f)));
     // and whatever came after the test, or after the worker when there was none, ignored files included
     const from = job.verify?.test?.leftAt ?? Math.max(job.rebased?.at ?? 0, job.attempts.at(-1)?.endedAt ?? 0);
     return from ? [...new Set([...strays, ...newerThan(where, gitDir, from)])] : strays;
@@ -2489,7 +2495,8 @@ export class Engine {
         return seat !== undefined;
       });
       if (free) {
-        void this.start(job, free, cfg, seat);
+        const nth = job.attempts.length;
+        this.start(job, free, cfg, seat).catch((err) => this.broke(job, nth, free.accountId, seat, err));
         // later jobs in this pass see the request it just started
         const acc = findAccount(cfg, free.accountId);
         if (acc) ctx!.usage[acc.id] = this.usageOf(acc, this.records());
@@ -2952,6 +2959,38 @@ export class Engine {
     if (job.status !== 'queued') {
       this.gitBefore.get(job.id)?.stop();
       this.gitBefore.delete(job.id);
+    }
+  }
+
+  /**
+   * An error that start() itself did not catch, as in what it does after one or after the answer. Without this it ends
+   * the server with all its jobs. The job fails, and what start() had not given back yet is given back.
+   */
+  private broke(job: Job, nth: number, accountId: string, seat: string | undefined, err: unknown): void {
+    try {
+      const attempt = job.attempts[nth];
+      if (!attempt?.endedAt) {
+        if (attempt) Object.assign(attempt, { ok: false, endedAt: Date.now() });
+        if (this.controllers.delete(job.id)) this.running[accountId] = Math.max(0, (this.running[accountId] ?? 1) - 1);
+        freeSeat(seat);
+      }
+      // a later attempt says itself how it ends
+      if (job.attempts.length > nth + 1) return;
+      if (job.status !== 'failed' && job.status !== 'cancelled') {
+        job.status = 'failed';
+        job.error = `omnitrix failed while it worked on this job: ${redact(err instanceof Error ? err.message : String(err)).slice(0, 600)}`;
+        // nobody waits for what no longer comes
+        if (job.verify?.test?.status === 'running') job.verify.test = interruptedTest(job.verify.test);
+        delete job.check;
+      }
+      this.gitBefore.get(job.id)?.stop();
+      this.gitBefore.delete(job.id);
+      job.updatedAt = Date.now();
+      this.saveJob(job);
+      this.notify();
+      this.pump();
+    } catch (again) {
+      process.stderr.write(`omnitrix: job ${job.id} could not be ended: ${redact(again instanceof Error ? again.message : String(again))}\n`);
     }
   }
 
@@ -3548,7 +3587,8 @@ const noteSignIn = (job: Job, found: Job['signIn']) => {
  * What git says about the size of a change; only the number of files when one is named after a sign-in value. Git
  * shortens long names there, and a part of a value is not recognised.
  */
-const statOf = (stat: string, names: string[]) => (names.some((f) => f.includes('***') || hideSignIns(f) !== f) ? `${names.length} file${names.length === 1 ? '' : 's'} changed` : stat);
+const statOf = (stat: string, names: string[]) => (names.some((f) => hideSignIns(f) !== f) ? countOf(names) : stat);
+const countOf = (names: string[]) => `${names.length} file${names.length === 1 ? '' : 's'} changed`;
 
 /**
  * Whether a cut answer sends its task to a stronger model. The test of a code task says more about its files than the

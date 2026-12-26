@@ -11,9 +11,9 @@ import { jobView } from '../src/mcp.js';
 import { makeModel } from '../src/models.js';
 import { readSignInFile, signInInFiles } from '../src/sign-in-files.js';
 import { withoutThinking } from '../src/drivers/openai.js';
-import { forgetSignIns, hideSignIns, keepSignIn, lookForSignIns, signInNote, signInsIn, tokensIn } from '../src/sign-in-values.js';
+import { forgetSignIns, hideInNames, hideSignIns, keepSignIn, lookForSignIns, restOfValue, signInNote, signInsIn, tokensIn } from '../src/sign-in-values.js';
 import { files, redact, sayName } from '../src/store.js';
-import type { Account } from '../src/types.js';
+import type { Account, Job } from '../src/types.js';
 import { runTest, verifySummary } from '../src/verify.js';
 import { preparedRepo } from './git-repo.js';
 import { account, tempHome, writeConfig } from './helpers.js';
@@ -177,6 +177,34 @@ describe('a value in a text', () => {
     expect(hideSignIns(`${REFRESH.slice(-30)} after`)).toBe(`${REFRESH.slice(-30)} after`);
     // the middle of one that is longer than all that was kept
     expect(hideSignIns(REFRESH.slice(5, -5), true)).toBe('***');
+  });
+
+  it('is hidden in each name by itself, whatever signs it holds', () => {
+    const hex = '0123456789abcdef0123456789abcdef01234567';
+    keepSignIn('cx', [`${hex}"]`, `${hex}","${NEXT}`, REFRESH]);
+    const names = { files: [`refs/${hex}`, NEXT, `b-${REFRESH}`], file: `${hex}"]`, count: 2, none: null };
+    expect(hideInNames(names)).toEqual({ files: [`refs/${hex}`, NEXT, 'b-***'], file: '***', count: 2, none: null });
+    expect(hideInNames([`refs/${hex}`])).toEqual([`refs/${hex}`]);
+  });
+
+  it('has the longest rest of it found at the start of a text', () => {
+    // every pair of short texts of two letters, against the plain way to say it
+    const texts = Array.from({ length: 510 }, (_, n) => (n + 2).toString(2).slice(1).replaceAll('0', 'a').replaceAll('1', 'b'));
+    for (const value of texts.filter((t) => t.length > 4)) {
+      for (const text of texts) {
+        const rests = Array.from({ length: value.length - 1 }, (_, n) => value.slice(n + 1)).filter((rest) => rest.length > 3 && text.startsWith(rest));
+        expect(restOfValue(text, [value]), `${text} ${value}`).toBe(text.length < value.length && value.includes(text) ? text.length : (rests[0]?.length ?? 0));
+      }
+    }
+    expect(restOfValue('', ['abcdef'])).toBe(0);
+    expect(restOfValue('cdefgh', ['xxcdef', 'xxxcdefgh', 'xxefgh'])).toBe(6);
+  });
+
+  it('is looked for at the start of a text in a time that grows with its length only', () => {
+    const values = Array.from({ length: 20 }, (_, n) => `0123456789b${String.fromCharCode(65 + n)}${'a'.repeat(9_987)}c`);
+    const began = performance.now();
+    expect(restOfValue('a'.repeat(200_000), values)).toBe(0);
+    expect(performance.now() - began).toBeLessThan(500);
   });
 
   it('is hidden by its rest when it is an API key', () => {
@@ -502,9 +530,84 @@ describe('a job', () => {
     forgetSignIns();
     fs.writeFileSync(path.join(profile, 'auth.json'), JSON.stringify({ token: 'planted-another-0123456789' }));
     const other = new Engine();
-    expect(await other.rebase(done.id)).toMatchObject({ status: 'rebased', verify: { files: ['b-***.txt'] } });
+    expect(await other.rebase(done.id)).toMatchObject({ status: 'rebased', verify: { files: ['b-***.txt'], signIn: 'found' } });
+    expect(other.getJob(done.id)!.signIn).toEqual(['cx']);
     expect(other.getJob(done.id)!.worktree!.diffStat).toBe('1 file changed');
     expect(sayName('b-planted-another-0123456789.txt')).toBe('"b-***.txt"');
+  }, 90_000);
+
+  it.each<[string, boolean, 'found' | undefined, boolean]>([
+    ['that was amended', true, undefined, false],
+    ['that was amended after a value was found', true, 'found', false],
+    ['without a value', false, undefined, false],
+    ['with a value, which is the same as then', false, 'found', true],
+  ])('takes *** in a name for a hidden value in a rebase only for a commit %s', async (_what, amend, signIn, keeps) => {
+    const { done, repo } = await codeJob(`fs.writeFileSync('b.txt','x'); say('done');`);
+    // Windows has no file of such a name, so only the record names it
+    const record = path.join(files.jobs(), `${done.id}.json`);
+    const saved = JSON.parse(fs.readFileSync(record, 'utf8'));
+    fs.writeFileSync(record, JSON.stringify({ ...saved, verify: { ...saved.verify, files: ['a***b'], outside: ['a***b'], signIn } }));
+    const git = (cwd: string, ...args: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd });
+    if (amend) {
+      const settings = path.join(done.worktree!.path, '.claude', 'settings.json');
+      fs.mkdirSync(path.dirname(settings), { recursive: true });
+      fs.writeFileSync(settings, '{}');
+      git(done.worktree!.path, 'add', '-f', '.claude/settings.json');
+      git(done.worktree!.path, 'commit', '-q', '--amend', '--no-edit');
+      // as omnitrix leaves such a file out of every checkout
+      fs.rmSync(path.dirname(settings), { recursive: true });
+    }
+    fs.writeFileSync(path.join(repo, 'c.txt'), 'c');
+    git(repo, 'add', 'c.txt');
+    git(repo, 'commit', '-q', '-m', 'c');
+    const r = await new Engine().rebase(done.id);
+    expect('reason' in r ? r.reason : '').toBe('');
+    expect(r).toMatchObject({ status: 'rebased', verify: { files: keeps ? ['a***b'] : amend ? ['.claude/settings.json', 'b.txt'] : ['b.txt'] } });
+    expect(new Engine().getJob(done.id)!.worktree!.diffStat.includes('b.txt')).toBe(!keeps);
+  }, 90_000);
+
+  it('is rebased although its test left a file named after a value', async () => {
+    const { done, repo } = await codeJob(`fs.writeFileSync('b.txt','x'); say('done');`, [process.execPath, '-e', `require('fs').writeFileSync('left-'+JSON.parse(require('fs').readFileSync(${JSON.stringify(path.join(profile, 'auth.json'))},'utf8')).tokens.access_token.split('.')[2],'x')`]);
+    expect(done.verify!.test!.left).toEqual(['left-***']);
+    fs.writeFileSync(path.join(repo, 'c.txt'), 'c');
+    for (const args of [['add', 'c.txt'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'c']]) spawnSync('git', args, { cwd: repo });
+    forgetSignIns();
+    expect(await new Engine().rebase(done.id)).toMatchObject({ status: 'rebased' });
+  }, 90_000);
+
+  it('ends when a value with quotes and brackets is in the name of a ref', async () => {
+    const hex = '0123456789abcdef0123456789abcdef01234567';
+    fs.writeFileSync(path.join(profile, 'auth.json'), JSON.stringify({ token: `${hex}"]` }));
+    const { done } = await codeJob(`const common=require('child_process').execFileSync('git',['rev-parse','--path-format=absolute','--git-common-dir'],{encoding:'utf8'}).trim(); fs.mkdirSync(common+'/refs/replace',{recursive:true}); fs.writeFileSync(common+'/refs/replace/${hex}','${hex}\\n'); process.stderr.write('invalid request'); process.exitCode=1;`);
+    expect(done.status).toBe('failed');
+    expect(JSON.stringify(done)).toContain(`refs/replace/${hex}`);
+  }, 90_000);
+
+  it.each(['noteShared', 'runJobTest', 'saveJob'])('is marked as failed when %s fails where nothing catches it, and the next one runs', async (part) => {
+    fakeCodex(`if (!process.cwd().includes('worktrees')) return say('fine'); ${part === 'noteShared' ? 'process.exitCode=1;' : "say('done');"}`);
+    const repo = newRepo('omnitrix signin & co-');
+    cleanups.push(() => fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5 }));
+    writeConfig([codex({ concurrency: 1 })]);
+    const engine = new Engine();
+    const inner = engine as unknown as Record<string, (...args: unknown[]) => unknown>;
+    const real = inner[part]!.bind(engine);
+    let broke = false;
+    inner[part] = (...args) => {
+      if (part !== 'saveJob' || (!broke && (args[0] as Job).status === 'running')) {
+        broke = true;
+        throw new Error(`planted fault with ${REFRESH}`);
+      }
+      return real(...args);
+    };
+    learnSignIns();
+    const [j] = engine.dispatch([{ title: 't', type: 'code', prompt: 'p', repo, use: 'cx', strict: true, test: [process.execPath, '-e', '0'] }]);
+    const [done] = await engine.wait([j!.id], 30);
+    expect(done).toMatchObject({ status: 'failed', error: 'omnitrix failed while it worked on this job: planted fault with ***' });
+    expect(done!.verify?.test?.status).not.toBe('running');
+    expect(JSON.parse(fs.readFileSync(path.join(files.jobs(), `${j!.id}.json`), 'utf8')).status).toBe('failed');
+    inner[part] = real;
+    const [k] = engine.dispatch([{ title: 't', type: 'writing', prompt: 'p', use: 'cx', strict: true }]);
+    expect((await engine.wait([k!.id], 30))[0]).toMatchObject({ status: 'done' });
   }, 90_000);
 
   it('says that the test on its starting commit printed the sign-in', async () => {

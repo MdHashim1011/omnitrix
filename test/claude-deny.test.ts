@@ -12,7 +12,7 @@ import { account, tempHome, writeConfig } from './helpers.js';
 it('a Claude worker may not read the files with keys and tokens', () => {
   const home = tempHome();
   const cli = (provider: string) => account({ id: provider, provider, driver: 'cli', models: [makeModel('default')], profileDir: path.join(home, 'profiles', provider) });
-  writeConfig(['codex', 'claude-code', 'gemini-cli', 'qwen-code', 'opencode'].map(cli));
+  writeConfig(['codex', 'claude-code', 'gemini-cli', 'qwen-code', 'opencode', 'copilot'].map(cli));
   const { permissions, claudeMdExcludes } = CLI_TOOLS.claude!.settings!({ edit: false, cwd: home }) as { permissions: { deny: string[] }; claudeMdExcludes: unknown };
   const inProfile = (provider: string, file: string) => path.join(home, 'profiles', provider, file);
   expect(permissions.deny).toEqual(expect.arrayContaining([
@@ -23,6 +23,7 @@ it('a Claude worker may not read the files with keys and tokens', () => {
     inProfile('gemini-cli', '.gemini/oauth_creds.json'),
     inProfile('qwen-code', '.qwen/oauth_creds.json'),
     inProfile('opencode', '.local/share/opencode/auth.json'),
+    inProfile('copilot', 'config.json'),
   ].map(claudeRule)));
   expect(claudeMdExcludes).toBeDefined();
   // a config that is damaged while the server runs stops no worker and lifts no rule

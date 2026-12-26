@@ -4,10 +4,12 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanOld } from '../src/clean.js';
 import { files, readJson, writeJson } from '../src/store.js';
+import { forgetSignIns } from '../src/sign-in-values.js';
+import { makeModel } from '../src/models.js';
 import type { Job } from '../src/types.js';
 import { branchExists, branchTip, createWorktree, finishWorktree } from '../src/worktree.js';
 import { preparedRepo } from './git-repo.js';
-import { tempHome } from './helpers.js';
+import { account, tempHome, writeConfig } from './helpers.js';
 
 // The age of a job says nothing about its checkout and its branch: the user may have worked in them yesterday.
 
@@ -104,6 +106,24 @@ describe('omnitrix clean and work in an old checkout', () => {
     expect(r).toMatchObject({ jobs: 1, trees: 1, held: [{ path: two.dir }] });
     expect(r.held[0]!.reason).toContain('build/mine.txt');
     expect(fs.existsSync(one.dir)).toBe(false);
+  });
+
+  it('knows a file that the test left although its name is hidden in the record', async () => {
+    const token = 'planted-value-0123456789-abc';
+    const profileDir = path.join(home, 'profiles', 'cx');
+    fs.mkdirSync(profileDir, { recursive: true });
+    fs.writeFileSync(path.join(profileDir, 'auth.json'), JSON.stringify({ token }));
+    writeConfig([account({ id: 'cx', provider: 'codex', driver: 'cli', models: [makeModel('default')], profileDir })]);
+    forgetSignIns();
+    const { dir, record } = await oldJob('jhidden001', {}, () => fs.writeFileSync(path.join(files.worktrees(), 'jhidden001', `left-${token}`), 'x'));
+    const job = readJson<Job | null>(record, null)!;
+    job.verify!.test = { command: 'npm test', status: 'passed', left: ['left-***'], leftAt: job.attempts[0]!.endedAt };
+    writeJson(record, job);
+    fs.writeFileSync(path.join(profileDir, 'auth.json'), '{}');
+    expect(clean().held).toMatchObject([{ path: dir }]);
+    fs.writeFileSync(path.join(profileDir, 'auth.json'), JSON.stringify({ token }));
+    expect(clean()).toMatchObject({ jobs: 1, trees: 1, held: [] });
+    forgetSignIns();
   });
 
   it('removes what the test wrote after the worker had ended, also where git ignores it', async () => {

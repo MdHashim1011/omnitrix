@@ -85,11 +85,31 @@ export function lookForSignIns(...texts: string[]): string[] | 'not_checked' | u
 
 /** How many characters at the start of a text whose own start was cut off are the rest of one of these values. */
 export function restOfValue(text: string, values: Iterable<string>): number {
+  const all = [...values];
+  // The search of Knuth, Morris and Pratt: each value is walked once. A worker can write values that make a plain search
+  // take minutes. `back` says for each length of a matched start which shorter start its end is too.
+  const start = text.slice(0, all.reduce((longest, v) => Math.max(longest, v.length), 0));
+  const back = new Int32Array(start.length);
+  for (let i = 1, n = 0; i < start.length; back[i++] = n) {
+    while (n && start[i] !== start[n]) n = back[n - 1]!;
+    if (start[i] === start[n]) n++;
+  }
   let most = 0;
-  for (const value of values) {
-    if (text.length < value.length && value.includes(text)) return text.length;
+  for (const value of all) {
+    // a value that stands there whole is found elsewhere
+    const longest = Math.min(text.length, value.length - 1);
+    if (longest < 1) continue;
+    let n = 0;
+    for (let i = 0; i < value.length; i++) {
+      const c = value[i];
+      if (n === longest) n = back[n - 1]!;
+      while (n && c !== start[n]) n = back[n - 1]!;
+      if (c === start[n]) n++;
+      // the text is a piece from inside the value
+      if (n === text.length) return n;
+    }
     // three characters or fewer are a match by chance, and give nothing away
-    for (let n = value.length - 1; n > Math.max(most, 3); n--) if (value[value.length - n] === text[0] && text.startsWith(value.slice(-n))) most = n;
+    if (n > 3) most = Math.max(most, n);
   }
   return most;
 }
@@ -126,8 +146,11 @@ export function hideSignIns(text: string, cut = false): string {
   return out + text.slice(shown);
 }
 
-/** Hides the values in the names that a worker chose, wherever they stand in a part of a job's record. */
-export const hideInNames = <T>(part: T): T => (kept.size ? (JSON.parse(hideSignIns(JSON.stringify(part))) as T) : part);
+/**
+ * Hides the values in the names that a worker chose, wherever they stand in a part of a job's record. Each text by
+ * itself: a value can hold the quotes and brackets that stand between them.
+ */
+export const hideInNames = <T>(part: T): T => (kept.size ? (JSON.parse(JSON.stringify(part), (_key, v: unknown) => (typeof v === 'string' ? hideSignIns(v) : v)) as T) : part);
 
 /** What to do after a worker opened a sign-in file. The model that worked on the task has read the text by then. */
 export const signInNote = (found: string[] | 'not_checked') =>

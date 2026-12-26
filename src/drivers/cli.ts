@@ -50,6 +50,8 @@ export interface CliTool {
   loginFile?: string;
   /** the file in the profile folder that holds the tokens; a tool that keeps them in the system's own store has none */
   tokenFile?: string;
+  /** a file in the profile folder that may hold a token; a Claude worker may not read it, and omnitrix does not either */
+  privateFile?: string;
   /** extra env for a run */
   env?(account: Account): Record<string, string | undefined>;
   /** prepare a fresh profile folder */
@@ -439,6 +441,7 @@ export const CLI_TOOLS: Record<string, CliTool> = {
     // Copilot keeps its sign-in itself. omnitrix never looks for it, and notes only which account it is (see copilot.ts)
     loginArgs: ['login'],
     loginFile: COPILOT_ACCOUNT_FILE,
+    privateFile: 'config.json',
     env: (account) => (account.profileDir ? { [pathName()]: pathWithoutGh(account.profileDir) } : {}),
   },
 
@@ -1219,8 +1222,8 @@ const MAX_TIMER = 2_147_483_647;
 const EXIT_GRACE_MS = 3000;
 
 /** The file with an account's tokens, where its tool keeps them in one. */
-function tokenFileOf(account: Account): string | undefined {
-  const file = account.driver === 'cli' && CLI_TOOLS[providerTool(account.provider)]?.tokenFile;
+function tokenFileOf(account: Account, kind: 'tokenFile' | 'privateFile' = 'tokenFile'): string | undefined {
+  const file = account.driver === 'cli' && CLI_TOOLS[providerTool(account.provider)]?.[kind];
   const folder = codexFolder(account);
   // a config edited by hand can hold anything
   return file && typeof folder === 'string' ? path.join(folder, file) : undefined;
@@ -1230,12 +1233,11 @@ function tokenFileOf(account: Account): string | undefined {
 const tokenFilesSeen = new Set<string>();
 let accountsSeen: Account[] = [];
 
-/** Files with keys or tokens that no task needs: those of every account, omnitrix's own, and the user's own of Claude Code and Codex. */
+/** Files that hold keys or tokens, or may do so, and that no task needs: those of every account, omnitrix's own, and the user's own of Claude Code and Codex. */
 function secretPaths(): string[] {
   try {
     for (const a of loadConfig().accounts) {
-      const file = tokenFileOf(a);
-      if (file) tokenFilesSeen.add(file);
+      for (const file of [tokenFileOf(a), tokenFileOf(a, 'privateFile')]) if (file) tokenFilesSeen.add(file);
     }
   } catch {
     // a damaged config must not stop the workers

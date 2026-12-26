@@ -2,9 +2,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { claimFile, claimMaybeHeld, releaseClaim } from './claim.js';
+import { learnSignIns } from './drivers/cli.js';
 import { ownerMaybeAlive } from './owner.js';
 import { loadJob } from './job-file.js';
 import { removeSteps } from './live.js';
+import { hideInNames, hideSignIns } from './sign-in-values.js';
 import { files, homeDir, inside, JOB_ID, networkPath, sayNames, withLock } from './store.js';
 import type { Job } from './types.js';
 import { branchMerged, branchTip, checkedOutElsewhere, deleteBranch, filledSubmodules, GitFacts, headKept, heldByRef, listedHead, newerInside, newerThan, oneCommit, pruneWorktree, sinceCheck, untrackedFiles } from './worktree.js';
@@ -143,8 +145,10 @@ function userWork(job: Job, tree: string, repo: string | undefined): string | un
       const since = sinceCheck(repo, job.worktree!.branch, job.verify?.commit ?? '', tree, gitDir, facts);
       if (since) {
         if (since.uncommitted.length) return `changes that are not committed (${sayNames(since.uncommitted)})`;
-        const left = new Set(test?.left ?? []);
-        const strays = [...new Set([...untrackedFiles(tree, gitDir).filter((f) => !left.has(f)), ...newerThan(tree, gitDir, from)])];
+        // a name with a sign-in value in it is hidden in the record, and this process may have run no task
+        if (test?.left?.some((f) => f.includes('***'))) learnSignIns();
+        const left = new Set(hideInNames(test?.left ?? []));
+        const strays = [...new Set([...untrackedFiles(tree, gitDir).filter((f) => !left.has(hideSignIns(f))), ...newerThan(tree, gitDir, from)])];
         if (strays.length) return `files git does not track (${sayNames(strays)})`;
         const filled = filledSubmodules(tree, gitDir);
         if (filled.length) return `files in the folder of a submodule (${sayNames(filled)})`;
