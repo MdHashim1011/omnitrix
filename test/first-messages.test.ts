@@ -194,6 +194,25 @@ describe('omnitrix init', () => {
     expect(r.stdout).toMatch(/Nothing to connect was found\. Two ways to start:\n.*npm install -g @openai\/codex.*\n.*(setx GROQ_API_KEY "your-key"|~\/\.\w+rc 'export GROQ_API_KEY="your-key"'), open a new terminal/);
   }, 30_000);
 
+  it('names them last too when Claude Code or a skipped tool is all there is, and does not call the lead a find', () => {
+    const START = /Nothing here can work for omnitrix yet\. Two ways to start:\n.*npm install -g @openai\/codex.*\n.*GROQ_API_KEY.*\n.*omnitrix providers.*$/;
+    program('claude');
+    for (const args of [['init', '--apply', '--no-open'], ['init']]) {
+      const r = run(args, offline());
+      expect(r.stdout.trimEnd()).toMatch(START);
+      expect(r.stdout).not.toMatch(/Found on this computer|Claude Code CLI|marked with/);
+      const token = run(args, { ...offline(), GITHUB_TOKEN: 'ghp_not_a_real_token' });
+      expect(token.stdout).toMatch(/- GitHub Models .*not added/);
+      expect(token.stdout.trimEnd()).toMatch(START);
+    }
+    // one account is enough, also when a key was refused or nobody signed in: the lines about that are the next step
+    program('codex', 1);
+    expect(run(['init'], offline()).stdout).not.toContain('Two ways to start');
+    expect(run(['init', '--apply', '--no-open'], offline()).stdout).not.toContain('Two ways to start');
+    fs.rmSync(path.join(bin, process.platform === 'win32' ? 'codex.cmd' : 'codex'));
+    expect(run(['init', '--apply', '--no-open'], offline()).stdout).not.toContain('Two ways to start');
+  }, 90_000);
+
   it('repeats at the end what it could not connect', () => {
     const r = run(['init', '--apply', '--no-open'], { ...offline(), DEEPSEEK_API_KEY: 'demo-key-0123456789' });
     expect(r.stdout).toContain('could not list models (cannot reach api.deepseek.com');

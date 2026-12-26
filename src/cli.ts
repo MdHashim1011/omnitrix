@@ -1210,6 +1210,11 @@ async function offerClaude(wanted: boolean | undefined): Promise<void> {
   else console.log('\nTo use omnitrix from Claude Code: if you did not install the omnitrix plugin there, run "omnitrix setup-claude" once. Then restart Claude Code.');
 }
 
+const TWO_WAYS = `Two ways to start:
+  with a ChatGPT plan: run "${CLI_TOOLS.codex!.install.replace(/^run "|"$/g, '')}", then "omnitrix init --apply"
+  with a free API key: make one at https://console.groq.com, run ${setKeyCommand('GROQ_API_KEY')}, open a new terminal and run "omnitrix init --apply" there
+"omnitrix providers" lists everything that omnitrix can connect.`;
+
 program
   .command('init')
   .description('find AI tools, API keys and local models on this computer and connect them')
@@ -1230,16 +1235,15 @@ program
       else console.log('See the pool live with "omnitrix dashboard".');
     };
     if (!found.length) {
-      console.log(`Nothing to connect was found. Two ways to start:
-  with a ChatGPT plan: run "${CLI_TOOLS.codex!.install.replace(/^run "|"$/g, '')}", then "omnitrix init --apply"
-  with a free API key: make one at https://console.groq.com, run ${setKeyCommand('GROQ_API_KEY')}, open a new terminal and run "omnitrix init --apply" there
-"omnitrix providers" lists everything that omnitrix can connect.`);
+      console.log(`Nothing to connect was found. ${TWO_WAYS}`);
       if (o.apply && o.setupClaude) await offerClaude(true);
       await dashboard();
       return;
     }
-    console.log('Found on this computer:');
-    for (const f of found) {
+    // Claude Code leads and is no find: listed alone, it looked as if omnitrix had something to work with
+    const shown = found.filter((f) => f.provider !== 'claude-code' || f.action === 'connected');
+    if (shown.length) console.log('Found on this computer:');
+    for (const f of shown) {
       const mark = f.action === 'add' ? '+' : f.action === 'connected' ? '=' : '-';
       const state = f.action === 'add' ? (o.apply ? 'connecting' : 'not connected yet')
         : f.action === 'connected' ? `already connected as ${f.connectedAs!.join(', ')}` : `not added: ${f.reason}`;
@@ -1248,7 +1252,7 @@ program
     const todo = found.filter((f) => f.action === 'add');
     const refused: string[] = [];
     if (!o.apply) {
-      console.log(todo.length ? `\nNothing was changed. Run "omnitrix init --apply" to connect the ${todo.length} marked with +.` : found.every((f) => f.action === 'connected') ? '\nEverything found is already connected.' : '\nNothing was changed. The lines marked with - say why init leaves those out.');
+      if (shown.length) console.log(todo.length ? `\nNothing was changed. Run "omnitrix init --apply" to connect the ${todo.length} marked with +.` : shown.every((f) => f.action === 'connected') ? '\nEverything found is already connected.' : '\nNothing was changed. The lines marked with - say why init leaves those out.');
     } else {
       for (const f of todo) {
         console.log(`\n${f.name}:`);
@@ -1268,6 +1272,7 @@ program
       if (own && there) console.log('folder' in there ? `  (your own Codex is signed in already; to use that sign-in instead, run: omnitrix login ${own.id} --existing-signin)` : `  (omnitrix cannot use the sign-in of your own Codex: ${there.why})`);
     }
     if (refused.length) console.log(`\nNot connected: ${refused.join(', ')}. The reason is given above; once it is put right, run "omnitrix init --apply" again.`);
+    if (!todo.length && !loadConfig().accounts.length) console.log(`\nNothing here can work for omnitrix yet. ${TWO_WAYS}`);
     const health = loadHealth();
     const unchecked = o.apply ? loadConfig().accounts.filter((a) => a.enabled && !unsigned.some((x) => x.id === a.id) && !missingProgram(a) && !lacksKey(a) && !health[a.id]) : [];
     if (unchecked.length) console.log(`\nNot checked yet: ${unchecked.map((a) => a.id).join(', ')}. "omnitrix test --all" sends each account one small request.`);
