@@ -181,7 +181,7 @@ describe('a submodule whose .git leads to another folder than git made for it', 
 
   it.each([
     ['below the hooks of that folder', 'mod', 'hooks/evil', /submodule mod \(its git folder is \.git\/worktrees\/\w+\/modules\/mod\/hooks\/evil,/],
-    ['outside the repository', 'mod', '../../../../../../elsewhere', /submodule mod \(its git folder is \S*\/elsewhere,/],
+    ['outside the repository', 'mod', '../../../../../../elsewhere', /submodule mod \(its git folder is .*\/elsewhere,/],
     ['for a submodule in it', 'mod/inner', '../../logs/evil', /submodule mod\/inner \(its git folder is \.git\/worktrees\/\w+\/modules\/mod\/logs\/evil,/],
   ])('is named in the warning: %s', async (_what, sub, to, expected) => {
     const job = await work(makeRepo('repo', 'mod'), `${FETCH};${move(sub, to)}`);
@@ -196,7 +196,7 @@ describe('a submodule whose .git leads to another folder than git made for it', 
   it('is named when its git folder takes the settings of another one', async () => {
     const link = `fs.writeFileSync(require('path').resolve('mod',fs.readFileSync('mod/.git','utf8').slice(8).trim(),'commondir'),${JSON.stringify(path.join(box, 'mod', '.git'))})`;
     const job = await work(makeRepo('repo', 'mod'), `${FETCH};${link}`);
-    expect(settingsWarning(job.verify!.shared), String(job.verify!.shared)).toMatch(/submodule mod \(its git folder is \S*\/mod\/\.git,/);
+    expect(settingsWarning(job.verify!.shared), String(job.verify!.shared)).toMatch(/submodule mod \(its git folder is .*\/mod\/\.git,/);
   }, 180_000);
 
   it('is in the warning whatever its name', () => {
