@@ -10,6 +10,7 @@ Most subscriptions neither publish exact limits nor offer a way to ask what is l
 |---|---|
 | ChatGPT plan through Codex | Measured. omnitrix asks Codex, which reports the percentage left in each window, usually 5 hours and 7 days, and when it resets |
 | Google plan through the Antigravity CLI (experimental) | Measured. omnitrix asks `agy usage --json`, which reports the share left for Gemini models and, apart from them, for Claude and GPT models, each for 5 hours and 7 days where the plan has both |
+| GitHub Copilot plan (experimental) | Measured, when Copilot reports it with an answer: the share of the month's AI credits that is used |
 | A provider that sends rate-limit headers | Measured. The remaining requests, in the status line and in `pool_status` |
 | Every other account with a limit | An estimate: the requests and tokens that omnitrix sent from this computer, counted against the limits you set. A Groq account starts with 30 requests a minute and 1,000 a day |
 | An account without a limit | No figure for what is left |
@@ -19,6 +20,7 @@ Most subscriptions neither publish exact limits nor offer a way to ask what is l
 - When `agy` lists a limit without a figure, `omnitrix list` and `pool_status` say so. omnitrix then gives work to these models until Google refuses it.
 - When only one of the two allowances of a Google plan is used up, its models rest and the others go on working. The status line shows the allowance with more left.
 - Google asks other programs not to poll its figures. So omnitrix reads them at most every five minutes, and only when tasks are sent out or you ask for the status. An open dashboard shows the last reading and asks for no new one.
+- omnitrix never asks GitHub for the figures of a Copilot plan, so there are none before the first task. Credits that you use elsewhere show up with the next task. When a reading shows that the month's credits are used up, the account rests until the first of the next month, 00:00 UTC, also if you set a budget for additional usage. If you change to a larger plan before that, `omnitrix test copilot` takes a new reading. When Copilot only refuses a task over used-up credits, without a reading, the account rests for an hour and then tries again.
 - Answers whose provider reported no token use are counted separately rather than as zero tokens.
 - A cost that omnitrix estimated from the prices you set is shown with "about".
 

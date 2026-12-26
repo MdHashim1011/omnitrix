@@ -18,11 +18,11 @@ omnitrix sends prompts from your computer straight to the providers that you con
 
 ## Providers that may train on prompts
 
-omnitrix flags Mistral, the Gemini API, the Gemini CLI, the Antigravity CLI and OpenCode accounts by default. These accounts take only tasks marked public.
+omnitrix flags Mistral, the Gemini API, the Gemini CLI, the Antigravity CLI, GitHub Copilot and OpenCode accounts by default. These accounts take only tasks marked public.
 
 An OpenCode account is flagged because you sign in to any provider or plan inside OpenCode, and omnitrix cannot see which. Some of them train on prompts. This does not concern API accounts that do their code tasks through OpenCode: for them the flag of their own provider counts.
 
-For the Antigravity CLI, the setting "Enable Telemetry" of your Google account decides whether prompts are used. omnitrix cannot see it and assumes that it is on. See [Accounts](accounts.md#your-google-plan-through-the-antigravity-cli).
+For the Antigravity CLI, the setting "Enable Telemetry" of your Google account decides whether prompts are used. omnitrix cannot see it and assumes that it is on. See [Accounts](accounts.md#your-google-plan-through-the-antigravity-cli). For Copilot, it is a [setting of your GitHub account](accounts.md#your-github-copilot-plan). omnitrix also tells Copilot not to copy its sessions to your GitHub account; they stay in the account's folder on this computer.
 
 - `omnitrix set <id> --trains-on-data` flags any other account.
 - `omnitrix set <id> --no-trains-on-data` opens an account to private tasks. Use it when your terms with that provider rule out training on your prompts.

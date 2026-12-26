@@ -108,6 +108,7 @@ With `--apply`, it connects each new one in the same way as `omnitrix add <provi
 | Found | Why it is not added |
 |---|---|
 | Google Antigravity CLI (`agy`) | You should decide after reading [its terms and what happens to prompts](accounts.md#your-google-plan-through-the-antigravity-cli). The Antigravity app or IDE alone is not listed, because neither contains `agy` |
+| GitHub Copilot CLI (`copilot`) | Experimental and never tried with a real account. Every task spends credits of your plan, and GitHub may train on prompts: read [what to know first](accounts.md#your-github-copilot-plan). The `copilot` launcher of VS Code alone is not listed |
 | GitHub Models | `GITHUB_TOKEN` is often set for other tools |
 | Cloudflare | Its address needs your account id |
 | Gemini CLI while `GEMINI_API_KEY` is not set | It cannot run without a key |

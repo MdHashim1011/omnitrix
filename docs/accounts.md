@@ -39,6 +39,7 @@ Did `omnitrix init --apply` already add Codex? Then only sign in, with `omnitrix
 | An API key | `omnitrix add kimi --key-env MOONSHOT_API_KEY` |
 | Gemini | `omnitrix add gemini --key-env GEMINI_API_KEY` with a key from Google AI Studio |
 | A Google plan, free or paid, through the Antigravity CLI (see below) | `omnitrix add antigravity --login` |
+| A GitHub Copilot plan, free or paid (see below) | `omnitrix add copilot --login` |
 | A coding plan (GLM, Kimi, MiniMax) | `omnitrix add claude-code --base-url https://api.z.ai/api/anthropic --key-env ZAI_API_KEY` |
 | A free tier | `omnitrix add groq`, `sambanova`, `cerebras`, `huggingface`, `cohere` and others, each with the key in its usual environment variable |
 | GitHub Models | `omnitrix add github-models` with a GitHub token that has the `models:read` permission in `GITHUB_TOKEN`; name models as `publisher/model`, such as `openai/gpt-4.1` |
@@ -202,11 +203,29 @@ OpenCode can sign in to some plans itself, so omnitrix can use them through an O
 - **Secrets in the repository.** A review gets a copy of the last commit, so a `.env` file that git ignores is not in it. If a `.env` file is committed, OpenCode cannot open it in a review, but its search can still show lines of it, and OpenCode has no setting against that. Keep such files out of git.
 - **Your own account only.** The providers do not allow sharing a sign-in.
 
+## Your GitHub Copilot plan
+
+`omnitrix add copilot --login` gives public tasks to `copilot`, GitHub's own command line program, on your Copilot plan. This is experimental: it was built from GitHub's documentation and tried only with a stand-in, never with the real program or a real Copilot account.
+
+1. Install the program with `npm install -g @github/copilot` (Node.js 22 or later) or, on Windows, `winget install GitHub.Copilot`. The `copilot` command that VS Code adds is only a launcher, and omnitrix passes over it.
+2. In GitHub's billing settings, look at the budget for AI credits. With a budget of $0 that stops usage at the limit, GitHub charges nothing beyond the plan.
+3. Open a new terminal and run `omnitrix add copilot --login`. This starts GitHub's own `copilot login`, which opens your browser. Afterwards omnitrix shows the name of the GitHub account that signed in.
+4. Run `omnitrix test copilot`, which sends one small request.
+
+What to know before you decide:
+
+- **Cost.** Every task spends AI credits of your plan, by the model and the number of tokens. One credit is worth $0.01. omnitrix tells Copilot to stop a task at 200 credits, or $2; the answer in progress still finishes, so a task can use a little more. Copilot Pro includes 1,500 credits a month, which is seven tasks that reach the limit. Most tasks should need less, but this has not been measured. A task that gets near the limit has to finish early, so split large tasks. The limit counts for each job: a check, every copy and a second try on a stronger model are jobs of their own, each with up to 200 credits.
+- **Models.** Without a chosen model, GitHub picks one, the only way that the free and the student plan offer. On a paid plan you can add one with `omnitrix model copilot claude-haiku-5.5 --add`; `/model` inside `copilot` lists those of your plan.
+- **Terms.** GitHub's documentation, read on 24 December 2026, offers the program for [scripts and automation](https://docs.github.com/en/copilot/how-tos/copilot-cli/automate-copilot-cli/run-cli-programmatically), which is how omnitrix starts it, and as an agent inside [third-party tools](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli#use-copilot-cli-via-acp). Its [Terms of Service](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service) allow one person per login and one free account per person, and its Acceptable Use Policies forbid reselling access and excessive automated use. With a plan from your employer, the rules of your organization apply too, and it can switch the program off.
+- **Training.** On the individual plans GitHub may train on prompts and answers unless you turn that off in your [Copilot settings](https://github.com/settings/copilot). omnitrix cannot see that setting, so the account takes only public tasks. If you turned it off, or have a Business or Enterprise plan, `omnitrix set copilot --no-trains-on-data` opens it to private tasks.
+- **What a worker may do.** Reviews and text tasks may only read the task's folder. Code tasks may also change files in their own worktree. Commands, web pages, MCP servers, skills and sub-agents are off in both. Hooks that an administrator installed for the whole computer still run; Copilot has no way to switch them off.
+- **Which account.** Only the one you signed in with `omnitrix login`. By itself, Copilot [looks further](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli): first for a token in `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`, then for its own sign-in, and last for the one of the GitHub CLI (`gh`). omnitrix removes those variables and hides `gh` from Copilot. On Windows it does that by leaving out the folder of `gh`; if `git` or `node` is only there, as with Scoop or Chocolatey, omnitrix says so at the sign-in and in a failure. Before every task it also asks Copilot which account it would use, which spends no credits. If that is not the account you signed in, or Copilot does not say, the task does not start and the message tells you why. Your own Copilot settings do not apply either, because each account has its own folder.
+
 ## Provider terms
 
 omnitrix uses the providers' own CLIs and the API addresses that you choose, with credentials that you enter yourself or that are already set in your environment variables. It has no way to import the login of another person.
 
-- OpenAI, Google and Anthropic all prohibit sharing a consumer account, so connect only accounts that you own. A friend who wants to contribute should use an API key billed to them.
+- OpenAI, Google, Anthropic and GitHub all prohibit sharing a consumer account, so connect only accounts that you own. A friend who wants to contribute should use an API key billed to them.
 - Anthropic permits Claude subscriptions for ordinary individual use only.
 - Google allows other tools to start its unchanged Antigravity CLI, and has suspended accounts whose Antigravity sign-in was used inside other software. omnitrix does only the first. A Gemini API key does not depend on these terms.
 
@@ -222,6 +241,7 @@ omnitrix starts each agent CLI with flags taken from the documentation of that t
 | Qwen Code | Version 0.31.1 run on Windows against a stand-in for the API, not on a real account | |
 | OpenCode | `opencode run --format json --model` with the task on standard input, checked with OpenCode 1.19.6 on Windows in real code jobs | |
 | Antigravity CLI | Flags, JSON input and output, settings, `agy login`, `agy models` and `agy usage --json` taken from the official documentation and release notes up to 1.6.4 in December 2026, and tested with a stand-in | everything with the real program and a real account |
+| GitHub Copilot CLI | Flags, tool names, events and `copilot login` taken from the official documentation and release notes up to 1.0.129 in December 2026, and tested with a stand-in | everything with the real program and a real account |
 
 The tests check the flags of every driver and how it reads the documented answer format. They also run the Codex, OpenCode and Claude Code drivers against fake CLIs. Only Codex and OpenCode have been run in real jobs, so treat the others as less tested. When a CLI fails, report it with the output of `omnitrix test <id>`.
 
