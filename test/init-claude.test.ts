@@ -243,6 +243,26 @@ if(a[0]==='login')console.error('Logged in using ChatGPT');else console.log('--i
     expect(files()).toEqual([]);
   }, 60_000);
 
+  it('puts npx in front of its commands for someone who has only the plugin', async () => {
+    fakeClaude();
+    loginCodex();
+    fs.writeFileSync(path.join(claude, 'settings.json'), JSON.stringify({ enabledPlugins: { 'omnitrix@omnitrix': true } }));
+    fs.mkdirSync(path.join(home, '_npx'));
+    fs.symlinkSync(path.dirname(cli), path.join(home, '_npx', 'dist'), 'junction');
+    const npx = path.join(home, '_npx', 'dist', 'cli.js');
+    const first = (await start(['init', '--apply', '--no-open'], undefined, npx)).all;
+    expect(first).toContain('  npx omnitrix login codex');
+    expect(first).not.toMatch(/(?<!npx )omnitrix (login|test|init|dashboard)/);
+    // a mistake is answered in the same way, and the installed omnitrix keeps its own name
+    expect((await start(['login', 'nobody'], undefined, npx)).all).toContain('no account "nobody"; the accounts are: codex');
+    fs.rmSync(path.join(home, 'config.json'));
+    expect((await start(['login', 'nobody'], undefined, npx)).all).toContain('Run "npx omnitrix init"');
+    expect((await start(['login', 'nobody'])).all).toContain('Run "omnitrix init"');
+    // this one works only after "npm install -g omnitrix", which the line names first
+    fs.rmSync(path.join(claude, 'settings.json'));
+    expect((await start(['init', '--apply', '--no-open'], undefined, npx)).all).toContain('and then "omnitrix setup-claude"');
+  }, 90_000);
+
   it('goes on to the sign-ins when the settings of Claude Code cannot be changed', async () => {
     fakeClaude();
     fs.writeFileSync(path.join(claude, 'settings.json'), '[]');

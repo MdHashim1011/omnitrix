@@ -23,3 +23,6 @@ export function updateNote(running: string, installed: string | undefined): stri
 
 /** Whether npx started this omnitrix, as the plugin does: there is no "omnitrix" command in a terminal then. */
 export const fromNpx = (script = process.argv[1] ?? '') => /[\\/]_npx[\\/]/.test(script);
+
+/** The commands named in a message as this user can type them. "setup-claude" is left alone: it is only named after "npm install -g". */
+export const typeable = (text: string) => (fromNpx() ? text.replace(/(^|[\s"(])omnitrix (?=(?:add|dashboard|doctor|init|list|login|providers|remove|set|test)\b)/gm, '$1npx omnitrix ') : text);

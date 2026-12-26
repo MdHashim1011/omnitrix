@@ -39,7 +39,7 @@ import { readsQuota, dropQuota, refreshQuotas } from './quota.js';
 import { amount, formatTokens, MAX_RESERVE, readLedger, recordUsage, typicalLatency, wasChecked } from './usage.js';
 import { describeDelegated } from './value.js';
 import { checkLockfiles, describeLock } from './lockfile.js';
-import { fromNpx } from './installed.js';
+import { fromNpx, typeable } from './installed.js';
 import { addNudgeHook, claudeDir, hasNudgeHook, hasPlugin, installSkill, isOurStatusLine, oldSkillNote, readClaudeSettings, removeNudgeHook, removeSkill } from './skill.js';
 import { claudeProjectsDir, countNudges, formatOverhead, measureOverhead, resultTokens } from './overhead.js';
 import { canTakeOver, findSessions, gitState, installed, interactiveArgs, openJobs, readSession, saveBrief, startWorker, writeBrief, type SessionBrief } from './handover.js';
@@ -94,6 +94,13 @@ program.hook('preAction', (_, cmd) => {
   }
 });
 
+// The first commands of a plugin user, who has no "omnitrix" command: what they print can be typed as it stands.
+program.hook('preAction', (_, cmd) => {
+  if (!fromNpx() || !['init', 'add', 'login'].includes(cmd.name())) return;
+  const log = console.log;
+  console.log = (...parts) => log(...parts.map((p) => (typeof p === 'string' ? typeable(p) : p)));
+});
+
 /** For an id that does not exist, with the ones that do: the id is often not the name of the provider. */
 function noAccount(id: string): string {
   const ids = loadConfig().accounts.map((a) => a.id);
@@ -103,13 +110,13 @@ function noAccount(id: string): string {
 /** Report a failure after network work without calling process.exit: exiting while a connection is still
  *  closing trips a libuv assertion on Windows (UV_HANDLE_CLOSING). Node exits once its handles are done. */
 function fail(msg: string): void {
-  process.stderr.write(`error: ${msg}
+  process.stderr.write(`error: ${typeable(msg)}
 `);
   process.exitCode = 1;
 }
 
 function die(msg: string): never {
-  process.stderr.write(`error: ${msg}\n`);
+  process.stderr.write(`error: ${typeable(msg)}\n`);
   process.exit(1);
 }
 
