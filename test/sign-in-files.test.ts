@@ -179,6 +179,13 @@ describe('a value in a text', () => {
     expect(hideSignIns(REFRESH.slice(5, -5), true)).toBe('***');
   });
 
+  it('is hidden by its rest when it is an API key', () => {
+    writeConfig([account({ id: 'api', apiKey: 'env:PLANTED_KEY' })]);
+    vi.stubEnv('PLANTED_KEY', 'planted-plain-key-0123');
+    expect(redact('plain-key-0123 after', true)).toBe('*** after');
+    expect(redact('plain-key-0123 after')).toBe('plain-key-0123 after');
+  });
+
   it('is hidden by redact, which every saved and shown text goes through', () => {
     keepSignIn('cx', [REFRESH]);
     expect(redact(`x ${b64(REFRESH)} y ${REFRESH}`)).not.toMatch(/planted|cGxhbnRlZ/);
@@ -368,6 +375,13 @@ describe('a worker that opens the sign-in file', () => {
     const err = await run().catch((e: unknown) => e as Error & { signIn?: string[] });
     expect(err).toMatchObject({ signIn: ['cx'] });
     expect((err as Error).message).not.toContain('planted');
+  }, 60_000);
+
+  it('leaves no rest of a value in the error where the start of the output was cut', async () => {
+    fakeCodex(`process.stderr.write('y'.repeat(100_000) + ${JSON.stringify(REFRESH)} + (' the end' + '\\u001b[31m'.repeat(39_990)).padEnd(200_000 - 30, '.')); process.exitCode=1;`);
+    const err = await run().catch((e: unknown) => e as Error);
+    expect((err as Error).message).toContain('*** the end');
+    expect((err as Error).message).not.toContain(REFRESH.slice(-10));
   }, 60_000);
 
   it('has a value renewed during the task hidden in the error too', async () => {

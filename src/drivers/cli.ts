@@ -1253,7 +1253,7 @@ export const claudeRule = (file: string) => `Read(/${file.replace(/\\/g, '/').re
  */
 export function learnSignIns(...more: Account[]): void {
   try {
-    accountsSeen = [...loadConfig().accounts];
+    accountsSeen = loadConfig().accounts;
   } catch {
     // a worker or the user can damage the config at any time, and this also runs where a program ends
   }
