@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { namesProgram, realPath } from './git-guard.js';
+import { namesProgram, NOT_READ, realPath } from './git-guard.js';
 import { holdChanges, isGone, moduleFolders, noteSettings, read, relink, settingsFiles, settingsIn, slashes, wasRelinked, type Noted, type SettingsFile } from './git-watch.js';
 import { redact } from './store.js';
 
@@ -102,6 +102,10 @@ export function settingsChanges(before: GitSettings): string[] {
   holdChanges(before.noted);
   const now = gitSettings(gitDir, before.hookFolders);
   for (const name of new Set([...before.files.keys(), ...now.files.keys()])) {
+    if (name === NOT_READ) {
+      risky.push(name);
+      continue;
+    }
     const [was, is] = [before.files.get(name), now.files.get(name)];
     if ((was?.text ?? Buffer.alloc(0)).equals(is?.text ?? Buffer.alloc(0)) || isGone(name, is)) continue;
     const [old, fresh] = [settingsIn(was?.text), settingsIn(is?.text)];

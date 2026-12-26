@@ -48,6 +48,13 @@ export const keepsValue = (key: string): boolean => OF_FILTER.test(key) || OF_ME
 export type HeldSettings = { keys: Record<string, string | null>; modules: string[]; salt?: string; allowed?: string[]; seen?: string[]; restored?: boolean };
 type HeldFile = Record<string, HeldSettings>;
 
+/**
+ * Held, and named, in place of settings that omnitrix did not get to, since it reads only so many. As long as it is held,
+ * no git starts in the repository or its submodules.
+ */
+export const NOT_READ = '.git/config (not all settings could be read)';
+export const WHY_NOT_READ = `not all settings of the repository could be read: it has more settings files or submodules than omnitrix looks at, or one with too much in it, so omnitrix starts no git there. Take out what does not belong in .git, then run "omnitrix git-settings" and "omnitrix git-settings --allow" there`;
+
 /** A mark of some text that does not show the text. */
 export const markOf = (salt: string, ...parts: (string | Buffer)[]): string => {
   const hash = createHash('sha256').update(salt);
@@ -132,6 +139,14 @@ export const heldSettings = (common: string): HeldSettings | undefined => {
   const held = readHeld()[sameName(common)];
   return anyHeld(held) ? held : undefined;
 };
+
+/** Why no git starts for the repository of a folder, or undefined when git can. */
+export function notRead(dir: string, gitDir?: string, all = readHeld()): string | undefined {
+  const outer = Object.keys(all).filter((name) => NOT_READ in all[name]!.keys);
+  const common = outer.length ? sharedFolder(dir, gitDir) : undefined;
+  const name = common && sameName(common);
+  return name && outer.some((o) => name === o || name.startsWith(o + path.sep)) ? WHY_NOT_READ : undefined;
+}
 
 /** Changes what is held for a repository, whatever another process does with the list meanwhile. */
 function change(common: string, to: (old: HeldSettings) => HeldSettings): void {
@@ -282,6 +297,8 @@ export function guardEnv(args: string[], cwd: string | undefined): Record<string
   const gitDir = at < 0 ? undefined : args[at + 1];
   if (gitDir) ownRepository(gitDir);
   const all = readHeld();
+  const why = notRead(cwd ?? process.cwd(), gitDir, all);
+  if (why) throw new Error(why);
   if (Object.keys(all).length) {
     const common = sharedFolder(cwd ?? process.cwd(), gitDir);
     const held = common && all[sameName(common)];

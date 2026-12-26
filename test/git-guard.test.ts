@@ -12,6 +12,7 @@ import { asTheyAre, settingsIn } from '../src/git-watch.js';
 import { gitState } from '../src/handover.js';
 import { checkLockfiles } from '../src/lockfile.js';
 import { jobView } from '../src/mcp.js';
+import { gitSync } from '../src/programs.js';
 import type { Job } from '../src/types.js';
 import { heldEverywhere, heldNote, settingsNote, settingsWarning, sharedNote, verifySummary } from '../src/verify.js';
 import { branchTip, createWorktree, discardWorktree, FilterHeld, finishWorktree, rebaseBranch } from '../src/worktree.js';
@@ -254,6 +255,59 @@ describe('a program that a job plants while it still runs', () => {
     other.before.stop();
     readAgain(repo);
     gitState(repo);
+    expect(started()).toEqual([]);
+  }, 120_000);
+
+  // each has a filter behind it that omnitrix does not get to
+  const TOO_MANY: Record<string, (repo: string) => void> = {
+    'folders of submodules': (repo) => {
+      for (let i = 0; i <= 1000; i++) fs.mkdirSync(path.join(repo, '.git', 'modules', `z${i}`), { recursive: true });
+      plant(repo);
+    },
+    'included files': (repo) => {
+      const more = path.join(box, 'more');
+      fs.mkdirSync(more);
+      // the last one that git reads is the first one that omnitrix leaves out
+      for (let i = 0; i <= 1000; i++) fs.writeFileSync(path.join(more, `${i}`), i < 1000 ? '' : `[filter "lfs"]\nclean = "${run('clean')}"\n`);
+      fs.appendFileSync(path.join(repo, '.git', 'config'), `[include]\n${Array.from({ length: 1001 }, (_, i) => `path = ${slash(path.join(more, `${i}`))}\n`).join('')}`);
+    },
+    // every line of the answer has the long name in it
+    'settings in one file': (repo) => fs.appendFileSync(path.join(repo, '.git', 'config'), `[x "${'n'.repeat(500_000)}"]\n${'a\n'.repeat(150)}[filter "lfs"]\nclean = "${run('clean')}"\n`),
+  };
+  it.each(Object.keys(TOO_MANY))('is not started when a job makes more %s than omnitrix reads: no git runs there until the user has looked', (kind) => {
+    const repo = makeRepo();
+    const other = running(repo, 'jother');
+    const { before } = running(repo, 'jplant');
+    TOO_MANY[kind]!(repo);
+    readAgain(repo);
+    expect(() => createWorktree(repo, 'jnext')).toThrow(/not all settings/);
+    fs.writeFileSync(path.join(other.wt.path, 'p1.bin'), 'raw new\n');
+    expect(() => finishWorktree(other.wt.path, 'work', other.wt.gitDir, other.wt)).toThrow(/not all settings/);
+    expect(gitSync(['status'], { cwd: repo, encoding: 'utf8' })).toMatchObject({ status: null, stderr: expect.stringMatching(/^git was not started: .*not all settings/) });
+    expect(settingsWarning(gitChanges(before))).toMatch(/not all settings could be read/);
+    before.stop();
+    other.before.stop();
+    // nothing runs now, and what the job left still counts
+    readAgain(repo);
+    expect(gitSync(['status'], { cwd: repo }).status).toBeNull();
+    expect(() => createWorktree(repo, 'jnext')).toThrow(FilterHeld);
+    expect(started()).toEqual([]);
+    // allowed without a look at what is there, a job still has nothing to compare with
+    allow(repo);
+    git(repo, 'config', '--replace-all', 'filter.lfs.clean', POINTER);
+    const next = createWorktree(repo, 'jnext');
+    expect(() => gitBefore(next.gitDir)).toThrow(FilterHeld);
+  }, 120_000);
+
+  it('is not started from a settings file that is too long to be read, which is not an empty one', () => {
+    const repo = makeRepo();
+    const { before } = running(repo, 'jplant');
+    const file = path.join(repo, '.git', 'config');
+    fs.appendFileSync(file, `[filter "lfs"]\nclean = "${run('clean')}"\n#`);
+    for (let i = 0; i < 65; i++) fs.appendFileSync(file, '#'.repeat(1024 * 1024));
+    readAgain(repo);
+    expect(gitSync(['status'], { cwd: repo }).status).toBeNull();
+    expect(settingsWarning(gitChanges(before))).toMatch(/not all settings could be read/);
     expect(started()).toEqual([]);
   }, 120_000);
 

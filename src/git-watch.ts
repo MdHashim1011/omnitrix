@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { canRun, heldSettings, hold, isAllowed, isGitFolder, keepsValue, markOf, sameName, sharedFolder, type AsTheyAre, type HeldSettings } from './git-guard.js';
+import { canRun, heldSettings, hold, isAllowed, isGitFolder, keepsValue, markOf, NOT_READ, sameName, sharedFolder, type AsTheyAre, type HeldSettings } from './git-guard.js';
 import { OWNER, ownerAlive, ownerMaybeAlive } from './owner.js';
 import { gitSync } from './programs.js';
 import { homeDir, readJson, writeJson } from './store.js';
@@ -36,6 +36,7 @@ const MAX_FILES = 1000;
 /** What git keeps in every git folder, next to those of submodules. */
 const NO_MODULES = new Set(['objects', 'refs', 'logs', 'hooks', 'info', 'lfs', 'branches', 'worktrees']);
 const NONE = Buffer.alloc(0);
+const MAX_LIST = 64 * 1024 * 1024;
 
 export const read = (file: string): Buffer | undefined => {
   try {
@@ -46,7 +47,7 @@ export const read = (file: string): Buffer | undefined => {
 };
 export const slashes = (file: string) => file.split(path.sep).join('/');
 
-/** The settings in a text, as git reads them, or undefined when git cannot. It starts a git, which runs nothing. */
+/** The settings in a text, as git reads them, or undefined when git cannot. Throws when there are too many. It starts a git, which runs nothing. */
 export function settingsIn(text: Buffer | undefined): Map<string, string[]> | undefined {
   if (!text?.length) return new Map();
   // asked before every git command while a job runs, and the text is nearly always the same
@@ -64,7 +65,9 @@ const parsed = new Map<string, Map<string, string[]>>();
 function parse(text: Buffer): Map<string, string[]> | undefined {
   // away from any repository, whose own settings git would read first and might not be able to
   const cwd = fs.existsSync(homeDir()) ? homeDir() : os.tmpdir();
-  return entriesOf(gitSync(['config', '--file', '-', '--list', '-z', '--no-includes'], { cwd, input: text, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 }));
+  const r = gitSync(['config', '--file', '-', '--list', '-z', '--no-includes'], { cwd, input: text, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_LIST });
+  if ((r.error as NodeJS.ErrnoException | undefined)?.code === 'ENOBUFS') throw new Error('a settings file holds more than omnitrix reads');
+  return entriesOf(r);
 }
 
 function entriesOf(r: { status: number | null; error?: Error; stdout: string }, found = new Map<string, string[]>()): Map<string, string[]> | undefined {
@@ -78,11 +81,15 @@ function entriesOf(r: { status: number | null; error?: Error; stdout: string }, 
   return found;
 }
 
-/** The git folders of the submodules, below `modules`, each with the name of the submodule. */
-export function moduleFolders(modules: string): [string, string][] {
+/** The git folders of the submodules, below `modules`, each with the name of the submodule. `tooMany` is called when there is more than omnitrix looks at. */
+export function moduleFolders(modules: string, tooMany = () => {}): [string, string][] {
   const found: [string, string][] = [];
   const left: { dir: string; name: string }[] = [{ dir: modules, name: '' }];
-  for (let looked = 0; left.length && looked < MAX_FILES; looked++) {
+  for (let looked = 0; left.length; looked++) {
+    if (looked === MAX_FILES) {
+      tooMany();
+      break;
+    }
     const { dir, name } = left.pop()!;
     let entries: fs.Dirent[] = [];
     try {
@@ -102,9 +109,10 @@ export function moduleFolders(modules: string): [string, string][] {
 }
 
 /** Files that a settings file includes, and theirs. Conditions are not looked at, since they hold in some checkout or other. */
-function addIncluded(files: Map<string, SettingsFile>): void {
+function addIncluded(files: Map<string, SettingsFile>, textOf: (file: string) => Buffer | undefined, tooMany: () => void): void {
   const left = [...files.values()];
-  while (left.length && files.size < MAX_FILES) {
+  let included = 0;
+  while (left.length) {
     const { text, file, of } = left.pop()!;
     if (!text || !/\[\s*include/i.test(text.toString('latin1'))) continue;
     for (const [key, values] of settingsIn(text) ?? []) {
@@ -114,7 +122,8 @@ function addIncluded(files: Map<string, SettingsFile>): void {
         const name = `included file ${slashes(full)}`;
         const known = files.get(name) ?? [...files.values()].find((f) => f.file === full);
         if (known && [...of].every((dir) => known.of.has(dir))) continue;
-        const next = known ?? { text: read(full), file: full, of: new Set<string>() };
+        if (!known && ++included > MAX_FILES) return tooMany();
+        const next = known ?? { text: textOf(full), file: full, of: new Set<string>() };
         for (const dir of of) next.of.add(dir);
         if (!known) files.set(name, next);
         left.push(next);
@@ -133,22 +142,36 @@ const foldersIn = (dir: string): string[] => {
 
 /**
  * The settings files of a repository, of all its checkouts and of the submodules in them, by the name that a warning
- * gives them. `asked` is the git folder that a command is for, which counts even where no submodule is expected.
+ * gives them. `asked` is the git folder that a command is for, which counts even where no submodule is expected. NOT_READ is
+ * among the names when there are more settings than omnitrix reads.
  */
 export function settingsFiles(common: string, asked?: string): Map<string, SettingsFile> {
   const files = new Map<string, SettingsFile>();
-  const add = (file: string, of: string, module?: string) => files.set(`.git/${slashes(path.relative(common, file))}`, { text: read(file), file, of: new Set([of]), ...(module ? { module } : {}) });
+  const tooMany = () => void files.set(NOT_READ, { text: undefined, file: path.join(common, 'config'), of: new Set() });
+  const textOf = (file: string) => {
+    // a file that is too long to be read is not an empty one
+    if ((fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0) > MAX_LIST) return tooMany();
+    const text = read(file);
+    try {
+      // a long name counts for each setting below it, so only a short file is sure to fit
+      if (text && text.length ** 2 > MAX_LIST) settingsIn(text);
+    } catch {
+      return tooMany();
+    }
+    return text;
+  };
+  const add = (file: string, of: string, module?: string) => files.set(`.git/${slashes(path.relative(common, file))}`, { text: textOf(file), file, of: new Set([of]), ...(module ? { module } : {}) });
   const addFolder = (dir: string, module?: string) => {
     add(path.join(dir, 'config'), dir, module);
     for (const at of [dir, ...foldersIn(path.join(dir, 'worktrees')).map((name) => path.join(dir, 'worktrees', name))]) {
       add(path.join(at, 'config.worktree'), dir);
       // those in a submodule of this checkout come with it
-      if (at !== dir || dir === common) for (const [name, sub] of moduleFolders(path.join(at, 'modules'))) addFolder(sub, at === common ? name : undefined);
+      if (at !== dir || dir === common) for (const [name, sub] of moduleFolders(path.join(at, 'modules'), tooMany)) addFolder(sub, at === common ? name : undefined);
     }
   };
   addFolder(common);
   if (asked && !files.has(`.git/${slashes(path.relative(common, path.join(asked, 'config')))}`)) addFolder(asked);
-  addIncluded(files);
+  addIncluded(files, textOf, tooMany);
   return files;
 }
 
@@ -183,6 +206,8 @@ export function holdChanges(noted: Noted, files = settingsFiles(noted.common)): 
   const modules: string[] = [];
   const found = new Map<string, Record<string, string | null>>();
   let own: ReturnType<typeof usersOwn> | undefined;
+  // also when it was allowed before: that was about what stood there then
+  if (files.has(NOT_READ) && !(NOT_READ in (heldSettings(common)?.keys ?? {}))) hold(common, { [NOT_READ]: null }, []);
   for (const name of new Set([...Object.keys(noted.files), ...files.keys()])) {
     const [was, is] = [noted.files[name], files.get(name)];
     const text = is?.text ?? NONE;

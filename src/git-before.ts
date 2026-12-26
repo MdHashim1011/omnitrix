@@ -1,7 +1,8 @@
+import { NOT_READ, WHY_NOT_READ } from './git-guard.js';
 import { gitSettings, settingsChanges, type GitSettings } from './git-settings.js';
 import { watch } from './git-watch.js';
 import { redact } from './store.js';
-import { sharedChanges, sharedState } from './worktree.js';
+import { FilterHeld, sharedChanges, sharedState } from './worktree.js';
 
 /**
  * What the git folder that all checkouts of a repository share holds before a worker has its turn. From then on every
@@ -10,6 +11,8 @@ import { sharedChanges, sharedState } from './worktree.js';
 export type GitBefore = { settings: GitSettings; state: ReturnType<typeof sharedState>; gitDir: string; stop: () => void };
 export function gitBefore(gitDir: string, first?: GitBefore): GitBefore {
   const settings = gitSettings(gitDir);
+  // what a worker adds to settings that nobody read would not be seen
+  if (settings.files.has(NOT_READ)) throw new FilterHeld(WHY_NOT_READ);
   if (!first) return { settings, state: sharedState(gitDir), gitDir, stop: watch(settings.noted) };
   // the checkout is a new one for each attempt, and everything else counts from the first
   first.stop();

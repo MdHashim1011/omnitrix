@@ -172,6 +172,8 @@ omnitrix never changes these files. Its own git commands run no hooks and no fil
 
 omnitrix never stores or writes files without a filter that it leaves out for this reason. When files in the repository ask for such a filter in their attributes, a code job there is not started, or fails and keeps its checkout, and `apply` and rebase change nothing. Each names the filter and the way out. A filter that had a program before the change goes on with that one. Git LFS is left out in this way only after a change to one of its settings that name a program: `lfs.customtransfer.<name>.path` and `.args`, `lfs.extension.<name>.clean` and `.smudge`, and `lfs.standalonetransferagent`, also with an address, as in `lfs.<address>.standalonetransferagent`. What Git LFS writes by itself, such as `lfs.<address>.access` after a sign-in, changes nothing. While a credential helper, `core.askPass` or `core.sshCommand` is left out, Git LFS cannot sign in for omnitrix, so a file that it still has to download is missing.
 
+omnitrix looks at up to 1,000 folders below `.git/modules`, 1,000 included files and 64 MB of settings from one file. When a job goes past one of these limits, the warning says that not all settings could be read, and omnitrix starts no git in the repository until you run `omnitrix git-settings` and then `omnitrix git-settings --allow`. A repository that is past a limit before a task starts cannot be used in one.
+
 Not covered:
 
 - A setting that is written in the very moment a git command of omnitrix starts, after the look at the settings and before git reads them, counts for that one command. The next command leaves it out.

@@ -1,4 +1,4 @@
-import { emptyHooks, filtersOff, heldSettings, realPath, sharedFolder } from './git-guard.js';
+import { emptyHooks, filtersOff, heldSettings, notRead, realPath, sharedFolder } from './git-guard.js';
 import { compareRunning } from './git-watch.js';
 import { gitAsync, gitProgram, gitSync } from './programs.js';
 import fs from 'node:fs';
@@ -36,7 +36,8 @@ export function heldFilter(dir: string, gitDir?: string): string | undefined {
   compareRunning(where, dir);
   const common = sharedFolder(dir, gitDir);
   const held = common && heldSettings(common);
-  if (!held) return undefined;
+  const why = notRead(dir, gitDir);
+  if (why || !held) return why;
   const ask = (args: string[], input?: Buffer) => {
     const r = gitSync(args, { cwd: dir, input, encoding: 'latin1', windowsHide: true, maxBuffer: MAX_GIT_OUTPUT });
     // 1 is git's answer for a setting that is not there
@@ -80,12 +81,12 @@ export const isGitRepo = (dir: string): boolean => openRepo(dir) !== undefined;
 export function repoProblem(dir: string, repo = openRepo(dir)): string | undefined {
   if (repo) return undefined;
   if (!gitProgram()) return 'Git was not found, and a task with "repo" needs it. Install it from https://git-scm.com, then restart Claude Code or the terminal so that omnitrix finds it on PATH';
-  return `"repo" is not a git repository: ${dir}`;
+  return notRead(dir) ?? `"repo" is not a git repository: ${dir}`;
 }
 
 function mustOpen(repo: string): Repo {
   const found = openRepo(repo);
-  if (!found) throw new Error(repoProblem(repo, found));
+  if (!found) throw new (notRead(repo) ? FilterHeld : Error)(repoProblem(repo, found));
   return found;
 }
 
