@@ -2969,8 +2969,9 @@ export class Engine {
   private broke(job: Job, nth: number, accountId: string, seat: string | undefined, err: unknown): void {
     try {
       const attempt = job.attempts[nth];
+      if (attempt) attempt.ok ??= false;
       if (!attempt?.endedAt) {
-        if (attempt) Object.assign(attempt, { ok: false, endedAt: Date.now() });
+        if (attempt) attempt.endedAt = Date.now();
         if (this.controllers.delete(job.id)) this.running[accountId] = Math.max(0, (this.running[accountId] ?? 1) - 1);
         freeSeat(seat);
       }

@@ -115,12 +115,16 @@ describe('omnitrix clean and work in an old checkout', () => {
     fs.writeFileSync(path.join(profileDir, 'auth.json'), JSON.stringify({ token }));
     writeConfig([account({ id: 'cx', provider: 'codex', driver: 'cli', models: [makeModel('default')], profileDir })]);
     forgetSignIns();
-    const { dir, record } = await oldJob('jhidden001', {}, () => fs.writeFileSync(path.join(files.worktrees(), 'jhidden001', `left-${token}`), 'x'));
+    const { dir, record } = await oldJob('jhidden001', {}, () => {
+      for (const name of [`left-${token}`, `also-${token}-x`]) fs.writeFileSync(path.join(files.worktrees(), 'jhidden001', name), 'x');
+    });
     const job = readJson<Job | null>(record, null)!;
     job.verify!.test = { command: 'npm test', status: 'passed', left: ['left-***'], leftAt: job.attempts[0]!.endedAt };
     writeJson(record, job);
     fs.writeFileSync(path.join(profileDir, 'auth.json'), '{}');
     expect(clean().held).toMatchObject([{ path: dir }]);
+    // a name saved before its value was known is recognised too
+    writeJson(record, { ...job, verify: { ...job.verify!, test: { ...job.verify!.test!, left: ['left-***', `also-${token}-x`] } } });
     fs.writeFileSync(path.join(profileDir, 'auth.json'), JSON.stringify({ token }));
     expect(clean()).toMatchObject({ jobs: 1, trees: 1, held: [] });
     forgetSignIns();

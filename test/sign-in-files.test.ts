@@ -198,6 +198,7 @@ describe('a value in a text', () => {
     }
     expect(restOfValue('', ['abcdef'])).toBe(0);
     expect(restOfValue('cdefgh', ['xxcdef', 'xxxcdefgh', 'xxefgh'])).toBe(6);
+    expect(restOfValue('cdefgh!!!', ['xcdefgh', 'xxcdef'])).toBe(6);
   });
 
   it('is looked for at the start of a text in a time that grows with its length only', () => {
@@ -567,8 +568,10 @@ describe('a job', () => {
   }, 90_000);
 
   it('is rebased although its test left a file named after a value', async () => {
-    const { done, repo } = await codeJob(`fs.writeFileSync('b.txt','x'); say('done');`, [process.execPath, '-e', `require('fs').writeFileSync('left-'+JSON.parse(require('fs').readFileSync(${JSON.stringify(path.join(profile, 'auth.json'))},'utf8')).tokens.access_token.split('.')[2],'x')`]);
-    expect(done.verify!.test!.left).toEqual(['left-***']);
+    const { done, repo } = await codeJob(`fs.writeFileSync('b.txt','x'); say('done');`, [process.execPath, '-e', `require('fs').writeFileSync('left-'+JSON.parse(require('fs').readFileSync(${JSON.stringify(path.join(profile, 'auth.json'))},'utf8')).tokens.access_token.split('.')[2],'x');require('fs').writeFileSync('also-planted-another-0123456789','x')`]);
+    expect(done.verify!.test!.left).toEqual(['also-planted-another-0123456789', 'left-***']);
+    // the second name holds a value that is known only now
+    fs.writeFileSync(path.join(profile, 'auth.json'), JSON.stringify({ token: SIGNATURE, refresh_token: 'planted-another-0123456789' }));
     fs.writeFileSync(path.join(repo, 'c.txt'), 'c');
     for (const args of [['add', 'c.txt'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'c']]) spawnSync('git', args, { cwd: repo });
     forgetSignIns();
@@ -595,6 +598,7 @@ describe('a job', () => {
     inner[part] = (...args) => {
       if (part !== 'saveJob' || (!broke && (args[0] as Job).status === 'running')) {
         broke = true;
+        if (part === 'runJobTest') (args[0] as Job).check = { status: 'pending' };
         throw new Error(`planted fault with ${REFRESH}`);
       }
       return real(...args);
@@ -604,10 +608,36 @@ describe('a job', () => {
     const [done] = await engine.wait([j!.id], 30);
     expect(done).toMatchObject({ status: 'failed', error: 'omnitrix failed while it worked on this job: planted fault with ***' });
     expect(done!.verify?.test?.status).not.toBe('running');
+    expect(done!.check).toBeUndefined();
+    // the answer had arrived by then
+    expect(done!.attempts).toMatchObject([{ ok: part === 'runJobTest', endedAt: expect.any(Number) }]);
+    expect(fs.readdirSync(path.join(files.seats(), 'cx'))).toEqual([]);
     expect(JSON.parse(fs.readFileSync(path.join(files.jobs(), `${j!.id}.json`), 'utf8')).status).toBe('failed');
     inner[part] = real;
     const [k] = engine.dispatch([{ title: 't', type: 'writing', prompt: 'p', use: 'cx', strict: true }]);
     expect((await engine.wait([k!.id], 30))[0]).toMatchObject({ status: 'done' });
+  }, 90_000);
+
+  it('is not failed by a fault after an attempt when the next one runs already', async () => {
+    fakeCodex(`if (auth.includes('second')) return say('fine'); process.stderr.write('500 internal server error'); process.exitCode=1;`);
+    const second = path.join(home, 'profiles', 'second');
+    fs.mkdirSync(second);
+    fs.writeFileSync(path.join(second, 'auth.json'), signIn());
+    writeConfig([codex(), codex({ id: 'cy', profileDir: second })]);
+    const engine = new Engine();
+    const inner = engine as unknown as { pump: () => void };
+    const real = inner.pump.bind(engine);
+    let broke = false;
+    const [j] = engine.dispatch([{ title: 't', type: 'writing', prompt: 'p', use: 'cx' }]);
+    inner.pump = () => {
+      real();
+      if (broke || engine.getJob(j!.id)?.attempts.length !== 2) return;
+      broke = true;
+      throw new Error('planted fault');
+    };
+    const [done] = await engine.wait([j!.id], 40);
+    expect(broke).toBe(true);
+    expect(done).toMatchObject({ status: 'done', attempts: [{ ok: false }, { ok: true }] });
   }, 90_000);
 
   it('says that the test on its starting commit printed the sign-in', async () => {
@@ -670,6 +700,7 @@ describe('a job', () => {
     forgetSignIns();
     const out = await engine.rebase(done.id);
     expect(out).toMatchObject({ status: 'rebased', verify: { signIn: 'found' } });
+    expect(engine.getJob(done.id)!.worktree!.diffStat).toContain('notes.txt');
   }, 90_000);
 
   it('says that its test printed the sign-in only when a rebase ran it', async () => {
