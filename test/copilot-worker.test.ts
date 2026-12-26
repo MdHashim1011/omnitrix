@@ -49,7 +49,7 @@ const fakeCopilot = (events: object[], more: { stderr?: string; code?: number; s
 const args = process.argv.slice(2);
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => /COPILOT|^GH_|^GITHUB_/.test(k)));
 const gh = require('child_process').spawnSync('gh', ['auth', 'token'], { shell: true, encoding: 'utf8' }).stdout;
-if (args[0] === 'login') { note({ login: true }); return; }
+if (args[0] === 'login') { note({ login: true, env }); return; }
 if (args.includes('--headless')) {
   const status = ${JSON.stringify(more.status ?? SIGNED_IN)};
   note({ asked: args, env, gh });
@@ -72,7 +72,7 @@ process.stdin.on('end', () => {
   process.exitCode = ${more.code ?? 0};
 });
 `);
-  return { ...copilot, notes: () => copilot.notes().filter((n) => n.args), asked: () => copilot.notes().filter((n) => n.asked) };
+  return { ...copilot, notes: () => copilot.notes().filter((n) => n.args), asked: () => copilot.notes().filter((n) => n.asked), logins: () => copilot.notes().filter((n) => n.login) };
 };
 const message = (content: string, tools: object[] = []) => ({ type: 'assistant.message', data: { messageId: 'm', content, toolRequests: tools } });
 const usage = (more: object = {}) => ({ type: 'assistant.usage', ephemeral: true, data: { model: 'gpt-6-luna', inputTokens: 900, cacheReadTokens: 700, outputTokens: 50, reasoningTokens: 20, finishReason: 'stop', ...more } });
@@ -271,7 +271,9 @@ describe('the sign-in that Copilot uses', () => {
     writeConfig([own]);
     const login = () => spawnSync(process.execPath, [path.resolve(__dirname, '..', 'dist', 'cli.js'), 'login', 'cop'], { encoding: 'utf8' });
     program = fakeCopilot([]);
+    for (const v of variables) process.env[v] = 'x';
     const good = login();
+    expect(program.logins().map((n) => Object.keys(n.env).sort())).toEqual([['COPILOT_GH_HOST', 'COPILOT_HOME']]);
     expect(good.stdout + good.stderr).toMatch(/cop is signed in as octo/);
     expect(good.status).toBe(0);
     expect(savedAccount(own.profileDir!)).toEqual(OWN);
