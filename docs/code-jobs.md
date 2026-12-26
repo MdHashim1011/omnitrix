@@ -31,7 +31,7 @@ This was checked on 24 November 2026 with OpenCode 1.19.6 on Windows, where a fr
 
 ## What omnitrix checks
 
-omnitrix checks the branch itself rather than relying on the report of the worker. It lists the files that changed and, when the task named its files, the changed files that the task did not name.
+omnitrix checks the branch itself rather than relying on the report of the worker. It lists the files that changed and, when the task named its files, the changed files that the task did not name. When the worker changed or committed something inside a submodule, omnitrix names that folder too: such work is in the checkout only, not in the commit of the job.
 
 ### The test command
 

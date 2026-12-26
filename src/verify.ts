@@ -213,6 +213,7 @@ export function verifySummary(v: JobVerify, lost = false, warned = false): strin
   if (locks.length > 5) parts.push(`${locks.length - 5} more lockfiles changed`);
   // the branch's commit could not be read then, and changedSinceCheck has nothing to compare with
   if (n && !v.commit) parts.push('omnitrix has no record of which commit it checked, so commits or edits made since are not reported; compare the branch yourself before merging');
+  if (v.inside?.length) parts.push(`the worker changed or committed something inside ${sayNames(v.inside)}, which is not in the job's commit: it is only there, and omnitrix apply does not bring it`);
   const note = sharedNote(v.shared);
   if (note) parts.push(note);
   const quiet = settingsNote(v.shared);

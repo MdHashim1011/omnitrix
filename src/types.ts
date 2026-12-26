@@ -293,6 +293,8 @@ export interface JobVerify {
   lockfiles?: LockDiff[];
   /** what changed, while the job or its test ran, in the parts of the repository's git folder that change what git shows */
   shared?: string[];
+  /** folders of submodules in the job's checkout with work that the job's commit does not hold */
+  inside?: string[];
   test?: {
     command: string;
     status: 'running' | 'passed' | 'failed' | 'error' | 'interrupted' | 'cancelled';

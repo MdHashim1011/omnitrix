@@ -1,4 +1,4 @@
-import { emptyHooks, filtersOff, heldSettings, sharedFolder } from './git-guard.js';
+import { emptyHooks, filtersOff, heldSettings, realPath, sharedFolder } from './git-guard.js';
 import { compareRunning } from './git-watch.js';
 import { gitAsync, gitProgram, gitSync } from './programs.js';
 import fs from 'node:fs';
@@ -287,13 +287,13 @@ const bytePath = (dir: string, name: string) => Buffer.concat([Buffer.from(dir +
 /**
  * Stages everything in a worker's checkout, as `git add -A` does, without looking inside submodules. For one that
  * git already knows, `add` looks for edits inside it, and that runs the commands its own settings name, which the
- * worker wrote. So `add` passes over them, and then only the commit each is at is taken.
+ * worker wrote. So `add` passes over them, and then only the commit each is at is taken. Gives their names.
  */
-function stageAll(dir: string, gitDir: string, safe: string[], entries = indexEntries(dir, gitDir)): void {
+function stageAll(dir: string, gitDir: string, safe: string[], entries = indexEntries(dir, gitDir)): string[] {
   const links = submodules(entries).filter((l) => !l.sparse);
   if (!links.length) {
     git(dir, [...safe, 'add', '-A']);
-    return;
+    return [];
   }
   const index = (args: string[], lines: string[]) => {
     if (!lines.length) return undefined;
@@ -314,6 +314,7 @@ function stageAll(dir: string, gitDir: string, safe: string[], entries = indexEn
   must(index(['--no-skip-worktree', '--stdin'], left));
   // one that cannot be read keeps the commit it had, and must not keep the others from being taken
   if (index(['--remove', '--stdin'], left)) for (const n of left) index(['--remove', '--stdin'], [n]);
+  return left.map((n) => Buffer.from(n, 'latin1').toString());
 }
 
 /**
@@ -330,6 +331,25 @@ export function filledSubmodules(dir: string, gitDir: string): string[] {
       throw new Error('the folder of a submodule in the checkout could not be read');
     }
   }).map((f) => Buffer.from(f, 'latin1').toString());
+}
+
+/**
+ * The folders among `names` with work that is in no commit of the job: edits inside a submodule, or a commit made there,
+ * which nothing else holds. Git looks for edits only in a submodule that it fetched into this checkout, since omnitrix
+ * holds the settings of those. Any other folder with something in it counts.
+ */
+export function workInside(dir: string, gitDir: string, names: string[]): string[] {
+  const fetched = realPath(gitDir) + path.sep + 'modules' + path.sep;
+  return [...new Set(names)].map((name) => path.join(dir, name)).filter((sub) => {
+    if (!fs.statSync(sub, { throwIfNoEntry: false })?.isDirectory() || !fs.readdirSync(sub).length) return false;
+    const own = sharedFolder(sub);
+    if (!own?.startsWith(fetched)) return true;
+    const ask = (...args: string[]) => tryGit(sub, [...workerGit(sub, own), ...args]);
+    const edits = ask('status', '--porcelain', '-z');
+    const commits = ask('rev-list', '--max-count=1', 'HEAD', '--not', '--remotes');
+    if (!edits.ok || edits.out || !commits.ok || commits.out) return true;
+    return workInside(sub, own, submodules(indexEntries(sub, own)).map((l) => l.name)).length > 0;
+  }).map((sub) => sub.split(path.sep).join('/'));
 }
 
 /** The files a commit changed, and the summary of the change. */
@@ -398,7 +418,7 @@ function onBranchAt(dir: string, gitDir: string, safe: string[], branch: string,
 }
 
 /** Commit whatever the worker changed and report a short diff summary. `made` is left out when git could not give it in one call. */
-export function finishWorktree(dir: string, message: string, gitDir?: string, start?: { base: string; branch: string; root?: string }): { diffStat: string; changed: boolean; made?: Made } {
+export function finishWorktree(dir: string, message: string, gitDir?: string, start?: { base: string; branch: string; root?: string }): { diffStat: string; changed: boolean; made?: Made; links?: string[] } {
   const safe = workerGit(dir, gitDir);
   let entries: string[] | undefined;
   if (start && gitDir) {
@@ -434,8 +454,10 @@ export function finishWorktree(dir: string, message: string, gitDir?: string, st
     }
   }
   mustHaveFilters(dir, gitDir);
-  if (gitDir) stageAll(dir, gitDir, safe, entries);
+  let links: string[] = [];
+  if (gitDir) links = stageAll(dir, gitDir, safe, entries);
   else git(dir, [...safe, 'add', '-A']);
+  const inside = links.length ? { links } : {};
   try {
     // another job may have changed a setting since the look above
     mustHaveFilters(dir, gitDir);
@@ -452,7 +474,7 @@ export function finishWorktree(dir: string, message: string, gitDir?: string, st
   // the files removed by stripAgentConfig must not show up as deletions; one call for all of them, since each
   // git process costs a fifth of a second on Windows, and names that do not exist are no error
   if (names.some(isAgentConfig)) gitSync([...safe, 'reset', '-q', 'HEAD', '--', ...AGENT_CONFIG.map((name) => (ANY_CASE ? `:(icase)${name}` : name))], { cwd: dir, windowsHide: true });
-  if (names.every(isAgentConfig)) return { diffStat: 'no changes', changed: false };
+  if (names.every(isAgentConfig)) return { diffStat: 'no changes', changed: false, ...inside };
   // use the repo owner's git identity; only fall back when none is set
   const hasIdentity = gitSync([...safe, 'config', 'user.email'], { cwd: dir, encoding: 'utf8', windowsHide: true }).stdout.trim() !== '';
   const identity = hasIdentity ? [] : ['-c', 'user.name=omnitrix', '-c', 'user.email=omnitrix@localhost'];
@@ -460,9 +482,9 @@ export function finishWorktree(dir: string, message: string, gitDir?: string, st
   // be running since the check above
   git(dir, [...workerGit(dir, gitDir), ...identity, 'commit', '-q', '--no-verify', '-m', message]);
   const made = start?.root ? madeOn(start.root, start.branch, start.base) : undefined;
-  if (made) return { diffStat: made.diffStat, changed: true, made };
+  if (made) return { diffStat: made.diffStat, changed: true, made, ...inside };
   const stat = git(dir, [...safe, 'diff', '--stat', '--ignore-submodules=none', 'HEAD~1', 'HEAD', '--']);
-  return { diffStat: stat, changed: true };
+  return { diffStat: stat, changed: true, ...inside };
 }
 
 /** The files changed by the last commit on the worker's branch, read with the recorded git folder. */
