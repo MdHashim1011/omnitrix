@@ -7,7 +7,7 @@ import { DIFF_CHARS, showChanges, type FileChange } from '../src/change.js';
 import { Engine } from '../src/engine.js';
 import { buildServer } from '../src/mcp.js';
 import { OWNER } from '../src/owner.js';
-import { files, writeJson } from '../src/store.js';
+import { files, redact, writeJson } from '../src/store.js';
 import type { Job } from '../src/types.js';
 import { readChange } from '../src/worktree.js';
 import { commitOnBranch, preparedRepo } from './git-repo.js';
@@ -195,6 +195,25 @@ describe('the change of a finished code job', () => {
   });
 });
 
+describe('many changes at once', () => {
+  it('leave the answer small enough, however many files are only named', async () => {
+    const repo = newRepo();
+    const ids = Array.from({ length: 12 }, (_, i) => `jmany${i + 1}`);
+    for (const id of ids) job(id, repo, Object.fromEntries(Array.from({ length: 22 }, (_, i) => [`dist/${id}/${'long-folder-name/'.repeat(4)}file-${i}.js`, 'x\n'])));
+    const found = await results(ids);
+    for (const j of found) expect(j.diff).toBe('not shown: 22 files');
+    expect(JSON.stringify(found.map((j) => j.diff)).length).toBeLessThan(4_500);
+  });
+
+  it('do not hold up the server: what no longer fits is named without a look at its text', () => {
+    const list = Array.from({ length: 30_000 }, (_, i): FileChange => ({ name: `f${i}.ts`, patch: `diff --git a/f${i}.ts b/f${i}.ts\n--- a/f${i}.ts\n+++ b/f${i}.ts\n@@ -1 +1 @@\n-${'x'.repeat(900)}\n+y` }));
+    const looks = vi.spyOn(fs, 'statSync');
+    expect(showChanges(new Map([['j', list]])).get('j')).toMatch(/^not shown: f\d+\.ts \(/);
+    // each look at a text asks for the state of a few files
+    expect(looks.mock.calls.length).toBeLessThan(500);
+  });
+});
+
 describe('reading a change', () => {
   const read = async (repo: string, commit: string) => (await readChange(repo, commit, 30_000))!;
   const show = (list: FileChange[], room = DIFF_CHARS) => showChanges(new Map([['j', list]]), room).get('j')!;
@@ -253,6 +272,20 @@ describe('reading a change', () => {
     expect(asked[0]).toEqual(expect.arrayContaining(['--no-optional-locks', '--no-ext-diff', '--no-textconv']));
   });
 
+  it('says that an edited file is a link, and that bytes are not text', async () => {
+    const repo = newRepo();
+    const put = (text: Buffer | string) => spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: text, encoding: 'utf8' }).stdout.trim();
+    const step = (...entries: [mode: string, text: Buffer | string, name: string][]) => {
+      git(repo, ['update-index', '-z', '--index-info'], entries.map(([mode, text, name]) => `${mode} ${put(text)}\t${name}\0`).join(''));
+      git(repo, ['commit', '-q', '-m', 'x']);
+      return git(repo, ['rev-parse', 'HEAD']);
+    };
+    step(['120000', 'old', 'link'], ['100644', Buffer.from('caf\xe9\n', 'latin1'), 'menu.txt']);
+    const text = show(await read(repo, step(['120000', '/etc/passwd', 'link'], ['100644', Buffer.from('caf\xe8\n', 'latin1'), 'menu.txt'])));
+    expect(text).toMatch(/^bytes that are not UTF-8 shown as \ufffd: menu\.txt\n\n/);
+    expect(text).toContain('mode 120000\n--- a/link\n+++ b/link');
+  });
+
   it('gives nothing for a commit git does not have', async () => {
     expect(await readChange(newRepo(), 'a'.repeat(40), 30_000)).toBeUndefined();
   });
@@ -271,6 +304,23 @@ describe('what a worker wrote into a file', () => {
   it('is only named when it holds a private key', () => {
     const text = show([file('k.pem', '-----BEGIN PRIVATE KEY-----', 'abcdef')]);
     expect(text).toBe('not shown: k.pem (private key)');
+  });
+
+  it('is only named when it is a part of a private key', () => {
+    const line = 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj';
+    const middle = (indent: string, end = '') => ({ name: 'k.txt', patch: `diff --git a/k.txt b/k.txt\n--- a/k.txt\n+++ b/k.txt\n@@ -9,5 +9,5 @@\n ${indent}${line}${end}\n-${indent}${line}${end}\n+${indent}${line}${end}` });
+    for (const f of [middle(''), middle('    ', '\r'), file('k.txt', 'abcd==', '-----END RSA PRIVATE KEY-----')]) expect(show([f])).toMatch(/^not shown: k\.txt \((perhaps a )?private key\)$/);
+    expect(show([file('k.txt', line, line)])).toContain(line);
+  });
+
+  it('has a PGP private key hidden everywhere', () => {
+    const key = '-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nabcdef\n-----END PGP PRIVATE KEY BLOCK-----';
+    expect(show([file('k.asc', ...key.split('\n'))])).toBe('not shown: k.asc (private key)');
+    expect(redact(`x ${key} y`)).toBe('x -----PRIVATE KEY***----- y');
+  });
+
+  it('has a key in its name hidden', () => {
+    expect(show([file(`ghp_${'a1'.repeat(15)}/logo.min.js`, 'x')])).toBe('not shown: ghp_***/logo.min.js (generated)');
   });
 
   it('shows characters that hide or reverse text', () => {

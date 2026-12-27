@@ -30,7 +30,7 @@ const ARGUMENTS = [
   // curl -u name:x
   /(\s(?:-u|--(?:proxy-)?user)[ =]?)(?:(["'])[^"':]*:[^"']*\2|[^\s:]+:\S+)/gi,
   new RegExp(`(\\b(?:mysql|mysqldump|mysqladmin|mariadb|sshpass)\\b.{0,200}? -p ?)${VALUE}`, 'gi'),
-  /()-----BEGIN [A-Z ]*PRIVATE KEY-----.*/g,
+  /()-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----.*/g,
 ];
 /**
  * Hides what follows the name of a secret in a command. It also hides an ordinary word after such a name, which does

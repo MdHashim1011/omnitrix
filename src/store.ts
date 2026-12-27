@@ -652,8 +652,8 @@ function addressSecrets(address: unknown): [from: string, to: string][] {
  * first lines and no last line again and again.
  */
 function hidePrivateKeys(text: string): string {
-  const first = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
-  const last = /-----END [A-Z ]*PRIVATE KEY-----/g;
+  const first = /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/g;
+  const last = /-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/g;
   let out = '';
   let at = 0;
   for (let begin = first.exec(text); begin; begin = first.exec(text)) {

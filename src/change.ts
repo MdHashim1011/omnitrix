@@ -1,7 +1,7 @@
 // The change of a finished code job, for its result. Claude opened every change itself, in one to five more requests,
 // and each request reads its whole conversation again.
 import { isLockfile } from './lockfile.js';
-import { redact, sayName, sayNames } from './store.js';
+import { redact, sayName } from './store.js';
 
 /** One file of a commit as git prints it: from "diff --git" up to the next file, twice that where its kind changed. */
 export interface FileChange { name: string; patch: string }
@@ -9,8 +9,14 @@ export interface FileChange { name: string; patch: string }
 /** Room for the changes in one answer, in characters as they are sent, so with each line break as two. */
 export const DIFF_CHARS = 24_000;
 
-const MAX_NAMES = 20;
-const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
+/** Room for what omnitrix says before the changes, in one answer: with less room it names fewer files, then only counts them. */
+const SAID_CHARS = 4_000;
+const NAMES = [20, 5, 0];
+/** After this many files that do not fit, the larger ones are not looked at: each look at a text costs time. */
+const MAX_MISSES = 20;
+const PRIVATE_KEY = /-----(BEGIN|END) [A-Z ]*PRIVATE KEY( BLOCK)?-----/;
+// an edit inside a key shows lines of it without the first or the last one
+const KEY_LINES = /(?:^[ +-][ \t]{0,40}[A-Za-z0-9+/]{60,76}={0,2}\r?(?:\n|$)){3}/m;
 // a build writes these; a folder such as build/ or vendor/ can hold code that people write
 const BUILT = /(^|\/)(node_modules|dist)\/|\.min\.(js|css|mjs)$|\.(js|css|mjs)\.map$|\.snap$/i;
 const SAYS_BUILT = /^\+.*(@generated\b|\bcode generated\b.*\bdo not edit\b)/i;
@@ -22,7 +28,9 @@ const sizeOf = (text: string) => JSON.stringify(text).length - 2;
 /** The lines of git's own head of a file that say something; a name with a line break in it is quoted there. */
 function shortHead(head: string[]): string[] {
   const named = head.some((l) => l.startsWith('+++ ') || l.startsWith('rename to '));
-  return head.filter((l) => !/^(index|similarity index) /.test(l) && !(named && (l.startsWith('diff --git ') || l === 'new file mode 100644')));
+  // the kind of a link that was a link before stands in the index line alone
+  const link = head.some((l) => /^index .* 120000$/.test(l)) ? ['mode 120000'] : [];
+  return [...link, ...head.filter((l) => !/^(index|similarity index) /.test(l) && !(named && (l.startsWith('diff --git ') || l === 'new file mode 100644')))];
 }
 
 /** Why a file is only named, or undefined. */
@@ -32,11 +40,12 @@ function onlyNamed({ name, patch }: FileChange): string | undefined {
   const body = lines.findIndex((l) => l.startsWith('@@ '));
   if (lines.slice(0, body < 0 ? undefined : body).some((l) => l.startsWith('Binary files '))) return 'binary';
   if (BUILT.test(name) || (body >= 0 && lines.slice(body).some((l) => SAYS_BUILT.test(l.slice(0, 300))))) return 'generated';
-  return PRIVATE_KEY.test(patch) ? 'private key' : undefined;
+  if (PRIVATE_KEY.test(patch)) return 'private key';
+  return KEY_LINES.test(patch) ? 'perhaps a private key' : undefined;
 }
 
 /** A file's change as Claude gets it, and in which ways that is not the text of the branch. */
-function shown(patch: string): { text: string; noCr: boolean; keys: boolean; marks: boolean } {
+function shown(patch: string): { text: string; noCr: boolean; keys: boolean; marks: boolean; bytes: boolean } {
   const out: string[] = [];
   let noCr = false;
   // a file whose kind changed is one deleted and one added
@@ -56,7 +65,7 @@ function shown(patch: string): { text: string; noCr: boolean; keys: boolean; mar
   const plain = out.join('\n');
   const safe = redact(plain);
   const text = safe.replace(HIDING, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`);
-  return { text, noCr, keys: safe !== plain, marks: text !== safe };
+  return { text, noCr, keys: safe !== plain, marks: text !== safe, bytes: text.includes('\ufffd') };
 }
 
 /**
@@ -73,32 +82,41 @@ export function showChanges(jobs: Map<string, FileChange[]>, room = DIFF_CHARS):
     if (reason) why.set(file, reason);
     else open.push(file);
   }
+  let misses = 0;
   for (const file of open.sort((a, b) => a.patch.length - b.patch.length)) {
     // the head that is left out makes a file at most this much smaller; a larger one need not be read
-    const view = file.patch.length - 2000 > room ? undefined : shown(file.patch);
+    const view = misses >= MAX_MISSES || file.patch.length - 2000 > room ? undefined : shown(file.patch);
     // with the line break between two files
     const size = view ? sizeOf(view.text) + (views.size ? 2 : 0) : Infinity;
     if (size > room) {
+      misses++;
       why.set(file, `${file.patch.length.toLocaleString('en-US')} characters`);
       continue;
     }
     room -= size;
     views.set(file, view!);
   }
-  const out = new Map<string, string>();
-  for (const [id, list] of jobs) {
-    const names = (is: (v: ReturnType<typeof shown>) => boolean) => list.filter((f) => views.has(f) && is(views.get(f)!)).map((f) => f.name);
-    const left = list.filter((f) => why.has(f));
-    const said = [
-      left.length ? `not shown: ${left.slice(0, MAX_NAMES).map((f) => `${sayName(f.name)} (${why.get(f)})`).join(', ')}${left.length > MAX_NAMES ? ` and ${left.length - MAX_NAMES} more` : ''}` : '',
-      ...([
-        ['keys hidden as ***, so not the text of the branch', names((v) => v.keys)],
-        ['hidden characters written as \\u{...}', names((v) => v.marks)],
-        ['shown without the CR at the end of each line', names((v) => v.noCr)],
-      ] as const).map(([what, files]) => (files.length ? `${what}: ${sayNames(files, MAX_NAMES)}` : '')),
-    ].filter(Boolean).join('\n');
-    const diff = list.flatMap((f) => views.get(f)?.text ?? []).join('\n');
-    if (said || diff) out.set(id, [said, diff].filter(Boolean).join('\n\n'));
+  // a key can stand in a name too
+  const saidOf = (list: FileChange[], max: number) => redact([
+    ['not shown', list.filter((f) => why.has(f)), (f: FileChange) => ` (${why.get(f)})`] as const,
+    ...([
+      ['keys hidden as ***, so not the text of the branch', 'keys'],
+      ['hidden characters written as \\u{...}', 'marks'],
+      ['bytes that are not UTF-8 shown as \ufffd', 'bytes'],
+      ['shown without the CR at the end of each line', 'noCr'],
+    ] as const).map(([what, key]) => [what, list.filter((f) => views.get(f)?.[key]), () => ''] as const),
+  ].filter(([, files]) => files.length).map(([what, files, more]) => {
+    const named = files.slice(0, max).map((f) => sayName(f.name) + more(f)).join(', ');
+    const rest = files.length - max;
+    return `${what}: ${!max ? `${files.length} file${files.length === 1 ? '' : 's'}` : rest > 0 ? `${named} and ${rest} more` : named}`;
+  }).join('\n'));
+  let said = new Map<string, string>();
+  for (const max of NAMES) {
+    said = new Map([...jobs].map(([id, list]) => [id, saidOf(list, max)]));
+    if ([...said.values()].reduce((n, s) => n + sizeOf(s), 0) <= SAID_CHARS) break;
   }
-  return out;
+  return new Map([...jobs].flatMap(([id, list]): [string, string][] => {
+    const text = [said.get(id)!, list.flatMap((f) => views.get(f)?.text ?? []).join('\n')].filter(Boolean).join('\n\n');
+    return text ? [[id, text]] : [];
+  }));
 }
