@@ -12,6 +12,8 @@ import * as faults from '../bench/compare/tasks/faults.mjs';
 // @ts-expect-error the same
 import { project } from '../bench/compare/tasks/many-files/project.mjs';
 // @ts-expect-error the same
+import { LARGE, LARGE_FILES, placesOf, workOut } from '../bench/compare/tasks/large.mjs';
+// @ts-expect-error the same
 import { CODE, MANUAL } from '../bench/compare/tasks/questions.mjs';
 import { account, mockProvider, tempHome, writeConfig } from './helpers.js';
 
@@ -70,6 +72,20 @@ describe('the tokens of a session', () => {
     expect(lib.filesFallShort({ input: 180, cacheWrite: 0, cacheRead: 0, output: 0 }, own)).toBe(false);
     expect(lib.filesFallShort({ input: 179, cacheWrite: 0, cacheRead: 0, output: 0 }, own)).toBe(true);
     expect(lib.filesFallShort({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }, undefined)).toBe(false);
+  });
+});
+
+describe('the parts of the tokens of a run', () => {
+  it('splits the weighted tokens by kind, and the parts add up to the whole', () => {
+    const usage = { input: 10, cacheWrite: 1000, cacheRead: 5000, output: 200 };
+    expect(lib.weightedParts(usage)).toEqual({ input: 10, cacheWrite: 1250, cacheRead: 500, output: 1000 });
+    expect(Object.values<number>(lib.weightedParts(usage)).reduce((a, b) => a + b)).toBe(lib.weighted(usage));
+  });
+
+  it('lists every run with its parts and its number of requests, and shows what is not known', () => {
+    const text = lib.partsTable([row({ usage: { input: 10, cacheWrite: 1000, cacheRead: 5000, output: 200 }, requests: 4 }), row({ round: 2, spent: undefined, usage: lib.emptyUsage(), requests: 0 })]);
+    expect(text).toContain('| t | alone | 1 | 4 | 10 | 1250 | 500 | 1000 |');
+    expect(text).toContain('| t | alone | 2 | - | - | - | - | - |');
   });
 });
 
@@ -215,6 +231,42 @@ describe('the tasks and their keys', () => {
     expect(score('none')).toBe(0);
   });
 
+  it('counts null as right only where the text gives no answer', () => {
+    const q = [['', null], ['', null], ['', null], ['', null], ['', 7]];
+    expect(tasks.scoreAnswers({ answers: { 1: null, 2: 0, 3: '', 5: null } }, q)).toEqual({ score: 0.2, detail: 'wrong or missing: 2, 3, 4, 5' });
+  });
+
+  it('decides with the tasks of the first round as before, and with read-large where it was run', () => {
+    expect(tasks.deciding(['read-manual', 'read-code'])).toEqual(['read-manual', 'read-code']);
+    expect(tasks.deciding(['read-code'])).toEqual(['read-manual', 'read-code']);
+    expect(tasks.deciding(['read-large'])).toEqual(['read-large']);
+    expect(tasks.deciding(Object.keys(tasks.TASKS))).toEqual(['read-large']);
+  });
+
+  it.skipIf(!whole)('works out every answer of read-large from the pinned text', () => {
+    expect(LARGE.length).toBeGreaterThanOrEqual(24);
+    expect(LARGE.length).toBeLessThanOrEqual(30);
+    for (const q of LARGE) expect(workOut(q, tasks.pinned), q.ask).toBe(q.answer);
+    expect(LARGE.filter((q: any) => q.answer === null)).toHaveLength(4);
+    expect(LARGE.filter((q: any) => q.from?.length > 1).length).toBeGreaterThanOrEqual(5);
+    // a text that does hold an answer to a question without one is noticed
+    const silent = LARGE.find((q: any) => q.answer === null);
+    expect(() => workOut(silent, () => 'const DEFAULT_PORT = 1234;')).toThrow('may hold an answer');
+  });
+
+  it.skipIf(!whole)('gives read-large 300,000 to 400,000 characters, with answers in every part of them', () => {
+    const files = tasks.TASKS['read-large'].files();
+    expect(Object.keys(files)).toEqual(LARGE_FILES);
+    const all = LARGE_FILES.map((f: string) => files[f]).join('');
+    expect(all.length).toBeGreaterThan(300_000);
+    expect(all.length).toBeLessThan(400_000);
+    const before = (file: string) => LARGE_FILES.slice(0, LARGE_FILES.indexOf(file)).reduce((n: number, f: string) => n + files[f].length, 0);
+    const tenths = new Set(LARGE.flatMap((q: any) => placesOf(q, tasks.pinned)).map((p: any) => Math.floor(((before(p.file) + p.at) / all.length) * 10)));
+    expect(tenths.size).toBe(10);
+    expect(all).not.toMatch(/\bsk-[A-Za-z0-9_-]{16,}|\bAIza[\w-]{30,}|\bgh[pousr]_\w{20,}|\bAKIA[A-Z0-9]{16}|-----BEGIN|[A-Za-z]:\\+Users\\|\/(home|Users)\/\w/);
+    expect(all).not.toMatch(/[\w.+-]+@(gmail|outlook|hotmail|yahoo|icloud)\.\w+/i);
+  });
+
   it.skipIf(!whole)('has one passage in the pinned text for every answer', () => {
     for (const [q, , proof] of MANUAL) expect(tasks.pinned('README.md'), q).toContain(proof);
     for (const [q, , file, proof] of CODE) expect(tasks.pinned(file).split(proof).length, q).toBe(2);
@@ -313,9 +365,29 @@ describe.skipIf(!whole)('the whole script with stand-ins for claude and the pool
     expect(all.filter((c) => c.args.includes('--plugin-dir'))).toHaveLength(3);
   });
 
-  it('scores the other three tasks as well', async () => {
-    await compare(['run', '--tasks', 'read-manual,many-files,review-verify', '--ways', 'alone', '--runs', '1', '--budget', '9000000']);
-    expect(ends().map((e) => [e.task, e.score]).sort()).toEqual([['many-files', 1], ['read-manual', 1], ['review-verify', 1]]);
+  it('scores the other four tasks as well', async () => {
+    await compare(['run', '--tasks', 'read-manual,read-large,many-files,review-verify', '--ways', 'alone', '--runs', '1', '--budget', '9000000']);
+    expect(ends().map((e) => [e.task, e.score]).sort()).toEqual([['many-files', 1], ['read-large', 1], ['read-manual', 1], ['review-verify', 1]]);
+    // two requests: 20 input, 40,100 written, 40,000 read and 600 out, each with its weight
+    const report = fs.readFileSync(path.join(out, 'report.md'), 'utf8');
+    expect(report).toContain('| read-large | alone | 1 | 2 | 20 | 50125 | 4000 | 3000 |');
+  });
+
+  it('decides a round of read-large by that task alone, and says when it was added', async () => {
+    const plan = { type: 'plan', tasks: ['read-large'], ways: ['alone', 'omnitrix'], seed: 1, model: 'opus', timeout: 30 };
+    const runs = (cold: number) => [plan, ...['alone', 'omnitrix'].flatMap((way) => [1, 2, 3].map((round) => ({ type: 'end', id: `${way}${round}`, ...row({ task: 'read-large', way, round, spent: cold, cold: way === 'alone' ? cold : cold / 2 }) })))];
+    const report = async (list: object[]) => {
+      fs.writeFileSync(path.join(out, 'results.jsonl'), `${list.map((l) => JSON.stringify(l)).join('\n')}\n`);
+      return (await compare(['report'])).text;
+    };
+    const large = await report(runs(200_000));
+    expect(large).toContain('**keep the promise**');
+    expect(large).toContain('Decided by: read-large, added on 27 December 2026');
+    expect(await report(runs(99_000))).toContain('read-large was not large');
+    // the round of the two first tasks reads as it did before
+    const first = await report([{ ...plan, tasks: ['read-manual', 'read-code'] }, ...['read-manual', 'read-code'].flatMap((task) => runs(task === 'read-code' ? 200_000 : 88_000).slice(1).map((r) => ({ ...r, task })))]);
+    expect(first).toContain('**not decided**. Reason: read-manual was not large');
+    expect(first).not.toContain('Decided by');
   });
 
   const three = ['--tasks', 'read-manual', '--ways', 'alone', '--runs', '3'];
@@ -324,6 +396,7 @@ describe.skipIf(!whole)('the whole script with stand-ins for claude and the pool
   it('starts nothing without a budget, and nothing at all for a plan', async () => {
     expect((await compare(['run', ...three])).code).toBe(1);
     expect((await compare(['plan', ...three])).text).toContain('3 runs, probably 0.66 million');
+    expect((await compare(['plan', '--tasks', 'read-large', '--ways', 'alone,omnitrix', '--runs', '3'])).text).toContain('6 runs, probably 1.08 million');
     expect(calls()).toEqual([]);
     expect(fs.existsSync(path.join(out, 'results.jsonl'))).toBe(false);
   });

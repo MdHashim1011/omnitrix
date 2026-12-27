@@ -1,10 +1,11 @@
-// The six tasks: the files Claude receives, what it is asked, and the score of what it leaves behind. No task needs a
+// The seven tasks: the files Claude receives, what it is asked, and the score of what it leaves behind. No task needs a
 // judge: answers are compared with a key, code is run against tests that Claude does not see.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SEATS, VERIFY } from './tasks/faults.mjs';
+import { LARGE, LARGE_FILES } from './tasks/large.mjs';
 import { project } from './tasks/many-files/project.mjs';
 import { CODE, MANUAL } from './tasks/questions.mjs';
 
@@ -60,6 +61,8 @@ export function scoreAnswers(given, questions) {
   const wrong = questions.flatMap(([, right], i) => {
     const v = list[String(i + 1)];
     const n = typeof v === 'string' ? (v.trim() ? Number(v.replace(/,/g, '')) : NaN) : v;
+    // an answer that was left out is not the same as saying that the text gives none
+    if (right === null) return v === null ? [] : [i + 1];
     return typeof n === 'number' && Math.abs(n - right) < 1e-9 ? [] : [i + 1];
   });
   return { score: (questions.length - wrong.length) / questions.length, detail: wrong.length ? `wrong or missing: ${wrong.join(', ')}` : 'all right' };
@@ -105,6 +108,7 @@ export function runHidden(task, dir, scratch, timeoutMs = 60_000) {
 }
 
 const ask = (questions) => questions.map(([q], i) => `${i + 1}. ${q}`).join('\n');
+const LARGE_KEY = LARGE.map((q) => [q.ask, q.answer]);
 const ANSWERS = 'Every answer is one number. Write them to answer.json in this folder, in this form: {"answers": {"1": 12, "2": 0.5}}. Use null where the text gives no answer.';
 const FINDINGS = `Report at most ${MAX_FINDINGS} findings, the most certain ones first; only the first ${MAX_FINDINGS} count. Write them to answer.json in this folder, in this form: {"findings": [{"file": "src/name.ts", "line": 12, "problem": "one sentence"}]}. The line is the one that has to change. Do not change the code.`;
 
@@ -122,7 +126,6 @@ const review = (faults, about) => ({
 export const TASKS = {
   'read-manual': {
     kind: 'reading',
-    large: true,
     good: 0.9,
     // earlier trial with six source files: 218,305 alone and 146,648 to 164,000 with omnitrix
     estimate: { alone: 220_000, subagents: 260_000, omnitrix: 165_000 },
@@ -133,13 +136,24 @@ export const TASKS = {
   },
   'read-code': {
     kind: 'reading',
-    large: true,
     good: 0.9,
     estimate: { alone: 220_000, subagents: 260_000, omnitrix: 165_000 },
     workers: 80_000,
     files: () => Object.fromEntries(READ_CODE.map((f) => [f, pinned(f)])),
     prompt: `The folder src holds twelve files of a program called omnitrix, release 0.8.44. Answer these questions from the code, not from memory:\n\n${ask(CODE)}\n\n${ANSWERS}`,
     score: (dir) => scoreAnswers(answer(dir), CODE.map(([q, a]) => [q, a])),
+  },
+  // added on 27 December 2026, after the first round; see DECIDING below
+  'read-large': {
+    kind: 'reading',
+    good: 0.9,
+    // Not measured. Worked out from the first round: alone, a third of a token for each character that was read, written
+    // to the cache once and read again by about eight requests; with omnitrix, 75,000 to 92,000 there and more checking here.
+    estimate: { alone: 240_000, subagents: 280_000, omnitrix: 120_000 },
+    workers: 250_000,
+    files: () => Object.fromEntries(LARGE_FILES.map((f) => [f, pinned(f)])),
+    prompt: `The folder src holds five files of a program called omnitrix, release 0.8.44. Answer these questions from the code, not from memory:\n\n${ask(LARGE_KEY)}\n\n${ANSWERS}`,
+    score: (dir) => scoreAnswers(answer(dir), LARGE_KEY),
   },
   'write-scheduler': {
     kind: 'code',
@@ -167,6 +181,15 @@ export const TASKS = {
   'review-seats': review(SEATS, 'seats.ts limits how many jobs run on one account at once, across processes. agreement.ts lines up the findings of several reviews by place.'),
   'review-verify': review(VERIFY, 'verify.ts runs the tests of a finished job and reports which files it changed. schema.ts reads a JSON value out of an answer and checks it against a JSON Schema.'),
 };
+
+/**
+ * The tasks that decide about the main promise. The first two were named before the first round. That round, on
+ * 27 December 2026, decided nothing, because Claude alone used less than 100,000 weighted tokens on read-manual. So
+ * read-large was added on the same day, before any run of it, and a comparison that holds it is decided by it alone:
+ * with read-manual in the sum, the rule could never decide. The rule itself, decide() in lib.mjs, did not change.
+ */
+export const DECIDING = { first: ['read-manual', 'read-code'], second: ['read-large'] };
+export const deciding = (tasks) => (tasks.includes('read-large') ? DECIDING.second : DECIDING.first);
 
 /** What each way adds: a sentence after the task, and the tools that Claude may use. The task itself is the same for all. */
 export const WAYS = {

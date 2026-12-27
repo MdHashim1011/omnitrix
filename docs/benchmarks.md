@@ -107,9 +107,9 @@ The figure for the source files is not certain: the worst run with omnitrix used
 
 ### Repeat the comparison with your own accounts
 
-Three trials with one run each cannot show how much omnitrix saves. The repository therefore holds a script that gives Claude Code six fixed tasks in three ways: alone, with its own subagents, and with omnitrix. Answers are compared with a key and code runs against hidden tests, so no model judges the result. The script stops at a budget that you set, goes on after an interruption, and shows every run with the spread, failed ones included.
+Three trials with one run each cannot show how much omnitrix saves. The repository therefore holds a script that gives Claude Code seven fixed tasks in three ways: alone, with its own subagents, and with omnitrix. Answers are compared with a key and code runs against hidden tests, so no model judges the result. The script stops at a budget that you set, goes on after an interruption, and shows every run with the spread, failed ones included.
 
-No real run has been made with it yet. [How to start it, what it costs and what its result would change](../bench/compare/README.md)
+The first round, on 27 December 2026, decided nothing, because one of its two reading tasks was too small. A larger one was added afterwards and has not been run yet. [The result so far, how to start it and what it costs](../bench/compare/README.md)
 
 ## The benchmark
 

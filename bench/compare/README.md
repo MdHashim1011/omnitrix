@@ -1,12 +1,12 @@
 # Does omnitrix save Claude usage? A comparison you can repeat
 
-This script gives Claude Code the same six tasks in three ways and measures what each way uses of the Claude limit:
+This script gives Claude Code the same seven tasks in three ways and measures what each way uses of the Claude limit:
 
 - `alone`: Claude does all the work itself
 - `subagents`: Claude hands the main part to its own subagents
 - `omnitrix`: Claude hands the main part to your other accounts with omnitrix
 
-**No real run has been made yet.** The script was tested with stand-ins for Claude and for the other accounts, which show that it counts correctly. They say nothing about whether omnitrix saves anything.
+**One real round has been made, and it decided nothing.** The [result](#the-first-round) is below. The task `read-large` was added after it and has not been run yet.
 
 ## The tasks
 
@@ -14,14 +14,29 @@ This script gives Claude Code the same six tasks in three ways and measures what
 |---|---|---|
 | `read-manual` | the 107,000 character manual of omnitrix 0.8.44 and 20 questions | a key with 20 numbers |
 | `read-code` | 12 source files of the same release, 132,000 characters, and 20 questions | a key with 20 numbers |
+| `read-large` | 5 other source files of the same release, 370,000 characters, and 29 questions | a key with 25 numbers, and 4 questions that the text does not answer |
 | `write-scheduler` | a specification of one page | 26 tests that Claude does not see |
 | `many-files` | 12 modules that all need the same kind of change, with small differences | 36 tests that compare each function with the original |
 | `review-seats` | two source files with six planted faults | how many of the six are among the first ten findings |
 | `review-verify` | two other files with six planted faults | the same |
 
-No model judges anything. The texts come from this repository at one fixed commit, so they never change. Every answer in the key stands next to the passage that proves it, in [tasks/questions.mjs](tasks/questions.mjs), and the planted faults are in [tasks/faults.mjs](tasks/faults.mjs).
+No model judges anything. The texts come from this repository at one fixed commit, so they never change. Every answer in the key stands next to the passage that proves it, in [tasks/questions.mjs](tasks/questions.mjs) and [tasks/large.mjs](tasks/large.mjs), and the planted faults are in [tasks/faults.mjs](tasks/faults.mjs).
 
 A finding in a review that matches no planted fault is counted but does not lower the score, because it may be a real fault.
+
+### How the questions of `read-large` were chosen
+
+The five files are the largest source files of the release that no other task uses: `cli.ts`, `dashboard.ts`, `drivers/cli.ts`, `engine.ts` and `mcp.ts`. The questions follow these rules:
+
+- Each asks for something that the program does, as a user or a new developer might ask it, and not for the name of a constant. Some words of a question also stand near the answer and some do not, so a search helps with some questions and not with others.
+- Larger files have more questions, and every tenth of the material holds at least one answer. The order of the questions is mixed.
+- Seven questions need two or more places, two of those in two files. One asks for a count.
+- Many answers have a similar number close by, such as the limits for a small, a medium and a large task.
+- Four questions have no answer in the five files. The right answer is null, and a question that is left out counts as wrong.
+
+A test works out all 25 numbers again from the text. For the other four it searches the files for the forms that an answer would probably have. A search cannot prove that something is missing, so these four were also checked by reading the places that deal with the subject.
+
+Whoever chose the questions knew the result of the first round, but `read-large` had not been run in any way.
 
 ## What you need
 
@@ -51,6 +66,13 @@ The table is printed at the end and saved as `bench/compare/results/report.md`. 
 
 You can stop with Ctrl+C. The same command goes on where it stopped, also after the 5-hour limit was reached. A larger `--runs` or `--budget` extends a comparison. For other tasks, ways, models or another seed, choose another folder with `--out`.
 
+The large task alone, in a folder of its own so that earlier results stay:
+
+```
+node bench/compare/compare.mjs plan --tasks read-large --ways alone,omnitrix --runs 3 --out bench/compare/results-large
+node bench/compare/compare.mjs run --tasks read-large --ways alone,omnitrix --runs 3 --budget 1500000 --out bench/compare/results-large
+```
+
 Do not use Claude Code or omnitrix for other work during a run if you also want to compare the figures with your plan usage page.
 
 ## What it costs
@@ -60,10 +82,13 @@ These are estimates from earlier trials with one run each, and they can be wrong
 | Round | Runs | Claude, weighted tokens | Share of a 5-hour window, Claude Pro | Other accounts |
 |---|---|---|---|---|
 | Small first round, as above | 12 | about 2.3 million | about 12% | about 0.4 million tokens |
-| All tasks and ways once | 18 | about 2.8 million | about 14% | about 0.6 million tokens |
-| All tasks and ways, five runs each | 90 | about 14 million | about 72% | about 2.8 million tokens |
+| The large task alone, as above | 6 | about 1.1 million | about 6% | about 0.8 million tokens |
+| All tasks and ways once | 21 | about 3.4 million | about 18% | about 0.8 million tokens |
+| All tasks and ways, five runs each | 105 | about 17 million | about 89% | about 4 million tokens |
 
-The share rests on one Pro account: six 5-hour windows between 22 and 24 December 2026 ended at the limit after 18 to 21 million weighted tokens. Anthropic publishes no such figure and can change it. For the other accounts, two earlier Codex jobs with 467,000 tokens together showed as 2% of the 5-hour window of a ChatGPT Plus plan, so the small round would be about 2% and the full one about 12% there.
+The first round used 0.83 million, much less than its estimate. The figures for `read-large` were worked out from that round and not measured.
+
+The share rests on one Pro account: six 5-hour windows between 22 and 24 December 2026 ended at the limit after 18 to 21 million weighted tokens. Anthropic publishes no such figure and can change it. For the other accounts, two earlier Codex jobs with 467,000 tokens together showed as 2% of the 5-hour window of a ChatGPT Plus plan, so the small round would be about 2% and the full one about 17% there.
 
 `--budget` counts weighted Claude tokens, and every run in the folder counts, also those that failed or were broken off. Before each run the script adds what that run will probably use, and stops when the sum is over the budget. A single run can still use more than expected. `--worker-budget` sets the same kind of limit for the other accounts.
 
@@ -79,6 +104,8 @@ The share rests on one Pro account: six 5-hour windows between 22 and 24 Decembe
 
 It gives the median and the lowest and highest figure for every task and way, never the best run alone. The saving is worked out from the medians, and its spread compares the worst run of one way with the best run of the other. "Not clear" means that this spread includes zero.
 
+A second list shows what the weighted tokens of each run consist of (plain input, cache writes, cache reads and output) and how many requests the run took.
+
 Nothing is left out silently:
 
 - A run that failed or took too long stays in the table with score 0.
@@ -91,7 +118,7 @@ Nothing is left out silently:
 
 This rule was written on 25 December 2026, before the first real run. The script applies it.
 
-The two reading tasks decide, because large reading is where omnitrix should help most. If omnitrix does not save at least 25% of the Claude tokens on them at equal quality, its main promise changes from saving Claude usage to review and privacy.
+The two reading tasks, `read-manual` and `read-code`, decide, because large reading is where omnitrix should help most. If omnitrix does not save at least 25% of the Claude tokens on them at equal quality, its main promise changes from saving Claude usage to review and privacy.
 
 - The saving compares the sum of the medians of both tasks.
 - Quality is equal when the mean score with omnitrix is at most 0.05 lower on each task.
@@ -101,8 +128,30 @@ The two reading tasks decide, because large reading is where omnitrix should hel
 
 The small first round holds both reading tasks, so it can already decide when the result is clear. If it is not, `--runs 5` goes on from there.
 
+### The first round
+
+27 December 2026, three runs each, Claude Code 2.1.358 with Claude Opus 5.6:
+
+| Task | Claude alone, median | With omnitrix, median | Saving (spread) | Score, both ways |
+|---|---|---|---|---|
+| `read-manual` | 88,000 | 75,000 | 15% (10% to 19%) | 1.00 |
+| `read-code` | 105,000 | 76,000 | 27% (-14% to 31%) | 1.00 |
+
+**Not decided:** Claude alone used less than 100,000 weighted tokens on `read-manual`, so by the rule that task was not large.
+
+### Added on 27 December 2026: `read-large`
+
+This was written after the first round and before any run of `read-large`. The rule and its numbers are the same: 25%, 0.05, 100,000 tokens, and three or five runs. Only the task that it is applied to is new, because the first two turned out too small to decide.
+
+- A comparison that holds `read-large` is decided by this task alone. With `read-manual` in the sum, the rule could never decide, because that task stays below 100,000.
+- This leaves out the task with the smallest saving, but also the one with the largest. Their results stay in the table above, and the first round stays "not decided".
+- The first complete round of `read-large` counts. A later round in another folder does not replace it.
+- If Claude alone uses less than 100,000 weighted tokens on `read-large` too, nothing is decided again.
+
 ## What it does not show
 
+- **Other kinds of reading.** `read-large` asks for numbers in source code. A search finds a part of them without reading everything, which helps Claude alone. Summaries or questions about the whole of a text may turn out differently.
+- **Text beyond one hand-over.** omnitrix puts at most 400,000 characters of files into one job for an API account. The 370,000 characters of `read-large` fit, and a larger text would have to be split.
 - **Long sessions.** Each run is one task in a new session. In real work, everything Claude reads stays in the conversation and is read again with each later step. Handing reading over may save more there than this comparison shows.
 - **Other models and plans.** The result holds for the Claude model, the other accounts and the versions that were used.
 - **Free choice.** Claude is told how to work. Whether it hands work over by itself is another question.

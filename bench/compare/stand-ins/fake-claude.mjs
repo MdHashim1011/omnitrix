@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HERE, plant, TASKS } from '../tasks.mjs';
 import { SEATS, VERIFY } from '../tasks/faults.mjs';
+import { LARGE } from '../tasks/large.mjs';
 import { project } from '../tasks/many-files/project.mjs';
 import { CODE, MANUAL } from '../tasks/questions.mjs';
 
@@ -83,7 +84,7 @@ async function delegate() {
 function work() {
   const answers = (list) => ({ answers: Object.fromEntries(list.map((q, i) => [i + 1, q[1]])) });
   const findings = (faults) => ({ findings: plant(faults).key.map(({ file, line }) => ({ file, line, problem: 'x' })) });
-  const json = { 'read-manual': () => answers(MANUAL), 'read-code': () => answers(CODE), 'review-seats': () => findings(SEATS), 'review-verify': () => findings(VERIFY) }[task];
+  const json = { 'read-manual': () => answers(MANUAL), 'read-code': () => answers(CODE), 'read-large': () => answers(LARGE.map((q) => [q.ask, q.answer])), 'review-seats': () => findings(SEATS), 'review-verify': () => findings(VERIFY) }[task];
   if (json) fs.writeFileSync('answer.json', JSON.stringify(json()));
   if (task === 'write-scheduler') fs.copyFileSync(path.join(HERE, 'tasks/scheduler/solution.mjs'), 'schedule.mjs');
   if (task === 'many-files') for (const [name, text] of Object.entries(project('new'))) fs.writeFileSync(name, text);

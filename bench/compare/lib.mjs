@@ -32,6 +32,11 @@ export function weighted(u) {
   return u.input * WEIGHTS.input + u.cacheWrite * WEIGHTS.cacheWrite + u.cacheRead * WEIGHTS.cacheRead + u.output * WEIGHTS.output;
 }
 
+/** How much each kind of token adds to the weighted sum. */
+export function weightedParts(u) {
+  return Object.fromEntries(Object.keys(WEIGHTS).map((kind) => [kind, u[kind] * WEIGHTS[kind]]));
+}
+
 /**
  * The same run as if nothing had been cached before it began. Claude Code's own instructions stay cached for a while,
  * so a session that starts soon after another reads them cheaply. That depends on the order of the runs, not on the way
@@ -249,6 +254,19 @@ export function decide(rows, large) {
   }
   if (worse) return { verdict: 'change the promise', why: `lower quality on ${worse.task}`, saving: s };
   return s.median >= PROMISED_SAVING ? { verdict: 'keep the promise', why: `${runs} runs each at equal quality`, saving: s } : { verdict: 'change the promise', why: `saving below ${PROMISED_SAVING * 100}%, with ${runs} runs each`, saving: s };
+}
+
+/** What the weighted tokens of every run consist of. Runs without readable figures show a dash. */
+export function partsTable(results) {
+  return [
+    '| Task | Way | Round | Requests | Plain input | Cache writes | Cache reads | Output |',
+    '|---|---|---|---|---|---|---|---|',
+    ...results.map((r) => {
+      const known = typeof r.spent === 'number' && r.usage;
+      const parts = known ? Object.values(weightedParts(r.usage)).map(Math.round) : ['-', '-', '-', '-'];
+      return `| ${[r.task, r.way, r.round, known ? r.requests ?? '-' : '-', ...parts].join(' | ')} |`;
+    }),
+  ].join('\n');
 }
 
 const k = (n) => (n === undefined ? '-' : `${Math.round(n / 1000).toLocaleString('en')}k`);

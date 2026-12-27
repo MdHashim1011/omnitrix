@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Compares three ways of doing the same six tasks: Claude alone, Claude with subagents, Claude with omnitrix.
+// Compares three ways of doing the same seven tasks: Claude alone, Claude with subagents, Claude with omnitrix.
 // See README.md in this folder. Without a budget it starts nothing.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -7,8 +7,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { coldWeighted, expected, filesFallShort, fitsBudget, outcomeOf, place, PRO_WINDOW, readUsage, remaining, REPEATED, schedule, spentSoFar, table, weighted } from './lib.mjs';
-import { HERE, REPO, TASKS, wayUsed, WAYS } from './tasks.mjs';
+import { coldWeighted, expected, filesFallShort, fitsBudget, outcomeOf, partsTable, place, PRO_WINDOW, readUsage, remaining, REPEATED, schedule, spentSoFar, table, weighted } from './lib.mjs';
+import { deciding, HERE, REPO, TASKS, wayUsed, WAYS } from './tasks.mjs';
 
 const HELP = `Usage: node bench/compare/compare.mjs <plan|run|report> [options]
 
@@ -386,10 +386,14 @@ function writeReport(o, plan, results) {
     '# Comparison of the three ways', '',
     `Claude Code ${versions.join(', ') || 'not known'}; models that answered: ${models.join(', ') || 'none'}; seed ${plan?.seed ?? o.seed}.`,
     `Used so far: ${million(spent)} weighted tokens, ${window(spent)}.`, '',
-    table(results, tasks, ways, Object.keys(TASKS).filter((t) => TASKS[t].large)), '',
+    table(results, tasks, ways, deciding(tasks)), '',
+    ...(tasks.includes('read-large') && ways.includes('alone') && ways.includes('omnitrix') ? ['Decided by: read-large, added on 27 December 2026 after a first round with read-manual and read-code, which decided nothing.', ''] : []),
     '## Every run', '',
     '| Task | Way | Round | Ended as | Score | Tokens used, weighted | From a cold start | Minutes | Detail |', '|---|---|---|---|---|---|---|---|---|',
     ...results.map((r) => `| ${[r.task, r.way, r.round, r.outcome, r.score.toFixed(2), r.spent ?? 'not known', r.cold ?? 'not known', r.minutes?.toFixed(1) ?? '-', `${r.detail ?? ''}${r.reason ? `. ${r.reason}` : ''}`.replace(/[|\r\n]+/g, ' ')].join(' | ')} |`), '',
+    '## What the tokens of every run consist of', '',
+    'Weighted, as used. The four parts add up to the tokens used in the list above, apart from rounding.', '',
+    partsTable(results), '',
   ].join('\n');
   fs.mkdirSync(o.out, { recursive: true });
   fs.writeFileSync(path.join(o.out, 'report.md'), text);
