@@ -166,7 +166,8 @@ describe('omnitrix test on a team account', () => {
     const cfg = loadConfig();
     cfg.settings.team = { file: path.join(dir, 'omnitrix.team.json'), user: 'dev@acme.com', sha256: fingerprint(text) };
     saveConfig(cfg);
-    recordUsage(rec({ accountId: 'acme-api', costUsd: 1.5, user: 'dev@acme.com', team: 'Acme' }));
+    // now, since a minute ago can be yesterday, which this budget does not count
+    recordUsage(rec({ ts: Date.now(), accountId: 'acme-api', costUsd: 1.5, user: 'dev@acme.com', team: 'Acme' }));
     const r = run('test', 'acme-api');
     expect(r.status).toBe(1);
     expect(r.stderr).toMatch(/acme-api was not tested: .*budget/);
