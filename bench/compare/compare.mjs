@@ -380,14 +380,14 @@ function writeReport(o, plan, results) {
   const tasks = plan?.tasks ?? o.tasks;
   const ways = plan?.ways ?? o.ways;
   const spent = spentSoFar(results, estimateOf);
+  const { large, needed } = deciding(tasks);
   const versions = [...new Set(results.map((r) => r.version).filter(Boolean))];
   const models = [...new Set(results.flatMap((r) => Object.keys(r.models ?? {})))];
   const text = [
     '# Comparison of the three ways', '',
     `Claude Code ${versions.join(', ') || 'not known'}; models that answered: ${models.join(', ') || 'none'}; seed ${plan?.seed ?? o.seed}.`,
     `Used so far: ${million(spent)} weighted tokens, ${window(spent)}.`, '',
-    table(results, tasks, ways, deciding(tasks)), '',
-    ...(tasks.includes('read-large') && ways.includes('alone') && ways.includes('omnitrix') ? ['Decided by: read-large, added on 27 December 2026 after a first round with read-manual and read-code, which decided nothing.', ''] : []),
+    table(results, tasks, ways, large, needed), '',
     '## Every run', '',
     '| Task | Way | Round | Ended as | Score | Tokens used, weighted | From a cold start | Minutes | Detail |', '|---|---|---|---|---|---|---|---|---|',
     ...results.map((r) => `| ${[r.task, r.way, r.round, r.outcome, r.score.toFixed(2), r.spent ?? 'not known', r.cold ?? 'not known', r.minutes?.toFixed(1) ?? '-', `${r.detail ?? ''}${r.reason ? `. ${r.reason}` : ''}`.replace(/[|\r\n]+/g, ' ')].join(' | ')} |`), '',

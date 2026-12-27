@@ -212,6 +212,74 @@ describe('the rule for the main promise', () => {
   });
 });
 
+describe('the rule for a round with read-large', () => {
+  const K = 1000;
+  const LIST = ['manual', 'code', 'large'];
+  type Runs = [alone: number[], pool: number[], over?: object];
+  const flat = (alone: number, pool: number, over: object = {}, n = 3): Runs => [Array(n).fill(alone), Array(n).fill(pool), over];
+  const known = (cold: number) => (Number.isNaN(cold) ? undefined : cold * K);
+  const each = (given: Record<string, Runs>) => {
+    const results = Object.entries(given).flatMap(([task, [alone, pool, over]]) => [
+      ...alone.map((cold, i) => row({ task, round: i + 1, cold: known(cold) })), ...pool.map((cold, i) => row({ task, way: 'omnitrix', round: i + 1, cold: known(cold), ...over })),
+    ]);
+    return lib.decideEach(lib.summarise(results, Object.keys(given), ['alone', 'omnitrix']), LIST, 'large');
+  };
+  const good = flat(200, 100);
+  const unclear: Runs = [[105, 109, 101], [76, 75, 92]];
+
+  it('keeps the promise when every task that counts meets the conditions', () => {
+    const d = each({ manual: good, code: good, large: good });
+    expect(d.verdict).toBe('keep the promise');
+    for (const task of LIST) expect(d.why).toContain(`${task}: 50% less`);
+    // exactly 25% and exactly 100,000 are enough, as before
+    expect(each({ manual: good, code: flat(100, 75), large: flat(100, 75) }).verdict).toBe('keep the promise');
+  });
+
+  it('decides nothing while one task that counts is unclear', () => {
+    const d = each({ manual: good, code: unclear, large: good });
+    expect(d.verdict).toBe('not decided');
+    expect(d.why).toContain('code: 28% less, the spread reaches both sides of 25%');
+    // lower quality in fewer than five runs is unclear too, as before
+    expect(each({ manual: good, code: flat(200, 100, { score: 0.9 }), large: good }).verdict).toBe('not decided');
+  });
+
+  it('changes the promise when one task that counts fails, however much the others save', () => {
+    expect(each({ manual: good, code: flat(200, 160), large: flat(900, 100) })).toMatchObject({ verdict: 'change the promise' });
+    expect(each({ manual: unclear, code: flat(200, 160), large: good }).verdict).toBe('change the promise');
+    expect(each({ manual: good, code: good, large: flat(200, 160) }).verdict).toBe('change the promise');
+    expect(each({ manual: flat(200, 100, {}, 5), code: flat(200, 100, { score: 0.9 }, 5), large: flat(200, 100, {}, 5) })).toMatchObject({ verdict: 'change the promise', why: expect.stringContaining('lower quality on code') });
+  });
+
+  it('leaves a small task out and names it with its figure', () => {
+    const d = each({ manual: flat(88, 75), code: good, large: good });
+    expect(d.verdict).toBe('keep the promise');
+    expect(d.why).toContain('manual was not large: 15% less, not counted');
+    expect(each({ manual: flat(80, 88), code: good, large: good }).why).toContain('manual was not large: 10% more, not counted');
+  });
+
+  it('decides nothing when read-large is small, whatever the others say', () => {
+    for (const code of [good, flat(200, 160)]) {
+      const d = each({ manual: good, code, large: flat(99, 10) });
+      expect(d.verdict).toBe('not decided');
+      expect(d.why).toContain('large was not large: 90% less, not counted');
+    }
+  });
+
+  it('names the tasks that the round does not hold, and waits for those that it does', () => {
+    const d = each({ large: good });
+    expect(d.verdict).toBe('keep the promise');
+    expect(d.why).toContain('manual was not run');
+    expect(d.why).toContain('code was not run');
+    // too few runs to say whether a task is large, so it cannot be left out either
+    expect(each({ manual: flat(88, 75, {}, 2), code: good, large: good }).verdict).toBe('not decided');
+    // the same when the tokens of one run could not be read, whatever the way
+    expect(each({ manual: [[88, 88, 88, NaN], [75, 75, 75, 75]], code: good, large: good }).verdict).toBe('not decided');
+    expect(each({ manual: [[88, 88, 88, 88], [75, 75, 75, NaN]], code: good, large: good }).verdict).toBe('not decided');
+    expect(each({ manual: [[], []], code: good, large: good })).toMatchObject({ verdict: 'not decided', why: expect.stringContaining('manual: not every large task has figures') });
+    expect(each({ manual: good, code: flat(200, 160), large: flat(200, 100, {}, 2) }).verdict).toBe('not decided');
+  });
+});
+
 describe('the tasks and their keys', () => {
   it('scores answers by the key', () => {
     const q = [['', 5000], ['', 0.4], ['', 1], ['', 3]];
@@ -236,11 +304,10 @@ describe('the tasks and their keys', () => {
     expect(tasks.scoreAnswers({ answers: { 1: null, 2: 0, 3: '', 5: null } }, q)).toEqual({ score: 0.2, detail: 'wrong or missing: 2, 3, 4, 5' });
   });
 
-  it('decides with the tasks of the first round as before, and with read-large where it was run', () => {
-    expect(tasks.deciding(['read-manual', 'read-code'])).toEqual(['read-manual', 'read-code']);
-    expect(tasks.deciding(['read-code'])).toEqual(['read-manual', 'read-code']);
-    expect(tasks.deciding(['read-large'])).toEqual(['read-large']);
-    expect(tasks.deciding(Object.keys(tasks.TASKS))).toEqual(['read-large']);
+  it('judges a round without read-large as before, and one with it by all three reading tasks', () => {
+    expect(tasks.deciding(['read-manual', 'read-code'])).toEqual({ large: ['read-manual', 'read-code'] });
+    expect(tasks.deciding(['read-code'])).toEqual({ large: ['read-manual', 'read-code'] });
+    expect(tasks.deciding(['read-large'])).toEqual({ large: ['read-manual', 'read-code', 'read-large'], needed: 'read-large' });
   });
 
   it.skipIf(!whole)('works out every answer of read-large from the pinned text', () => {
@@ -373,21 +440,22 @@ describe.skipIf(!whole)('the whole script with stand-ins for claude and the pool
     expect(report).toContain('| read-large | alone | 1 | 2 | 20 | 50125 | 4000 | 3000 |');
   });
 
-  it('decides a round of read-large by that task alone, and says when it was added', async () => {
-    const plan = { type: 'plan', tasks: ['read-large'], ways: ['alone', 'omnitrix'], seed: 1, model: 'opus', timeout: 30 };
-    const runs = (cold: number) => [plan, ...['alone', 'omnitrix'].flatMap((way) => [1, 2, 3].map((round) => ({ type: 'end', id: `${way}${round}`, ...row({ task: 'read-large', way, round, spent: cold, cold: way === 'alone' ? cold : cold / 2 }) })))];
+  it('judges a round with read-large by the later rule, and says so', async () => {
+    const plan = { type: 'plan', tasks: ['read-manual', 'read-code', 'read-large'], ways: ['alone', 'omnitrix'], seed: 1, model: 'opus', timeout: 30 };
+    const runs = (task: string, alone: number, pool: number) => ['alone', 'omnitrix'].flatMap((way) => [1, 2, 3].map((round) => ({ type: 'end', id: `${task}${way}${round}`, ...row({ task, way, round, spent: alone, cold: way === 'alone' ? alone : pool }) })));
     const report = async (list: object[]) => {
       fs.writeFileSync(path.join(out, 'results.jsonl'), `${list.map((l) => JSON.stringify(l)).join('\n')}\n`);
       return (await compare(['report'])).text;
     };
-    const large = await report(runs(200_000));
+    const large = await report([plan, ...runs('read-manual', 88_000, 75_000), ...runs('read-code', 200_000, 100_000), ...runs('read-large', 200_000, 100_000)]);
     expect(large).toContain('**keep the promise**');
-    expect(large).toContain('Decided by: read-large, added on 27 December 2026');
-    expect(await report(runs(99_000))).toContain('read-large was not large');
+    expect(large).toContain('read-manual was not large: 15% less, not counted');
+    expect(large).toContain('rule changed on 27 December 2026, after the first round and before the first run of read-large');
+    expect(large).not.toContain('rule set before the first run');
+    expect(await report([{ ...plan, tasks: ['read-large'] }, ...runs('read-large', 200_000, 100_000)])).toContain('read-code was not run');
     // the round of the two first tasks reads as it did before
-    const first = await report([{ ...plan, tasks: ['read-manual', 'read-code'] }, ...['read-manual', 'read-code'].flatMap((task) => runs(task === 'read-code' ? 200_000 : 88_000).slice(1).map((r) => ({ ...r, task })))]);
-    expect(first).toContain('**not decided**. Reason: read-manual was not large');
-    expect(first).not.toContain('Decided by');
+    const first = await report([{ ...plan, tasks: ['read-manual', 'read-code'] }, ...runs('read-manual', 88_000, 75_000), ...runs('read-code', 200_000, 100_000)]);
+    expect(first).toContain('Main promise (rule set before the first run): **not decided**. Reason: read-manual was not large');
   });
 
   const three = ['--tasks', 'read-manual', '--ways', 'alone', '--runs', '3'];

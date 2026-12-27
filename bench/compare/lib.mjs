@@ -256,6 +256,33 @@ export function decide(rows, large) {
   return s.median >= PROMISED_SAVING ? { verdict: 'keep the promise', why: `${runs} runs each at equal quality`, saving: s } : { verdict: 'change the promise', why: `saving below ${PROMISED_SAVING * 100}%, with ${runs} runs each`, saving: s };
 }
 
+const less = (saved) => (saved < 0 ? `${pct(-saved)} more` : `${pct(saved)} less`);
+
+/**
+ * The rule for a round that holds the task `needed`, changed after the first round. See README.md next to this file.
+ * decide() judges each task by itself. Tasks that were too small are left out and named; every other one has to pass.
+ */
+export function decideEach(rows, candidates, needed) {
+  const of = (task, way) => rows.find((r) => r.task === task && r.way === way);
+  const judged = candidates.map((task) => {
+    const alone = of(task, 'alone');
+    const pool = of(task, 'omnitrix');
+    if (!alone && !pool) return { task, state: 'absent', text: `${task} was not run` };
+    const d = decide(rows, [task]);
+    // decide() gives a saving for every task that is large enough and has the runs and figures it needs
+    if (d.saving) return { task, state: 'counts', verdict: d.verdict, text: `${task}: ${less(d.saving.median)}, ${d.why}` };
+    const measured = alone?.median !== undefined && pool?.median !== undefined && !alone.unknown && !pool.unknown && Math.min(alone.runs, pool.runs) >= FIRST_LOOK_RUNS;
+    if (measured) return { task, state: 'small', text: `${task} was not large: ${less(saving(alone, pool).median)}, not counted` };
+    return { task, state: 'open', text: `${task}: ${d.why}` };
+  });
+  const counted = judged.filter((j) => j.state === 'counts');
+  const why = judged.map((j) => j.text).join('; ');
+  if (!counted.some((j) => j.task === needed)) return { verdict: 'not decided', why };
+  if (counted.some((j) => j.verdict === 'change the promise')) return { verdict: 'change the promise', why };
+  const passed = counted.every((j) => j.verdict === 'keep the promise') && !judged.some((j) => j.state === 'open');
+  return { verdict: passed ? 'keep the promise' : 'not decided', why };
+}
+
 /** What the weighted tokens of every run consist of. Runs without readable figures show a dash. */
 export function partsTable(results) {
   return [
@@ -273,8 +300,8 @@ const k = (n) => (n === undefined ? '-' : `${Math.round(n / 1000).toLocaleString
 const pct = (n) => `${Math.round(n * 100)}%`;
 const dec = (n) => (n === undefined ? '-' : n.toFixed(2));
 
-/** The whole report as Markdown. */
-export function table(results, tasks, ways, large) {
+/** The whole report as Markdown. With `needed`, the later rule judges the large tasks one by one. */
+export function table(results, tasks, ways, large, needed) {
   const rows = summarise(results, tasks, ways);
   const out = [
     '| Task | Way | Runs | Claude tokens, weighted: median (min to max) | Saving against alone (spread) | Reading | Score: mean (min to max) | Good results | Tokens per good result | Worker tokens | Minutes |',
@@ -303,8 +330,9 @@ export function table(results, tasks, ways, large) {
   ].filter(Boolean));
   out.push('', notes.length ? 'Runs to know about:' : 'No run failed, was broken off or lacks figures.', ...notes.map((n) => `- ${n}`));
   if (ways.includes('alone') && ways.includes('omnitrix')) {
-    const d = decide(rows, large);
-    out.push('', `Main promise (rule set before the first run): **${d.verdict}**. Reason: ${d.why}.${d.saving ? ` Saving on the large tasks: ${pct(d.saving.median)} (${pct(d.saving.low)} to ${pct(d.saving.high)}).` : ''}`);
+    const d = needed ? decideEach(rows, large, needed) : decide(rows, large);
+    const rule = needed ? `rule changed on 27 December 2026, after the first round and before the first run of ${needed}` : 'rule set before the first run';
+    out.push('', `Main promise (${rule}): **${d.verdict}**. Reason: ${d.why}.${d.saving ? ` Saving on the large tasks: ${pct(d.saving.median)} (${pct(d.saving.low)} to ${pct(d.saving.high)}).` : ''}`);
   }
   return out.join('\n');
 }

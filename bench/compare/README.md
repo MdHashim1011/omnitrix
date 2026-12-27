@@ -66,11 +66,11 @@ The table is printed at the end and saved as `bench/compare/results/report.md`. 
 
 You can stop with Ctrl+C. The same command goes on where it stopped, also after the 5-hour limit was reached. A larger `--runs` or `--budget` extends a comparison. For other tasks, ways, models or another seed, choose another folder with `--out`.
 
-The large task alone, in a folder of its own so that earlier results stay:
+The second round, with the large task, in a folder of its own so that earlier results stay:
 
 ```
-node bench/compare/compare.mjs plan --tasks read-large --ways alone,omnitrix --runs 3 --out bench/compare/results-large
-node bench/compare/compare.mjs run --tasks read-large --ways alone,omnitrix --runs 3 --budget 1500000 --out bench/compare/results-large
+node bench/compare/compare.mjs plan --tasks read-manual,read-code,read-large --ways alone,omnitrix --runs 3 --out bench/compare/results-round2
+node bench/compare/compare.mjs run --tasks read-manual,read-code,read-large --ways alone,omnitrix --runs 3 --budget 3500000 --out bench/compare/results-round2
 ```
 
 Do not use Claude Code or omnitrix for other work during a run if you also want to compare the figures with your plan usage page.
@@ -82,7 +82,7 @@ These are estimates from earlier trials with one run each, and they can be wrong
 | Round | Runs | Claude, weighted tokens | Share of a 5-hour window, Claude Pro | Other accounts |
 |---|---|---|---|---|
 | Small first round, as above | 12 | about 2.3 million | about 12% | about 0.4 million tokens |
-| The large task alone, as above | 6 | about 1.1 million | about 6% | about 0.8 million tokens |
+| Second round, as above | 18 | about 3.4 million | about 18% | about 1.2 million tokens |
 | All tasks and ways once | 21 | about 3.4 million | about 18% | about 0.8 million tokens |
 | All tasks and ways, five runs each | 105 | about 17 million | about 89% | about 4 million tokens |
 
@@ -116,7 +116,7 @@ Nothing is left out silently:
 
 ## When the main promise changes
 
-This rule was written on 25 December 2026, before the first real run. The script applies it.
+This rule was written on 25 December 2026, before the first real run. The script applies it. For rounds with `read-large` it was [changed later](#the-rule-for-rounds-with-read-large-changed-on-27-december-2026).
 
 The two reading tasks, `read-manual` and `read-code`, decide, because large reading is where omnitrix should help most. If omnitrix does not save at least 25% of the Claude tokens on them at equal quality, its main promise changes from saving Claude usage to review and privacy.
 
@@ -139,14 +139,22 @@ The small first round holds both reading tasks, so it can already decide when th
 
 **Not decided:** Claude alone used less than 100,000 weighted tokens on `read-manual`, so by the rule that task was not large.
 
-### Added on 27 December 2026: `read-large`
+### The rule for rounds with `read-large`, changed on 27 December 2026
 
-This was written after the first round and before any run of `read-large`. The rule and its numbers are the same: 25%, 0.05, 100,000 tokens, and three or five runs. Only the task that it is applied to is new, because the first two turned out too small to decide.
+**The rule was changed after the first round, when its results were known, and before the first run of `read-large`.** The old rule could decide nothing as long as `read-manual` stays below 100,000 tokens. The numbers and what they mean are the same: 25%, 0.05, 100,000 tokens, and three or five runs.
 
-- A comparison that holds `read-large` is decided by this task alone. With `read-manual` in the sum, the rule could never decide, because that task stays below 100,000.
-- This leaves out the task with the smallest saving, but also the one with the largest. Their results stay in the table above, and the first round stays "not decided".
-- The first complete round of `read-large` counts. A later round in another folder does not replace it.
-- If Claude alone uses less than 100,000 weighted tokens on `read-large` too, nothing is decided again.
+- All three reading tasks are candidates. One counts when Claude alone uses at least 100,000 weighted tokens on it.
+- `read-large` has to be among those that count. Otherwise nothing is decided.
+- The promise holds only if **every** task that counts saves at least 25% at equal quality, each judged by itself with the conditions above. If one of them fails, the promise changes. If one is unclear or lacks runs, nothing is decided.
+- A candidate that was too small does not count, but the verdict names it with its figure. A candidate that the round does not hold is named as not run.
+- The first complete round with all three tasks counts. A later round in another folder does not replace it.
+- Rounds without `read-large` are judged by the old rule, so the first round stays "not decided".
+
+For the tasks that count, this version is not easier to pass. The old rule compared sums, so a large saving on one task could cover a small one on another. Now each task has to reach 25% by itself, and when all three count, with the same number of runs, a pass here would also be a pass under the old rule.
+
+In one way it is more open: a small task no longer blocks the decision. In the first round, the small one was the task with the lower saving, 15%. A `read-code` below 100,000 tokens would also be left out, and it was close to that line with 105,000. That is why the verdict names every task that was left out.
+
+A result covers reading tasks with short factual answers. It says nothing about summaries or about writing code.
 
 ## What it does not show
 

@@ -143,7 +143,7 @@ export const TASKS = {
     prompt: `The folder src holds twelve files of a program called omnitrix, release 0.8.44. Answer these questions from the code, not from memory:\n\n${ask(CODE)}\n\n${ANSWERS}`,
     score: (dir) => scoreAnswers(answer(dir), CODE.map(([q, a]) => [q, a])),
   },
-  // added on 27 December 2026, after the first round; see DECIDING below
+  // added on 27 December 2026, after the first round; see deciding() below
   'read-large': {
     kind: 'reading',
     good: 0.9,
@@ -183,13 +183,14 @@ export const TASKS = {
 };
 
 /**
- * The tasks that decide about the main promise. The first two were named before the first round. That round, on
- * 27 December 2026, decided nothing, because Claude alone used less than 100,000 weighted tokens on read-manual. So
- * read-large was added on the same day, before any run of it, and a comparison that holds it is decided by it alone:
- * with read-manual in the sum, the rule could never decide. The rule itself, decide() in lib.mjs, did not change.
+ * The tasks that decide about the main promise. The first two were named before the first round, on 27 December 2026,
+ * which decided nothing because read-manual was too small. read-large was added on the same day, before any run of it.
+ * A round that holds it is judged by decideEach() in lib.mjs with all three tasks, any other round by decide() as before.
  */
-export const DECIDING = { first: ['read-manual', 'read-code'], second: ['read-large'] };
-export const deciding = (tasks) => (tasks.includes('read-large') ? DECIDING.second : DECIDING.first);
+export function deciding(tasks) {
+  const large = ['read-manual', 'read-code'];
+  return tasks.includes('read-large') ? { large: [...large, 'read-large'], needed: 'read-large' } : { large };
+}
 
 /** What each way adds: a sentence after the task, and the tools that Claude may use. The task itself is the same for all. */
 export const WAYS = {
