@@ -19,6 +19,7 @@ const KEYS = {
   plain: 'q7Zk2Lm9Xw4Rt6Yb1Nc8Vd3Hf5Js0PaG',
   digit: '7fZk2Lm9Xw4Rt6Yb1Nc8Vd3Hf5Js0PaG',
   dotted: '1f2e3d4c5b6a.Zk2Lm9Xw4Rt6Yb1N',
+  underscored: 'tgp_v1_Zk2Lm9Xw4Rt6Yb1Nc8Vd3Hf5',
 };
 
 let home = '';
@@ -45,7 +46,7 @@ describe('a key given where the name of a variable belongs', () => {
   }, 60_000);
 
   it('does not stop ordinary names, nor an unusual one that is set', () => {
-    for (const name of ['DEEPSEEK_API_KEY', 'ACME_LOGIN', 'mykey', '_K2', 'COMPANY_OPENAI_KEY_FOR_TEAM_2026', 'COMPANYOPENAIACCOUNTKEY']) expect(looksLikeKey(name), name).toBe(false);
+    for (const name of ['DEEPSEEK_API_KEY', 'ACME_LOGIN', 'mykey', '_K2', 'COMPANY_OPENAI_KEY_FOR_TEAM_2026', 'COMPANYOPENAIACCOUNTKEY', 'COMPANY_3D_TEAM_OPENAI_KEY', 'my_openai_key_for_team_2026', 'myCompanyOpenAiApiKey', 'my_3d_team_key']) expect(looksLikeKey(name), name).toBe(false);
     expect(looksLikeKey('my-odd-name')).toBe(true);
     process.env['my-odd-name'] = 'x';
     try {

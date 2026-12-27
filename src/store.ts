@@ -452,12 +452,12 @@ export function deleteSecret(accountId: string): void {
 
 /**
  * Whether the name of a key variable is more likely the key itself, pasted in its place: it could not be the name of
- * a variable, it has the form of a known kind of key, or it is a long run of letters and digits. A variable that is
- * set under that name settles it: then it is a name.
+ * a variable, it has the form of a known kind of key, or it is a long run of letters and digits, also with underscores
+ * when it has small letters and a digit inside a word. A variable that is set under that name settles it: then it is a name.
  */
 export function looksLikeKey(name: string): boolean {
   if (process.env[name] !== undefined) return false;
-  return !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || hideShapes(name) !== name || (name.length >= 20 && /\d/.test(name) && !name.includes('_'));
+  return !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || hideShapes(name) !== name || (name.length >= 20 && (name.includes('_') ? /[a-z]/.test(name) && /\d[A-Za-z]/.test(name) : /\d/.test(name)));
 }
 
 /** Whether an account's settings seem to hold its key where the name of a variable belongs. Versions up to 0.9.0 saved it. */
