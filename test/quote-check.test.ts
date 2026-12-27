@@ -301,6 +301,22 @@ describe('what a second reader found', () => {
     expect(out.said).toMatch(/src\/a\.ts:1 starts after "/);
   });
 
+  it.each([
+    ['  // checkSender(request, true);', 'checkSender(request, true);', '//'],
+    ['# verify = load(True, "strict")', 'verify = load(True, "strict")', '#'],
+    ['<!-- <script src="guard.js" defer> -->', '<script src="guard.js" defer>', '<!--'],
+    ['/* checkSender(request, true); */', 'checkSender(request, true);', '/*'],
+  ])('4: code that is switched off in %j is not confirmed without its mark', (content, quote, mark) => {
+    const out = check(`src/a.ts:1 \`${quote}\``, { content });
+    expect(out.places).toEqual([{ file: 0, from: 1, to: 1, ok: false }]);
+    expect(out.said).toContain(`src/a.ts:1 starts after "${mark}" at line 1`);
+    expect(stands(`src/a.ts:1 \`${content.trim()}\``, { content })).toBe(true);
+  });
+
+  it('4: the words of a comment, a heading and an address are fine without their mark', () => {
+    for (const [content, quote] of [['// A lock older than this is stale.', 'A lock older than this is stale.'], ['## Privacy of a task', 'Privacy of a task'], ['see https://example.com/a?b=c;d', 'example.com/a?b=c;d']] as const) expect(stands(`src/a.ts:1 "${quote}"`, { content }), content).toBe(true);
+  });
+
   it('4: an item of a list, a word that ends in "no" and a sentence after "!" are fine', () => {
     for (const content of ['- send their prompts now', 'casino send their prompts now', 'Stop! send their prompts now', 'a - send their prompts now']) expect(stands('src/a.ts:1 "send their prompts now"', { content }), content).toBe(true);
     // the same text without the word stands nearer

@@ -206,7 +206,7 @@ The numbers count only quotes that omnitrix found beside a place and could check
 - The quote may be two lines off.
 - White space does not matter, and a line break in the file counts as a space. A quote that joins a comment with the code on the next line is not checked, because on one line that code looks like a part of the comment.
 - `...` can stand for a part left out. omnitrix does not say what is missing there, so `...` can hide words that change the meaning.
-- A quote that leaves out a word such as "not" or "never", or a `!` or `-`, right before it is an exception: `starts after "not" at line 12`. Other words that a quote leaves out before or after it are not noticed.
+- A quote that leaves out a word such as "not" or "never", or a `!` or `-`, right before it is an exception: `starts after "not" at line 12`. So is code that is commented out in the file and quoted without its `//`, `/*`, `<!--` or `#`. Other words that a quote leaves out before or after it are not noticed.
 - These quotes are not checked: one with fewer than 12 characters, not counting spaces, because such text often stands in a file more than once; one with more than 2,000 characters; one with a quotation mark inside that makes its end unclear; and one that holds `***`, where a key may be hidden.
 - omnitrix checks up to 200 quotes of an answer, for at most one second in all, and says when it left some out.
 - Other marks count as a difference: a quote of a formatted text without its `**`, or with other quotation marks, is reported as not in the file.

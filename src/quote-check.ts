@@ -41,6 +41,10 @@ const PAIRS: Record<string, string> = { '"': '"', '\u201c': '\u201d', '`': '`' }
 const NAME = /^[\p{L}\p{N}_$.\\/#@:-]*(?:\(\))?$/u;
 /** A word before a quote that turns its meaning round when the quote leaves it out. */
 const TURNED = /(?:^|[^\p{L}\p{N}_])(not|never|no|cannot|\p{L}+n['\u2019]t)[*_`]*\s$|(-)$|(!)$/iu;
+/** A mark that switches off the code after it. An address such as https://host is none. */
+const OFF = /(?:^|[^:])(\/\/|\/\*|<!--|(?:^|\s)#)\s?$/;
+/** Text that is code and no sentence. */
+const CODE = /[;={}<>]|\w\(/;
 /** A comment that ends with its line. */
 const COMMENT = /(?:^|\s)(\/\/|#|--)/;
 const LINE_NUMBERS = /^[ \t]*\d{1,7}\|[ \t]?/gm;
@@ -337,9 +341,10 @@ class Page {
   }
 
   /** The word before this position that a quote starting here must not leave out. */
-  private turned(i: number): string | undefined {
-    const m = TURNED.exec(this.text.slice(Math.max(0, i - 30), i));
-    return m?.[1] ?? m?.[2] ?? m?.[3];
+  private turned(i: number, end: number): string | undefined {
+    const before = this.text.slice(Math.max(0, i - 30), i);
+    const m = TURNED.exec(before);
+    return m?.[1] ?? m?.[2] ?? m?.[3] ?? (CODE.test(this.text.slice(i, end)) ? OFF.exec(before)?.[1]?.trim() : undefined);
   }
 
   /** Whether a comment runs from a to b into a line that is none, which reads as commented out when both are one line. */
@@ -379,7 +384,7 @@ class Page {
           joined ||= oneLine && this.joined(j, end);
         }
         if (end < 0) continue;
-        const after = this.turned(i);
+        const after = this.turned(i, end);
         const worse = Number(!!after || joined);
         if (!best || off < best.off || (off === best.off && worse > Number(!!best.after || best.joined))) best = { line: this.lineAt(i), off, after, joined };
       }
