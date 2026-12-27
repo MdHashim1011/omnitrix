@@ -6,7 +6,7 @@ This script gives Claude Code the same seven tasks in three ways and measures wh
 - `subagents`: Claude hands the main part to its own subagents
 - `omnitrix`: Claude hands the main part to your other accounts with omnitrix
 
-**One real round has been made, and it decided nothing.** The [result](#the-first-round) is below. The task `read-large` was added after it and has not been run yet.
+**Three rounds have been made.** The [first](#the-first-round) decided nothing. The [second](#the-second-round) counts, and it missed the goal of 25%. A [third](#the-third-round), with the large task only and room in the ChatGPT plan, saved 39%.
 
 ## The tasks
 
@@ -66,7 +66,7 @@ The table is printed at the end and saved as `bench/compare/results/report.md`. 
 
 You can stop with Ctrl+C. The same command goes on where it stopped, also after the 5-hour limit was reached. A larger `--runs` or `--budget` extends a comparison. For other tasks, ways, models or another seed, choose another folder with `--out`.
 
-The second round, with the large task, in a folder of its own so that earlier results stay:
+A round with the large task, in a folder of its own so that earlier results stay:
 
 ```
 node bench/compare/compare.mjs plan --tasks read-manual,read-code,read-large --ways alone,omnitrix --runs 3 --out bench/compare/results-round2
@@ -82,11 +82,11 @@ These are estimates from earlier trials with one run each, and they can be wrong
 | Round | Runs | Claude, weighted tokens | Share of a 5-hour window, Claude Pro | Other accounts |
 |---|---|---|---|---|
 | Small first round, as above | 12 | about 2.3 million | about 12% | about 0.4 million tokens |
-| Second round, as above | 18 | about 3.4 million | about 18% | about 1.2 million tokens |
+| Round with the large task, as above | 18 | about 3.4 million | about 18% | about 1.2 million tokens |
 | All tasks and ways once | 21 | about 3.4 million | about 18% | about 0.8 million tokens |
 | All tasks and ways, five runs each | 105 | about 17 million | about 89% | about 4 million tokens |
 
-The first round used 0.83 million, much less than its estimate. The figures for `read-large` were worked out from that round and not measured.
+The real rounds used less of Claude: 0.83 million for 12 runs, 3.2 million for 30 and 1.47 million for the 10 runs of the third. The other accounts can need more than estimated: in the second round one ChatGPT Plus plan was used up after about half of the hand-overs.
 
 The share rests on one Pro account: six 5-hour windows between 22 and 24 December 2026 ended at the limit after 18 to 21 million weighted tokens. Anthropic publishes no such figure and can change it. For the other accounts, two earlier Codex jobs with 467,000 tokens together showed as 2% of the 5-hour window of a ChatGPT Plus plan, so the small round would be about 2% and the full one about 17% there.
 
@@ -155,6 +155,28 @@ For the tasks that count, this version is not easier to pass. The old rule compa
 In one way it is more open: a small task no longer blocks the decision. In the first round, the small one was the task with the lower saving, 15%. A `read-code` below 100,000 tokens would also be left out, and it was close to that line with 105,000. That is why the verdict names every task that was left out.
 
 A result covers reading tasks with short factual answers. It says nothing about summaries or about writing code.
+
+### The second round
+
+27 December 2026, five runs each, a development version after 0.11.0, one ChatGPT Plus plan for all jobs. The number of runs was fixed before the start.
+
+| Task | Claude alone, median | With omnitrix, median | Saving (spread) | Score, both ways |
+|---|---|---|---|---|
+| `read-large` | 210,000 | 178,000 | 15% (-31% to 56%) | 1.00 |
+| `read-code` | 92,000 | 83,000 | 10% (-27% to 35%) | 1.00 |
+| `read-manual` | 90,000 | 97,000 | -8% (-35% to 25%) | 1.00 |
+
+**The promise changes:** `read-large` is the only task that counts, and it saved less than 25%. The ChatGPT plan reached its limit in the third of five rounds, and all 14 jobs from then on failed. They count, because this happens in real use too.
+
+### The third round
+
+The same day, after two changes in omnitrix that the second round had led to: no more waiting for a local server that is not running, and one job for questions about the same files. Fixed before the start: only `read-large`, five runs each, begun with a new 5-hour window on the ChatGPT plan, and every run counts.
+
+| Task | Claude alone, median | With omnitrix, median | Saving (spread) | Score, both ways |
+|---|---|---|---|---|
+| `read-large` | 205,000 | 125,000 | 39% (26% to 41%) | 1.00 |
+
+No job failed. By the rule above, this round does not replace the second. It supports a narrower promise: large reading saves Claude usage while your other accounts have room. The round does not separate the effect of the two changes from that of the new window.
 
 ## What it does not show
 

@@ -103,13 +103,35 @@ On 27 December 2026 Claude Code 2.1.358 with Opus 5.6 did two reading tasks thre
 | Manual | 88,000 (85,000 to 91,000) | 75,000 (73,000 to 77,000) | 15% | 0.3 and 1.6 minutes |
 | Source files | 105,000 (81,000 to 109,000) | 76,000 (75,000 to 92,000) | 27% | 0.5 and 1.7 minutes |
 
-The figure for the source files is not certain: the worst run with omnitrix used more than the best run without it. The other accounts used 118,000 and 52,000 tokens. Both tasks were small enough for Claude to read at once, and larger ones have not been repeated in this way. Three runs by one person on one computer do not say how much longer your limit lasts.
+The figure for the source files is not certain: the worst run with omnitrix used more than the best run without it. The other accounts used 118,000 and 52,000 tokens. Both tasks were small enough for Claude to read at once. Three runs by one person on one computer do not say how much longer your limit lasts.
+
+### A larger task, and what happens when the other account runs out
+
+Later that day the same two tasks ran five times each way, together with a larger one: five source files with 370,000 characters and 29 questions. omnitrix was a development version after 0.11.0. One ChatGPT Plus account did all the work that was handed over. All 30 runs answered everything correctly.
+
+| Task | Claude alone, median (lowest to highest) | With omnitrix | Difference | Time |
+|---|---|---|---|---|
+| Large source files | 210,000 (167,000 to 245,000) | 178,000 (107,000 to 218,000) | 15% less | 0.8 and 6.3 minutes |
+| Source files | 92,000 (89,000 to 120,000) | 83,000 (78,000 to 113,000) | 10% less | 0.5 and 2.3 minutes |
+| Manual | 90,000 (85,000 to 94,000) | 97,000 (70,000 to 115,000) | 8% more | 0.3 and 1.8 minutes |
+
+None of these three differences is certain. Halfway through, the ChatGPT plan reached its own 5-hour limit. Every job after that failed, and Claude did the work itself.
+
+The round showed two faults. A job waited five minutes for a local server that was not running, which is fixed. Claude also split questions about the same files over several jobs, so each worker read them all again. The instructions now ask for one job.
+
+With both changes, and with a new 5-hour window on the ChatGPT plan, the large task ran again, five times each way:
+
+| Task | Claude alone, median (lowest to highest) | With omnitrix | Difference | Time |
+|---|---|---|---|---|
+| Large source files | 205,000 (179,000 to 209,000) | 125,000 (122,000 to 131,000) | 39% less | 0.8 and 2.8 minutes |
+
+All ten runs were correct and no job failed. The worst run with omnitrix used 26% less than the best run without it. The five hand-overs used about a third of the 5-hour window of the ChatGPT plan. So the saving on large reading depends on room in your other accounts, and it costs time.
 
 ### Repeat the comparison with your own accounts
 
 Three trials with one run each cannot show how much omnitrix saves. The repository therefore holds a script that gives Claude Code seven fixed tasks in three ways: alone, with its own subagents, and with omnitrix. Answers are compared with a key and code runs against hidden tests, so no model judges the result. The script stops at a budget that you set, goes on after an interruption, and shows every run with the spread, failed ones included.
 
-The first round, on 27 December 2026, decided nothing, because one of its two reading tasks was too small. A larger one was added afterwards and has not been run yet. [The result so far, how to start it and what it costs](../bench/compare/README.md)
+By the rule written before it, the second round did not reach the goal of 25% less, and the third does not replace that result. [The rounds and the rule, how to start it and what it costs](../bench/compare/README.md)
 
 ## The benchmark
 
