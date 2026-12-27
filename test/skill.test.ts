@@ -113,7 +113,7 @@ describe('the delegation skill as Claude Code loads it', () => {
       'claude_limit', 'reserved', 'lead', 'stale', 'next', 'dashboard_open', 'jobs', 'job_ids', 'pending', 'unknown',
       'status', 'error', 'attempts', 'branch', 'escalated_to', 'escalated_from', 'errors', 'value',
       'waiting', 'moved', 'verify', 'outside', 'also_changed', 'lockfiles', 'supported', 'unreadable', 'more',
-      'behind', 'changed_since_check', 'branch_moved', 'uncommitted', 'structured', 'file', 'cut', 'not_seen', 'source', 'not_shown', 'agreement', 'omnitrix',
+      'behind', 'changed_since_check', 'branch_moved', 'uncommitted', 'structured', 'file', 'cut', 'not_seen', 'quotes', 'source', 'not_shown', 'agreement', 'omnitrix',
       'before', 'same_failure', 'compared',
     ]);
     for (const text of [skill, templates, special, options]) {

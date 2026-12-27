@@ -183,7 +183,7 @@ A job that still runs shows under `progress` for how long, and when its worker l
 
 - `get_results` returns the shortest results whole, up to 30,000 characters in one answer, and longer ones as a preview. `full` asks for all of them.
 - A preview has at most 1,500 characters, to keep Claude's token use low. `omnitrix settings --preview-chars` changes this, to no less than 100.
-- For a review or a reading task, `get_results` adds the source lines around the places that the answer names, up to 4,000 characters, so that Claude can check them without opening the files. It does this only when the task gave those files and they have not changed since, and never for `secret` tasks.
+- For a review or a reading task, omnitrix compares the quotes in the answer with the files ([details](#quotes-that-omnitrix-checks)). It adds the source lines around the places that have no confirmed quote, up to 4,000 characters, with wrong quotes first. So Claude need not open the files for them. It does this only when the task gave those files and they have not changed since, and never for `secret` tasks.
 - Full outputs stay on disk until `omnitrix clean` deletes them.
 - When the worker opened a sign-in file of an account and omnitrix noticed it, the result says so under `sign_in`, with what to do ([details](privacy-and-security.md#when-a-worker-reads-a-sign-in-file)).
 - When the model stopped at its length limit, the result says so under `cut`, because the end of the answer is missing. The job still counts as done. A retry or an escalation after such an answer asks for the size `large`, whatever the task said. omnitrix can see this for API accounts, Claude Code and OpenCode. The other agent programs do not report it.
@@ -191,6 +191,22 @@ A job that still runs shows under `progress` for how long, and when its worker l
 - When Codex refused every command of the worker, the result says so under `commands_refused`. The worker then saw only its prompt and the files that the task named, even if its answer reads like a full review. See [Codex refuses every command](troubleshooting.md#codex-refuses-every-command).
 
 While a finished job is not rated and its check and test have ended, the `next` field reminds Claude to rate it.
+
+### Quotes that omnitrix checks
+
+When an answer names a place such as `src/clean.ts:46` with a quote beside it, omnitrix looks for the quote in that file. It uses no model and sends no request. The result says what it found in the field `quotes`:
+
+```
+18 of 20 stand at their lines; src/clean.ts:46 stands at line 52; src/store.ts:9 is not in the file
+```
+
+- A quote can stand in backticks or quotation marks, in the next column of a table, or in a field such as `quote` beside `file` and `line`. When the task gave one file, a line number in a column next to the quote is enough.
+- White space does not matter, and `...` can stand for a part left out. The place may be two lines off.
+- A quote with fewer than 12 characters, not counting spaces, is not checked, because such text often stands in a file more than once.
+- omnitrix checks up to 200 quotes of an answer. It does not find a quote that stands on a line of its own under the place.
+- Other marks count as a difference: a quote of a formatted text without its `**`, or with other quotation marks, is reported as not in the file.
+
+A quote that stands in the file does not prove that the answer follows from it. The worker can quote the right line and draw the wrong conclusion, or leave out the line that matters.
 
 ## What a task can say
 

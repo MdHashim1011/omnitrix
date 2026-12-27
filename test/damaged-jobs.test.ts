@@ -322,8 +322,8 @@ describe('any wrong value in any field of a record', () => {
         for (const k of Object.keys(got)) seen.job.add(k);
         for (const k of Object.keys(got.verify)) seen.verify.add(k);
       }
-      // what is left comes from git, the outputs folder or the reader itself, not from a field of the record
-      expect(Object.keys(job.properties).filter((k) => !seen.job.has(k))).toEqual(['held_git_settings', 'file', 'damaged']);
+      // what is left comes from git, the task's files, the outputs folder or the reader itself, not from a field of the record
+      expect(Object.keys(job.properties).filter((k) => !seen.job.has(k))).toEqual(['held_git_settings', 'quotes', 'file', 'damaged']);
       expect(Object.keys(job.properties.verify.properties).filter((k) => !seen.verify.has(k)).sort()).toEqual(['also_changed', 'behind', 'changed_since_check', 'more']);
     } finally {
       await client.close();

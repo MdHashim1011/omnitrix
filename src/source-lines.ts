@@ -4,6 +4,7 @@
 // and lays out the lines; which files may be read, and whether they are still the same, is decided in engine.ts.
 import { createHash } from 'node:crypto';
 import { findingsOf } from './agreement.js';
+import type { QuotedPlace } from './quote-check.js';
 import { extractJson } from './schema.js';
 
 /** The most that one call adds, in characters of JSON: about 1,300 tokens. */
@@ -35,6 +36,8 @@ export interface Answer {
   text: string;
   value?: unknown;
   files: GivenFile[];
+  /** the places whose quotes were compared with the file (quote-check.ts) */
+  places?: QuotedPlace[];
   /** the text of a file, or why it cannot be shown */
   read(file: GivenFile): { text: string } | { why: string };
 }
@@ -64,8 +67,17 @@ function namedHere(text: string, end: number, full: string): number | undefined 
   return IN_PATH.test(before.slice(-1)) ? undefined : n;
 }
 
+export interface Place {
+  file: number;
+  from: number;
+  to: number;
+}
+
 /** The places in a text that name a line of one of these files, in the order of the text. */
-export function placesIn(text: string, files: Pick<GivenFile, 'name' | 'full'>[]): { file: number; from: number; to: number }[] {
+export const placesIn = (text: string, files: Pick<GivenFile, 'name' | 'full'>[]): Place[] => spotsIn(text, files).map(({ file, from, to }) => ({ file, from, to }));
+
+/** The same places with where each stands in the text, start and end, its file name and line number included. */
+export function spotsIn(text: string, files: Pick<GivenFile, 'name' | 'full'>[], most = MAX_PLACES): (Place & { start: number; end: number })[] {
   const said = slashes(text);
   const at = new Map<number, { file: number; exact: boolean; start: number }[]>();
   files.forEach((f, file) => {
@@ -79,17 +91,25 @@ export function placesIn(text: string, files: Pick<GivenFile, 'name' | 'full'>[]
       at.set(end, [...(at.get(end) ?? []), { file, exact: n === full.length || n === name.length, start: end - n }]);
     }
   });
-  const out: { file: number; from: number; to: number }[] = [];
+  // several backslashes became one slash, so a position in `said` can lie further on in the text
+  const longer = said.length === text.length ? [] : [...text.matchAll(/\\{2,}/g)].map((m) => ({ at: m.index, by: m[0].length - 1 }));
+  let [next, moved] = [0, 0];
+  const inText = (i: number) => {
+    while (next < longer.length && longer[next]!.at - moved < i) moved += longer[next++]!.by;
+    return i + moved;
+  };
+  const out: (Place & { start: number; end: number })[] = [];
   for (const [end, found] of [...at].sort((a, b) => a[0] - b[0])) {
     // "index.ts:5" says nothing when the task has two files of that name in folders
     const exact = found.filter((f) => f.exact);
     const one = found.length === 1 ? found[0] : exact.length === 1 ? exact[0] : undefined;
     LINE.lastIndex = end;
-    const m = one && (LINE.exec(said) ?? LINE_BEFORE.exec(said.slice(Math.max(0, one.start - 50), one.start)));
+    const after = one && LINE.exec(said);
+    const m = one && (after ?? LINE_BEFORE.exec(said.slice(Math.max(0, one.start - 50), one.start)));
     if (!m) continue;
     const from = Number(m[1]);
-    if (from) out.push({ file: one.file, from, to: Math.max(from, Number(m[2] ?? 0)) });
-    if (out.length >= MAX_PLACES) break;
+    if (from) out.push({ file: one.file, from, to: Math.max(from, Number(m[2] ?? 0)), start: inText(after ? one.start : one.start - m[0].length), end: inText(after ? end + m[0].length : end) });
+    if (out.length >= most) break;
   }
   return out;
 }
@@ -101,16 +121,22 @@ const texts = (v: unknown): string[] => (typeof v === 'string' ? [v] : v && type
 export function sourceLines(answers: Answer[]): SourceLines | undefined {
   // by version too: two jobs can have read the same file before and after a change
   const files = new Map<string, { name: string; open: () => ReturnType<Answer['read']>; got?: ReturnType<Answer['read']>; lines: string[]; show: Set<number> }>();
-  const places = new Map<string, { at: string; from: number; to: number; nth: number }>();
+  const places = new Map<string, { at: string; from: number; to: number; nth: number; wrong: boolean }>();
   for (const a of answers) {
     const found = findingsOf(a.value ?? extractJson(a.text)?.value) ?? [];
     const said = [...found.flatMap((f) => (f.file && f.line ? [`${f.file}:${f.line}`] : [])), a.text, ...texts(a.value)].join('\n');
-    placesIn(said, a.files).forEach((p, nth) => {
+    // a quote that stands says what the lines would say; one that does not is the first thing to look at
+    const quoted = new Map<string, boolean>();
+    for (const p of a.places ?? []) quoted.set(`${p.file} ${p.from}-${p.to}`, p.ok && quoted.get(`${p.file} ${p.from}-${p.to}`) !== false);
+    const failed = (p: Place) => quoted.get(`${p.file} ${p.from}-${p.to}`) === false;
+    [...(a.places ?? []).filter(failed), ...placesIn(said, a.files)].forEach((p, nth) => {
+      if (quoted.get(`${p.file} ${p.from}-${p.to}`)) return;
       const file = a.files[p.file]!;
       const at = `${file.seen} ${file.full}`;
       if (!files.has(at)) files.set(at, { name: file.name, open: () => a.read(file), lines: [], show: new Set() });
       const key = `${p.from}-${p.to} ${at}`;
-      if (!places.has(key)) places.set(key, { at, from: p.from, to: p.to, nth });
+      if (!places.has(key)) places.set(key, { at, from: p.from, to: p.to, nth, wrong: failed(p) });
+      else if (failed(p)) places.get(key)!.wrong = true;
     });
   }
   const notShown: string[] = [];
@@ -124,8 +150,8 @@ export function sourceLines(answers: Answer[]): SourceLines | undefined {
   });
   const size = () => JSON.stringify(out(MAX_PLACES)).length;
   let more = 0;
-  // the first findings of every answer before the later ones of any
-  for (const p of [...places.values()].sort((x, y) => x.nth - y.nth)) {
+  // wrong quotes first, then the first findings of every answer before the later ones of any
+  for (const p of [...places.values()].sort((x, y) => Number(y.wrong) - Number(x.wrong) || x.nth - y.nth)) {
     const f = files.get(p.at)!;
     if (!f.got) {
       f.got = f.open();
