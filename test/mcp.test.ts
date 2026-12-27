@@ -148,7 +148,7 @@ describe('what the MCP instructions tell Claude', () => {
     expect(INSTRUCTIONS_LIMIT).toBe(4096);
     expect(INSTRUCTIONS.length).toBeLessThanOrEqual(INSTRUCTIONS_LIMIT);
     // every session pays for this text, also one that hands nothing over; it had 4,086 characters
-    expect(INSTRUCTIONS.length).toBeLessThan(3400);
+    expect(INSTRUCTIONS.length).toBeLessThan(3500);
   });
 
   it('say when to delegate before how, with sizes Claude can check', () => {
@@ -185,6 +185,13 @@ describe('what the MCP instructions tell Claude', () => {
     expect(INSTRUCTIONS).toMatch(/rate each one, [^.]*in the same message as your next step, never in a request of its own/);
     // with tool search, Claude Code loads a tool only when Claude asks for it, and each time takes a request
     expect(INSTRUCTIONS).toMatch(/If the tools must be loaded first, load dispatch, get_results, read_output and rate_result together, in the same message as another step/);
+  });
+
+  // in each of ten measured code jobs Claude wrote its own check of the change, most often twice: 13 to 25 % of its tokens
+  it('let the worker write the checks of a change, before the steps that review it', () => {
+    const at = INSTRUCTIONS.indexOf('For code, have it also write the checks you would write, as a test file that "test" runs: you read them and write none');
+    expect(at).toBeGreaterThan(INSTRUCTIONS.indexOf('2. Call dispatch once'));
+    expect(at).toBeLessThan(INSTRUCTIONS.indexOf('3. '));
   });
 
   it('ask for a limit on the length of each answer, which stays in the context', () => {

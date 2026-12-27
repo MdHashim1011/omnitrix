@@ -60,6 +60,8 @@ Split the files into groups, one task per group, so the tasks run in parallel wi
 
 Leave out `test` when the repository has no tests the user would run.
 
+When you would check the change with a script of your own, such as old against new behaviour or edge cases, ask for that check in the prompt instead: "Also write <test file>, which compares the result with <the old version or the cases>." Let `test` run it. Then read the test beside the `diff`: a test that checks too little proves nothing.
+
 ## Independent review
 
 Put the change in a file first with git's own option (for example `git diff main --output=<path to the diff>`), so every reviewer sees exactly what changed. In Windows PowerShell, `>` saves another text format.

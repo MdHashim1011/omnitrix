@@ -7,7 +7,7 @@ import { redact, sayName } from './store.js';
 export interface FileChange { name: string; patch: string }
 
 /** Room for the changes in one answer, in characters as they are sent, so with each line break as two. */
-export const DIFF_CHARS = 24_000;
+export const DIFF_CHARS = 38_000;
 
 /** Room for what omnitrix says before the changes, in one answer: with less room it names fewer files, then only counts them. */
 const SAID_CHARS = 4_000;

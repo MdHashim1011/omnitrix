@@ -170,13 +170,22 @@ describe('the change of a finished code job', () => {
     const repo = newRepo();
     const big = numbered(1500, 'some longer text');
     job('jbig1', repo, { 'src/big.ts': big, 'src/small.ts': 'small\n' });
-    job('jbig2', repo, { 'src/other.ts': big.slice(0, 15_000) });
-    job('jbig3', repo, { 'src/third.ts': big.slice(0, 15_500) });
+    job('jbig2', repo, { 'src/other.ts': big.slice(0, 20_000) });
+    job('jbig3', repo, { 'src/third.ts': big.slice(0, 20_500) });
     const jobs = await results(['jbig1', 'jbig2', 'jbig3']);
     expect(jobs[0].diff).toMatch(/^not shown: src\/big\.ts \(3\d,\d{3} characters\)\n\n--- \/dev\/null\n\+\+\+ b\/src\/small\.ts\n@@ -0,0 \+1 @@\n\+small$/);
     expect(jobs[1].diff).toContain('+++ b/src/other.ts');
-    expect(jobs[2].diff).toMatch(/^not shown: src\/third\.ts \(1\d,\d{3} characters\)$/);
+    expect(jobs[2].diff).toMatch(/^not shown: src\/third\.ts \(2\d,\d{3} characters\)$/);
     expect(jobs.reduce((n, j) => n + JSON.stringify(j.diff).length, 0)).toBeLessThan(DIFF_CHARS + 500);
+  });
+
+  it('has room for the same change in a dozen files', async () => {
+    const repo = newRepo();
+    const ids = ['jdozen1', 'jdozen2'];
+    for (const id of ids) job(id, repo, Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`src/${id}-${i}.ts`, numbered(75, 'a line of some length, or so').slice(0, 2700)])));
+    const found = await results(ids);
+    for (const j of found) expect(j.diff.match(/^\+\+\+ /gm)).toHaveLength(6);
+    expect(JSON.stringify(found).length).toBeLessThan(45_000);
   });
 
   it('leaves the answer small enough to be shown at once', async () => {
