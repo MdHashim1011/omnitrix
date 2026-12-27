@@ -63,8 +63,8 @@ function setup(settings = {}, models = [makeModel('default')]) {
   return new Engine();
 }
 
-/** A test command that notes where it ran and then runs `code`. */
-const command = (code: string) => [process.execPath, '-e', `const fs=require('fs');fs.appendFileSync(${JSON.stringify(log)},process.cwd()+'\\n');const has=(f)=>fs.existsSync(f);${code}`];
+/** A test command that notes where it ran and then runs `code`, which finds `more` in `args`. */
+const command = (code: string, ...more: string[]) => [process.execPath, '-e', `const fs=require('fs');const [log,...args]=process.argv.slice(1);fs.appendFileSync(log,process.cwd()+'\\n');const has=(f)=>fs.existsSync(f);${code}`, log, ...more];
 const runs = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []);
 const copies = () => fs.readdirSync(files.worktrees()).filter((n) => n.includes('-ro-'));
 const until = async (ready: () => boolean) => {
@@ -166,10 +166,10 @@ describe('a test that fails after the job', () => {
     const r = repo();
     // the fix reaches the repository while the job's own test runs
     const fix = path.join(home, 'fix.cjs');
-    fs.writeFileSync(fix, `const git=(...a)=>require('child_process').spawnSync('git',['-c','user.name=t','-c','user.email=t@t',...a],{cwd:${JSON.stringify(r)}});
-require('fs').writeFileSync(${JSON.stringify(path.join(r, 'fix.txt'))},'f');git('add','fix.txt');git('commit','-q','-m','fix');`);
-    const code = `if(has('new.txt'))require(${JSON.stringify(fix)});process.exit(has('fix.txt')?0:1)`;
-    const job = await run(engine, task(r, code));
+    fs.writeFileSync(fix, `const repo=process.argv[3];const git=(...a)=>require('child_process').spawnSync('git',['-c','user.name=t','-c','user.email=t@t',...a],{cwd:repo});
+require('fs').writeFileSync(require('path').join(repo,'fix.txt'),'f');git('add','fix.txt');git('commit','-q','-m','fix');`);
+    const code = "if(has('new.txt'))require(args[0]);process.exit(has('fix.txt')?0:1)";
+    const job = await run(engine, { ...task(r, code), test: command(code, fix, r) });
     expect(spawnSync('git', ['log', '-1', '--format=%s'], { cwd: r, encoding: 'utf8' }).stdout.trim()).toBe('fix');
     expect(job.verify!.test!.before).toMatchObject({ status: 'failed', same: true });
   });
@@ -219,8 +219,8 @@ describe('the run on the starting commit', () => {
     const engine = setup();
     const r = repo();
     const flag = path.join(home, 'go');
-    const code = `if(has('new.txt')||has(${JSON.stringify(flag)}))process.exit(1);setTimeout(()=>{},60000)`;
-    const [job] = engine.dispatch([task(r, code)]);
+    const code = "if(has('new.txt')||has(args[0]))process.exit(1);setTimeout(()=>{},60000)";
+    const [job] = engine.dispatch([{ ...task(r, code), test: command(code, flag) }]);
     await until(() => runs().length === 2);
     const now = engine.getJob(job!.id)!;
     expect(now.verify!.test).toMatchObject({ status: 'running', found: { status: 'failed', exitCode: 1 } });

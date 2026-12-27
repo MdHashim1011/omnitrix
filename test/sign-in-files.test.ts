@@ -759,9 +759,10 @@ describe('a job', () => {
 
   it('has a sign-in hidden in its test by a process that ran no task, also one renewed meanwhile', async () => {
     writeConfig([codex()]);
-    const auth = JSON.stringify(path.join(profile, 'auth.json'));
-    fs.writeFileSync(path.join(home, 't.cjs'), `const fs=require('fs');const show=()=>console.log('now', JSON.parse(fs.readFileSync(${auth},'utf8')).tokens.refresh_token);show();fs.writeFileSync(${auth},${JSON.stringify(signIn(NEXT))});show()`);
-    const r = await runTest([process.execPath, path.join(home, 't.cjs')], home, 30_000);
+    const next = path.join(home, 'next.json');
+    fs.writeFileSync(next, signIn(NEXT));
+    fs.writeFileSync(path.join(home, 't.cjs'), "const fs=require('fs');const [auth,next]=process.argv.slice(2);const show=()=>console.log('now', JSON.parse(fs.readFileSync(auth,'utf8')).tokens.refresh_token);show();fs.copyFileSync(next,auth);show()");
+    const r = await runTest([process.execPath, path.join(home, 't.cjs'), path.join(profile, 'auth.json'), next], home, 30_000);
     expect(r).toMatchObject({ status: 'passed', signIn: ['cx'] });
     expect(r.output).not.toContain('planted');
   }, 60_000);

@@ -30,7 +30,9 @@ const SAID = { type: 'item.completed', item: { type: 'agent_message', text: 'the
 function fakeCodex(events: object[], err = '', code = 0): void {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-codex-ro-'));
   const script = path.join(bin, 'fake-codex.js');
-  fs.writeFileSync(script, `process.stdin.resume();process.stdin.on('end',()=>{process.stderr.write(${JSON.stringify(err)});process.stdout.write(${JSON.stringify(events.map((e) => `${JSON.stringify(e)}\n`).join(''))});process.exitCode=${code};});`);
+  fs.writeFileSync(path.join(bin, 'err'), err);
+  fs.writeFileSync(path.join(bin, 'out'), events.map((e) => `${JSON.stringify(e)}\n`).join(''));
+  fs.writeFileSync(script, `const read=(name)=>require('fs').readFileSync(require('path').join(__dirname,name));process.stdin.resume();process.stdin.on('end',()=>{process.stderr.write(read('err'));process.stdout.write(read('out'));process.exitCode=${code};});`);
   if (process.platform === 'win32') fs.writeFileSync(path.join(bin, 'codex.cmd'), `@ECHO off\r\nnode "${script}" %*\r\n`);
   else fs.writeFileSync(path.join(bin, 'codex'), `#!/usr/bin/env node\nrequire(${JSON.stringify(script)})\n`, { mode: 0o755 });
   const oldPath = process.env.PATH;
