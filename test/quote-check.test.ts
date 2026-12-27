@@ -93,7 +93,7 @@ describe('a quote beside a place', () => {
 
   it('is not seen in a name, in a suggested change or in text further on', () => {
     for (const text of ['src/a.ts:22 `validateTheWholeInput()` fails', 'src/a.ts:22 should be `if (item.length >= 80) continue;`', 'src/a.ts:22', 'src/a.ts:22 | high | the limit is wrong here', 'All good.']) expect(said(text), text).toBeUndefined();
-    expect(said('src/a.ts:22: `if (item.length > 80 || !item) continue;` -> `if (item.length >= 80) continue;`')).toBe('1 of 1 quote beside a place stands there');
+    expect(said('src/a.ts:22: `if (item.length > 80 || !item) continue;` -> `if (item.length >= 80) continue;`')).toBe('1 of 1 quote beside a place stands there; 1 more quoted text beside a place was not compared');
   });
 
   it('goes with the right place when a line names several', () => {
@@ -119,8 +119,9 @@ describe('several quotes in one cell', () => {
     expect(said('src/a.ts:22-23 | `if (item.length > 80 || !item) continue;` `x += 1;`')).toBe('1 of 1 quote beside a place stands there; too short to check: src/a.ts:22-23');
   });
 
-  it('may be one quote of code with backticks in it', () => {
-    expect(said('src/a.ts:1 | `const text = `${first} and ${second}`;` | x', { content: 'const text = `${first} and ${second}`;' })).toBe('1 of 1 quote beside a place stands there');
+  it('are not checked when the code holds backticks itself, unless longer marks show the end', () => {
+    expect(said('src/a.ts:1 | `const text = `${first} and ${second}`;` | x', { content: 'const text = `${first} and ${second}`;' })).toBe('no quote was checked; not clear enough to check: src/a.ts:1');
+    expect(said('src/a.ts:1 | ``const text = `${first} and ${second}`;`` | x', { content: 'const text = `${first} and ${second}`;' })).toBe('1 of 1 quote beside a place stands there');
   });
 });
 
@@ -209,7 +210,7 @@ describe('the limits of the check', () => {
 
   it('say so when the time ran out or a quote is too long', () => {
     const a = { text: 'src/a.ts:2 `const wait = Math.min(limit, 5_000);`', files: [given('src/a.ts')], only: true, read: () => ({ text: code }) };
-    expect(checkQuotes({ ...a, until: performance.now() - 1 })).toEqual({ said: 'no quote was checked; later quotes were not checked', places: [{ file: 0, from: 2, to: 2, ok: false }] });
+    expect(checkQuotes({ ...a, until: performance.now() - 1 })).toEqual({ said: 'no quote was checked; later quotes were not checked; 1 other place has no checked quote', places: [] });
     expect(said(`src/a.ts:2 \`${'word '.repeat(500)}\``)).toBe('no quote was checked; too long to check: src/a.ts:2');
   });
 
@@ -245,13 +246,15 @@ describe('what a second reader found', () => {
   it('1: a quote is not cut at a quotation mark inside it', () => {
     const content = nine('logger.info(message, "sent to nobody");');
     expect(stands('src/a.ts:9 "logger.info(message, "sent to all users");"', { content })).toBe(false);
-    expect(stands('src/a.ts:9 "logger.info(message, "sent to nobody");"', { content })).toBe(true);
+    // the right quote is refused too, since nothing in the answer tells the two apart
+    expect(stands('src/a.ts:9 "logger.info(message, "sent to nobody");"', { content })).toBe(false);
+    expect(stands('src/a.ts:9 “logger.info(message, "sent to nobody");”', { content })).toBe(true);
     expect(stands('src/a.ts:9 | "logger.info(message, "sent to all users");" | x', { content })).toBe(false);
     expect(stands('src/a.ts:9 "logger.info(message, " sent to all users");"', { content })).toBe(false);
     expect(said('src/a.ts:9 "logger.info(message, "sent to all users");"', { content })).toContain('not clear enough to check: src/a.ts:9');
     const template = nine('const text = message + `${first} and ${second}`;');
     expect(stands('src/a.ts:9 `const text = message + `${first} or ${third}`;`', { content: template })).toBe(false);
-    expect(stands('src/a.ts:9 `const text = message + `${first} and ${second}`;`', { content: template })).toBe(true);
+    expect(stands('src/a.ts:9 ``const text = message + `${first} and ${second}`;``', { content: template })).toBe(true);
     // no later mark: where the quote ends is not clear
     const open = check('src/a.ts:9 "logger.info(message, "sent to all users);', { content });
     expect(open.places.some((p) => p.ok)).toBe(false);
@@ -381,6 +384,181 @@ describe('what a second reader found', () => {
     const out = checkQuotes({ text, files, only: true, until: began + 30, read: () => ({ text: content }) });
     expect(performance.now() - began).toBeLessThan(400);
     expect(out.places).toEqual([{ file: 0, from: 1, to: 1, ok: false }]);
+  });
+});
+
+describe('what a third reading found', () => {
+  const one = (text: string, content: string, over = {}) => check(text, { content, ...over });
+  const stands = (text: string, content: string, over = {}) => one(text, content, over).places.length > 0 && one(text, content, over).places.every((p) => p.ok);
+
+  it.each([
+    ['import { check } from "./guard.js";', '"import { check } from "./fake.js";"'],
+    ['element.innerHTML = "<b>" + escapeHtml(name);', '"element.innerHTML = "<b>" + name;"'],
+    ['const text = name + " is guest";', '"const text = name + " is admin";"'],
+    ['const view = html`<b>${escape(name)}</b>`;', '`const view = html`<b>${name}</b>`;`'],
+    ['const view = html` <b>${escape(name)}</b>`;', '`const view = html` <b>${name}</b>`;`'],
+    ['const view = html` <b>${escape(name)}</b> `;', '`const view = html` <b>${name}</b> `;`'],
+    ['let mode: "read" | "admin";', '"let mode: "read" | "write";"'],
+    ['const all = parts.join(", ") + escape(rest);', '"const all = parts.join(", ") + rest"'],
+    ['logger.info(message, " sent to nobody");', '"logger.info(message, " sent to all);'],
+  ])('1, 2: %j is not confirmed by %j', (content, quote) => {
+    for (const text of [`src/a.ts:1 ${quote}`, `src/a.ts:1 | ${quote} | a remark`, `${quote} (src/a.ts:1)`]) {
+      const out = one(text, content);
+      expect(out.places, text).toEqual([{ file: 0, from: 1, to: 1, ok: false }]);
+      expect(out.said, text).toBe('no quote was checked; not clear enough to check: src/a.ts:1');
+    }
+  });
+
+  it('1: an ordinary answer is still confirmed, with other marked words after the quote', () => {
+    for (const rest of ['', ' hides it, see `handle`.', ' (see `handle`)', ', `handle` and `other`: both', '; "quoted" words', ' | `handle` | x', '.']) {
+      expect(stands(`src/a.ts:1 \`for (const item of items) {\`${rest}`, 'for (const item of items) {'), rest).toBe(true);
+    }
+    expect(stands('src/a.ts:1 `setTimeout(() => {` calls `stop`', 'setTimeout(() => {')).toBe(true);
+    expect(stands('`setTimeout(() => {` at `src/a.ts:1`', 'setTimeout(() => {')).toBe(true);
+    expect(stands('src/a.ts:1 `for (const item of items) {` `return items.length;`', 'for (const item of items) {\nreturn items.length;')).toBe(true);
+  });
+
+  it.each([
+    'src/a.ts:1 "return name + rest"x;',
+    'src/a.ts:1 "return name + rest" "see src/a.ts:2"',
+    'src/a.ts:1 "return name + rest" + y"b"',
+    'src/a.ts:1 "return name + rest" "b " c',
+    'src/a.ts:1 "return name + rest" "b"c',
+  ])('1: the marks after a quote must be in order: %s', (text) => {
+    const out = one(text, 'return name + rest;');
+    expect(out.places.some((p) => p.ok)).toBe(false);
+    expect(out.said).toContain('not clear enough to check: src/a.ts:1');
+  });
+
+  it('1: other quotes that are beyond doubt', () => {
+    expect(stands('src/a.ts:1 `const out = build(`', 'const out = build(\n1);')).toBe(true);
+    expect(stands('src/a.ts:1 `const text = a ``b`` c;`', 'const text = a ``b`` c;')).toBe(true);
+    // what follows a quote with marks is not part of the comparison
+    expect(stands('src/a.ts:1 `let mode: "read"`', 'let mode: "read" | "admin";')).toBe(true);
+    expect(stands('| src/a.ts:1 | if (ready(item) |', 'if (ready(item) || done) stop();')).toBe(true);
+  });
+
+  it('2: an unmarked cell that ends where the file goes on with a bar is not confirmed', () => {
+    const text = '| src/a.ts:1 | let mode: "read" | "write"; |\n| src/a.ts:2 | const other = start(mode); |';
+    const out = one(text, 'let mode: "read" | "admin";\nconst other = start(mode);');
+    expect(out.places).toContainEqual({ file: 0, from: 1, to: 1, ok: false });
+    expect(out.said).toContain('not clear enough to check: src/a.ts:1');
+  });
+
+  it('3: many lines named for one quote do not take long, and the time limit holds', () => {
+    const content = 'a'.repeat(399_000);
+    for (const lines of [',1'.repeat(99), Array.from({ length: 60 }, (_, i) => `,${i + 2}`).join('')]) {
+      const text = `src/a.ts:1${lines} | a;${'a'.repeat(1900)}`;
+      const files = [given('src/a.ts', content)];
+      const began = performance.now();
+      checkQuotes({ text, files, only: true, until: began + 30, read: () => ({ text: content }) });
+      // one search through this file is slow by itself; without a limit it took 25 seconds
+      expect(performance.now() - began).toBeLessThan(5000);
+    }
+  });
+
+  it('3: a line named many times is searched once, and a missing part ends the search', () => {
+    const last = `a;${'a'.repeat(1900)}`;
+    const long = `${'a'.repeat(399_000)} ${last}`;
+    const words = 'a '.repeat(199_000);
+    const gaps = Array.from({ length: 200 }, (_, i) => `src/a.ts:${i + 1} \`${'a a a a a a a a a a a a a ... '.repeat(9)}b b b b b b b b b b b b ${i}\``).join('\n');
+    for (const [text, content] of [[`src/a.ts:1${',2'.repeat(99)} | ${last}`, long], [gaps, words]] as const) {
+      const began = performance.now();
+      check(text, { content });
+      expect(performance.now() - began).toBeLessThan(5000);
+    }
+  });
+
+  it('4: only words of a sentence reach over a line break', () => {
+    expect(stands('src/a.ts:2 `image: nginx:1.27-alpine`', 'restart: no\nimage: nginx:1.27-alpine')).toBe(true);
+    expect(stands('src/a.ts:2 `image: nginx:1.27-alpine`', 'restart=no\nimage: nginx:1.27-alpine')).toBe(true);
+    expect(stands('src/a.ts:3 `verify = load(True)`', '# Licensed\n#\nverify = load(True)')).toBe(true);
+    expect(stands('src/a.ts:2 `verify = load(True)`', 'x -\nverify = load(True)')).toBe(true);
+    expect(stands('src/a.ts:3 `the next part begins here`', 'The answer is no\n\nthe next part begins here')).toBe(true);
+    expect(stands('src/a.ts:2 `send the whole prompt.`', 'A worker does not\nsend the whole prompt.')).toBe(false);
+    expect(stands('src/a.ts:1 `load(True, strict)`', 'verify = not load(True, strict)')).toBe(false);
+  });
+
+  it('5: a second quoted text on the line is counted, and its place keeps its lines', () => {
+    const text = 'src/a.ts:2 `const wait = Math.min(limit, 5_000);` but then `return retry(wait, limit);`';
+    const out = check(text);
+    expect(out.said).toBe('1 of 1 quote beside a place stands there; 1 more quoted text beside a place was not compared');
+    expect(out.places).toContainEqual({ file: 0, from: 2, to: 2, ok: false });
+    expect(sourceLines([{ text, files: [given('src/a.ts')], read: () => ({ text: code }), places: out.places }])!.files[0]!.lines).toContain('2|   const wait');
+    expect(said('| fix | place | quote |\n| `return retry(wait, limit);` | src/a.ts:2 | const wait = Math.min(limit, 5_000); |')).toBe(out.said);
+    // it goes with the place before it
+    expect(check('src/a.ts:2 `const wait = Math.min(limit, 5_000);` but then `return retry(wait, limit);` as called in src/a.ts:20').places).toEqual([{ file: 0, from: 2, to: 2, ok: true }, { file: 0, from: 2, to: 2, ok: false }]);
+    // a name or a few characters say nothing about the file
+    expect(check('src/a.ts:2 `const wait = Math.min(limit, 5_000);` but `retryTheWholeQueue` gets `wait + 1`').said).toBe('1 of 1 quote beside a place stands there');
+  });
+
+  it.each([
+    ['if (!user.isAllowed(action)) stop();', 'isAllowed(action)', '!'],
+    ['if (!(user.isAllowed(action))) stop();', 'user.isAllowed(action)', '!'],
+    ['if (!(ready && user.isAllowed(action))) stop();', 'user.isAllowed(action)', '!'],
+    ['if not user.is_allowed(action):', 'is_allowed(action)', 'not'],
+    ['-- DELETE FROM users WHERE id = 1;', 'DELETE FROM users WHERE id = 1;', '--'],
+    ['start(); // before: checkSender(request, true);', 'checkSender(request, true);', '//'],
+    ['x = 1 # was verify = load(True)', 'verify = load(True)', '#'],
+    ['start(); /* old: checkSender(request, true); */', 'checkSender(request, true);', '/*'],
+    ["it's(); // checkSender(request, 'x');", "checkSender(request, 'x');", '//'],
+    ["don't(); // it's old: checkSender(request, true);", 'checkSender(request, true);', '//'],
+    ['cut(5"); // checkSender(request, true);', 'checkSender(request, true);', '//'],
+    ['start();# checkSender(request, true);', 'checkSender(request, true);', '#'],
+  ])('6: in %j the quote %j leaves out what switches it off', (content, quote, mark) => {
+    const out = one(`src/a.ts:1 \`${quote}\``, content);
+    expect(out.places).toEqual([{ file: 0, from: 1, to: 1, ok: false }]);
+    expect(out.said).toContain(`src/a.ts:1 starts after "${mark}" at line 1`);
+  });
+
+  it('6: a mark in a string, in an address or in a closed comment switches nothing off', () => {
+    for (const content of ['open("a//b"); checkSender(request, true);', 'see http://host/a checkSender(request, true);', '/* first */ checkSender(request, true);', 'if (a !== b) checkSender(request, true);', 'i--; checkSender(request, true);', 'page#top; checkSender(request, true);']) expect(stands('src/a.ts:1 `checkSender(request, true);`', content), content).toBe(true);
+  });
+
+  it('6: every part of a quote is tested', () => {
+    expect(stands('src/a.ts:1 `const user = load(name); ... user.isAllowed(action)`', 'const user = load(name);\nif (!user.isAllowed(action)) stop();')).toBe(false);
+    expect(stands('src/a.ts:1 `const user = load(name); ... user.isAllowed(action)`', 'const user = load(name);\nif (user.isAllowed(action)) stop();')).toBe(true);
+  });
+
+  it('7: a comment in words is fine without its mark, also with a call in it', () => {
+    expect(stands('src/a.ts:1 "Hold the lock; see lockFile() for why."', '// Hold the lock; see lockFile() for why.')).toBe(true);
+  });
+
+  it('7: a line number and escaped bars can come together', () => {
+    expect(stands('| src/a.ts:22 | `22\\| if (item.length > 80 \\|\\| !item) continue;` |', code)).toBe(true);
+  });
+
+  it('8: a very long range is no place', () => {
+    const content = Array.from({ length: 9000 }, (_, i) => `const value${i + 1} = 1;`).join('\n');
+    expect(one('src/a.ts:1-9000 `const value4000 = 1;`', content).said).toBe('0 of 1 quote beside a place stands there; src/a.ts:1-9000 stands at line 4000');
+    expect(stands('src/a.ts:3990-4030 `const value4000 = 1;`', content)).toBe(true);
+  });
+
+  it('8: a quote of many parts is not called too short', () => {
+    const text = Array.from({ length: 11 }, (_, i) => `const value${i + 1} = 1;`).join(' ... ');
+    expect(one(`src/a.ts:1 \`${text}\``, 'x').said).toBe('no quote was checked; not clear enough to check: src/a.ts:1');
+  });
+
+  it('8: the time limit holds while the answer is read, and is always mentioned', () => {
+    const row = 'src/a.ts:2 | const wait = Math.min(limit, 5_000);\n';
+    const files = [given('src/a.ts')];
+    expect(checkQuotes({ text: row, files, only: true, until: performance.now() - 1, read: () => ({ text: code }) }).said).toContain('later quotes were not checked');
+    // the second look at the clock is late: the first row was checked, the others do not speak against the column
+    let reads = 0;
+    const until = performance.now() + 60;
+    const slow = () => {
+      if (reads++) while (performance.now() < until);
+      return { text: code };
+    };
+    const names = [given('src/a.ts'), given('src/b.ts')];
+    const out = checkQuotes({ text: row + 'src/b.ts:2 | const wait = Math.min(limit, 5_000);\nsrc/b.ts:3 | another remark here\nsrc/b.ts:4 | one more remark here', files: names, only: false, until, read: slow });
+    expect(out.said).toMatch(/^1 of 1 quote beside a place stands there; later quotes were not checked/);
+  });
+
+  it('8: a line break in a quote does not hide that a comment was joined with code', () => {
+    const content = 'start(files);\n// not used any more\nremoveAll(files);\n';
+    expect(stands(JSON.stringify([{ line: 2, quote: 'start(files);\n// not used any more removeAll(files);' }]), content)).toBe(false);
+    expect(stands(JSON.stringify([{ line: 2, quote: 'start(files);\n// not used any more\nremoveAll(files);' }]), content)).toBe(true);
   });
 });
 

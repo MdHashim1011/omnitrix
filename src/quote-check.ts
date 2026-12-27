@@ -24,6 +24,8 @@ const MAX_QUOTE = 2000;
 /** Parts of a quote with "...", and the lines that may lie between two of them. */
 const MAX_PARTS = 10;
 const MAX_GAP = 40;
+/** A longer range names no place: any quote would stand in it. Then only its first line counts. */
+const MAX_RANGE = 50;
 /** Places in the file tried for one quote; a real quote needs a few. */
 const MAX_TRIES = 2000;
 /** A longer line of an answer is data, not a finding. */
@@ -39,12 +41,19 @@ const MAX_NAMED = 10;
 const PAIRS: Record<string, string> = { '"': '"', '\u201c': '\u201d', '`': '`' };
 /** One name or path, or a call without arguments: a mention, not a quote. */
 const NAME = /^[\p{L}\p{N}_$.\\/#@:-]*(?:\(\))?$/u;
-/** A word before a quote that turns its meaning round when the quote leaves it out. */
-const TURNED = /(?:^|[^\p{L}\p{N}_])(not|never|no|cannot|\p{L}+n['\u2019]t)[*_`]*\s$|(-)$|(!)$/iu;
-/** A mark that switches off the code after it. An address such as https://host is none. */
-const OFF = /(?:^|[^:])(\/\/|\/\*|<!--|(?:^|\s)#)\s?$/;
-/** Text that is code and no sentence. */
+/**
+ * What turns the meaning round when a quote leaves it out: a word, "-" or "!" right before it, or before the name or
+ * open bracket that it is taken from, as in "!user.isAllowed(action)".
+ */
+const TURNED = /(?:^|[^\p{L}\p{N}_])(not|never|no|cannot|\p{L}+n['\u2019]t)[*_`]*\s[\p{L}\p{N}_$.?([]*$|(-)$|(!)(?:[\p{L}\p{N}_$.?([]*|\([^()]*)$/iu;
+/** The same at the end of the line before, where a value such as "restart: no" is no part of a sentence. */
+const TURNED_ABOVE = /(?<![:=]\s*)(?<![\p{L}\p{N}_])(not|never|no|cannot|\p{L}+n['\u2019]t)[*_`]*$/iu;
+/** A mark that can switch off the code after it. An address such as https://host is none. */
+const OFF = /(?<!:)\/\/|\/\*|<!--|(?<![^\s;{}()])#|(?<!\S)--(?!\S)/g;
+const OFF_ENDS: Record<string, string> = { '/*': '*/', '<!--': '-->' };
+/** Text that is code, and a sentence that only names some. */
 const CODE = /[;={}<>]|\w\(/;
+const SENTENCE = /(?:\p{L}+[,;]? ){2}.*[.?]$/u;
 /** A comment that ends with its line. */
 const COMMENT = /(?:^|\s)(\/\/|#|--)/;
 const LINE_NUMBERS = /^[ \t]*\d{1,7}\|[ \t]?/gm;
@@ -62,74 +71,110 @@ interface Span {
   start: number;
   end: number;
 }
-/** A mark inside a quote: it may end elsewhere, or nothing shows where it ends, and then it is never confirmed. */
-type Doubt = 'may' | 'open';
 interface Quote extends Span {
   text: string;
-  doubt?: Doubt;
+  /** a mark inside it, or after it, leaves open where it ends */
+  open?: boolean;
 }
 interface Candidate {
   place: Place;
   /** more lines named with it, as in "a.ts:30,32" */
   also?: number[];
-  /** how the quote may have been meant, the likeliest first */
-  readings: string[];
+  text: string;
   /** the column it stands in, when that may hold something else than quotes; decided by what the others there hold */
   column?: string;
   /** a heading says that the column holds quotes */
   headed?: boolean;
   /** a bare number that is a line only if the quotes stand at these numbers */
   bare?: boolean;
-  /** of the first reading */
-  doubt?: Doubt;
+  /** nothing shows for certain where the quote ends */
+  open?: boolean;
+  /** a bar ended it, which can also be a part of code */
+  bar?: boolean;
 }
 
-/** Whether every bracket of a text is closed in it. */
-function closed(text: string): boolean {
-  let [round, square] = [0, 0];
-  for (const c of text) {
-    if (c === '(') round++;
-    else if (c === ')') round--;
-    else if (c === '[') square++;
-    else if (c === ']') square--;
+/** What is found in an answer. */
+interface Finds {
+  /** false when there is no room for more */
+  add(c: Candidate): boolean;
+  /** a place, with a quote or without */
+  mention(p: Place): void;
+  /** a quoted text near this place that was not taken for its quote */
+  extra(p: Place): void;
+  /** a line too long to read */
+  skip(): void;
+  /** whether the time is over */
+  late(): boolean;
+}
+
+/** After a closing mark: punctuation, then white space or the end. */
+const CLOSED = /[.,;:!?)\]*|\u2013\u2014]*(?:\s|$)/y;
+const closedAt = (line: string, i: number) => {
+  CLOSED.lastIndex = i;
+  return CLOSED.test(line);
+};
+
+/** The mark at this position: a run of backticks is one mark, which only a run of the same length closes. */
+const markAt = (line: string, i: number) => {
+  let mark = line[i]!;
+  if (mark === '`') while (line[i + mark.length] === '`') mark += '`';
+  return mark;
+};
+
+/** Where the next one of this closing mark is, or -1. */
+function closing(line: string, mark: string, from: number): number {
+  let i = line.indexOf(mark, from);
+  while (i >= 0 && markAt(line, i) !== mark) i = line.indexOf(mark, i + markAt(line, i).length);
+  return i;
+}
+
+/** Whether the marks between these positions are quotes or names of their own, each with an opening and a closing one. */
+function paired(line: string, kind: string, from: number, to: number): boolean {
+  for (let a = line.indexOf(kind, from); a >= 0 && a < to; ) {
+    const mark = markAt(line, a);
+    const end = closing(line, mark, a + mark.length);
+    if (end < 0 || end >= to || /[^\s([*|]/.test(line[a - 1] ?? ' ') || /[,;:+?]/.test(line[a + mark.length]!) || /\s/.test(line[end - 1]!) || !closedAt(line, end + mark.length)) return false;
+    a = line.indexOf(kind, end + mark.length);
   }
-  return !round && !square;
+  return true;
 }
 
-/** The parts of a line in quotation marks or backticks. `places` are the places it names, none of them inside a part. */
+/**
+ * The parts of a line in quotation marks or backticks. Code can hold the mark itself, as in "log("x", y)", so where
+ * the end is not beyond doubt, the part runs on to the next place and is `open`. `places` are the places it names.
+ */
 function delimited(line: string, places: Span[]): Quote[] {
   const out: Quote[] = [];
-  // a mark that nothing closes is looked up once, not again at each of its copies
-  const open = new Set<string>();
+  // a mark that nothing closes is looked up once, not again at each of its copies, and so is the rest of a line
+  const alone = new Set<string>();
+  const good = new Map<string, number>();
   for (let i = 0; i < line.length; i++) {
-    let mark = line[i]!;
-    if (!PAIRS[mark]) continue;
-    if (mark === '`') while (line[i + mark.length] === '`') mark += '`';
-    const close = mark[0] === '`' ? mark : PAIRS[mark]!;
+    const kind = line[i]!;
+    if (!PAIRS[kind]) continue;
+    const mark = markAt(line, i);
+    const close = kind === '`' ? mark : PAIRS[kind]!;
     const from = i + mark.length;
-    let end = open.has(mark) ? -1 : line.indexOf(close, from);
+    let end = alone.has(mark) ? -1 : closing(line, close, from);
     if (end < 0) {
-      open.add(mark);
+      alone.add(mark);
       i = from - 1;
       continue;
     }
-    // "log("x", y)" holds the mark itself: then the quote goes on to the last mark before the next place or cell
-    let doubt: Doubt | undefined;
+    let after = end + close.length;
+    let open = false;
     if (!places.some((p) => p.start < end && i < p.end)) {
-      const goesOn = () => /[\p{L}\p{N}_$([{]/u.test(line[end + close.length] ?? '');
-      const whole = () => closed(line.slice(from, end));
-      if (goesOn() || !whole() || (mark !== close && line.slice(from, end).includes(mark))) {
-        const place = places.find((p) => p.start > end)?.start ?? line.length;
-        const cell = /(?<![|\\])\|(?!\|)/g;
-        cell.lastIndex = end;
-        const last = line.lastIndexOf(close, Math.min(place, cell.exec(line)?.index ?? line.length) - 1);
-        const more = last > end;
-        if (more) end = last;
-        doubt = goesOn() || (more && !whole()) ? 'open' : more ? 'may' : undefined;
-      }
+      let stop = places.find((p) => p.start > end)?.start ?? line.length;
+      // the marks around the next place are its own
+      while (stop < line.length && stop > after && /["`*(]/.test(line[stop - 1]!)) stop--;
+      const text = line.slice(from, end);
+      const next = line.indexOf(kind, after);
+      const more = next >= 0 && next < stop;
+      open = !closedAt(line, after) || /\s$/.test(text) || (mark !== close ? text.includes(mark) : more && (/[=(,:+[]$/.test(text) || (good.get(kind) !== stop && !paired(line, kind, after, stop))));
+      good.set(kind, stop);
+      if (open) end = after = stop;
     }
-    out.push({ start: i, end: end + close.length, text: line.slice(from, end), ...(doubt ? { doubt } : {}) });
-    i = end + close.length - 1;
+    out.push({ start: i, end: after, text: line.slice(from, end), ...(open ? { open } : {}) });
+    i = after - 1;
   }
   return out;
 }
@@ -158,19 +203,20 @@ function unwrapped(text: string): string {
 }
 
 /** The quotes in the lines of an answer that belong to a place; false when it holds more than are looked at. */
-function fromText(text: string, find: Find, only: boolean, add: (c: Candidate) => boolean, mention: (p: Place) => void, skipped: () => void): boolean {
+function fromText(text: string, find: Find, only: boolean, { add, mention, extra, skip, late }: Finds): boolean {
   const { spots, cut } = find(text, MAX_SPOTS);
   spots.forEach(mention);
   let s = 0;
   let heads: string[] | undefined;
   for (let at = 0; at <= text.length; ) {
+    if (late()) return false;
     const end = text.indexOf('\n', at) < 0 ? text.length : text.indexOf('\n', at);
     const from = at;
     at = end + 1;
     const here: (typeof spots)[number][] = [];
     while (s < spots.length && spots[s]!.start < end) here.push(spots[s++]!);
     if (end - from > MAX_LINE) {
-      if (here.length || (only && text.slice(from, end).includes('|'))) skipped();
+      if (here.length || (only && text.slice(from, end).includes('|'))) skip();
       continue;
     }
     const line = text.slice(from, end);
@@ -187,8 +233,9 @@ function fromText(text: string, find: Find, only: boolean, add: (c: Candidate) =
       heads = cells.map((c) => line.slice(c.start, c.end));
       continue;
     }
+    const used = new Set<string>();
     /** What the cell holds if it is a quote: its marked parts, or all of it. */
-    const quotesIn = (n: number): { readings: string[]; marked: boolean; doubt?: Doubt }[] => {
+    const quotesIn = (n: number): (Pick<Candidate, 'text' | 'open' | 'bar'> & { marked: boolean })[] => {
       const c = cells[n];
       if (!c || within(named, c).length) return [];
       const all = line.slice(c.start, c.end);
@@ -199,9 +246,7 @@ function fromText(text: string, find: Find, only: boolean, add: (c: Candidate) =
         if (!NEXT.test(line.slice(marked.at(-1)?.end ?? c.start, q.start))) break;
         marked.push(q);
       }
-      if (!marked.length) return [{ readings: [unwrapped(all)], marked: false }];
-      // code in backticks can hold backticks itself, and then only the whole cell is the quote
-      return marked.map((q) => ({ readings: [q.text, unwrapped(all)], marked: true, doubt: q.doubt }));
+      return marked.length ? marked.map(({ text, open }) => ({ text, open, marked: true })) : [{ text: all, bar: c.end < line.length, marked: false }];
     };
     const headed = (n: number) => !!heads && QUOTE_HEADING.test(heads[n] ?? '');
     for (const [n, cell] of cells.entries()) {
@@ -212,15 +257,21 @@ function fromText(text: string, find: Find, only: boolean, add: (c: Candidate) =
         const found = near[i]!;
         const more = /^(?:,\d{1,7}(?:-\d{1,7})?(?![\w.]))+/.exec(line.slice(p.end, p.end + 200))?.[0];
         const base = { place: { file: p.file, from: p.from, to: p.to }, ...(more ? { also: more.slice(1).split(',').map((x) => parseInt(x, 10)) } : {}) };
-        for (const q of found) if (!add({ ...base, readings: [q.text], doubt: q.doubt })) return false;
+        for (const q of found) {
+          used.add(q.text);
+          if (!add({ ...base, text: q.text, open: q.open })) return false;
+        }
         if (found.length || i < places.length - 1) continue;
         const next = quotesIn(n + 1);
         const side = next.length && next[0]!.marked ? n + 1 : quotesIn(n - 1)[0]?.marked && !headed(n + 1) ? n - 1 : n + 1;
-        for (const q of side === n + 1 ? next : quotesIn(side)) {
-          const sure = q.marked && side === n + 1;
-          if (!add({ ...base, readings: q.readings, doubt: q.doubt, ...(sure ? {} : { column: `${n}>${side}`, headed: headed(side) }) })) return false;
+        for (const { marked, ...q } of side === n + 1 ? next : quotesIn(side)) {
+          used.add(q.text);
+          if (!add({ ...base, ...q, ...(marked && side === n + 1 ? {} : { column: `${n}>${side}`, headed: headed(side) }) })) return false;
         }
       }
+    }
+    for (const q of named.length ? free : []) {
+      if (!used.has(q.text) && !NAME.test(q.text) && weight(q.text) >= MIN_QUOTE) extra(named.filter((p) => p.start < q.start).at(-1) ?? named[0]!);
     }
     if (!only || named.length || cells.length < 2) continue;
     for (const [n, cell] of cells.entries()) {
@@ -228,7 +279,7 @@ function fromText(text: string, find: Find, only: boolean, add: (c: Candidate) =
       if (!m || !Number(m[1])) continue;
       const place = { file: 0, from: Number(m[1]), to: Math.max(Number(m[1]), Number(m[2] ?? 0)) };
       for (const side of [n + 1, n - 1]) {
-        for (const q of quotesIn(side)) if (!add({ place, readings: q.readings, doubt: q.doubt, column: `bare ${n}>${side}`, bare: true, headed: headed(side) && LINE_HEADING.test(heads?.[n] ?? '') })) return false;
+        for (const { marked: _, ...q } of quotesIn(side)) if (!add({ place, ...q, column: `bare ${n}>${side}`, bare: true, headed: headed(side) && LINE_HEADING.test(heads?.[n] ?? '') })) return false;
       }
     }
   }
@@ -266,10 +317,10 @@ const QUOTE_KEYS = ['quote', 'quotes', 'quotation', 'excerpt', 'snippet', 'code_
 const MAYBE_KEYS = ['evidence', 'code', 'text', 'source_line'];
 
 /** The quotes in fields beside a file and a line, and every text in the value for a look of its own. */
-function fromValue(value: unknown, find: Find, only: boolean, add: (c: Candidate) => boolean, mention: (p: Place) => void): string {
+function fromValue(value: unknown, find: Find, only: boolean, { add, mention, late }: Finds): string {
   const said: string[] = [];
   const stack: { v: unknown; file?: string }[] = [{ v: value }];
-  for (let n = 0; stack.length && n < MAX_VALUES; n++) {
+  for (let n = 0; stack.length && n < MAX_VALUES && !late(); n++) {
     const { v, file: above } = stack.pop()!;
     if (typeof v === 'string') said.push(v);
     if (!v || typeof v !== 'object') continue;
@@ -287,7 +338,7 @@ function fromValue(value: unknown, find: Find, only: boolean, add: (c: Candidate
         for (const k of [...QUOTE_KEYS, ...MAYBE_KEYS].filter(has)) {
           for (const q of [o[k]].flat().slice(0, MAX_QUOTES)) {
             if (typeof q !== 'string') continue;
-            if (!add({ place, readings: [unwrapped(q), q], ...(MAYBE_KEYS.includes(k) ? { column: `field ${k}` } : {}) })) return said.join('\n');
+            if (!add({ place, text: q, ...(MAYBE_KEYS.includes(k) ? { column: `field ${k}` } : {}) })) return said.join('\n');
           }
         }
       }
@@ -308,7 +359,8 @@ class Page {
   private readonly starts: number[] = [];
   private readonly numbers: number[] = [];
 
-  constructor(content: string) {
+  /** `late` says when the time is over; then every search ends in LATE. */
+  constructor(content: string, private readonly late: () => boolean) {
     const lines = content.split('\n');
     const kept: string[] = [];
     let at = 0;
@@ -340,67 +392,92 @@ class Page {
     return !(word.test(text[b - 1]!) && (word.test(text[b] ?? '') || (/\d/.test(text[b - 1]!) && /^[.,]\d/.test(text.slice(b, b + 2)))));
   }
 
-  /** The word before this position that a quote starting here must not leave out. */
-  private turned(i: number, end: number): string | undefined {
-    const before = this.text.slice(Math.max(0, i - 30), i);
-    const m = TURNED.exec(before);
-    return m?.[1] ?? m?.[2] ?? m?.[3] ?? (CODE.test(this.text.slice(i, end)) ? OFF.exec(before)?.[1]?.trim() : undefined);
+  /** Where the first line with this number or a higher one begins. */
+  private startOf(line: number): number {
+    return this.starts[below(this.numbers, line) + 1] ?? this.text.length;
   }
 
-  /** Whether a comment runs from a to b into a line that is none, which reads as commented out when both are one line. */
-  private joined(a: number, b: number): boolean {
+  /** What stands before this position and must not be left out by a quote from here to `end`. */
+  private turned(i: number, end: number): string | undefined {
+    const row = this.rowAt(i);
+    const start = this.starts[row]!;
+    const before = this.text.slice(start, i);
+    if (!before && row && this.numbers[row - 1] === this.numbers[row]! - 1) return TURNED_ABOVE.exec(this.text.slice(this.starts[row - 1]!, start - 1).slice(-80))?.[1];
+    const m = TURNED.exec(before.slice(-80));
+    if (m) return m[1] ?? m[2] ?? m[3];
+    const quote = this.text.slice(i, end);
+    if (!CODE.test(quote) || SENTENCE.test(quote)) return undefined;
+    // an apostrophe in a word opens no string
+    const marks = before.replace(/(?<=\w)'(?=\w)/g, '_');
+    return [...before.matchAll(OFF)].find(({ 0: mark, index }) => {
+      const inString = [...`"'\``].some((c) => marks.slice(0, index).split(c).length % 2 === 0 && marks.includes(c, index));
+      return !inString && !(OFF_ENDS[mark] && before.includes(OFF_ENDS[mark], index));
+    })?.[0];
+  }
+
+  /**
+   * Whether a comment runs from a to b into a line that is none, which reads as commented out when both are one line.
+   * `lines` are the lines of the quote: where it breaks as the file does, nothing is joined.
+   */
+  private joined(a: number, b: number, lines: string[]): boolean {
     for (let row = this.rowAt(a); row < this.rowAt(b - 1); row++) {
-      const mark = COMMENT.exec(this.text.slice(this.starts[row]!, this.starts[row + 1]!))?.[1];
-      if (mark && !this.text.startsWith(mark, this.starts[row + 1]!)) return true;
+      const next = this.starts[row + 1]!;
+      const line = this.text.slice(Math.max(a, this.starts[row]!), next - 1);
+      const mark = COMMENT.exec(line)?.[1];
+      if (mark && !this.text.startsWith(mark, next) && !lines.includes(line)) return true;
     }
     return false;
+  }
+
+  /** Where this part begins next, from one position and before another, not inside a word or a number; or -1. */
+  private next(part: string, from: number, to: number): number {
+    for (let i = from; i < to; i++) {
+      if (this.late()) throw LATE;
+      const at = this.text.slice(i, to - 1 + part.length).indexOf(part);
+      if (at < 0) return -1;
+      i += at;
+      if (this.whole(i, i + part.length)) return i;
+    }
+    return -1;
   }
 
   /**
    * Where these parts stand one after the other: at one of the named lines if they do, else at the nearest line tried.
    * The named lines come first, since a text can stand in a file thousands of times.
    */
-  find(parts: string[], named: number[][], oneLine: boolean, late: () => boolean): Match | undefined {
-    const near = (a: number, b: number) => Math.min(...named.map(([from, to]) => Math.max(0, from! - this.lineAt(b - 1), this.lineAt(a) - to!)));
+  find(parts: string[], named: number[][], lines: string[]): Match | undefined {
+    if (parts.some((p) => this.next(p, 0, this.text.length) < 0)) return undefined;
+    const near = ([a, b]: number[]) => Math.min(...named.map(([from, to]) => Math.max(0, from! - this.lineAt(b! - 1), this.lineAt(a!) - to!)));
     let best: Match | undefined;
-    const search = (from: number, to: number): boolean => {
-      let tries = 0;
-      for (let i = this.text.indexOf(parts[0]!, from); i >= 0 && i < to && tries < MAX_TRIES; i = this.text.indexOf(parts[0]!, i + 1)) {
-        tries++;
-        if (late()) return false;
-        let end = i + parts[0]!.length;
-        if (!this.whole(i, end)) continue;
-        // the lines between two parts are no part of the quote, so they do not count as its place
-        let off = near(i, end);
-        let joined = oneLine && this.joined(i, end);
+    const search = (from: number, to: number) => {
+      let i = from - 1;
+      for (let tries = 0; tries < MAX_TRIES && (i = this.next(parts[0]!, i + 1, to)) >= 0; tries++) {
+        const spans = [[i, i + parts[0]!.length]];
         for (const part of parts.slice(1)) {
-          const stop = this.lineAt(end) + MAX_GAP;
-          let j = this.text.indexOf(part, end);
-          while (j >= 0 && !this.whole(j, j + part.length) && tries++ < MAX_TRIES) j = this.text.indexOf(part, j + 1);
-          if (j < 0) return true;
-          end = this.whole(j, j + part.length) && this.lineAt(j) <= stop ? j + part.length : -1;
-          if (end < 0) break;
-          off = Math.min(off, near(j, end));
-          joined ||= oneLine && this.joined(j, end);
+          const end = spans.at(-1)![1]!;
+          const at = this.next(part, end, this.startOf(this.lineAt(end) + MAX_GAP + 1));
+          if (at < 0) break;
+          spans.push([at, at + part.length]);
         }
-        if (end < 0) continue;
-        const after = this.turned(i, end);
+        if (spans.length < parts.length) continue;
+        // the lines between two parts are no part of the quote, so they do not count as its place
+        const off = Math.min(...spans.map(near));
+        const after = spans.map(([a, b]) => this.turned(a!, b!)).find(Boolean);
+        const joined = spans.some(([a, b]) => this.joined(a!, b!, lines));
         const worse = Number(!!after || joined);
-        if (!best || off < best.off || (off === best.off && worse > Number(!!best.after || best.joined))) best = { line: this.lineAt(i), off, after, joined };
+        if (!best || off < best.off || (off === best.off && worse > Number(!!best.after || best.joined))) best = { line: this.lineAt(i), off, after, joined, bar: /^ ?\|(?!\|)/.test(this.text.slice(spans.at(-1)![1], spans.at(-1)![1]! + 3)) };
       }
-      return true;
     };
-    for (const [from, to] of named) {
-      const first = below(this.numbers, from! - NEAR);
-      // a quote can begin before the named line, and reach it
-      const start = Math.max(0, (this.starts[Math.max(0, first)] ?? 0) - parts.reduce((sum, p) => sum + p.length + 1, 0));
-      const back = parts.length > 1 ? this.starts[Math.max(0, first - MAX_GAP * (parts.length - 1))] ?? 0 : start;
-      if (!search(Math.min(start, back), this.starts[below(this.numbers, to! + NEAR + 1) + 1] ?? this.text.length)) return undefined;
-    }
-    if (best && best.off <= NEAR) return best;
-    return search(0, this.text.length) ? best : undefined;
+    // a quote can begin before the named line, and reach it
+    const length = parts.reduce((sum, p) => sum + p.length + 1, 0);
+    for (const [from, to] of named) search(Math.max(0, this.startOf(from! - NEAR - MAX_GAP * (parts.length - 1)) - length), this.startOf(to! + NEAR + 1));
+    if (!best || best.off > NEAR) search(0, this.text.length);
+    return best;
   }
 }
+
+/** Thrown where the time is over in the middle of a search. */
+const LATE = new Error('late');
 
 /** Where a quote was found, and what speaks against it there. */
 interface Match {
@@ -410,6 +487,8 @@ interface Match {
   /** the word before it that turns its meaning round */
   after?: string;
   joined: boolean;
+  /** the file goes on with a bar */
+  bar: boolean;
 }
 
 /** The index of the last number below this one, or -1. */
@@ -423,11 +502,8 @@ function below(sorted: number[], n: number): number {
   return lo;
 }
 
-/** A quote as the parts to look for, or undefined when a part is too short to show anything. */
-function partsOf(quote: string): string[] | undefined {
-  const parts = quote.split(/\[?(?:\.{3,}|\u2026)\]?/).map(plain).filter((p) => /[\p{L}\p{N}]/u.test(p));
-  return parts.length && parts.length <= MAX_PARTS && parts.every((p) => weight(p) >= MIN_QUOTE) ? parts : undefined;
-}
+/** A quote as the parts to look for. */
+const partsOf = (quote: string) => quote.split(/\[?(?:\.{3,}|\u2026)\]?/).map(plain).filter((p) => /[\p{L}\p{N}]/u.test(p));
 
 type Outcome = true | { line: number; after?: string } | 'nowhere' | keyof typeof UNCHECKED | 'late';
 
@@ -448,9 +524,12 @@ export function checkQuotes(a: Pick<Answer, 'text' | 'value' | 'files' | 'closed
   const mention = ({ file, from, to }: Place) => void mentioned.set(`${file} ${from}-${to}`, { file, from, to });
   let rest = a.text.length > MAX_TEXT;
   let skipped = false;
+  const extras: Place[] = [];
+  let over = false;
+  const late = () => (over ||= a.until !== undefined && performance.now() > a.until);
   const add = (c: Candidate): boolean => {
-    if (NAME.test(unwrapped(c.readings[0]!.slice(0, MAX_QUOTE + 1)))) return true;
-    const key = JSON.stringify([c.place, plain(c.readings[0]!.slice(0, MAX_QUOTE * 2)), c.column?.startsWith('bare') ? c.column : '']);
+    if (NAME.test(unwrapped(c.text.slice(0, MAX_QUOTE + 1)))) return true;
+    const key = JSON.stringify([c.place, plain(unwrapped(c.text.slice(0, MAX_QUOTE * 2))), c.column?.startsWith('bare') ? c.column : '']);
     const old = found.get(key);
     // the same quote can be found as data and in the text of that data
     if (old) {
@@ -464,52 +543,54 @@ export function checkQuotes(a: Pick<Answer, 'text' | 'value' | 'files' | 'closed
     found.set(key, c);
     return true;
   };
+  const finds: Finds = { add, mention, extra: (p) => void extras.push({ file: p.file, from: p.from, to: p.to }), skip: () => void (skipped = true), late };
   if (!a.files.length) return { places: [] };
   const find = spotFinder(all);
   const text = a.text.slice(0, MAX_TEXT);
   const value = a.value ?? extractJson(text)?.value;
-  const inside = value === undefined ? '' : fromValue(value, find, a.only, add, mention);
-  if (!fromText(value !== undefined && onlyJson(text) ? inside : text, find, a.only, add, mention, () => (skipped = true))) rest = true;
+  const inside = value === undefined ? '' : fromValue(value, find, a.only, finds);
+  if (!fromText(value !== undefined && onlyJson(text) ? inside : text, find, a.only, finds)) rest = true;
 
   const pages = new Map<number, Page | undefined>();
-  const late = () => a.until !== undefined && performance.now() > a.until;
   const outcomeOf = (c: Candidate): Outcome => {
     if (late()) return 'late';
     if (!pages.has(c.place.file)) {
       const file = a.files[c.place.file];
       const got = file && a.read(file);
-      pages.set(c.place.file, got && 'text' in got ? new Page(got.text) : undefined);
+      pages.set(c.place.file, got && 'text' in got ? new Page(got.text, late) : undefined);
     }
     const page = pages.get(c.place.file);
     if (!page) return 'unread';
-    const lines = [[c.place.from, c.place.to], ...(c.also ?? []).map((n) => [n, n])];
-    const compare = (quote: string, doubt?: Doubt): Outcome => {
+    const { from, to } = c.place;
+    const named = [[from, to - from > MAX_RANGE ? from : to], ...[...new Set(c.also)].filter((n) => n !== from).map((n) => [n, n])];
+    const compare = (quote: string): Outcome => {
       if (quote.length > MAX_QUOTE) return 'long';
       const whole = plain(quote);
       // hiding a key can take the text around it along, in the answer and in the file
       if (whole.includes('***')) return 'hidden';
+      if (c.open) return 'unclear';
       if (weight(whole) < MIN_QUOTE) return 'short';
+      const lines = quote.split('\n').map(plain);
       const parts = partsOf(whole);
-      const oneLine = !quote.trim().includes('\n');
+      const fit = parts.length <= MAX_PARTS && parts.every((p) => weight(p) >= MIN_QUOTE);
       // code can hold "..." itself, so the quote is looked for as it is first
-      const at = page.find([whole], lines, oneLine, late) ?? (parts && parts.join() !== whole ? page.find(parts, lines, oneLine, late) : undefined);
-      if (late()) return 'late';
-      if (doubt === 'open') return 'unclear';
-      if (!at) return !parts ? 'short' : doubt ? 'unclear' : 'nowhere';
+      const at = page.find([whole], named, lines) ?? (fit && parts.length && parts[0] !== whole ? page.find(parts, named, lines) : undefined);
+      if (!at) return fit ? 'nowhere' : parts.length > MAX_PARTS ? 'unclear' : 'short';
       if (at.after) return { line: at.line, after: at.after };
-      return at.joined ? 'unclear' : at.off <= NEAR ? true : { line: at.line };
+      return at.joined || (c.bar && at.bar) ? 'unclear' : at.off <= NEAR ? true : { line: at.line };
     };
-    // the first reading decides, unless another one stands
+    // as it was written decides, unless it stands without the marks around it, the \ before a bar or the line numbers
     let first: Outcome | undefined;
-    const tried = new Set<string>();
-    for (const [n, text] of c.readings.entries()) {
-      for (const r of [text, text.replaceAll('\\|', '|'), text.replace(LINE_NUMBERS, '')]) {
-        if (tried.has(r)) continue;
-        tried.add(r);
-        const is = compare(r, n ? undefined : c.doubt);
-        if (is === true || is === 'late') return is;
+    const text = c.text.replaceAll('\\|', '|');
+    try {
+      for (const r of new Set([c.text, unwrapped(c.text), text, text.replace(LINE_NUMBERS, '')])) {
+        const is = compare(r);
+        if (is === true) return is;
         if (first === undefined || (typeof is === 'object' && typeof first !== 'object')) first = is;
       }
+    } catch (err) {
+      if (err !== LATE) throw err;
+      return 'late';
     }
     return first!;
   };
@@ -520,7 +601,7 @@ export function checkQuotes(a: Pick<Answer, 'text' | 'value' | 'files' | 'closed
   for (const { c, is } of judged) {
     if (!c.column) continue;
     const col = columns.get(c.column) ?? { of: 0, stand: 0, headed: false };
-    if (is !== 'short') col.of++;
+    if (is !== 'short' && is !== 'late') col.of++;
     if (is === true || (typeof is === 'object' && !c.bare)) col.stand++;
     if (c.headed) col.headed = true;
     columns.set(c.column, col);
@@ -530,11 +611,10 @@ export function checkQuotes(a: Pick<Answer, 'text' | 'value' | 'files' | 'closed
     return !col || col.headed || (col.stand > 0 && col.stand * 2 >= col.of);
   });
   const compared = kept.filter((k) => k.is === true || k.is === 'nowhere' || typeof k.is === 'object');
-  if (kept.some((k) => k.is === 'late')) rest = true;
   const stand = compared.filter((k) => k.is === true).length;
-  const places = kept.filter((k) => k.is !== 'short' && k.c.place.file < a.files.length).map(({ c, is }) => ({ ...c.place, ok: is === true }));
+  const places = [...kept.filter((k) => k.is !== 'short').map(({ c, is }) => ({ ...c.place, ok: is === true })), ...extras.map((p) => ({ ...p, ok: false }))].filter((p) => p.file < a.files.length);
   // a short text beside a place is most likely no quote
-  if (kept.every((k) => k.is === 'short')) return { places };
+  if (!over && kept.every((k) => k.is === 'short')) return { places };
 
   let room = MAX_NAMED;
   const nameOf = ({ file, from, to }: Place) => `${shortName(all[file]!.name)}:${from}${to > from ? `-${to}` : ''}`;
@@ -555,7 +635,8 @@ export function checkQuotes(a: Pick<Answer, 'text' | 'value' | 'files' | 'closed
     ...group('nowhere', 'not in the file (wrong, or a suggestion)'),
     ...(elsewhere.length ? [list(elsewhere)] : []),
     ...Object.entries(UNCHECKED).flatMap(([is, what]) => group(is as Outcome, what)),
-    ...(rest ? ['later quotes were not checked'] : []),
+    ...(extras.length ? [`${extras.length} more quoted text${extras.length === 1 ? '' : 's'} beside a place ${extras.length === 1 ? 'was' : 'were'} not compared`] : []),
+    ...(rest || over ? ['later quotes were not checked'] : []),
     ...(skipped ? [`a line over ${MAX_LINE.toLocaleString('en-US')} characters was not read`] : []),
   ];
   for (const { c } of kept) mentioned.delete(`${c.place.file} ${c.place.from}-${c.place.to}`);
