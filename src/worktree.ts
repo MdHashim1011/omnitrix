@@ -1,3 +1,4 @@
+import type { FileChange } from './change.js';
 import { emptyHooks, filtersOff, heldSettings, isGitFolder, notRead, realPath, sameName, sharedFolder } from './git-guard.js';
 import { CHECKOUT, MOVED } from './git-settings.js';
 import { compareRunning, moduleFolders } from './git-watch.js';
@@ -451,7 +452,17 @@ type Made = { commit: string; files: string[]; diffStat: string };
  * them. A file that moved counts as one deleted and one added, so a move cannot hide a change to a file.
  */
 export function rawAndStat(out: string): { changed: Map<string, string>; diffStat: string } {
-  const found: [string, string][] = [];
+  const { entries, rest } = rawEntries(out);
+  const found = entries.flatMap(({ letter, names: [name, to] }): [string, string][] =>
+    to === undefined ? [[name!, letter]] : [...(letter === 'R' ? [[name!, 'D'] as [string, string]] : []), [to, 'A']]);
+  // in git's own order, that of the bytes
+  found.sort(([a], [b]) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+  return { changed: new Map(found), diffStat: rest.trim() };
+}
+
+/** The entries of git's raw list in its order, with two names for a file that moved or was copied, and what follows the list. */
+function rawEntries(out: string): { entries: { letter: string; names: string[] }[]; rest: string } {
+  const entries: { letter: string; names: string[] }[] = [];
   let at = 0;
   const next = () => {
     const end = out.indexOf('\0', at);
@@ -463,14 +474,26 @@ export function rawAndStat(out: string): { changed: Map<string, string>; diffSta
   // ":old-mode new-mode old-id new-id letter" and the name; two names for a file that moved or was copied
   while (out[at] === ':') {
     const letter = next().split(' ')[4]?.[0] ?? '';
-    const name = next();
-    if (letter === 'R') found.push([name, 'D']);
-    if (letter === 'R' || letter === 'C') found.push([next(), 'A']);
-    else found.push([name, letter]);
+    entries.push({ letter, names: letter === 'R' || letter === 'C' ? [next(), next()] : [next()] });
   }
-  // in git's own order, that of the bytes
-  found.sort(([a], [b]) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
-  return { changed: new Map(found), diffStat: out.slice(at).trim() };
+  return { entries, rest: out.slice(at) };
+}
+
+/**
+ * What one commit changed against its parent, file by file, read from the commit alone and without holding up this
+ * process. Of a deleted file git gives only that it is gone. Undefined when git cannot say, or not within `timeout`.
+ */
+export async function readChange(repo: string, commit: string, timeout: number): Promise<FileChange[] | undefined> {
+  if (!/^[0-9a-f]{40,64}$/.test(commit)) return undefined;
+  const args = ['diff-tree', '-r', '--raw', '--no-abbrev', '-p', '-z', '-M', '--irreversible-delete', '-U2', '--no-color', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none'];
+  const out = await gitAsync(['--no-optional-locks', ...workerGit(repo, undefined), '-c', 'core.quotePath=false', ...args, `${commit}~1`, commit, '--'], { cwd: repo, timeout, maxBuffer: 64 * 1024 * 1024 });
+  if (!out) return undefined;
+  const { entries, rest } = rawEntries(out);
+  // a line of a file starts with a sign or a space, and git quotes a name with a line break, so only git starts a line so
+  const parts = rest.replace(/^\0/, '').replace(/\n$/, '').split(/\n(?=diff --git )/);
+  const list = entries.map(({ letter, names }) => ({ name: names.at(-1)!, patch: parts.splice(0, letter === 'T' ? 2 : 1).join('\n') }));
+  // names beside the wrong text would be worse than none
+  return !parts.length && list.every((f) => f.patch.startsWith('diff --git ')) ? list : undefined;
 }
 
 /**

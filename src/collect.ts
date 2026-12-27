@@ -45,6 +45,9 @@ export function waitSeconds(asked: number | undefined, client: string | undefine
  */
 export const INLINE_CHARS = 30_000;
 
+/** What an answer may hold in all when the change of a code job goes with it, below the 50,000 characters named above. */
+export const ANSWER_CHARS = 45_000;
+
 /** How long finished results wait for jobs that only rest, because every account that can take them is paused. */
 export const REST_GRACE_MS = 120_000;
 

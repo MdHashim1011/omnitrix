@@ -30,15 +30,17 @@ import { DriverError, type Account, type AccountHealth, type Config, type Effort
 import { statsKey } from './models.js';
 import { accountHold, amount, compactLedger, describeHold, forFamily, headroom, LedgerTail, modelFamily, recordUsage, reserveHold, reserveOf, summarize, typicalLatency, wasChecked, type UsageSummary } from './usage.js';
 import { isLockfile } from './lockfile.js';
+import type { FileChange } from './change.js';
 import { compareLocks } from './lockrun.js';
 import { findProgram, outsideFiles, runTest } from './verify.js';
+import { stillChecking } from './rate.js';
 import { TestsBefore } from './test-before.js';
 import { interruptedTest, stoppedLooking, testEscalates } from './test-failures.js';
 import { signInInFiles } from './sign-in-files.js';
 import { hideInNames, hideSignIns, lookForSignIns } from './sign-in-values.js';
 import { answerFormat, completeJson, readStructured, schemaProblem } from './schema.js';
 import { daily, delegated, type DayWork, type Delegated } from './value.js';
-import { behind, branchTip, FilterHeld, GitFacts, openRepo, type Repo, sinceCheck, branchMerged, changedFiles, notCommitted, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, filledSubmodules, finishWorktree, workInside, factsFor, headKept, movedCheckout, movedGitFolders, oneCommit, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, startOf, type GitCache, type RebaseOutcome } from './worktree.js';
+import { behind, branchTip, FilterHeld, GitFacts, openRepo, type Repo, sinceCheck, branchMerged, changedFiles, notCommitted, createScratch, createWorktree, discardWorktree, MAX_LEFT, newerThan, untrackedFiles, filledSubmodules, finishWorktree, workInside, factsFor, headKept, movedCheckout, movedGitFolders, oneCommit, readChange, readCheckouts, rebaseBranch, removeScratch, repoProblem, sameStart, startOf, type GitCache, type RebaseOutcome } from './worktree.js';
 
 const MAX_ATTEMPTS = 3;
 // A model the provider no longer serves (or gives this plan no allowance for) is dropped from the account,
@@ -329,6 +331,9 @@ function modelName(provider: string | undefined, model: string): string {
   const name = model.toLowerCase().split('/').at(-1)!.replace(/:(free|latest)$/, '');
   return name === 'default' ? `${provider}:default` : name;
 }
+
+/** The most time that one get_results spends on reading changes. */
+const CHANGES_MS = 10_000;
 
 /** What a job's record says of its checkout and its check. */
 const recordOf = (job: Job) => JSON.stringify([job.worktree, job.verify]);
@@ -1291,6 +1296,54 @@ export class Engine {
     });
     for (const c of list) c.facts.readFor.set(c.dir, c.was);
     await readCheckouts(list);
+  }
+
+  /**
+   * Whether a job's change goes with its result: once its test and check have ended, and until it is rated or replaced,
+   * like the source lines beside a review. Not for secret work or work kept on this computer, nor with a sign-in in it.
+   */
+  private showsChange(job: Job): boolean {
+    return job.status === 'done' && job.task.type === 'code' && !!job.task.repo && !!job.worktree && !!job.verify?.commit && job.verify.signIn !== 'found' && !job.damaged?.length
+      && !stillChecking(job) && !job.verdict && !this.replacedBy(job) && effectivePrivacy(job.task) !== 'secret' && !localRoute(job.task, this.config());
+  }
+
+  /** Reads what the checked commits of these jobs changed. All of it has one time limit; what git cannot give is left out. */
+  async readChanges(jobs: Job[]): Promise<Map<string, { commit: string; files: FileChange[] }>> {
+    const found = new Map<string, { commit: string; files: FileChange[] }>();
+    const until = Date.now() + CHANGES_MS;
+    const next = async (): Promise<void> => {
+      for (let job = left.shift(); job; job = left.shift()) {
+        const commit = job.verify!.commit!;
+        const ms = until - Date.now();
+        if (ms <= 0) return;
+        try {
+          const files = await readChange(path.resolve(job.task.repo!), commit, ms);
+          if (files) found.set(job.id, { commit, files });
+        } catch {
+          // the change is extra: Claude can still open the branch
+        }
+      }
+    };
+    const left = jobs.filter((job) => this.showsChange(job));
+    if (left.length) learnSignIns();
+    await Promise.all(Array.from({ length: 4 }, next));
+    return found;
+  }
+
+  /** The changes that still belong in the answer: a job can be rated, rebased or get another commit while git reads. */
+  currentChanges(jobs: Job[], read: Map<string, { commit: string; files: FileChange[] }>, cache?: GitCache): Map<string, FileChange[]> {
+    return new Map(jobs.flatMap((job): [string, FileChange[]][] => {
+      const change = read.get(job.id);
+      if (!change || change.commit !== job.verify?.commit || !this.showsChange(job)) return [];
+      try {
+        // edits in the checkout do not matter here: the change was read from the commit
+        const ref = `refs/heads/${job.worktree!.branch}`;
+        return factsFor(cache, path.resolve(job.task.repo!)).idsOf([ref])(ref) === change.commit ? [[job.id, change.files]] : [];
+      } catch {
+        // the job's view says already that git could not be asked
+        return [];
+      }
+    }));
   }
 
   /**
