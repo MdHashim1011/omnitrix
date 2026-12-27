@@ -16,7 +16,7 @@ const NAMES = [20, 5, 0];
 const MAX_MISSES = 20;
 const PRIVATE_KEY = /-----(BEGIN|END) [A-Z ]*PRIVATE KEY( BLOCK)?-----/;
 // an edit inside a key shows lines of it without the first or the last one
-const KEY_LINES = /(?:^[ +-][ \t]{0,40}[A-Za-z0-9+/]{60,76}={0,2}\r?(?:\n|$)){3}/m;
+const KEY_LINES = /(?:^[ +-][ \t]{0,40}["'`]?[A-Za-z0-9+/]{60,76}={0,2}(?:\\r)?(?:\\n)?["'`]?[ \t]?[+,;]?\r?(?:\n|$)){3}/m;
 // a build writes these; a folder such as build/ or vendor/ can hold code that people write
 const BUILT = /(^|\/)(node_modules|dist)\/|\.min\.(js|css|mjs)$|\.(js|css|mjs)\.map$|\.snap$/i;
 const SAYS_BUILT = /^\+.*(@generated\b|\bcode generated\b.*\bdo not edit\b)/i;
@@ -97,7 +97,7 @@ export function showChanges(jobs: Map<string, FileChange[]>, room = DIFF_CHARS):
     views.set(file, view!);
   }
   // a key can stand in a name too
-  const saidOf = (list: FileChange[], max: number) => redact([
+  const saidOf = (list: FileChange[], max: number) => [
     ['not shown', list.filter((f) => why.has(f)), (f: FileChange) => ` (${why.get(f)})`] as const,
     ...([
       ['keys hidden as ***, so not the text of the branch', 'keys'],
@@ -106,10 +106,10 @@ export function showChanges(jobs: Map<string, FileChange[]>, room = DIFF_CHARS):
       ['shown without the CR at the end of each line', 'noCr'],
     ] as const).map(([what, key]) => [what, list.filter((f) => views.get(f)?.[key]), () => ''] as const),
   ].filter(([, files]) => files.length).map(([what, files, more]) => {
-    const named = files.slice(0, max).map((f) => sayName(f.name) + more(f)).join(', ');
+    const named = files.slice(0, max).map((f) => redact(sayName(f.name)) + more(f)).join(', ');
     const rest = files.length - max;
     return `${what}: ${!max ? `${files.length} file${files.length === 1 ? '' : 's'}` : rest > 0 ? `${named} and ${rest} more` : named}`;
-  }).join('\n'));
+  }).join('\n');
   let said = new Map<string, string>();
   for (const max of NAMES) {
     said = new Map([...jobs].map(([id, list]) => [id, saidOf(list, max)]));

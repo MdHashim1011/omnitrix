@@ -208,7 +208,7 @@ describe('agreement in get_results', () => {
       [1, 80],
     ]);
     expect(res.structuredContent.next).toMatch(/more than one copy reported a finding at 1 place. The comparison is by place only/);
-    expect(res.content[0].text).toContain('"found_by": 2');
+    expect(res.content[0].text).toContain('"found_by":2');
   });
 
   it('leaves out an answer that does not match its schema', async () => {

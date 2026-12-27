@@ -223,6 +223,22 @@ describe('many changes at once', () => {
   });
 });
 
+describe('an answer with findings of copies beside changes', () => {
+  it('prints the comparison of the copies without indents, as it was counted', async () => {
+    const repo = newRepo();
+    const say = JSON.stringify({ findings: [{ file: 'src/a.ts', line: 3, problem: 'wrong limit' }] });
+    fs.mkdirSync(files.outputs(), { recursive: true });
+    for (const id of ['jcopy1', 'jcopy2']) {
+      fs.writeFileSync(path.join(files.outputs(), `${id}.md`), say);
+      saveJob(id, repo, '', { model: `m-${id}`, structured: { status: 'valid' }, task: { type: 'review', copies: 2, copyGroup: 'g1', outputSchema: { type: 'object' } } as Partial<Job['task']>, worktree: undefined, verify: undefined, preview: say, outputChars: say.length, outputFile: path.join(files.outputs(), `${id}.md`) } as Over);
+    }
+    job('jbeside1', repo, { 'src/a.ts': 'x\n' });
+    const res = await (await connect())('get_results', { job_ids: ['jcopy1', 'jcopy2', 'jbeside1'], wait_seconds: 0 });
+    expect(res.structuredContent.agreement).toHaveLength(1);
+    expect(res.content[0].text).toContain(`"agreement": ${JSON.stringify(res.structuredContent.agreement)}`);
+  });
+});
+
 describe('reading a change', () => {
   const read = async (repo: string, commit: string) => (await readChange(repo, commit, 30_000))!;
   const show = (list: FileChange[], room = DIFF_CHARS) => showChanges(new Map([['j', list]]), room).get('j')!;
@@ -318,7 +334,7 @@ describe('what a worker wrote into a file', () => {
   it('is only named when it is a part of a private key', () => {
     const line = 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj';
     const middle = (indent: string, end = '') => ({ name: 'k.txt', patch: `diff --git a/k.txt b/k.txt\n--- a/k.txt\n+++ b/k.txt\n@@ -9,5 +9,5 @@\n ${indent}${line}${end}\n-${indent}${line}${end}\n+${indent}${line}${end}` });
-    for (const f of [middle(''), middle('    ', '\r'), file('k.txt', 'abcd==', '-----END RSA PRIVATE KEY-----')]) expect(show([f])).toMatch(/^not shown: k\.txt \((perhaps a )?private key\)$/);
+    for (const f of [middle(''), middle('    ', '\r'), middle('  "', '\\n" +'), middle("'", "',"), file('k.txt', 'abcd==', '-----END RSA PRIVATE KEY-----')]) expect(show([f])).toMatch(/^not shown: k\.txt \((perhaps a )?private key\)$/);
     expect(show([file('k.txt', line, line)])).toContain(line);
   });
 
@@ -326,6 +342,11 @@ describe('what a worker wrote into a file', () => {
     const key = '-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nabcdef\n-----END PGP PRIVATE KEY BLOCK-----';
     expect(show([file('k.asc', ...key.split('\n'))])).toBe('not shown: k.asc (private key)');
     expect(redact(`x ${key} y`)).toBe('x -----PRIVATE KEY***----- y');
+  });
+
+  it('has every name beside names that look like the ends of a key', () => {
+    const names = ['-----BEGIN PRIVATE KEY-----a.min.js', 'evil.min.js', '-----END PRIVATE KEY-----b.min.js'];
+    expect(show(names.map((n) => file(n, 'x')))).toContain('evil.min.js (generated)');
   });
 
   it('has a key in its name hidden', () => {
