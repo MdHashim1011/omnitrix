@@ -94,6 +94,17 @@ What this suggests:
 
 Limits: one run each, by one person, with different files for each way. Differences below about 15% mean nothing here. In the reading task, a fault in the script of the trial made Claude send three jobs twice, and this is part of its figure.
 
+## Two reading tasks, repeated
+
+On 27 December 2026 Claude Code 2.1.358 with Opus 5.6 did two reading tasks three times alone and three times with omnitrix 0.10.0, in a random order and each time in a new session. One was a manual of 107,000 characters, the other 12 source files with 132,000 characters. Each had 20 questions with a number as the answer, and all 12 runs answered all 20 correctly. The unit is the same as above, here with the tools and the skill of omnitrix, and as if nothing had been in the cache.
+
+| Task | Claude alone, median (lowest to highest) | With omnitrix | Less | Time |
+|---|---|---|---|---|
+| Manual | 88,000 (85,000 to 91,000) | 75,000 (73,000 to 77,000) | 15% | 0.3 and 1.6 minutes |
+| Source files | 105,000 (81,000 to 109,000) | 76,000 (75,000 to 92,000) | 27% | 0.5 and 1.7 minutes |
+
+The figure for the source files is not certain: the worst run with omnitrix used more than the best run without it. The other accounts used 118,000 and 52,000 tokens. Both tasks were small enough for Claude to read at once, and larger ones have not been repeated in this way. Three runs by one person on one computer do not say how much longer your limit lasts.
+
 ## The benchmark
 
 Reports and ratings depend on the tasks that one person happened to send. `omnitrix bench` runs the same 20 tasks on each route or account that you name, so results can be compared between models and between releases.

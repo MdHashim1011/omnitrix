@@ -63,7 +63,7 @@ The waiting is shown six times faster. The three workers used 137,597 tokens on 
 
 ## Know before you start
 
-- Large tasks pay, small ones do not. In one trial, handing over a large reading task used a quarter to a third less of Claude's tokens. In two small trials, with nothing else in the session, it used more. How much longer your limit lasts has not been measured. [All figures](https://github.com/MdHashim1011/omnitrix/blob/main/docs/benchmarks.md)
+- Large tasks pay, small ones do not. With two reading tasks of about 100 KB, handing over used 15% and 27% less of Claude's tokens (three runs each way) and took about a minute longer. The answers were equally good. In two small trials it used more. How much longer your limit lasts has not been measured. [All figures](https://github.com/MdHashim1011/omnitrix/blob/main/docs/benchmarks.md)
 - Prompts go from your computer straight to the providers that you connect. omnitrix has no telemetry.
 - Tasks are private by default, so accounts that may train on prompts do not get them. A Gemini key counts as one of these [until you change it](https://github.com/MdHashim1011/omnitrix/blob/main/docs/troubleshooting.md#only-tasks-marked-public).
 - Workers and tests run on your computer. Use it on projects whose code you trust. [Privacy and security](https://github.com/MdHashim1011/omnitrix/blob/main/docs/privacy-and-security.md)
