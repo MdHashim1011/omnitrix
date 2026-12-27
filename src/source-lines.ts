@@ -36,6 +36,8 @@ export interface Answer {
   text: string;
   value?: unknown;
   files: GivenFile[];
+  /** the task's other files, whose text cannot be shown: a name that fits one of them too is no place in `files` */
+  closed?: Pick<GivenFile, 'name' | 'full'>[];
   /** the places whose quotes were compared with the file (quote-check.ts) */
   places?: QuotedPlace[];
   /** the text of a file, or why it cannot be shown */
@@ -73,45 +75,64 @@ export interface Place {
   to: number;
 }
 
-/** The places in a text that name a line of one of these files, in the order of the text. */
-export const placesIn = (text: string, files: Pick<GivenFile, 'name' | 'full'>[]): Place[] => spotsIn(text, files).map(({ file, from, to }) => ({ file, from, to }));
+type Named = Pick<GivenFile, 'name' | 'full'>;
+/** A place, and where it stands in the text: its file name and line number included. */
+export type Spot = Place & { start: number; end: number };
 
-/** The same places with where each stands in the text, start and end, its file name and line number included. */
-export function spotsIn(text: string, files: Pick<GivenFile, 'name' | 'full'>[], most = MAX_PLACES): (Place & { start: number; end: number })[] {
-  const said = slashes(text);
-  const at = new Map<number, { file: number; exact: boolean; start: number }[]>();
+/** File names looked at in one text, whether a line follows or not. Few answers hold more than a hundred. */
+const MAX_HITS = 20_000;
+
+/** The places in a text that name a line of one of these files, in the order of the text. */
+export const placesIn = (text: string, files: Named[]): Place[] => spotFinder(files)(text).spots.map(({ file, from, to }) => ({ file, from, to }));
+
+/** A search for the places that name a line of one of these files. `cut` says that the text may hold more of them. */
+export function spotFinder(files: Named[]): (text: string, most?: number) => { spots: Spot[]; cut: boolean } {
+  // files with one base name are looked up together, since a text can hold that name very often
+  const bases = new Map<string, { file: number; full: string; name: string }[]>();
   files.forEach((f, file) => {
     const full = slashes(f.full);
     const base = full.slice(full.lastIndexOf('/') + 1);
-    for (let i = said.indexOf(base); i >= 0; i = said.indexOf(base, i + 1)) {
-      const end = i + base.length;
-      const n = namedHere(said, end, full);
-      if (n === undefined) continue;
-      const name = slashes(f.name).replace(/^(?:\.\/)+/, '');
-      at.set(end, [...(at.get(end) ?? []), { file, exact: n === full.length || n === name.length, start: end - n }]);
-    }
+    if (base) bases.set(base, [...(bases.get(base) ?? []), { file, full, name: slashes(f.name).replace(/^(?:\.\/)+/, '') }]);
   });
-  // several backslashes became one slash, so a position in `said` can lie further on in the text
-  const longer = said.length === text.length ? [] : [...text.matchAll(/\\{2,}/g)].map((m) => ({ at: m.index, by: m[0].length - 1 }));
-  let [next, moved] = [0, 0];
-  const inText = (i: number) => {
-    while (next < longer.length && longer[next]!.at - moved < i) moved += longer[next++]!.by;
-    return i + moved;
+  return (text, most = MAX_PLACES) => {
+    const said = slashes(text);
+    // several backslashes became one slash, so a position in `said` can lie further on in the text
+    const longer = said.length === text.length ? [] : [...text.matchAll(/\\{2,}/g)].map((m) => ({ at: m.index, by: m[0].length - 1 }));
+    let [next, moved] = [0, 0];
+    const inText = (i: number) => {
+      while (next < longer.length && longer[next]!.at - moved < i) moved += longer[next++]!.by;
+      return i + moved;
+    };
+    const spots: Spot[] = [];
+    let ahead = [...bases].map(([base, of]) => ({ base, of, end: said.indexOf(base) + base.length })).filter((b) => b.end >= b.base.length);
+    for (let hits = 0; ahead.length; hits++) {
+      if (hits >= MAX_HITS || spots.length >= most) return { spots, cut: true };
+      const end = ahead.reduce((least, b) => Math.min(least, b.end), Infinity);
+      const found: { file: number; exact: boolean; start: number }[] = [];
+      let done = false;
+      for (const b of ahead) {
+        if (b.end !== end) continue;
+        for (const f of b.of) {
+          const n = namedHere(said, end, f.full);
+          if (n !== undefined) found.push({ file: f.file, exact: n === f.full.length || n === f.name.length, start: end - n });
+        }
+        const at = said.indexOf(b.base, end - b.base.length + 1);
+        b.end = at < 0 ? -1 : at + b.base.length;
+        done ||= at < 0;
+      }
+      if (done) ahead = ahead.filter((b) => b.end >= 0);
+      // "index.ts:5" says nothing when the task has two files of that name in folders
+      const exact = found.filter((f) => f.exact);
+      const one = found.length === 1 ? found[0] : exact.length === 1 ? exact[0] : undefined;
+      if (!one) continue;
+      LINE.lastIndex = end;
+      const after = LINE.exec(said);
+      const m = after ?? LINE_BEFORE.exec(said.slice(Math.max(0, one.start - 50), one.start));
+      const from = Number(m?.[1] ?? 0);
+      if (m && from) spots.push({ file: one.file, from, to: Math.max(from, Number(m[2] ?? 0)), start: inText(after ? one.start : one.start - m[0].length), end: inText(after ? end + m[0].length : end) });
+    }
+    return { spots, cut: false };
   };
-  const out: (Place & { start: number; end: number })[] = [];
-  for (const [end, found] of [...at].sort((a, b) => a[0] - b[0])) {
-    // "index.ts:5" says nothing when the task has two files of that name in folders
-    const exact = found.filter((f) => f.exact);
-    const one = found.length === 1 ? found[0] : exact.length === 1 ? exact[0] : undefined;
-    LINE.lastIndex = end;
-    const after = one && LINE.exec(said);
-    const m = one && (after ?? LINE_BEFORE.exec(said.slice(Math.max(0, one.start - 50), one.start)));
-    if (!m) continue;
-    const from = Number(m[1]);
-    if (from) out.push({ file: one.file, from, to: Math.max(from, Number(m[2] ?? 0)), start: inText(after ? one.start : one.start - m[0].length), end: inText(after ? end + m[0].length : end) });
-    if (out.length >= most) break;
-  }
-  return out;
 }
 
 /** Every text inside a parsed value. */
@@ -129,7 +150,7 @@ export function sourceLines(answers: Answer[]): SourceLines | undefined {
     const quoted = new Map<string, boolean>();
     for (const p of a.places ?? []) quoted.set(`${p.file} ${p.from}-${p.to}`, p.ok && quoted.get(`${p.file} ${p.from}-${p.to}`) !== false);
     const failed = (p: Place) => quoted.get(`${p.file} ${p.from}-${p.to}`) === false;
-    [...(a.places ?? []).filter(failed), ...placesIn(said, a.files)].forEach((p, nth) => {
+    [...(a.places ?? []).filter(failed), ...placesIn(said, [...a.files, ...(a.closed ?? [])]).filter((p) => p.file < a.files.length)].forEach((p, nth) => {
       if (quoted.get(`${p.file} ${p.from}-${p.to}`)) return;
       const file = a.files[p.file]!;
       const at = `${file.seen} ${file.full}`;

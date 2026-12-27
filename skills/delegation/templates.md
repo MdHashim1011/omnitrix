@@ -75,7 +75,7 @@ Put the change in a file first with git's own option (for example `git diff main
 }
 ```
 
-Check every finding against the code before you act on it, and rate each copy.
+Check every finding against the code first, and rate each copy.
 
 ## Second opinion on a plan or answer
 

@@ -1995,6 +1995,11 @@ export class Engine {
     });
   }
 
+  /** The other files of a job: lines of them are never shown. */
+  closedFiles(job: Job): Pick<GivenFile, 'name' | 'full'>[] {
+    return (job.task.files ?? []).flatMap((name, i) => (job.seen?.[i] ? [] : [{ name, full: fullPath(job.task, name) ?? name }]));
+  }
+
   /** Reads those files, for use at once: gives the text with keys hidden, or why it is not shown. */
   givenReader(job: Job): (file: GivenFile) => { text: string } | { why: string } {
     const bounds = boundsOf(job.task.repo);

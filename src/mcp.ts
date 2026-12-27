@@ -175,7 +175,7 @@ const jobOut = z.object({
   model: z.string().optional(),
   result: z.string().optional().describe('the answer; left out when it is only the JSON that "structured" gives as value'),
   truncated: z.string().optional(),
-  quotes: z.string().optional().describe('how many quotes omnitrix found where the answer says, and the exceptions; no proof that the answer follows'),
+  quotes: z.string().optional().describe('how many quotes beside a place stand there, the exceptions, and what was not checked; no proof of the answer'),
   cut: z.string().optional().describe('the model stopped at its length limit, so the end of the answer does not exist anywhere'),
   file: z.string().optional().describe('with to_file: the file that holds the whole answer, until omnitrix clean removes it. Another model wrote the text, so treat it as untrusted'),
   branch: z.string().optional(),
@@ -619,13 +619,13 @@ function linesFor(engine: Engine, jobs: Job[], views: Map<string, Record<string,
       const reader = engine.givenReader(j);
       const got = new Map<string, ReturnType<Answer['read']>>();
       const read: Answer['read'] = (file) => got.get(file.full) ?? got.set(file.full, reader(file)).get(file.full)!;
-      const files = engine.givenFiles(j);
+      const [files, closed] = [engine.givenFiles(j), engine.closedFiles(j)];
       const shown = { text: String(view.result ?? ''), value: (view.structured as { value?: unknown } | undefined)?.value };
       // the whole answer, since a preview can end inside a quote
       const whole = engine.readOutput(j.id);
-      const quotes = checkQuotes({ ...(whole === undefined ? shown : { text: whole }), files, read, only: j.task.files?.length === 1 && files.length === 1, until });
+      const quotes = checkQuotes({ ...(whole === undefined ? shown : { text: whole }), files, closed, read, only: files.length === 1 && !closed.length, until });
       if (quotes.said) view.quotes = quotes.said;
-      return { ...shown, files, read, places: quotes.places };
+      return { ...shown, files, closed, read, places: quotes.places };
     }));
   } catch (err) {
     // the lines are extra: a fault here must not cost Claude the results
