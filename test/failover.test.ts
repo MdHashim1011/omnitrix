@@ -64,6 +64,37 @@ describe('a job keeps moving while any account can take it', () => {
     expect(Date.now() - started).toBeLessThan(3000);
   });
 
+  it('does not wait for a local server that does not answer, whose rest every check renews', async () => {
+    // seen in a real run: the one account was used up for an hour and Ollama was not running, so each job waited 5 minutes
+    const { saveHealth } = await import('../src/store.js');
+    writeConfig([account({ id: 'used-up' }), account({ id: 'stopped', baseUrl: 'http://127.0.0.1:9/v1', local: true })]);
+    const at = Date.now();
+    saveHealth({
+      'used-up': { state: 'exhausted', until: at + 3_600_000, reason: 'usage limit', at },
+      stopped: { state: 'offline', until: at + 60_000, reason: 'not answering at http://127.0.0.1:9/v1', at },
+    });
+    const engine = new Engine();
+    const [job] = engine.dispatch([{ ...task, privacy: 'public' as const }]);
+    const [done] = await engine.wait([job!.id], 3);
+    expect(done!.status).toBe('failed');
+    expect(done!.error).toMatch(/used-up: exhausted until .*stopped: offline until .*not answering at/);
+  });
+
+  it('still waits for another account while a local server does not answer, and for a local one that failed once', async () => {
+    const { saveHealth } = await import('../src/store.js');
+    const good = await provider([{ json: chatReply('hi') }]);
+    writeConfig([account({ id: 'soon', baseUrl: good.url, local: true }), account({ id: 'stopped', baseUrl: 'http://127.0.0.1:9/v1', local: true })]);
+    const at = Date.now();
+    saveHealth({
+      soon: { state: 'offline', until: at + 1500, reason: 'fetch failed', at },
+      stopped: { state: 'offline', until: at + 60_000, reason: 'not answering at http://127.0.0.1:9/v1', at },
+    });
+    const engine = new Engine();
+    const [job] = engine.dispatch([task]);
+    const [done] = await engine.wait([job!.id], 10);
+    expect(done).toMatchObject({ status: 'done', accountId: 'soon' });
+  });
+
   it('does not wait for an account that could not take the task anyway', async () => {
     // a secret task may only go to this computer; a cloud account coming back soon does not help it
     const cloud = await provider([{ json: chatReply('hi') }]);

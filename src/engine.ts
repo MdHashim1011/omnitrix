@@ -2575,13 +2575,16 @@ export class Engine {
     // time spent running, or waiting for a busy or stronger account, does not count
     if (!othersOnly && (job.restWaitedMs ?? 0) + restWaitNow(job, now) > MAX_RESTING_WAIT_MS) return undefined;
     const cutoff = now + WAIT_FOR_REST_MS;
+    // A local server that did not answer may stay stopped for days. Its rest only says when to ask it again, and each
+    // check renews it, so its end is not a time to wait for.
+    const health = Object.fromEntries(Object.entries(ctx.health).map(([id, h]) => [id, h.state === 'offline' && h.reason?.startsWith(PROBE_REASON) ? { ...h, until: Infinity } : h]));
     const ends = new Set(rejected.map((r) => r.until ?? 0).filter((u) => u > now && u <= cutoff));
     const looked = new Set<number>();
     for (let n = 0; n < 50; n++) {
       const end = Math.min(...[...ends].filter((u) => !looked.has(u)));
       if (!Number.isFinite(end)) break;
       looked.add(end);
-      const later = route(job.task, { ...ctx, now: end + 1 });
+      const later = route(job.task, { ...ctx, health, now: end + 1 });
       if (later.candidates.some((c) => !tried.has(c.accountId) && !(othersOnly && c.lastResort))) return end + 1;
       for (const r of later.rejected) if (r.until && r.until > end && r.until <= cutoff) ends.add(r.until);
     }
