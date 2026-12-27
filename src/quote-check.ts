@@ -503,7 +503,8 @@ function below(sorted: number[], n: number): number {
 }
 
 /** A quote as the parts to look for. */
-const partsOf = (quote: string) => quote.split(/\[?(?:\.{3,}|\u2026)\]?/).map(plain).filter((p) => /[\p{L}\p{N}]/u.test(p));
+/** The parts around each "...". Dots as in "...rest" spread a value: they are code, and leave nothing out. */
+const partsOf = (quote: string) => quote.split(/\[?(?:(?<![\s([{,]|^)\.{3,}|\.{3,}(?![\p{L}_$([{.])|\u2026)\]?/u).map(plain).filter((p) => /[\p{L}\p{N}]/u.test(p));
 
 type Outcome = true | { line: number; after?: string } | 'nowhere' | keyof typeof UNCHECKED | 'late';
 

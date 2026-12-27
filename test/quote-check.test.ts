@@ -678,4 +678,14 @@ describe('the results Claude gets', () => {
     expect(results.jobs[0].quotes).toBe('1 of 2 quotes beside a place stand there; not in the file (wrong, or a suggestion): src/a.ts:3');
     expect(results.source.files[0].lines).toContain('3|   return retry(wait);');
   });
+
+  it('three dots that spread a value are code and no part left out', () => {
+    const content = 'for (const { id, to_file, ...rest } of tasks) {\n  call(first, second, ...args);';
+    const quoted = (line: number, quote: string) => check(`src/a.ts:${line} \`${quote}\``, { content }).places.every((p) => p.ok);
+    expect(quoted(1, 'for (const { id, ...rest } of tasks) {')).toBe(false);
+    expect(quoted(2, 'call(first, ...args);')).toBe(false);
+    expect(quoted(1, 'for (const { id, to_file, ...rest } of tasks) {')).toBe(true);
+    expect(quoted(2, 'call(first, second, ...args);')).toBe(true);
+    expect(quoted(1, 'for (const { id, ... } of tasks) {')).toBe(true);
+  });
 });
