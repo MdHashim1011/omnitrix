@@ -178,6 +178,23 @@ The same day, after two changes in omnitrix that the second round had led to: no
 
 No job failed. By the rule above, this round does not replace the second. It supports a narrower promise: large reading saves Claude usage while your other accounts have room. The round does not separate the effect of the two changes from that of the new window.
 
+### The code tasks
+
+`many-files` and `write-scheduler` ran three times on 27 December 2026, with a change in omnitrix between the rounds. The rules for rounds 2 and 3 were written before each start: every run counts, no runs are added, and the goal is 25% less in the middle.
+
+| Round | Task | Claude alone, median | With omnitrix, median | Saving (spread) | Minutes, alone and with omnitrix |
+|---|---|---|---|---|---|
+| 1, three runs | 12 files | 185,000 | 133,000 | 28% (5% to 41%) | 2.1 and 4.5 |
+| | new module | 129,000 | 108,000 | 16% (-11% to 22%) | 1.9 and 2.8 |
+| 2, five runs | 12 files | 176,000 | 144,000 | 18% (-14% to 29%) | 2.1 and 5.0 |
+| | new module | 107,000 | 99,000 | 7% (-31% to 36%) | 1.5 and 2.7 |
+| 3, five runs | 12 files | 185,000 | 136,000 | 27% (14% to 59%) | 2.2 and 5.1 |
+| | new module | 109,000 | 87,000 | 21% (-1% to 40%) | 1.6 and 3.3 |
+
+All 52 results passed all hidden tests. Round 2 missed the goal in both tasks. Round 3 met it for `many-files` and missed it for `write-scheduler`, so there is no general promise for code. [What changed between the rounds](../../docs/benchmarks.md#two-code-tasks)
+
+In both ways, Claude Code refused some commands in these sessions, because nobody was there to approve them. Claude then wrote some of its checks twice.
+
 ## What it does not show
 
 - **Other kinds of reading.** `read-large` asks for numbers in source code. A search finds a part of them without reading everything, which helps Claude alone. Summaries or questions about the whole of a text may turn out differently.

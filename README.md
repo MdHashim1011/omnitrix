@@ -63,7 +63,7 @@ The waiting is shown six times faster. The three workers used 137,597 tokens on 
 
 ## Know before you start
 
-- Large tasks pay, small ones do not. On 370 KB of source code, handing over with the coming version used 39% less of Claude's tokens (five runs each way) and took two minutes longer. The answers were equally good. In an earlier round the ChatGPT plan ran out halfway, and the saving fell to 15%. With about 100 KB the result went from 27% less to 8% more. How much longer your limit lasts has not been measured. [All figures](https://github.com/MdHashim1011/omnitrix/blob/main/docs/benchmarks.md)
+- Large tasks pay, small ones do not. On 370 KB of source code, handing over with the coming version used 39% less of Claude's tokens (five runs each way) and took two minutes longer. The answers were equally good. In an earlier round the ChatGPT plan ran out halfway, and the saving fell to 15%. With about 100 KB the result went from 27% less to 8% more. On code, the same change in 12 files used 27% less and took more than twice as long; for one new module the saving is not certain. How much longer your limit lasts has not been measured. [All figures](https://github.com/MdHashim1011/omnitrix/blob/main/docs/benchmarks.md)
 - Prompts go from your computer straight to the providers that you connect. omnitrix has no telemetry.
 - Tasks are private by default, so accounts that may train on prompts do not get them. A Gemini key counts as one of these [until you change it](https://github.com/MdHashim1011/omnitrix/blob/main/docs/troubleshooting.md#only-tasks-marked-public).
 - Workers and tests run on your computer. Use it on projects whose code you trust. [Privacy and security](https://github.com/MdHashim1011/omnitrix/blob/main/docs/privacy-and-security.md)

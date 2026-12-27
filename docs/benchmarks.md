@@ -127,6 +127,28 @@ With both changes, and with a new 5-hour window on the ChatGPT plan, the large t
 
 All ten runs were correct and no job failed. The worst run with omnitrix used 26% less than the best run without it. The five hand-overs used about a third of the 5-hour window of the ChatGPT plan. So the saving on large reading depends on room in your other accounts, and it costs time.
 
+### Two code tasks
+
+On 27 December 2026 the same comparison ran with two code tasks: changing 12 similar modules from callbacks to promises (`many-files`), and writing one module from a specification (`write-scheduler`). Hidden tests scored every result. All 52 results passed all of them, and no job failed.
+
+| Round | Task | Claude alone, median | With omnitrix, median | Saving (spread) | Minutes, alone and with omnitrix |
+|---|---|---|---|---|---|
+| 1, three runs | 12 files | 185,000 | 133,000 | 28% (5% to 41%) | 2.1 and 4.5 |
+| | new module | 129,000 | 108,000 | 16% (-11% to 22%) | 1.9 and 2.8 |
+| 2, five runs | 12 files | 176,000 | 144,000 | 18% (-14% to 29%) | 2.1 and 5.0 |
+| | new module | 107,000 | 99,000 | 7% (-31% to 36%) | 1.5 and 2.7 |
+| 3, five runs | 12 files | 185,000 | 136,000 | 27% (14% to 59%) | 2.2 and 5.1 |
+| | new module | 109,000 | 87,000 | 21% (-1% to 40%) | 1.6 and 3.3 |
+
+A spread that goes below zero means that the direction is not certain. omnitrix took 1.5 to 2.3 times as long.
+
+Each round led to a change in omnitrix before the next one:
+
+- After round 1: Claude had opened every finished change by itself, so a result now brings the change along. For the new module, Claude did not open the code again. For the 12 files, a third of them did not fit.
+- After round 2: Claude had written its own check of every change, so the instructions now ask the worker for that check. The room for changes grew as well. In round 3, Claude wrote no check in four of five runs with the new module. With the 12 files it still did in four of five.
+
+The goal of 25% was met for the 12 files in rounds 1 and 3, and never for the new module. Both changes of round 3 were measured together, so the figures do not say how much each one adds.
+
 ### Repeat the comparison with your own accounts
 
 Three trials with one run each cannot show how much omnitrix saves. The repository therefore holds a script that gives Claude Code seven fixed tasks in three ways: alone, with its own subagents, and with omnitrix. Answers are compared with a key and code runs against hidden tests, so no model judges the result. The script stops at a budget that you set, goes on after an interruption, and shows every run with the spread, failed ones included.
